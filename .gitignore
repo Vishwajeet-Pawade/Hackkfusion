@@ -1,0 +1,30 @@
+# Python & virtual environment
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.sqlite3
+*.db
+backend/grievance.db
+chroma_db/
+backend/chroma_db/
+
+# Environment files
+.env
+backend/.env
+frontend/.env.local
+*.env
+
+# Node & Frontend
+node_modules/
+dist/
+.vite/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

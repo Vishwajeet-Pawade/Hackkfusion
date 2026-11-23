@@ -1,0 +1,145 @@
+from typing import Optional, List
+from pydantic import BaseModel
+
+class CategoryBase(BaseModel):
+    category_id: str
+    category: str
+    subcategory: str
+    responsible_department_id: str
+    responsible_department: Optional[str] = None
+    default_assignee: Optional[str] = None
+    sla_days: int = 7
+    sensitive: bool = False
+    identity_hiding: bool = False
+    default_priority: str = "MEDIUM"
+    auto_resolution_allowed: bool = True
+    policy_note: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+class DepartmentBase(BaseModel):
+    department_id: str
+    department_name: str
+    service_scope: Optional[str] = None
+    jurisdiction_type: Optional[str] = None
+    jurisdiction_mapping: Optional[str] = None
+    contact_email_demo: Optional[str] = None
+    contact_channel: Optional[str] = None
+    mock_webhook_id: Optional[str] = None
+    is_real_contact: bool = False
+    notes: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+class GrievanceCreate(BaseModel):
+    complaint_text: str
+    citizen_name: Optional[str] = None
+    citizen_contact: Optional[str] = None
+    category_id: Optional[str] = None
+    broad_location_taluka: Optional[str] = None
+    broad_location_locality: Optional[str] = None
+    priority: Optional[str] = None
+    sensitive: Optional[bool] = None
+    identity_hiding: Optional[bool] = None
+    audio_base64: Optional[str] = None
+
+class GrievanceOut(BaseModel):
+    grievance_id: str
+    complaint_text: str
+    category_id: Optional[str] = None
+    category: Optional[str] = None
+    subcategory: Optional[str] = None
+    department_id: Optional[str] = None
+    broad_location_taluka: Optional[str] = None
+    broad_location_locality: Optional[str] = None
+    submission_date: Optional[str] = None
+    resolution_date: Optional[str] = None
+    status: str
+    resolution_text: Optional[str] = None
+    citizen_feedback: Optional[str] = None
+    priority: str
+    sla_days: int
+    sensitive: bool
+    identity_hiding: bool
+    resolution_actor: Optional[str] = None
+    ai_auto_closed: bool
+    data_origin: Optional[str] = None
+
+    # Live portal fields
+    citizen_name: Optional[str] = None
+    citizen_contact: Optional[str] = None
+    ai_summary: Optional[str] = None
+    sentiment: Optional[str] = None
+    ai_confidence: Optional[float] = None
+    policy_gate_status: Optional[str] = None
+    policy_gate_reason: Optional[str] = None
+    retrieved_case_ids: Optional[str] = None
+    incident_group_id: Optional[str] = None
+    suggested_incident_id: Optional[str] = None
+    sla_due_date: Optional[str] = None
+    sla_breach_risk: bool = False
+    dispute_count: int = 0
+    dispute_reason: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+class AssignRequest(BaseModel):
+    department_id: Optional[str] = None
+    assignee: Optional[str] = None
+    officer_notes: Optional[str] = None
+
+class StatusUpdateRequest(BaseModel):
+    status: str
+    actor: str = "HUMAN_OFFICER" # HUMAN_OFFICER or CITIZEN
+    resolution_text: Optional[str] = None
+    dispute_reason: Optional[str] = None
+    citizen_feedback: Optional[str] = None
+
+class ConfirmGroupRequest(BaseModel):
+    incident_group_id: Optional[str] = None
+
+class WorkOrderRequest(BaseModel):
+    grievance_id: str
+    department_id: str
+    category_id: Optional[str] = None
+    action_type: str = "DISPATCH_FIELD_INSPECTION"
+    taluka: Optional[str] = None
+    locality: Optional[str] = None
+    priority: str = "MEDIUM"
+    payload: Optional[dict] = None
+
+class AuditLogOut(BaseModel):
+    log_id: int
+    grievance_id: Optional[str] = None
+    actor: str
+    model: Optional[str] = None
+    confidence: Optional[float] = None
+    tool_action: Optional[str] = None
+    policy_rule: Optional[str] = None
+    reasoning: Optional[str] = None
+    timestamp: str
+
+    class Config:
+        from_attributes = True
+
+class IntakeRequest(BaseModel):
+    text: Optional[str] = None
+    language: Optional[str] = "en" # en, hi, mr, auto
+    audio_base64: Optional[str] = None
+    filename: Optional[str] = None
+
+class IntakeResponse(BaseModel):
+    description: str
+    category_id_suggestion: Optional[str] = None
+    category_name_suggestion: Optional[str] = None
+    broad_location_taluka: Optional[str] = None
+    broad_location_locality: Optional[str] = None
+    urgency: str = "MEDIUM"
+    missing_details: List[str] = []
+    detected_language: str = "en"
+    ai_confidence: float = 0.90
+    sensitive_flag: bool = False
+    identity_hiding_flag: bool = False

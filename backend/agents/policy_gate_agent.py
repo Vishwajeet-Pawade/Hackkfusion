@@ -1,0 +1,117 @@
+import re
+from typing import Dict, Any, Optional
+from sqlalchemy.orm import Session
+from models import Category
+from .tracer import trace_step
+
+class PolicyGateAgent:
+    """
+    Policy Gate Agent:
+    - Reads grievance_category_master from SQLite dynamically (never hardcode categories).
+    - Enforces hard safety rules:
+      1. Never auto-close if sensitive == True, auto_resolution_allowed == False, or confidence < 0.85
+         -> force HUMAN_REVIEW_REQUIRED.
+      2. Never auto-reject or decide legal liability.
+      3. Never delete/silently merge duplicates -> keep every grievance_id.
+      4. Mask PII/exact address if identity_hiding == True.
+    """
+
+    def __init__(self, db: Optional[Session] = None):
+        self.db = db
+
+    def mask_pii(self, text: str, citizen_name: Optional[str] = None, citizen_contact: Optional[str] = None) -> Dict[str, str]:
+        """Masks PII, phone numbers, exact addresses, and citizen identity."""
+        masked_text = text
+        # Mask 10-digit phone numbers
+        masked_text = re.sub(r'\b(?:\+91[- ]?)?[6789]\d{9}\b', '[REDACTED_PHONE]', masked_text)
+        # Mask email addresses
+        masked_text = re.sub(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b', '[REDACTED_EMAIL]', masked_text)
+        # Mask aadhaar-like 12 digit numbers
+        masked_text = re.sub(r'\b\d{4}\s\d{4}\s\d{4}\b', '[REDACTED_AADHAAR]', masked_text)
+
+        masked_name = "[ANONYMOUS_CITIZEN]" if citizen_name else None
+        masked_contact = "[CONFIDENTIAL_PROTECTED]" if citizen_contact else None
+
+        return {
+            "masked_text": masked_text,
+            "masked_name": masked_name,
+            "masked_contact": masked_contact
+        }
+
+    @trace_step(run_type="chain", name="PolicyGate_Evaluate")
+    def evaluate(
+        self,
+        category_id: str,
+        ai_confidence: float,
+        complaint_text: str,
+        citizen_name: Optional[str],
+        citizen_contact: Optional[str],
+        db: Session
+    ) -> Dict[str, Any]:
+        """
+        Dynamically fetches category policy flags from SQLite.
+        Enforces safety rules strictly.
+        """
+        category_obj = db.query(Category).filter(Category.category_id == category_id).first()
+
+        # If category is not in DB or unknown, must route to HUMAN_REVIEW_REQUIRED
+        if not category_obj:
+            return {
+                "policy_gate_status": "HUMAN_REVIEW_REQUIRED",
+                "policy_gate_reason": "Category unrecognized in district database; routed for manual officer assessment.",
+                "sensitive": False,
+                "identity_hiding": False,
+                "auto_resolution_allowed": False,
+                "sla_days": 7,
+                "department_id": "D001",
+                "masked_text": complaint_text,
+                "masked_name": citizen_name,
+                "masked_contact": citizen_contact
+            }
+
+        sensitive = bool(category_obj.sensitive)
+        identity_hiding = bool(category_obj.identity_hiding)
+        auto_resolution_allowed = bool(category_obj.auto_resolution_allowed)
+        sla_days = category_obj.sla_days or 7
+        dept_id = category_obj.responsible_department_id
+
+        # Hard Rule 4: Identity Hiding / PII Masking
+        masked_text = complaint_text
+        masked_name = citizen_name
+        masked_contact = citizen_contact
+        if identity_hiding:
+            pii = self.mask_pii(complaint_text, citizen_name, citizen_contact)
+            masked_text = pii["masked_text"]
+            masked_name = pii["masked_name"]
+            masked_contact = pii["masked_contact"]
+
+        # Hard Rule 1 & 2: Policy Gate Decision
+        # Never auto-close if sensitive == True, auto_resolution_allowed == False, or confidence < 0.85
+        reasons = []
+        if sensitive:
+            reasons.append("Category flagged as SENSITIVE/confidential in District Master")
+        if not auto_resolution_allowed:
+            reasons.append("Auto-resolution NOT allowed for this category policy")
+        if ai_confidence < 0.85:
+            reasons.append(f"AI confidence ({round(ai_confidence, 2)}) below safe threshold (0.85)")
+
+        if reasons:
+            policy_status = "HUMAN_REVIEW_REQUIRED"
+            reason_str = "Forced Human Review Required: " + "; ".join(reasons)
+        else:
+            # Safe routine case
+            policy_status = "AUTO_ROUTED"
+            reason_str = f"Passed policy gate: non-sensitive, high confidence ({round(ai_confidence, 2)}), auto-routing permitted."
+
+        return {
+            "policy_gate_status": policy_status,
+            "policy_gate_reason": reason_str,
+            "sensitive": sensitive,
+            "identity_hiding": identity_hiding,
+            "auto_resolution_allowed": auto_resolution_allowed,
+            "sla_days": sla_days,
+            "department_id": dept_id,
+            "masked_text": masked_text,
+            "masked_name": masked_name,
+            "masked_contact": masked_contact
+        }
