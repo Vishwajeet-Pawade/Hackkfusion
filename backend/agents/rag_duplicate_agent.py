@@ -48,6 +48,37 @@ class FastOfflineEmbeddingFunction(EmbeddingFunction):
             embeddings.append(vec.tolist())
         return embeddings
 
+class RealEmbeddingFunction(EmbeddingFunction):
+    """
+    Real multilingual embedding function using FastEmbed ONNX runtime.
+    Model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 (dim=384, ~220MB).
+    Supports 50+ languages including Marathi, Hindi, English.
+    Lazy loaded, cached, returns L2-normalized float vectors.
+    """
+    _cached_model = None
+
+    def __init__(self, model_name: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"):
+        self.model_name = model_name
+        self.dim = 384
+
+    @classmethod
+    def _load_model(cls, model_name: str):
+        if cls._cached_model is None:
+            from fastembed import TextEmbedding
+            cls._cached_model = TextEmbedding(model_name=model_name)
+        return cls._cached_model
+
+    def __call__(self, input: Documents) -> Embeddings:
+        cleaned_input = [(t or "") for t in input]
+        model = self._load_model(self.model_name)
+        embeddings: List[List[float]] = []
+        for vec in model.embed(cleaned_input):
+            norm = np.linalg.norm(vec)
+            if norm > 0:
+                vec = vec / norm
+            embeddings.append(vec.tolist())
+        return embeddings
+
 class RAGDuplicateAgent:
     """
     RAG & Duplicate Agent:
@@ -59,10 +90,24 @@ class RAGDuplicateAgent:
 
     def __init__(self, chroma_path: Optional[str] = None):
         self.chroma_path = chroma_path or os.getenv("CHROMA_PATH", "./chroma_db")
-        self.collection_name = "grievance_history_rag"
         self.client = None
         self.collection = None
-        self.embedding_fn = FastOfflineEmbeddingFunction(dim=128)
+
+        # Attempt to initialize Real multilingual embedding model with fallback
+        model_name = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+        try:
+            real_fn = RealEmbeddingFunction(model_name=model_name)
+            # Test that model loads and works
+            _ = real_fn(["init_check"])
+            self.embedding_fn = real_fn
+            self.collection_name = "grievance_history_v2"
+            print(f"RAG embedder: REAL ({model_name})")
+        except Exception as e:
+            self.embedding_fn = FastOfflineEmbeddingFunction(dim=128)
+            self.collection_name = "grievance_history_rag"
+            print("RAG embedder: FALLBACK (hashing)")
+            print(f"[RAGDuplicateAgent] Real embedder init note: {e}")
+
         self._init_chroma()
 
     def _init_chroma(self):
