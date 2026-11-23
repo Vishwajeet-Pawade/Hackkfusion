@@ -133,6 +133,8 @@ class IntakeRequest(BaseModel):
 
 class IntakeResponse(BaseModel):
     description: str
+    original_text: Optional[str] = None
+    translation_note: Optional[str] = None
     category_id_suggestion: Optional[str] = None
     category_name_suggestion: Optional[str] = None
     broad_location_taluka: Optional[str] = None

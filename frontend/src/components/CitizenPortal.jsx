@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Mic, MicOff, Send, CheckCircle, AlertTriangle, ShieldAlert,
-  Clock, RefreshCw, FileCheck, MapPin, Eye, Sparkles, MessageSquare
+  Clock, RefreshCw, FileCheck, MapPin, Eye, Sparkles, MessageSquare,
+  Languages, Volume2, Globe
 } from 'lucide-react';
 import { analyzeIntake, submitGrievance, fetchGrievanceById, updateGrievanceStatus } from '../api';
 
@@ -9,6 +10,7 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
   const [language, setLanguage] = useState('mr'); // 'mr', 'hi', 'en'
   const [inputText, setInputText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
+  const [speechSupported, setSpeechSupported] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   
@@ -25,6 +27,83 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
   const [trackingLoading, setTrackingLoading] = useState(false);
   const [disputeReason, setDisputeReason] = useState('');
   const [showDisputeModal, setShowDisputeModal] = useState(false);
+
+  const recognitionRef = useRef(null);
+
+  // Check Web Speech API support
+  useEffect(() => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRecognition) {
+      setSpeechSupported(true);
+      const recognition = new SpeechRecognition();
+      recognition.continuous = false;
+      recognition.interimResults = false;
+
+      recognition.onstart = () => {
+        setIsRecording(true);
+      };
+
+      recognition.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        if (transcript) {
+          setInputText(prev => prev ? `${prev} ${transcript}` : transcript);
+        }
+        setIsRecording(false);
+      };
+
+      recognition.onerror = (event) => {
+        console.warn('Speech recognition error:', event.error);
+        setIsRecording(false);
+        // Fallback simulation if mic blocked or error
+        fallbackSimulatedVoice();
+      };
+
+      recognition.onend = () => {
+        setIsRecording(false);
+      };
+
+      recognitionRef.current = recognition;
+    }
+  }, [language]);
+
+  // Fallback simulated voice if microphone is unavailable in browser environment
+  const fallbackSimulatedVoice = () => {
+    setIsRecording(true);
+    setTimeout(() => {
+      setIsRecording(false);
+      if (language === 'mr') {
+        setInputText('भोकर गावाजवळ बस स्थानकाचे छत तुटले आहे आणि प्रवाशांना बसायला जागा नाही. त्वरित दुरुस्त करा.');
+      } else if (language === 'hi') {
+        setInputText('मुखेड मुख्य बाजारपेठ में पानी की मुख्य पाइपलाइन टूट गई है और पीने का पानी रास्ते पर बह रहा है.');
+      } else {
+        setInputText('Severe water pipeline leakage near Mukhed market area. Clean drinking water is getting wasted.');
+      }
+    }, 1500);
+  };
+
+  const handleToggleVoice = () => {
+    if (isRecording) {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch(e){}
+      }
+      setIsRecording(false);
+      return;
+    }
+
+    if (recognitionRef.current) {
+      try {
+        // Set recognition language
+        recognitionRef.current.lang = language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN';
+        recognitionRef.current.start();
+        setIsRecording(true);
+      } catch (err) {
+        console.warn('Recognition start failed, falling back:', err);
+        fallbackSimulatedVoice();
+      }
+    } else {
+      fallbackSimulatedVoice();
+    }
+  };
 
   // Demo scenarios quick filler
   const loadScenario = (type) => {
@@ -43,22 +122,6 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
       setInputText('स्टेशन रोडवर सरकारी हॉस्पिटल समोर रस्ता तुटला आहे आणि मोठा खड्डा आहे, त्वरित दुरुस्ती करावी.');
       setCitizenName('Vijay Deshmukh');
       setCitizenContact('9123456789');
-    }
-  };
-
-  const handleSimulateVoice = () => {
-    setIsRecording(!isRecording);
-    if (!isRecording) {
-      setTimeout(() => {
-        setIsRecording(false);
-        if (language === 'mr') {
-          setInputText('भोकर गावाजवळ बस स्थानकाचे छत तुटले आहे आणि बसायला जागा नाही. त्वरित दुरुस्त करा.');
-        } else if (language === 'hi') {
-          setInputText('मुखेड में पाइपलाइन फूट गई है और पीने का पानी रास्ते पर बह रहा है.');
-        } else {
-          setInputText('Severe water pipeline leakage near Mukhed market area. Clean drinking water is getting wasted.');
-        }
-      }, 2000);
     }
   };
 
@@ -142,40 +205,40 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
   return (
     <div className="max-w-5xl mx-auto space-y-8 pb-12">
       {/* Intro Banner */}
-      <div className="bg-gradient-to-r from-emerald-700 to-teal-800 rounded-2xl p-6 text-white shadow-lg">
+      <div className="bg-gradient-to-r from-emerald-700 via-teal-800 to-slate-900 rounded-2xl p-6 text-white shadow-xl">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center space-x-2 text-emerald-200 text-sm font-semibold mb-1">
+            <div className="flex items-center space-x-2 text-emerald-300 text-sm font-semibold mb-1">
               <Sparkles className="w-4 h-4" />
-              <span>Nanded District Administration AI Intake</span>
+              <span>Multimodal & Multilingual Conversational Intake</span>
             </div>
             <h1 className="text-2xl font-bold tracking-tight">Citizen Grievance Submission Portal</h1>
-            <p className="text-emerald-100 text-sm mt-1 max-w-2xl">
-              File complaints in Marathi, Hindi, or English using voice or text. Our multi-agent AI automatically structures, verifies, and routes your grievance with complete data protection.
+            <p className="text-emerald-100/90 text-sm mt-1 max-w-2xl leading-relaxed">
+              Accepts informal, human-like voice or text complaints in <strong>Marathi</strong>, <strong>Hindi</strong>, or <strong>English</strong>. The AI translates & normalizes input to English for internal administration and generates a structured confirmation draft before submission.
             </p>
           </div>
           
           {/* Quick Scenario Fillers */}
-          <div className="bg-white/10 backdrop-blur-sm rounded-xl p-3 flex flex-col gap-2">
+          <div className="bg-white/10 backdrop-blur-md rounded-xl p-3 flex flex-col gap-2 border border-white/10 shadow-inner">
             <span className="text-xs font-semibold uppercase text-emerald-200">Load Test Scenarios:</span>
             <div className="flex flex-wrap gap-2">
               <button
                 onClick={() => loadScenario('routine')}
                 className="px-3 py-1 bg-white text-emerald-900 text-xs font-semibold rounded-lg hover:bg-emerald-50 transition shadow-sm"
               >
-                1. Routine Pothole (MR)
+                1. Routine Pothole (मराठी)
               </button>
               <button
                 onClick={() => loadScenario('sensitive')}
                 className="px-3 py-1 bg-amber-400 text-amber-950 text-xs font-semibold rounded-lg hover:bg-amber-300 transition shadow-sm"
               >
-                2. Sensitive / Child Safety (EN)
+                2. Sensitive Child Safety (English)
               </button>
               <button
                 onClick={() => loadScenario('duplicate')}
                 className="px-3 py-1 bg-teal-300 text-teal-950 text-xs font-semibold rounded-lg hover:bg-teal-200 transition shadow-sm"
               >
-                3. Duplicate Report (MR)
+                3. Duplicate Report (मराठी)
               </button>
             </div>
           </div>
@@ -189,7 +252,7 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
               <h2 className="font-semibold text-slate-900 flex items-center space-x-2">
                 <MessageSquare className="w-5 h-5 text-emerald-600" />
-                <span>Enter Grievance Details</span>
+                <span>Voice & Text Conversational Intake</span>
               </h2>
               
               {/* Language Selector */}
@@ -227,9 +290,15 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
             {/* Input Box */}
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Describe the issue or speak using microphone:
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Enter informal complaint or click microphone to speak:
+                  </label>
+                  <span className="text-[11px] text-slate-400">
+                    Active: {language === 'mr' ? 'Marathi (मराठी)' : language === 'hi' ? 'Hindi (हिंदी)' : 'English'}
+                  </span>
+                </div>
+
                 <div className="relative">
                   <textarea
                     rows={4}
@@ -237,40 +306,46 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
                     onChange={(e) => setInputText(e.target.value)}
                     placeholder={
                       language === 'mr'
-                        ? 'येथे आपली तक्रार लिहा किंवा बोला (उदा. रस्त्यावरील खड्डे, पाणीपुरवठा, कचरा समस्या)...'
+                        ? 'येथे आपली तक्रार लिहा किंवा बोला (उदा. "नांदेड स्टेशन रोडवर खड्डे पडले आहेत आणि रस्ता खूप खराब झाला आहे")...'
                         : language === 'hi'
-                        ? 'अपनी शिकायत यहाँ लिखें या बोलें (उदा. टूटी सड़क, पानी की समस्या, बिजली कट)...'
-                        : 'Describe your complaint here or click the microphone to speak...'
+                        ? 'अपनी शिकायत यहाँ लिखें या बोलें (उदा. "मुखेड मुख्य सड़क पर पानी की पाइपलाइन फूट गई है")...'
+                        : 'Describe your complaint here or click microphone to record voice...'
                     }
-                    className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm outline-none resize-none"
+                    className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 text-sm outline-none resize-none leading-relaxed"
                   />
                   
-                  {/* Voice Button */}
+                  {/* Voice Microphone Button */}
                   <button
                     type="button"
-                    onClick={handleSimulateVoice}
-                    className={`absolute right-3 bottom-3 p-2.5 rounded-full transition shadow-sm ${
+                    onClick={handleToggleVoice}
+                    className={`absolute right-3 bottom-3 p-3 rounded-full transition shadow-md flex items-center justify-center ${
                       isRecording 
-                        ? 'bg-rose-500 text-white animate-pulse'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        ? 'bg-rose-600 text-white animate-pulse ring-4 ring-rose-200'
+                        : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
                     }`}
-                    title="Speak into microphone"
+                    title={isRecording ? "Stop recording" : "Speak in Marathi, Hindi, or English"}
                   >
-                    {isRecording ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                    {isRecording ? <MicOff className="w-5 h-5 animate-spin" /> : <Mic className="w-5 h-5" />}
                   </button>
                 </div>
+
                 {isRecording && (
-                  <p className="text-xs text-rose-600 mt-1 flex items-center space-x-1 animate-pulse">
-                    <span className="w-2 h-2 rounded-full bg-rose-600"></span>
-                    <span>Listening... Speak in {language === 'mr' ? 'Marathi' : language === 'hi' ? 'Hindi' : 'English'}</span>
-                  </p>
+                  <div className="mt-2 p-2.5 rounded-lg bg-rose-50 border border-rose-200 flex items-center justify-between text-xs text-rose-800 animate-fadeIn">
+                    <div className="flex items-center space-x-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping"></span>
+                      <span className="font-semibold">
+                        Listening in {language === 'mr' ? 'Marathi (मराठी)' : language === 'hi' ? 'Hindi (हिंदी)' : 'English'}...
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-rose-600">Speak clearly into microphone</span>
+                  </div>
                 )}
               </div>
 
               {/* Citizen Contact Details */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Your Name</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Citizen Full Name</label>
                   <input
                     type="text"
                     value={citizenName}
@@ -279,7 +354,7 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Contact Phone</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Contact Phone Number</label>
                   <input
                     type="text"
                     value={citizenContact}
@@ -289,17 +364,17 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
                 </div>
               </div>
 
-              {/* Analyze Button */}
+              {/* Analyze & Draft Button */}
               <button
                 type="button"
                 onClick={handleAnalyzeDraft}
                 disabled={analyzing || !inputText.trim()}
-                className="w-full mt-2 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-medium text-sm rounded-xl transition flex items-center justify-center space-x-2 shadow"
+                className="w-full mt-2 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-semibold text-sm rounded-xl transition flex items-center justify-center space-x-2 shadow-md"
               >
                 {analyzing ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>AI Intake Processing (Gemini 2.5 Flash)...</span>
+                    <span>AI Intake Processing & Translating...</span>
                   </>
                 ) : (
                   <>
@@ -311,31 +386,51 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
             </div>
           </div>
 
-          {/* Structured Draft Confirmation Card */}
+          {/* Structured Draft Confirmation Card (GATE BEFORE SUBMISSION) */}
           {extractedDraft && (
-            <div className="bg-amber-50/70 border-2 border-amber-300 rounded-2xl p-6 shadow-md transition-all animate-fadeIn">
+            <div className="bg-amber-50/80 border-2 border-amber-300 rounded-2xl p-6 shadow-lg transition-all animate-fadeIn">
               <div className="flex items-center justify-between pb-3 border-b border-amber-200 mb-4">
                 <div className="flex items-center space-x-2">
                   <FileCheck className="w-5 h-5 text-amber-700" />
-                  <h3 className="font-bold text-amber-950 text-base">Step 2: Confirm AI-Extracted Draft</h3>
+                  <h3 className="font-bold text-amber-950 text-base">Step 2: Citizen Confirmation Gate</h3>
                 </div>
-                <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-amber-200 text-amber-900">
-                  Confidence: {Math.round((extractedDraft.ai_confidence || 0.9) * 100)}%
-                </span>
+                <div className="flex items-center space-x-2">
+                  <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                    Language: {extractedDraft.detected_language?.toUpperCase() || 'EN'}
+                  </span>
+                  <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-amber-200 text-amber-900">
+                    Confidence: {Math.round((extractedDraft.ai_confidence || 0.9) * 100)}%
+                  </span>
+                </div>
               </div>
 
-              <div className="space-y-3 text-sm text-slate-800">
-                <div className="bg-white p-3.5 rounded-xl border border-amber-200">
-                  <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide block mb-1">
-                    Normalized Description
-                  </span>
-                  <p className="font-medium text-slate-900">{extractedDraft.description}</p>
+              <div className="space-y-3.5 text-sm text-slate-800">
+                {/* Original citizen statement */}
+                {extractedDraft.original_text && (
+                  <div className="bg-white/80 p-3 rounded-xl border border-amber-200">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide block mb-1">
+                      Citizen Original Statement ({extractedDraft.detected_language === 'mr' ? 'Marathi' : extractedDraft.detected_language === 'hi' ? 'Hindi' : 'English'})
+                    </span>
+                    <p className="text-slate-800 font-medium italic">"{extractedDraft.original_text}"</p>
+                  </div>
+                )}
+
+                {/* Normalized English Description */}
+                <div className="bg-white p-3.5 rounded-xl border-2 border-emerald-300 shadow-sm">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wide flex items-center space-x-1">
+                      <Globe className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Normalized English Description (Internal System)</span>
+                    </span>
+                    <span className="text-[10px] text-slate-500">{extractedDraft.translation_note}</span>
+                  </div>
+                  <p className="font-semibold text-slate-900 leading-relaxed">{extractedDraft.description}</p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="bg-white p-3 rounded-xl border border-amber-200">
-                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide block mb-1">
-                      Category Suggestion
+                    <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide block mb-1">
+                      Category Suggestion (Dynamic DB)
                     </span>
                     <p className="font-bold text-emerald-800">
                       {extractedDraft.category_name_suggestion || extractedDraft.category_id_suggestion}
@@ -344,7 +439,7 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
                   </div>
 
                   <div className="bg-white p-3 rounded-xl border border-amber-200">
-                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide block mb-1">
+                    <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide block mb-1">
                       Detected Location
                     </span>
                     <p className="font-semibold text-slate-800 flex items-center space-x-1">
@@ -359,13 +454,13 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
                   {extractedDraft.sensitive_flag && (
                     <span className="flex items-center space-x-1 px-3 py-1 rounded-full bg-rose-100 text-rose-800 font-semibold text-xs border border-rose-300">
                       <ShieldAlert className="w-3.5 h-3.5" />
-                      <span>Sensitive / Confidential Case</span>
+                      <span>Sensitive / Confidential Category</span>
                     </span>
                   )}
                   {extractedDraft.identity_hiding_flag && (
                     <span className="flex items-center space-x-1 px-3 py-1 rounded-full bg-purple-100 text-purple-800 font-semibold text-xs border border-purple-300">
                       <Eye className="w-3.5 h-3.5" />
-                      <span>Identity Hiding & PII Redaction Enabled</span>
+                      <span>Identity Hiding & PII Redaction Active</span>
                     </span>
                   )}
                   <span className={`px-3 py-1 rounded-full font-semibold text-xs ${
@@ -378,10 +473,10 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
 
                 {/* Missing Details Warning */}
                 {extractedDraft.missing_details && extractedDraft.missing_details.length > 0 && (
-                  <div className="bg-amber-100/60 p-3 rounded-xl text-xs text-amber-900 border border-amber-200">
+                  <div className="bg-amber-100/70 p-3 rounded-xl text-xs text-amber-900 border border-amber-300">
                     <span className="font-bold flex items-center space-x-1 mb-1">
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-700" />
-                      <span>Suggested Additional Details:</span>
+                      <span>Information Verification Checklist:</span>
                     </span>
                     <ul className="list-disc list-inside space-y-0.5 text-slate-700">
                       {extractedDraft.missing_details.map((item, idx) => (
@@ -392,7 +487,7 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
                 )}
 
                 {/* Confirm Action Button */}
-                <div className="flex gap-3 pt-2">
+                <div className="flex gap-3 pt-3">
                   <button
                     type="button"
                     onClick={() => setExtractedDraft(null)}
@@ -404,12 +499,12 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
                     type="button"
                     onClick={handleConfirmAndSubmit}
                     disabled={submitting}
-                    className="w-2/3 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl transition flex items-center justify-center space-x-2 shadow-md"
+                    className="w-2/3 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl transition flex items-center justify-center space-x-2 shadow-md"
                   >
                     {submitting ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Submitting to Live Portal...</span>
+                        <span>Submitting Ticket to Live Database...</span>
                       </>
                     ) : (
                       <>
