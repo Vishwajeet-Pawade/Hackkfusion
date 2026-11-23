@@ -36,6 +36,12 @@ def run_verification():
     with TestClient(app) as client:
         print("\n[2] Testing REST Endpoints:")
 
+        # 0. Root frontend
+        r_root = client.get("/")
+        print(f"    GET / (Frontend Delivery) -> Status: {r_root.status_code}")
+        assert r_root.status_code == 200
+        assert "District Grievance" in r_root.text
+
         # 1. GET /api/categories
         r = client.get("/api/categories")
         print(f"    GET /api/categories -> Status: {r.status_code}, Found {len(r.json())} categories")

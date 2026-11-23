@@ -522,6 +522,13 @@ def health_check():
         "timestamp": datetime.now().isoformat()
     }
 
+# Mount static frontend build if present
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if frontend_dist.exists():
+    app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
