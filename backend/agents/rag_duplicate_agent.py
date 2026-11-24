@@ -9,6 +9,117 @@ import numpy as np
 from models import GrievanceHistory, LiveGrievance
 from .tracer import trace_step
 
+# Named constants for Evidence-based Confidence Calculation
+EVIDENCE_SIM_MIN = 0.35
+EVIDENCE_SIM_MAX = 0.75
+EVIDENCE_WEIGHT_SIM = 0.4
+EVIDENCE_WEIGHT_AGREE = 0.4
+EVIDENCE_WEIGHT_FAIL = 0.2
+EVIDENCE_THRESHOLD_NO_PRECEDENT = 0.45
+EVIDENCE_THRESHOLD_WEAK = 0.5
+
+def parse_days_to_resolve(sub_str: Optional[str], res_str: Optional[str]) -> Optional[int]:
+    """Computes days to resolve from submission_date and resolution_date strings."""
+    if not sub_str or not res_str:
+        return None
+    d_sub, d_res = None, None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            d_sub = datetime.strptime(sub_str.split(".")[0].strip(), fmt)
+            break
+        except ValueError:
+            pass
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            d_res = datetime.strptime(res_str.split(".")[0].strip(), fmt)
+            break
+        except ValueError:
+            pass
+    if d_sub and d_res:
+        return max(0, (d_res - d_sub).days)
+    return None
+
+def compute_evidence(cases: List[Dict[str, Any]], suggested_category_id: Optional[str]) -> Dict[str, Any]:
+    """
+    Computes an evidence-based confidence score and verdict from retrieved precedent cases.
+    Returns:
+        dict: score (0..1), verdict ("STRONG" | "WEAK" | "NO_PRECEDENT"), best_similarity,
+              agree_count, failed_count, median_days, reasons
+    """
+    if not cases:
+        return {
+            "score": 0.0,
+            "verdict": "NO_PRECEDENT",
+            "best_similarity": 0.0,
+            "agree_count": 0,
+            "failed_count": 0,
+            "median_days": None,
+            "reasons": ["No historical precedent cases retrieved."]
+        }
+
+    number_of_cases = len(cases)
+    best_similarity = round(max((c.get("similarity") or 0.0) for c in cases), 3)
+
+    agree_count = sum(
+        1 for c in cases
+        if (suggested_category_id and (
+            c.get("category_id") == suggested_category_id or
+            c.get("category") == suggested_category_id
+        ))
+    )
+    failed_count = sum(1 for c in cases if c.get("failed") is True)
+
+    resolved_days = [c["days_to_resolve"] for c in cases if c.get("days_to_resolve") is not None]
+    median_days = round(float(np.median(resolved_days)), 1) if resolved_days else None
+
+    # Formula calculation:
+    sim_part = max(0.0, min(1.0, (best_similarity - EVIDENCE_SIM_MIN) / (EVIDENCE_SIM_MAX - EVIDENCE_SIM_MIN)))
+    agree_part = agree_count / number_of_cases if number_of_cases > 0 else 0.0
+    fail_part = 1.0 - (failed_count / number_of_cases if number_of_cases > 0 else 0.0)
+
+    score = round(
+        EVIDENCE_WEIGHT_SIM * sim_part +
+        EVIDENCE_WEIGHT_AGREE * agree_part +
+        EVIDENCE_WEIGHT_FAIL * fail_part,
+        3
+    )
+
+    if best_similarity < EVIDENCE_THRESHOLD_NO_PRECEDENT:
+        verdict = "NO_PRECEDENT"
+    elif score < EVIDENCE_THRESHOLD_WEAK:
+        verdict = "WEAK"
+    else:
+        verdict = "STRONG"
+
+    reasons: List[str] = []
+    if verdict == "NO_PRECEDENT":
+        reasons.append(f"Top similarity ({best_similarity}) is below precedent threshold ({EVIDENCE_THRESHOLD_NO_PRECEDENT}).")
+    else:
+        if agree_count == number_of_cases:
+            reasons.append(f"All {number_of_cases} precedent cases agree on category {suggested_category_id}.")
+        elif agree_count > 0:
+            reasons.append(f"{agree_count} of {number_of_cases} precedent cases agree on category {suggested_category_id}.")
+        else:
+            reasons.append(f"0 of {number_of_cases} precedent cases match suggested category {suggested_category_id}.")
+
+        if failed_count > 0:
+            reasons.append(f"{failed_count} precedent case(s) had unsatisfied citizen feedback.")
+
+        if verdict == "WEAK":
+            reasons.append(f"Evidence composite score ({score}) is below confidence threshold ({EVIDENCE_THRESHOLD_WEAK}).")
+        else:
+            reasons.append(f"Strong precedent support with composite score {score} (best sim: {best_similarity}).")
+
+    return {
+        "score": score,
+        "verdict": verdict,
+        "best_similarity": best_similarity,
+        "agree_count": agree_count,
+        "failed_count": failed_count,
+        "median_days": median_days,
+        "reasons": reasons
+    }
+
 try:
     import chromadb
     from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
@@ -98,7 +209,17 @@ class RAGDuplicateAgent:
     """
 
     def __init__(self, chroma_path: Optional[str] = None):
-        self.chroma_path = chroma_path or os.getenv("CHROMA_PATH", "./chroma_db")
+        if not chroma_path:
+            env_path = os.getenv("CHROMA_PATH")
+            backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+            default_backend_db = os.path.join(backend_dir, "chroma_db")
+            if env_path and os.path.isabs(env_path):
+                chroma_path = env_path
+            elif os.path.exists(default_backend_db):
+                chroma_path = default_backend_db
+            else:
+                chroma_path = env_path or "./chroma_db"
+        self.chroma_path = chroma_path
         self.client = None
         self.collection = None
 
@@ -182,8 +303,13 @@ class RAGDuplicateAgent:
             print(f"[RAGDuplicateAgent] Indexing error: {e}")
 
     @trace_step(run_type="retriever", name="RAG_Retrieve_Similar_Cases")
-    def retrieve_similar_cases(self, text: str, n_results: int = 3) -> List[Dict[str, Any]]:
-        """Retrieves top-N similar historical cases as evidence only."""
+    def retrieve_similar_cases(
+        self,
+        text: str,
+        n_results: int = 3,
+        db: Optional[Session] = None
+    ) -> List[Dict[str, Any]]:
+        """Retrieves top-N similar historical cases enriched with SQLite history details."""
         if self.collection:
             try:
                 results = self.collection.query(
@@ -197,26 +323,72 @@ class RAGDuplicateAgent:
                     retrieved_metas = results["metadatas"][0] if "metadatas" in results else []
                     distances = results["distances"][0] if "distances" in results else [0.2] * len(retrieved_ids)
 
+                    # Enrich with SQLite historical details (days_to_resolve, citizen_feedback, priority, failed)
+                    history_map = {}
+                    close_session = False
+                    active_db = db
+                    if active_db is None:
+                        try:
+                            from database import SessionLocal
+                            active_db = SessionLocal()
+                            close_session = True
+                        except Exception:
+                            active_db = None
+
+                    if active_db and retrieved_ids:
+                        try:
+                            records = active_db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id.in_(retrieved_ids)).all()
+                            history_map = {r.grievance_id: r for r in records}
+                        except Exception as e:
+                            print(f"[RAGDuplicateAgent] History query note: {e}")
+                        finally:
+                            if close_session and active_db:
+                                active_db.close()
+
                     for i, cid in enumerate(retrieved_ids):
                         doc = retrieved_docs[i] if i < len(retrieved_docs) else ""
                         meta = retrieved_metas[i] if i < len(retrieved_metas) else {}
                         dist = distances[i] if i < len(distances) else 0.2
                         similarity = max(0.0, min(1.0, 1.0 - dist))
+
+                        hist_rec = history_map.get(cid)
+                        days_to_resolve = None
+                        citizen_feedback = None
+                        priority = "MEDIUM"
+                        hist_category_id = None
+
+                        if hist_rec:
+                            days_to_resolve = parse_days_to_resolve(hist_rec.submission_date, hist_rec.resolution_date)
+                            citizen_feedback = hist_rec.citizen_feedback
+                            priority = hist_rec.priority or "MEDIUM"
+                            hist_category_id = hist_rec.category_id
+
+                        failed = (citizen_feedback == "Not satisfied")
+
                         output.append({
                             "grievance_id": cid,
                             "text": doc,
+                            "category_id": hist_category_id or meta.get("category_id"),
                             "category": meta.get("category"),
                             "subcategory": meta.get("subcategory"),
                             "taluka": meta.get("taluka"),
                             "status": meta.get("status"),
                             "resolution_text": meta.get("resolution_text"),
                             "resolution_actor": meta.get("resolution_actor"),
-                            "similarity": round(similarity, 3)
+                            "similarity": round(similarity, 3),
+                            "days_to_resolve": days_to_resolve,
+                            "citizen_feedback": citizen_feedback,
+                            "priority": priority,
+                            "failed": failed
                         })
                     return output
             except Exception as e:
                 print(f"[RAGDuplicateAgent] Query error: {e}")
         return []
+
+    def compute_evidence(self, cases: List[Dict[str, Any]], suggested_category_id: Optional[str]) -> Dict[str, Any]:
+        """Computes evidence score, verdict, and reasons from retrieved cases."""
+        return compute_evidence(cases, suggested_category_id)
 
     def compute_similarity(self, text_a: str, text_b: str) -> float:
         """Computes semantic overlap similarity between two complaint texts."""

@@ -46,7 +46,8 @@ class PolicyGateAgent:
         complaint_text: str,
         citizen_name: Optional[str],
         citizen_contact: Optional[str],
-        db: Session
+        db: Session,
+        evidence: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Dynamically fetches category policy flags from SQLite.
@@ -95,6 +96,14 @@ class PolicyGateAgent:
         if ai_confidence < 0.85:
             reasons.append(f"AI confidence ({round(ai_confidence, 2)}) below safe threshold (0.85)")
 
+        # Evidence-based safety gate: WEAK or NO_PRECEDENT forces HUMAN_REVIEW_REQUIRED
+        if evidence:
+            verdict = evidence.get("verdict")
+            if verdict == "NO_PRECEDENT":
+                reasons.append(f"Insufficient historical evidence (NO_PRECEDENT, max similarity {evidence.get('best_similarity', 0.0):.2f} < 0.45)")
+            elif verdict == "WEAK":
+                reasons.append(f"Weak historical evidence support (WEAK verdict, score {evidence.get('score', 0.0):.2f} < 0.50)")
+
         if reasons:
             policy_status = "HUMAN_REVIEW_REQUIRED"
             reason_str = "Forced Human Review Required: " + "; ".join(reasons)
@@ -102,6 +111,8 @@ class PolicyGateAgent:
             # Safe routine case
             policy_status = "AUTO_ROUTED"
             reason_str = f"Passed policy gate: non-sensitive, high confidence ({round(ai_confidence, 2)}), auto-routing permitted."
+            if evidence and evidence.get("verdict") == "STRONG":
+                reason_str += f" Backed by strong historical precedent (evidence score {evidence.get('score')})."
 
         return {
             "policy_gate_status": policy_status,

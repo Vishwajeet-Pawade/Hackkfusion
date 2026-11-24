@@ -197,8 +197,9 @@ def create_grievance(
     default_dept_id = cat_obj.responsible_department_id if cat_obj else "D001"
 
     # Step 2: RAG Retrieval (Top-3 historical evidence)
-    similar_cases = rag_agent.retrieve_similar_cases(complaint_raw, n_results=3)
+    similar_cases = rag_agent.retrieve_similar_cases(complaint_raw, n_results=3, db=db)
     retrieved_case_ids = [c["grievance_id"] for c in similar_cases]
+    evidence_data = rag_agent.compute_evidence(similar_cases, category_id)
 
     # Step 3: Duplicate Check (Within 48h in same Taluka)
     suggested_group = rag_agent.check_duplicate_clusters(complaint_raw, taluka, db)
@@ -210,7 +211,8 @@ def create_grievance(
         complaint_text=complaint_raw,
         citizen_name=payload.citizen_name,
         citizen_contact=payload.citizen_contact,
-        db=db
+        db=db,
+        evidence=evidence_data
     )
 
     policy_status = policy_res["policy_gate_status"]
@@ -300,7 +302,12 @@ def create_grievance(
         grievance_id=new_id,
         tool_action="RAG_EVIDENCE_RETRIEVAL",
         policy_rule="RETRIEVE_TOP_3_SIMILAR_CASES",
-        reasoning=f"Retrieved {len(retrieved_case_ids)} historical cases: {retrieved_case_ids} as evidence.",
+        reasoning=(
+            f"Retrieved {len(retrieved_case_ids)} historical cases: {retrieved_case_ids}. "
+            f"Evidence: {evidence_data['verdict']} (score: {evidence_data['score']}, "
+            f"agree: {evidence_data['agree_count']}/{len(similar_cases)}, failed: {evidence_data['failed_count']}, "
+            f"median_days: {evidence_data['median_days']}). Reasons: {'; '.join(evidence_data['reasons'])}"
+        ),
         confidence=confidence
     )
 
