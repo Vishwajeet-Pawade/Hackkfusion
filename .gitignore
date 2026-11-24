@@ -8,6 +8,7 @@ __pycache__/
 backend/grievance.db
 chroma_db/
 backend/chroma_db/
+backend/models_cache/
 
 # Environment files
 .env

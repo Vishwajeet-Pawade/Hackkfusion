@@ -57,20 +57,29 @@ class RealEmbeddingFunction(EmbeddingFunction):
     """
     _cached_model = None
 
-    def __init__(self, model_name: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"):
+    def __init__(
+        self,
+        model_name: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+        cache_dir: Optional[str] = None
+    ):
         self.model_name = model_name
         self.dim = 384
+        if not cache_dir:
+            backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+            cache_dir = os.path.join(backend_dir, "models_cache")
+        self.cache_dir = cache_dir
 
     @classmethod
-    def _load_model(cls, model_name: str):
+    def _load_model(cls, model_name: str, cache_dir: str):
         if cls._cached_model is None:
             from fastembed import TextEmbedding
-            cls._cached_model = TextEmbedding(model_name=model_name)
+            os.makedirs(cache_dir, exist_ok=True)
+            cls._cached_model = TextEmbedding(model_name=model_name, cache_dir=cache_dir)
         return cls._cached_model
 
     def __call__(self, input: Documents) -> Embeddings:
         cleaned_input = [(t or "") for t in input]
-        model = self._load_model(self.model_name)
+        model = self._load_model(self.model_name, self.cache_dir)
         embeddings: List[List[float]] = []
         for vec in model.embed(cleaned_input):
             norm = np.linalg.norm(vec)
