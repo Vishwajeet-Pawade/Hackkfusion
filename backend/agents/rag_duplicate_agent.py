@@ -9,14 +9,46 @@ import numpy as np
 from models import GrievanceHistory, LiveGrievance
 from .tracer import trace_step
 
-# Named constants for Evidence-based Confidence Calculation
-EVIDENCE_SIM_MIN = 0.35
-EVIDENCE_SIM_MAX = 0.75
-EVIDENCE_WEIGHT_SIM = 0.4
-EVIDENCE_WEIGHT_AGREE = 0.4
-EVIDENCE_WEIGHT_FAIL = 0.2
-EVIDENCE_THRESHOLD_NO_PRECEDENT = 0.45
-EVIDENCE_THRESHOLD_WEAK = 0.5
+def _get_env_float(name: str, default: float) -> float:
+    val = os.getenv(name)
+    if val is None:
+        return default
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return default
+
+def _get_env_bool(name: str, default: bool) -> bool:
+    val = os.getenv(name)
+    if val is None:
+        return default
+    cleaned = val.strip().lower()
+    if cleaned in ("true", "1", "yes", "t"):
+        return True
+    if cleaned in ("false", "0", "no", "f"):
+        return False
+    return default
+
+# Evidence-based Confidence Configuration (read from environment with defaults)
+EVIDENCE_SIM_LOW = _get_env_float("EVIDENCE_SIM_LOW", 0.35)
+EVIDENCE_SIM_HIGH = _get_env_float("EVIDENCE_SIM_HIGH", 0.75)
+EVIDENCE_NO_PRECEDENT_SIM = _get_env_float("EVIDENCE_NO_PRECEDENT_SIM", 0.45)
+EVIDENCE_WEAK_SCORE = _get_env_float("EVIDENCE_WEAK_SCORE", 0.5)
+EVIDENCE_W_SIM = _get_env_float("EVIDENCE_W_SIM", 0.35)
+EVIDENCE_W_AGREE = _get_env_float("EVIDENCE_W_AGREE", 0.35)
+EVIDENCE_W_FAIL = _get_env_float("EVIDENCE_W_FAIL", 0.30)
+EVIDENCE_FAIL_MAJORITY_CAP = _get_env_bool("EVIDENCE_FAIL_MAJORITY_CAP", True)
+
+# Backwards-compatibility aliases
+EVIDENCE_SIM_MIN = EVIDENCE_SIM_LOW
+EVIDENCE_SIM_MAX = EVIDENCE_SIM_HIGH
+EVIDENCE_WEIGHT_SIM = EVIDENCE_W_SIM
+EVIDENCE_WEIGHT_AGREE = EVIDENCE_W_AGREE
+EVIDENCE_WEIGHT_FAIL = EVIDENCE_W_FAIL
+EVIDENCE_THRESHOLD_NO_PRECEDENT = EVIDENCE_NO_PRECEDENT_SIM
+EVIDENCE_THRESHOLD_WEAK = EVIDENCE_WEAK_SCORE
+
+CURRENT_EMBEDDER_MODE = "REAL"
 
 def parse_days_to_resolve(sub_str: Optional[str], res_str: Optional[str]) -> Optional[int]:
     """Computes days to resolve from submission_date and resolution_date strings."""
@@ -39,13 +71,29 @@ def parse_days_to_resolve(sub_str: Optional[str], res_str: Optional[str]) -> Opt
         return max(0, (d_res - d_sub).days)
     return None
 
-def compute_evidence(cases: List[Dict[str, Any]], suggested_category_id: Optional[str]) -> Dict[str, Any]:
+def compute_evidence(
+    cases: List[Dict[str, Any]],
+    suggested_category_id: Optional[str],
+    embedder: Optional[str] = None
+) -> Dict[str, Any]:
     """
     Computes an evidence-based confidence score and verdict from retrieved precedent cases.
     Returns:
         dict: score (0..1), verdict ("STRONG" | "WEAK" | "NO_PRECEDENT"), best_similarity,
-              agree_count, failed_count, median_days, reasons
+              agree_count, failed_count, median_days, reasons, embedder
     """
+    active_embedder = (embedder or CURRENT_EMBEDDER_MODE or "REAL").upper()
+
+    # Dynamic constants resolution allowing runtime env or module overrides
+    sim_low = _get_env_float("EVIDENCE_SIM_LOW", EVIDENCE_SIM_LOW)
+    sim_high = _get_env_float("EVIDENCE_SIM_HIGH", EVIDENCE_SIM_HIGH)
+    no_prec_sim = _get_env_float("EVIDENCE_NO_PRECEDENT_SIM", EVIDENCE_NO_PRECEDENT_SIM)
+    weak_score = _get_env_float("EVIDENCE_WEAK_SCORE", EVIDENCE_WEAK_SCORE)
+    w_sim = _get_env_float("EVIDENCE_W_SIM", EVIDENCE_W_SIM)
+    w_agree = _get_env_float("EVIDENCE_W_AGREE", EVIDENCE_W_AGREE)
+    w_fail = _get_env_float("EVIDENCE_W_FAIL", EVIDENCE_W_FAIL)
+    fail_majority_cap = _get_env_bool("EVIDENCE_FAIL_MAJORITY_CAP", EVIDENCE_FAIL_MAJORITY_CAP)
+
     if not cases:
         return {
             "score": 0.0,
@@ -54,7 +102,8 @@ def compute_evidence(cases: List[Dict[str, Any]], suggested_category_id: Optiona
             "agree_count": 0,
             "failed_count": 0,
             "median_days": None,
-            "reasons": ["No historical precedent cases retrieved."]
+            "reasons": ["No historical precedent cases retrieved."],
+            "embedder": active_embedder
         }
 
     number_of_cases = len(cases)
@@ -73,27 +122,28 @@ def compute_evidence(cases: List[Dict[str, Any]], suggested_category_id: Optiona
     median_days = round(float(np.median(resolved_days)), 1) if resolved_days else None
 
     # Formula calculation:
-    sim_part = max(0.0, min(1.0, (best_similarity - EVIDENCE_SIM_MIN) / (EVIDENCE_SIM_MAX - EVIDENCE_SIM_MIN)))
+    sim_range = sim_high - sim_low
+    sim_part = max(0.0, min(1.0, (best_similarity - sim_low) / sim_range)) if sim_range > 0 else 0.0
     agree_part = agree_count / number_of_cases if number_of_cases > 0 else 0.0
     fail_part = 1.0 - (failed_count / number_of_cases if number_of_cases > 0 else 0.0)
 
     score = round(
-        EVIDENCE_WEIGHT_SIM * sim_part +
-        EVIDENCE_WEIGHT_AGREE * agree_part +
-        EVIDENCE_WEIGHT_FAIL * fail_part,
+        w_sim * sim_part +
+        w_agree * agree_part +
+        w_fail * fail_part,
         3
     )
 
-    if best_similarity < EVIDENCE_THRESHOLD_NO_PRECEDENT:
+    if best_similarity < no_prec_sim:
         verdict = "NO_PRECEDENT"
-    elif score < EVIDENCE_THRESHOLD_WEAK:
+    elif score < weak_score:
         verdict = "WEAK"
     else:
         verdict = "STRONG"
 
     reasons: List[str] = []
     if verdict == "NO_PRECEDENT":
-        reasons.append(f"Top similarity ({best_similarity}) is below precedent threshold ({EVIDENCE_THRESHOLD_NO_PRECEDENT}).")
+        reasons.append(f"Top similarity ({best_similarity}) is below precedent threshold ({no_prec_sim}).")
     else:
         if agree_count == number_of_cases:
             reasons.append(f"All {number_of_cases} precedent cases agree on category {suggested_category_id}.")
@@ -106,9 +156,28 @@ def compute_evidence(cases: List[Dict[str, Any]], suggested_category_id: Optiona
             reasons.append(f"{failed_count} precedent case(s) had unsatisfied citizen feedback.")
 
         if verdict == "WEAK":
-            reasons.append(f"Evidence composite score ({score}) is below confidence threshold ({EVIDENCE_THRESHOLD_WEAK}).")
+            reasons.append(f"Evidence composite score ({score}) is below confidence threshold ({weak_score}).")
         else:
             reasons.append(f"Strong precedent support with composite score {score} (best sim: {best_similarity}).")
+
+    # Rule 2: FAIL_MAJORITY_CAP: if true and failed_count * 2 > number_of_cases:
+    # the verdict cannot be STRONG (it becomes WEAK) and a reason is added:
+    # "Most similar past cases ended with the citizen 'Not satisfied'"
+    if fail_majority_cap and (failed_count * 2 > number_of_cases):
+        if verdict == "STRONG":
+            verdict = "WEAK"
+        fail_msg = "Most similar past cases ended with the citizen 'Not satisfied'"
+        if fail_msg not in reasons:
+            reasons.append(fail_msg)
+
+    # Rule 3: FALLBACK EMBEDDER: If FALLBACK, the verdict is at most WEAK with the reason
+    # "Search model unavailable (fallback mode), human check needed"
+    if active_embedder == "FALLBACK":
+        if verdict == "STRONG":
+            verdict = "WEAK"
+        fallback_msg = "Search model unavailable (fallback mode), human check needed"
+        if fallback_msg not in reasons:
+            reasons.append(fallback_msg)
 
     return {
         "score": score,
@@ -117,7 +186,8 @@ def compute_evidence(cases: List[Dict[str, Any]], suggested_category_id: Optiona
         "agree_count": agree_count,
         "failed_count": failed_count,
         "median_days": median_days,
-        "reasons": reasons
+        "reasons": reasons,
+        "embedder": active_embedder
     }
 
 try:
@@ -224,6 +294,7 @@ class RAGDuplicateAgent:
         self.collection = None
 
         # Attempt to initialize Real multilingual embedding model with fallback
+        global CURRENT_EMBEDDER_MODE
         model_name = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
         try:
             real_fn = RealEmbeddingFunction(model_name=model_name)
@@ -231,10 +302,14 @@ class RAGDuplicateAgent:
             _ = real_fn(["init_check"])
             self.embedding_fn = real_fn
             self.collection_name = "grievance_history_v2"
+            self.embedder_mode = "REAL"
+            CURRENT_EMBEDDER_MODE = "REAL"
             print(f"RAG embedder: REAL ({model_name})")
         except Exception as e:
             self.embedding_fn = FastOfflineEmbeddingFunction(dim=128)
             self.collection_name = "grievance_history_rag"
+            self.embedder_mode = "FALLBACK"
+            CURRENT_EMBEDDER_MODE = "FALLBACK"
             print("RAG embedder: FALLBACK (hashing)")
             print(f"[RAGDuplicateAgent] Real embedder init note: {e}")
 
@@ -388,7 +463,8 @@ class RAGDuplicateAgent:
 
     def compute_evidence(self, cases: List[Dict[str, Any]], suggested_category_id: Optional[str]) -> Dict[str, Any]:
         """Computes evidence score, verdict, and reasons from retrieved cases."""
-        return compute_evidence(cases, suggested_category_id)
+        mode = getattr(self, "embedder_mode", CURRENT_EMBEDDER_MODE)
+        return compute_evidence(cases, suggested_category_id, embedder=mode)
 
     def compute_similarity(self, text_a: str, text_b: str) -> float:
         """Computes semantic overlap similarity between two complaint texts."""
