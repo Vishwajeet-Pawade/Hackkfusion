@@ -48,7 +48,24 @@ EVIDENCE_WEIGHT_FAIL = EVIDENCE_W_FAIL
 EVIDENCE_THRESHOLD_NO_PRECEDENT = EVIDENCE_NO_PRECEDENT_SIM
 EVIDENCE_THRESHOLD_WEAK = EVIDENCE_WEAK_SCORE
 
+# Duplicate Detection Configuration (read from environment with defaults)
+DUPLICATE_WINDOW_HOURS = _get_env_float("DUPLICATE_WINDOW_HOURS", 48.0)
+DUPLICATE_SIM_THRESHOLD = _get_env_float("DUPLICATE_SIM_THRESHOLD", 0.75)
+DUPLICATE_LOCALITY_BONUS = _get_env_float("DUPLICATE_LOCALITY_BONUS", 0.05)
+
 CURRENT_EMBEDDER_MODE = "REAL"
+
+def parse_submission_datetime(dt_str: Optional[str]) -> Optional[datetime]:
+    """Parses submission_date string to datetime object across standard formats."""
+    if not dt_str:
+        return None
+    cleaned = dt_str.split(".")[0].strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(cleaned, fmt)
+        except ValueError:
+            pass
+    return None
 
 def parse_days_to_resolve(sub_str: Optional[str], res_str: Optional[str]) -> Optional[int]:
     """Computes days to resolve from submission_date and resolution_date strings."""
@@ -474,49 +491,210 @@ class RAGDuplicateAgent:
         cosine = float(np.dot(v1, v2))
         return round(max(0.0, min(1.0, cosine)), 3)
 
+    def check_duplicate_clusters_detailed(
+        self,
+        new_complaint: str,
+        taluka: str,
+        db: Session,
+        similarity_threshold: Optional[float] = None,
+        locality: Optional[str] = None,
+        current_ticket_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Detailed duplicate check returning candidate similarities, locality bonus application,
+        and suggested incident group ID.
+        """
+        if not taluka or not new_complaint:
+            return {
+                "suggested_incident_id": None,
+                "highest_similarity": 0.0,
+                "best_candidate_id": None,
+                "candidate_count": 0,
+                "candidates": [],
+                "embedder": getattr(self, "embedder_mode", CURRENT_EMBEDDER_MODE)
+            }
+
+        mode = getattr(self, "embedder_mode", CURRENT_EMBEDDER_MODE).upper()
+        eff_threshold = similarity_threshold if similarity_threshold is not None else _get_env_float("DUPLICATE_SIM_THRESHOLD", DUPLICATE_SIM_THRESHOLD)
+
+        # Fallback embedder mode: retain old sequential hashing + regex token overlap logic
+        # 1. Queries up to 30 recent live tickets in same taluka with open status.
+        # 2. Computes 128-dim hash overlap sequentially.
+        # 3. Applies regex keyword overlap heuristic (bumps similarity to >= 0.86 if 3+ words >= 4 chars overlap).
+        # 4. Formats and returns incident group ID if sim >= threshold.
+        if mode == "FALLBACK":
+            recent_tickets = db.query(LiveGrievance).filter(
+                LiveGrievance.broad_location_taluka.ilike(taluka),
+                LiveGrievance.status.in_(["In Progress", "Open", "Assigned", "Pending Review", "Reopened - Dispute Under Review"])
+            ).order_by(LiveGrievance.submission_date.desc()).limit(30).all()
+
+            best_match_id = None
+            best_cand_id = None
+            highest_sim = 0.0
+            candidate_details = []
+
+            for ticket in recent_tickets:
+                if current_ticket_id and ticket.grievance_id == current_ticket_id:
+                    continue
+                sim = self.compute_similarity(new_complaint, ticket.complaint_text)
+
+                tokens_new = set(re.findall(r'\b\w{4,}\b', new_complaint.lower()))
+                tokens_old = set(re.findall(r'\b\w{4,}\b', ticket.complaint_text.lower()))
+                overlap = len(tokens_new.intersection(tokens_old))
+                if overlap >= 3:
+                    sim = max(sim, 0.86)
+
+                candidate_details.append({
+                    "grievance_id": ticket.grievance_id,
+                    "incident_group_id": ticket.incident_group_id,
+                    "raw_similarity": sim,
+                    "similarity": sim,
+                    "locality_bonus_applied": False
+                })
+
+                if sim > highest_sim:
+                    highest_sim = sim
+                    best_cand_id = ticket.grievance_id
+                    best_match_id = ticket.incident_group_id or ticket.grievance_id
+
+            suggested_id = None
+            if highest_sim >= eff_threshold and best_match_id:
+                suggested_id = best_match_id if best_match_id.startswith("INC-") else f"INC-{best_match_id}"
+
+            return {
+                "suggested_incident_id": suggested_id,
+                "highest_similarity": highest_sim,
+                "best_candidate_id": best_cand_id,
+                "candidate_count": len(recent_tickets),
+                "candidates": candidate_details,
+                "embedder": mode
+            }
+
+        # REAL multilingual embedder mode (Batch embedding in memory)
+        window_hours = _get_env_float("DUPLICATE_WINDOW_HOURS", DUPLICATE_WINDOW_HOURS)
+        locality_bonus = _get_env_float("DUPLICATE_LOCALITY_BONUS", DUPLICATE_LOCALITY_BONUS)
+
+        # 1. Filter candidates in DB: same taluka, open status, not sensitive/identity-hiding
+        query = db.query(LiveGrievance).filter(
+            LiveGrievance.broad_location_taluka.ilike(taluka),
+            LiveGrievance.status.notin_(["Resolved", "Closed"]),
+            LiveGrievance.sensitive == False,
+            LiveGrievance.identity_hiding == False
+        )
+        if current_ticket_id:
+            query = query.filter(LiveGrievance.grievance_id != current_ticket_id)
+
+        candidates = query.order_by(LiveGrievance.submission_date.desc()).all()
+        if not candidates:
+            return {
+                "suggested_incident_id": None,
+                "highest_similarity": 0.0,
+                "best_candidate_id": None,
+                "candidate_count": 0,
+                "candidates": [],
+                "embedder": mode
+            }
+
+        # 2. Filter by timestamp window (within DUPLICATE_WINDOW_HOURS)
+        now = datetime.now()
+        valid_candidates: List[LiveGrievance] = []
+        for cand in candidates:
+            if cand.status and cand.status.strip().lower() in ("resolved", "closed"):
+                continue
+            if cand.sensitive or cand.identity_hiding:
+                continue
+            cand_dt = parse_submission_datetime(cand.submission_date)
+            if cand_dt is not None:
+                diff_hours = (now - cand_dt).total_seconds() / 3600.0
+                if diff_hours < -0.1 or diff_hours > window_hours:
+                    continue
+            else:
+                continue
+            valid_candidates.append(cand)
+
+        if not valid_candidates:
+            return {
+                "suggested_incident_id": None,
+                "highest_similarity": 0.0,
+                "best_candidate_id": None,
+                "candidate_count": 0,
+                "candidates": [],
+                "embedder": mode
+            }
+
+        # 3. Batch embedding: embed [new_complaint] + all candidate texts in ONE call
+        all_texts = [new_complaint] + [c.complaint_text for c in valid_candidates]
+        all_embeddings = self.embedding_fn(all_texts)
+
+        query_vec = np.array(all_embeddings[0], dtype=np.float32)
+        cand_matrix = np.array(all_embeddings[1:], dtype=np.float32)
+        raw_similarities = np.dot(cand_matrix, query_vec)
+
+        # 4. Score and apply locality bonus if both localities known and match
+        best_match_id = None
+        best_cand_id = None
+        highest_sim = 0.0
+        candidate_details = []
+        eff_locality = locality.strip().lower() if locality and locality.strip() else None
+
+        for i, cand in enumerate(valid_candidates):
+            raw_sim = float(raw_similarities[i])
+            sim = raw_sim
+            cand_loc = cand.broad_location_locality.strip().lower() if cand.broad_location_locality and cand.broad_location_locality.strip() else None
+            bonus_applied = False
+            if eff_locality and cand_loc and eff_locality == cand_loc:
+                sim += locality_bonus
+                bonus_applied = True
+            sim = round(max(0.0, min(1.0, sim)), 3)
+
+            candidate_details.append({
+                "grievance_id": cand.grievance_id,
+                "incident_group_id": cand.incident_group_id,
+                "raw_similarity": round(raw_sim, 3),
+                "similarity": sim,
+                "locality_bonus_applied": bonus_applied
+            })
+
+            if sim > highest_sim:
+                highest_sim = sim
+                best_cand_id = cand.grievance_id
+                best_match_id = cand.incident_group_id or cand.grievance_id
+
+        suggested_id = None
+        if highest_sim >= eff_threshold and best_match_id:
+            suggested_id = best_match_id if best_match_id.startswith("INC-") else f"INC-{best_match_id}"
+
+        return {
+            "suggested_incident_id": suggested_id,
+            "highest_similarity": highest_sim,
+            "best_candidate_id": best_cand_id,
+            "candidate_count": len(valid_candidates),
+            "candidates": candidate_details,
+            "embedder": mode
+        }
+
     @trace_step(run_type="tool", name="Check_Duplicate_Clusters")
     def check_duplicate_clusters(
         self,
         new_complaint: str,
         taluka: str,
         db: Session,
-        similarity_threshold: float = 0.80
+        similarity_threshold: Optional[float] = None,
+        locality: Optional[str] = None,
+        current_ticket_id: Optional[str] = None,
     ) -> Optional[str]:
         """
         Duplicate Check Rule:
-        Match open live tickets in same taluka within 48h.
-        If similarity > 0.82 -> suggest incident_group_id without merging or deleting records.
+        Match open live tickets in same taluka within DUPLICATE_WINDOW_HOURS (default 48h).
+        If similarity >= DUPLICATE_SIM_THRESHOLD (default 0.75), suggests incident_group_id
+        WITHOUT merging or deleting records.
         """
-        if not taluka:
-            return None
-
-        # Query recent live grievances in the same taluka
-        recent_tickets = db.query(LiveGrievance).filter(
-            LiveGrievance.broad_location_taluka.ilike(taluka),
-            LiveGrievance.status.in_(["In Progress", "Open", "Assigned", "Pending Review", "Reopened - Dispute Under Review"])
-        ).order_by(LiveGrievance.submission_date.desc()).limit(30).all()
-
-        best_match_id = None
-        highest_sim = 0.0
-
-        for ticket in recent_tickets:
-            sim = self.compute_similarity(new_complaint, ticket.complaint_text)
-
-            # Check entity keyword overlap (pothole, hospital, road, pipeline, etc.)
-            tokens_new = set(re.findall(r'\b\w{4,}\b', new_complaint.lower()))
-            tokens_old = set(re.findall(r'\b\w{4,}\b', ticket.complaint_text.lower()))
-            overlap = len(tokens_new.intersection(tokens_old))
-            if overlap >= 3:
-                sim = max(sim, 0.86)
-
-            if sim > highest_sim:
-                highest_sim = sim
-                best_match_id = ticket.incident_group_id or ticket.grievance_id
-
-        if highest_sim >= similarity_threshold and best_match_id:
-            # Format incident group ID
-            if not best_match_id.startswith("INC-"):
-                return f"INC-{best_match_id}"
-            return best_match_id
-
-        return None
+        res = self.check_duplicate_clusters_detailed(
+            new_complaint=new_complaint,
+            taluka=taluka,
+            db=db,
+            similarity_threshold=similarity_threshold,
+            locality=locality,
+            current_ticket_id=current_ticket_id,
+        )
+        return res.get("suggested_incident_id")
