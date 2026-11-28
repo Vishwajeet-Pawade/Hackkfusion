@@ -122,9 +122,15 @@ def get_live_grievances(
     records = query.order_by(desc(LiveGrievance.submission_date)).all()
     
     # Recalculate live SLA breach risks on read
+    category_risk_cache: Dict[str, Optional[str]] = {}
     for r in records:
         if r.status not in ["Resolved", "Closed"]:
-            sla_info = sla_predictor.calculate_sla(r.submission_date, r.sla_days)
+            cat_id = r.category_id or "UNKNOWN"
+            if cat_id not in category_risk_cache:
+                pred = sla_predictor.predict_delay(r.category_id, r.sla_days, db)
+                category_risk_cache[cat_id] = pred.get("risk")
+            pred_risk = category_risk_cache[cat_id]
+            sla_info = sla_predictor.calculate_sla(r.submission_date, r.sla_days, predicted_risk=pred_risk)
             r.sla_breach_risk = sla_info["sla_breach_risk"]
     db.commit()
     return records
@@ -223,7 +229,8 @@ def create_grievance(
     dept_id = policy_res["department_id"] or default_dept_id
 
     # Step 5: SLA Prediction
-    sla_calc = sla_predictor.calculate_sla(now_str, sla_days)
+    delay_pred = sla_predictor.predict_delay(category_id, sla_days, db)
+    sla_calc = sla_predictor.calculate_sla(now_str, sla_days, predicted_risk=delay_pred.get("risk"))
 
     # Step 6: Initial Status determination
     initial_status = "In Progress"
@@ -319,6 +326,16 @@ def create_grievance(
         policy_rule="SENSITIVE_IDENTITY_SAFETY_GATE",
         reasoning=f"Policy decision: {policy_status}. Reason: {policy_reason}. Sensitive: {sensitive}, Identity Hiding: {identity_hiding}.",
         confidence=confidence
+    )
+
+    AuditLogger.log(
+        db=db,
+        actor="AI_SYSTEM",
+        grievance_id=new_id,
+        tool_action="SLA_PREDICTION",
+        policy_rule="HISTORICAL_SLA_BREACH_PREDICTION",
+        reasoning=f"SLA Due: {sla_calc['sla_due_date']} ({sla_days} days). Breach Risk: {sla_calc['sla_breach_risk']}. {delay_pred['reason']}",
+        confidence=0.90
     )
 
     if suggested_group:
