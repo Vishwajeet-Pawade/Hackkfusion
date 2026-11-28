@@ -335,7 +335,7 @@ def create_grievance(
         tool_action="SLA_PREDICTION",
         policy_rule="HISTORICAL_SLA_BREACH_PREDICTION",
         reasoning=f"SLA Due: {sla_calc['sla_due_date']} ({sla_days} days). Breach Risk: {sla_calc['sla_breach_risk']}. {delay_pred['reason']}",
-        confidence=0.90
+        confidence=None
     )
 
     if suggested_group:

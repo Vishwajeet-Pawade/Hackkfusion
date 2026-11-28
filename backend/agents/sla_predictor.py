@@ -27,8 +27,8 @@ def _get_env_float(name: str, default: float) -> float:
 
 # SLA Prediction Configuration (read from environment with safe defaults)
 SLA_MIN_CASES = _get_env_int("SLA_MIN_CASES", 5)
-SLA_BREACH_RATE_HIGH = _get_env_float("SLA_BREACH_RATE_HIGH", 0.5)
-SLA_BREACH_RATE_MED = _get_env_float("SLA_BREACH_RATE_MED", 0.25)
+SLA_BREACH_RATE_HIGH = _get_env_float("SLA_BREACH_RATE_HIGH", 0.75)
+SLA_BREACH_RATE_MED = _get_env_float("SLA_BREACH_RATE_MED", 0.5)
 
 def parse_resolution_days(sub_str: Optional[str], res_str: Optional[str]) -> Optional[int]:
     """Computes days to resolve from submission_date and resolution_date strings."""
@@ -106,9 +106,9 @@ def predict_delay(
     breaches = sum(1 for d in days_list if d > sla_days)
     breach_rate = round(breaches / n_cases, 3)
 
-    if median_val > sla_days or breach_rate >= breach_high:
+    if breach_rate >= breach_high:
         risk = "LIKELY_BREACH"
-    elif breach_rate >= breach_med:
+    elif breach_rate >= breach_med or median_val > sla_days:
         risk = "AT_RISK"
     else:
         risk = "ON_TRACK"
