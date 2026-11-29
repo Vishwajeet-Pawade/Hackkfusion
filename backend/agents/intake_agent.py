@@ -71,21 +71,77 @@ class IntakeAgent:
         categories = self.get_dynamic_categories(session) if session else []
 
         raw_input = (text or "").strip()
+        has_audio = bool(audio_base64 and len(str(audio_base64).strip()) > 50)
 
-        # If audio is passed, note it
-        if audio_base64 and not raw_input:
-            raw_input = "Voice grievance recording received for district administration."
-
-        # If Gemini client is configured, call Gemini
-        if self.client and not self._network_offline and raw_input:
+        # If Gemini client is configured, call Gemini (with audio if provided)
+        if self.client and (raw_input or has_audio):
             try:
+                from google.genai import types
+
                 category_context = "\n".join([
                     f"- ID: {c['category_id']}, Category: {c['category']}, Subcategory: {c['subcategory']}, Sensitive: {c['sensitive']}, IdentityHiding: {c['identity_hiding']}"
                     for c in categories[:30]
                 ])
 
-                prompt = f"""You are the District Grievance AI Intake Officer for Nanded District.
-The citizen provided this informal/colloquial complaint in Marathi, Hindi, or English (audio transcription or text):
+                contents = []
+                audio_detected = False
+
+                if has_audio:
+                    try:
+                        b64_str = str(audio_base64).strip()
+                        mime_type = "audio/webm"
+                        if "," in b64_str:
+                            header, b64_clean = b64_str.split(",", 1)
+                            m = re.search(r"data:([^;]+);base64", header)
+                            if m:
+                                mime_type = m.group(1)
+                        else:
+                            b64_clean = b64_str
+
+                        audio_bytes = base64.b64decode(b64_clean)
+                        if len(audio_bytes) > 200:
+                            audio_part = types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
+                            contents.append(audio_part)
+                            audio_detected = True
+                    except Exception as audio_err:
+                        print(f"[IntakeAgent] Error decoding audio bytes: {audio_err}")
+
+                if audio_detected:
+                    prompt = f"""You are the District Grievance AI Intake Officer for Nanded District, Maharashtra.
+The citizen recorded a VOICE message with their public grievance in Marathi, Hindi, or English.
+{f'Accompanying citizen text or notes: "{raw_input}"' if raw_input else ''}
+
+Official dynamic category choices from the district database:
+{category_context}
+
+Perform the following:
+1. Listen carefully to the voice recording and TRANSCRIBE the spoken speech VERBATIM in its original language (Devanagari Marathi/Hindi, or English) into "original_text".
+2. Accurately detect if the spoken language is Marathi ('mr'), Hindi ('hi'), or English ('en').
+3. ALWAYS translate and normalize the spoken complaint into a clear, professional ENGLISH description ("description") for government administrative officers, while preserving all facts, locations, and urgency.
+4. Identify the Taluka and locality mentioned (e.g. Nanded, Mukhed, Degloor, Biloli, Kandhar, Bhokar, Loha, Hadgaon, Kinwat, Mudkhed, Ardhapur, etc.).
+5. Check if key details are missing (e.g. landmark, exact pole/house number, road name).
+6. Pick the best matching category_id from the official choices.
+
+Return ONLY a valid JSON object:
+{{
+  "original_text": "Verbatim transcription of the citizen's voice in Marathi/Hindi/English",
+  "description": "Clear professional ENGLISH translation and summary for internal district officers",
+  "translation_note": "Spoken audio transcribed and translated to English",
+  "category_id_suggestion": "Best matching category_id (e.g. C001) or null",
+  "category_name_suggestion": "Matching category and subcategory name",
+  "broad_location_taluka": "Identified Taluka or null",
+  "broad_location_locality": "Identified locality, village, or area or null",
+  "urgency": "LOW" | "MEDIUM" | "HIGH" | "CRITICAL",
+  "missing_details": ["list of key missing facts needed by field team, if any"],
+  "detected_language": "mr" | "hi" | "en",
+  "ai_confidence": 0.95,
+  "sensitive_flag": false,
+  "identity_hiding_flag": false
+}}
+"""
+                else:
+                    prompt = f"""You are the District Grievance AI Intake Officer for Nanded District.
+The citizen provided this informal/colloquial complaint in Marathi, Hindi, or English:
 "{raw_input}"
 
 Here are the official dynamic category choices from the district database:
@@ -116,28 +172,47 @@ Return ONLY a valid JSON object with the following fields:
   "identity_hiding_flag": true or false
 }}
 """
-                response = self.client.models.generate_content(
-                    model=self.model_name,
-                    contents=prompt
-                )
-                text_out = response.text.strip()
-                json_match = re.search(r"\{.*\}", text_out, re.DOTALL)
-                if json_match:
-                    parsed = json.loads(json_match.group(0))
-                    cid = parsed.get("category_id_suggestion")
-                    if cid and session:
-                        matched_cat = session.query(Category).filter(Category.category_id == cid).first()
-                        if matched_cat:
-                            parsed["sensitive_flag"] = matched_cat.sensitive
-                            parsed["identity_hiding_flag"] = matched_cat.identity_hiding
-                    parsed["original_text"] = raw_input
-                    return parsed
+                contents.append(prompt)
+
+                # Try preferred model (configured in .env e.g. gemini-2.5-flash), with fallback to active flash model
+                candidate_models = [self.model_name]
+                for fallback_m in ["gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite"]:
+                    if fallback_m not in candidate_models:
+                        candidate_models.append(fallback_m)
+
+                response = None
+                for candidate_model in candidate_models:
+                    try:
+                        response = self.client.models.generate_content(
+                            model=candidate_model,
+                            contents=contents
+                        )
+                        if response and response.text:
+                            break
+                    except Exception as model_err:
+                        print(f"[IntakeAgent] Model {candidate_model} failed ({model_err}), trying next candidate...")
+                        continue
+
+                if response and response.text:
+                    text_out = response.text.strip()
+                    json_match = re.search(r"\{.*\}", text_out, re.DOTALL)
+                    if json_match:
+                        parsed = json.loads(json_match.group(0))
+                        cid = parsed.get("category_id_suggestion")
+                        if cid and session:
+                            matched_cat = session.query(Category).filter(Category.category_id == cid).first()
+                            if matched_cat:
+                                parsed["sensitive_flag"] = matched_cat.sensitive
+                                parsed["identity_hiding_flag"] = matched_cat.identity_hiding
+                        if not parsed.get("original_text") or parsed.get("original_text") == raw_input:
+                            if raw_input:
+                                parsed["original_text"] = raw_input
+                        return parsed
             except Exception as e:
-                self._network_offline = True
                 print(f"[IntakeAgent] Gemini API call error: {e}. Falling back to dynamic rule & translation engine.")
 
         # Robust Dynamic Multilingual Translator & Rule-Based Fallback
-        return self._heuristic_intake(raw_input, categories)
+        return self._heuristic_intake(raw_input or "Public grievance recorded in district portal", categories)
 
     def _heuristic_intake(self, text: str, categories: List[Dict[str, Any]]) -> Dict[str, Any]:
         """

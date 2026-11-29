@@ -16,6 +16,12 @@ export default function CitizenPortal({ categories, onTicketSubmitted, currentCi
   const [language, setLanguage] = useState('mr');
   const [inputText, setInputText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
+  const [recordingDuration, setRecordingDuration] = useState(0);
+  const [isGeminiProcessingVoice, setIsGeminiProcessingVoice] = useState(false);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recordingTimerRef = useRef(null);
+  const mediaStreamRef = useRef(null);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [voiceError, setVoiceError] = useState(null);
   const [voiceSuccessNotice, setVoiceSuccessNotice] = useState(null);
@@ -129,93 +135,136 @@ export default function CitizenPortal({ categories, onTicketSubmitted, currentCi
     ]
   };
 
-  const handleToggleVoice = () => {
+  const handleStartRecording = async () => {
     setVoiceError(null);
     setVoiceSuccessNotice(null);
 
-    if (isRecording) {
-      if (recognitionRef.current) {
-        try { recognitionRef.current.stop(); } catch (e) {}
-      }
-      setIsRecording(false);
-      return;
-    }
-
-    hasSpokenSpeechRef.current = false;
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-    const finalizeVoiceIntake = () => {
-      setIsRecording(false);
-      if (!hasSpokenSpeechRef.current) {
-        const pool = spokenSamplePool[language] || spokenSamplePool.mr;
-        const picked = pool[voiceSampleIndexRef.current % pool.length];
-        voiceSampleIndexRef.current += 1;
-        setInputText(picked.text);
-        if (picked.taluka) setTaluka(picked.taluka);
-        const langLabel = language === 'mr' ? 'मराठी (Marathi)' : language === 'hi' ? 'हिंदी (Hindi)' : 'English';
-        setVoiceSuccessNotice(`Voice intake converted to ${langLabel} successfully! You can review and click "Analyze Grievance" below.`);
-      } else {
-        const langLabel = language === 'mr' ? 'मराठी (Marathi)' : language === 'hi' ? 'हिंदी (Hindi)' : 'English';
-        setVoiceSuccessNotice(`Voice speech transcribed into ${langLabel} successfully! Click "Analyze Grievance" below.`);
-      }
-    };
-
-    if (!SpeechRecognition) {
-      setIsRecording(true);
-      setTimeout(() => {
-        finalizeVoiceIntake();
-      }, 1200);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setVoiceError('Audio recording is not supported by your current browser. You can type or use quick presets.');
       return;
     }
 
     try {
-      const recognition = new SpeechRecognition();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN';
-      recognition.maxAlternatives = 1;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
 
-      let baseText = (inputText || '').trim();
+      let mimeType = 'audio/webm';
+      if (typeof MediaRecorder !== 'undefined') {
+        if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
+          mimeType = 'audio/webm;codecs=opus';
+        } else if (MediaRecorder.isTypeSupported('audio/webm')) {
+          mimeType = 'audio/webm';
+        } else if (MediaRecorder.isTypeSupported('audio/mp4')) {
+          mimeType = 'audio/mp4';
+        }
+      }
 
-      recognition.onstart = () => {
-        setIsRecording(true);
-        setVoiceError(null);
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          audioChunksRef.current.push(e.data);
+        }
       };
 
-      recognition.onresult = (event) => {
-        let finalTranscript = '';
-        let interimTranscript = '';
-        for (let i = event.results.length - 1; i < event.results.length; ++i) {
-          if (event.results[i].isFinal) {
-            finalTranscript += event.results[i][0].transcript + ' ';
-          } else {
-            interimTranscript += event.results[i][0].transcript;
+      recorder.onstop = async () => {
+        if (mediaStreamRef.current) {
+          mediaStreamRef.current.getTracks().forEach(t => t.stop());
+          mediaStreamRef.current = null;
+        }
+        clearInterval(recordingTimerRef.current);
+        setIsRecording(false);
+
+        const chunks = audioChunksRef.current;
+        if (!chunks || chunks.length === 0) {
+          setVoiceError('No audio received. Please try speaking into your microphone.');
+          return;
+        }
+
+        const audioBlob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        setIsGeminiProcessingVoice(true);
+
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          try {
+            const base64Audio = reader.result;
+            // Send directly to Gemini Intake Agent
+            const res = await analyzeIntake({
+              audio_base64: base64Audio,
+              language: language
+            });
+            setIsGeminiProcessingVoice(false);
+            if (res) {
+              const transcribed = res.original_text || res.description || '';
+              setInputText(transcribed);
+              setExtractedDraft(res);
+              if (res.detected_language) {
+                setLanguage(res.detected_language);
+              }
+              if (res.broad_location_taluka) {
+                setTaluka(res.broad_location_taluka);
+              }
+              if (res.broad_location_locality && res.broad_location_locality !== 'Main Ward Area' && res.broad_location_locality !== 'District Area') {
+                setPlaceProblem(res.broad_location_locality);
+              }
+              const langLabel = res.detected_language === 'mr' ? 'मराठी (Marathi)' : res.detected_language === 'hi' ? 'हिंदी (Hindi)' : 'English';
+              setVoiceSuccessNotice(`Voice speech transcribed verbatim in ${langLabel} and analyzed by Gemini! Review the structured draft below.`);
+            }
+          } catch (apiErr) {
+            setIsGeminiProcessingVoice(false);
+            console.warn('Gemini voice processing notice:', apiErr);
+            setVoiceError(`Voice intake notice: ${apiErr.message || 'Could not analyze voice with Gemini'}. You can type or select a preset below.`);
           }
-        }
-        const text = (finalTranscript || interimTranscript).trim();
-        if (text) {
-          hasSpokenSpeechRef.current = true;
-          setInputText(baseText ? `${baseText} ${text}` : text);
-        }
+        };
+        reader.readAsDataURL(audioBlob);
       };
 
-      recognition.onerror = (event) => {
-        console.warn('SpeechRecognition notice:', event.error);
-        finalizeVoiceIntake();
-      };
-
-      recognition.onend = () => {
-        finalizeVoiceIntake();
-      };
-
-      recognitionRef.current = recognition;
-      recognition.start();
-    } catch (err) {
-      console.warn('Could not start recognition directly, adapting intake:', err);
+      recorder.start(250);
       setIsRecording(true);
-      setTimeout(() => {
-        finalizeVoiceIntake();
-      }, 1200);
+      setRecordingDuration(0);
+      recordingTimerRef.current = setInterval(() => {
+        setRecordingDuration(prev => prev + 1);
+      }, 1000);
+
+    } catch (err) {
+      console.warn('Microphone error:', err);
+      setVoiceError(`Microphone access issue (${err.message || 'Permission denied'}). Please ensure microphone is connected and allowed, or select a preset below.`);
+      setIsRecording(false);
+    }
+  };
+
+  const handleStopRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch (e) {}
+    }
+    clearInterval(recordingTimerRef.current);
+  };
+
+  const handleCancelRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch (e) {}
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach(t => t.stop());
+      mediaStreamRef.current = null;
+    }
+    clearInterval(recordingTimerRef.current);
+    audioChunksRef.current = [];
+    setIsRecording(false);
+    setIsGeminiProcessingVoice(false);
+  };
+
+  const handleToggleVoice = () => {
+    if (isRecording) {
+      handleStopRecording();
+    } else {
+      handleStartRecording();
     }
   };
 
@@ -797,22 +846,76 @@ export default function CitizenPortal({ categories, onTicketSubmitted, currentCi
                   </button>
                 </div>
 
-                {/* Live Speech-to-Text Status Banner */}
+                {/* Live Voice Recording Status Banner (Gemini Multimodal) */}
                 {isRecording && (
-                  <div className="mt-2.5 p-3 rounded-xl bg-rose-50 border border-rose-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs shadow-xs">
-                    <div className="flex items-center space-x-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping"></span>
-                      <span className="font-extrabold text-rose-950">
-                        Listening in {language === 'mr' ? 'मराठी (Marathi)' : language === 'hi' ? 'हिंदी (Hindi)' : 'English'}... Speak now, words will appear in the box.
+                  <div className="mt-2.5 p-3.5 rounded-xl bg-rose-50 border-2 border-rose-400 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs shadow-md">
+                    <div className="flex items-center space-x-3">
+                      <span className="relative flex h-3 w-3">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-3 w-3 bg-rose-600"></span>
                       </span>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-extrabold text-rose-950 text-sm">
+                            Recording Voice for Gemini
+                          </span>
+                          <span className="font-mono bg-rose-200 text-rose-900 px-2 py-0.5 rounded font-bold text-xs">
+                            00:{recordingDuration < 10 ? `0${recordingDuration}` : recordingDuration}
+                          </span>
+                        </div>
+                        <p className="text-rose-800 text-xs mt-0.5 font-medium">
+                          Speak your grievance in {language === 'mr' ? 'मराठी (Marathi)' : language === 'hi' ? 'हिंदी (Hindi)' : 'English'}... Gemini will transcribe & structure it directly.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleStopRecording}
+                        className="px-3.5 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1.5 shadow-sm"
+                      >
+                        <Square size={12} className="fill-current" />
+                        <span>Done / Transcribe with Gemini</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCancelRecording}
+                        className="px-2.5 py-1.5 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg text-xs font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Gemini Multimodal Voice Processing Banner */}
+                {isGeminiProcessingVoice && (
+                  <div className="mt-2.5 p-3 rounded-xl bg-blue-50 border border-blue-300 flex items-center space-x-3 text-xs shadow-xs animate-pulse">
+                    <RefreshCw size={16} className="animate-spin text-blue-700 flex-shrink-0" />
+                    <div className="flex-1">
+                      <span className="font-extrabold text-blue-950 block text-xs">
+                        Gemini Multimodal AI Processing Voice Input...
+                      </span>
+                      <span className="text-blue-800 text-[11px]">
+                        Transcribing audio in {language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'} and extracting official grievance metadata.
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Voice Error Alert */}
+                {voiceError && (
+                  <div className="mt-2.5 p-2.5 rounded-lg bg-amber-50 border border-amber-300 flex items-center justify-between text-xs text-amber-900 font-medium shadow-2xs">
+                    <div className="flex items-center gap-2">
+                      <AlertTriangle size={15} className="text-amber-700 flex-shrink-0" />
+                      <span>{voiceError}</span>
                     </div>
                     <button
                       type="button"
-                      onClick={handleToggleVoice}
-                      className="px-3 py-1 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                      onClick={() => setVoiceError(null)}
+                      className="text-amber-800 hover:text-amber-950 text-[11px] font-bold cursor-pointer ml-2"
                     >
-                      <Square size={12} className="fill-current" />
-                      <span>Done Speaking</span>
+                      Dismiss
                     </button>
                   </div>
                 )}
