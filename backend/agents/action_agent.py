@@ -1,6 +1,9 @@
 import os
+import re
 import json
 import uuid
+import smtplib
+from email.message import EmailMessage
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 
@@ -29,6 +32,19 @@ class ActionAgent:
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
         self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
         self.external_webhook_url = os.getenv("EXTERNAL_WEBHOOK_URL", "").strip()
+
+        # Optional Twilio WhatsApp Sandbox config (falls back to SIMULATED_DELIVERED if unset)
+        self.twilio_sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+        self.twilio_token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+        self.twilio_whatsapp_from = os.getenv("TWILIO_WHATSAPP_FROM", "whatsapp:+14155238886").strip()
+
+        # Optional SMTP Email config (falls back to SIMULATED_DELIVERED if unset)
+        self.smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
+        self.smtp_port = int(os.getenv("SMTP_PORT", "587") or 587)
+        self.smtp_user = os.getenv("SMTP_USER", "").strip()
+        self.smtp_pass = os.getenv("SMTP_PASS", "").strip()
+        self.demo_dept_email_override = os.getenv("DEMO_DEPT_EMAIL_OVERRIDE", "").strip()
+
         self.client = None
         if self.api_key and not self.api_key.startswith("your_"):
             try:
@@ -217,6 +233,64 @@ class ActionAgent:
         )
         return log_row
 
+    def _normalize_whatsapp_number(self, raw_phone: Optional[str]) -> Optional[str]:
+        """Normalizes a phone string into Twilio whatsapp:+E164 format, or None if invalid/masked."""
+        if not raw_phone or "[" in raw_phone:
+            return None
+        digits = re.sub(r"\D", "", raw_phone)
+        if len(digits) == 10:
+            return f"whatsapp:+91{digits}"
+        if len(digits) >= 11:
+            return f"whatsapp:+{digits}"
+        return None
+
+    def _deliver_whatsapp(self, raw_phone: Optional[str], body: str) -> str:
+        """Sends live WhatsApp via Twilio if configured & number is valid, else falls back to SIMULATED_DELIVERED."""
+        if not (self.twilio_sid and self.twilio_token):
+            return "SIMULATED_DELIVERED"
+        to_wa = self._normalize_whatsapp_number(raw_phone)
+        if not to_wa:
+            return "SIMULATED_DELIVERED"
+        try:
+            url = f"https://api.twilio.com/2010-04-01/Accounts/{self.twilio_sid}/Messages.json"
+            r = httpx.post(
+                url,
+                auth=(self.twilio_sid, self.twilio_token),
+                data={"From": self.twilio_whatsapp_from, "To": to_wa, "Body": body},
+                timeout=8.0,
+            )
+            if 200 <= r.status_code < 300:
+                return "LIVE_TWILIO_DELIVERED"
+            print(f"[ActionAgent] Twilio fallback (HTTP {r.status_code}): {r.text[:200]}")
+        except Exception as e:
+            print(f"[ActionAgent] Twilio WhatsApp fallback: {e}")
+        return "SIMULATED_DELIVERED"
+
+    def _deliver_email(self, target_email: str, subject: str, body: str) -> tuple[str, str]:
+        """
+        Sends live email via SMTP if SMTP_USER & SMTP_PASS are set (using DEMO_DEPT_EMAIL_OVERRIDE
+        if provided so synthetic *.invalid CSV addresses don't bounce). Falls back to SIMULATED_DELIVERED.
+        """
+        actual_recipient = self.demo_dept_email_override or target_email
+        if not (self.smtp_user and self.smtp_pass):
+            return actual_recipient, "SIMULATED_DELIVERED"
+        if not actual_recipient or actual_recipient.endswith(".invalid"):
+            return actual_recipient, "SIMULATED_DELIVERED"
+        try:
+            msg = EmailMessage()
+            msg["Subject"] = subject
+            msg["From"] = self.smtp_user
+            msg["To"] = actual_recipient
+            msg.set_content(body)
+            with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=8) as server:
+                server.starttls()
+                server.login(self.smtp_user, self.smtp_pass)
+                server.send_message(msg)
+            return actual_recipient, "LIVE_SMTP_DELIVERED"
+        except Exception as e:
+            print(f"[ActionAgent] SMTP Email fallback: {e}")
+            return actual_recipient, "SIMULATED_DELIVERED"
+
     def send_status_notifications(
         self,
         db: Session,
@@ -226,12 +300,14 @@ class ActionAgent:
         event_type: str = "STATUS_UPDATE",
         language: str = "en",
     ) -> List[ActionNotificationLog]:
-        """Tool 3: Delivers simulated WhatsApp (citizen) and Email (department/supervisor) alerts."""
+        """Tool 3: Delivers WhatsApp (citizen) and Email (department/supervisor) via live APIs if configured, else simulated."""
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         created: List[ActionNotificationLog] = []
 
         # 1. WhatsApp to Citizen (respects PII hiding & citizen's language)
         wa_body = self._format_whatsapp_message(ticket, event_type, assignee, language=language)
+        raw_phone_for_send = None if ticket.identity_hiding else ticket.citizen_contact
+        wa_status = self._deliver_whatsapp(raw_phone_for_send, wa_body)
         wa_row = ActionNotificationLog(
             grievance_id=ticket.grievance_id,
             channel="WHATSAPP",
@@ -240,7 +316,7 @@ class ActionAgent:
             language=language,
             subject=f"Grievance {ticket.grievance_id} Update",
             message_body=wa_body,
-            delivery_status="SIMULATED_DELIVERED",
+            delivery_status=wa_status,
             created_at=now_str,
         )
         db.add(wa_row)
@@ -258,15 +334,16 @@ class ActionAgent:
             f"Identity Protected: {bool(ticket.identity_hiding)}\n\n"
             f"Normalized Summary:\n{ticket.ai_summary or ticket.complaint_text}"
         )
+        logged_email_recipient, email_status = self._deliver_email(dept_email, email_subject, email_body)
         email_row = ActionNotificationLog(
             grievance_id=ticket.grievance_id,
             channel="EMAIL",
             recipient_role="SUPERVISOR" if event_type == "SLA_ESCALATION" else "DEPARTMENT_OFFICER",
-            recipient_address=dept_email,
+            recipient_address=logged_email_recipient,
             language="en",
             subject=email_subject,
             message_body=email_body,
-            delivery_status="SIMULATED_DELIVERED",
+            delivery_status=email_status,
             created_at=now_str,
         )
         db.add(email_row)
@@ -282,7 +359,7 @@ class ActionAgent:
             grievance_id=ticket.grievance_id,
             tool_action="TOOL_SEND_NOTIFICATIONS",
             policy_rule="MULTICHANNEL_STATUS_UPDATE",
-            reasoning=f"Sent simulated WhatsApp ({language}) to citizen and Email to {dept_email} for {event_type}.",
+            reasoning=f"WhatsApp ({language}, {wa_status}) & Email ({logged_email_recipient}, {email_status}) for {event_type}.",
             confidence=ticket.ai_confidence,
             model=self.model_name,
         )
