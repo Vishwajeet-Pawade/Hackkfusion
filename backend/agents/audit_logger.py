@@ -18,7 +18,7 @@ class AuditLogger:
         policy_rule: str,
         reasoning: str,
         confidence: Optional[float] = None,
-        model: str = "gemini-2.5-flash"
+        model: str = "gemini-3.1-flash-lite"
     ) -> AuditLog:
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = AuditLog(

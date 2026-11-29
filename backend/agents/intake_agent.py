@@ -30,7 +30,7 @@ class IntakeAgent:
     def __init__(self, db: Optional[Session] = None):
         self.db = db
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+        self.model_name = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
         self._network_offline = False
         self._init_client()
 

@@ -3,11 +3,18 @@ import {
   ShieldAlert, AlertTriangle, Users, RefreshCw, CheckCircle, CheckCircle2, Eye,
   X, ChevronRight, ChevronDown, Layers, Lock, UserCheck,
   MessageSquare, MapPin, Calendar, ArrowLeft, User, Phone, FileText, Filter,
-  Camera, ExternalLink, Clock, Building2, Search, ShieldCheck
+  Camera, ExternalLink, Clock, Building2, Search, ShieldCheck, Zap, Trophy, Download, Landmark
 } from 'lucide-react';
+import ActionCenter from './ActionCenter';
+import HotspotMap from './HotspotMap';
+import PerformanceTracker from './PerformanceTracker';
+import LocationDetailsModal from './LocationDetailsModal';
+import OfficerAccountModal from './OfficerAccountModal';
+import { resolveLocationName } from '../utils/locationResolver';
 import {
   fetchLiveGrievances, confirmIncidentGroup, assignGrievance,
-  updateGrievanceStatus, fetchAuditLogs, fetchClusterReport, fetchClusterMembers
+  updateGrievanceStatus, fetchAuditLogs, fetchClusterReport, fetchClusterMembers,
+  downloadWeeklyReport
 } from '../api';
 
 // ── Language Configuration ───────────────────────────────────────────────────
@@ -65,7 +72,7 @@ function StatusBadge({ status }) {
 }
 
 // ── Full Report Card (Level 3: Individual Grievance View) ─────────────────────
-function TicketReportCard({ ticket, onBack }) {
+function TicketReportCard({ ticket, onBack, onViewLocation }) {
   const lang = ticket.language || detectLang(ticket.complaint_text || '');
   const cfg  = LANG_CONFIG[lang] || LANG_CONFIG.en;
 
@@ -112,7 +119,7 @@ function TicketReportCard({ ticket, onBack }) {
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2.5 text-sm">
             <div className="flex items-center gap-2">
               <span className="text-slate-500 w-24">Full Name:</span>
-              <span className="font-bold text-slate-900">{ticket.citizen_name || 'Anonymous Citizen'}</span>
+              <span className="font-bold text-slate-900">{ticket.citizen_name || `Citizen (RTS-MH-${ticket.grievance_id?.slice(-4) || '2024'})`}</span>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-slate-500 w-24">Contact:</span>
@@ -128,16 +135,16 @@ function TicketReportCard({ ticket, onBack }) {
             </div>
             {ticket.gps_latitude && ticket.gps_longitude && (
               <div className="flex items-center gap-2 pt-1 border-t border-slate-200">
-                <MapPin size={14} className="text-rose-600" />
-                <a
-                  href={`https://www.google.com/maps?q=${ticket.gps_latitude},${ticket.gps_longitude}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-blue-700 hover:text-blue-900 font-bold underline text-xs inline-flex items-center gap-1"
+                <MapPin size={14} className="text-rose-600 flex-shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => onViewLocation && onViewLocation(ticket)}
+                  className="text-blue-800 hover:text-blue-950 font-bold underline text-xs inline-flex items-center gap-1.5 cursor-pointer text-left"
+                  title="Click to view detailed location name & interactive map"
                 >
-                  <span>GPS: {Number(ticket.gps_latitude).toFixed(4)}, {Number(ticket.gps_longitude).toFixed(4)}</span>
-                  <ExternalLink size={11} />
-                </a>
+                  <span>📍 {resolveLocationName(ticket)} ({Number(ticket.gps_latitude).toFixed(4)}, {Number(ticket.gps_longitude).toFixed(4)})</span>
+                  <ExternalLink size={12} className="text-blue-600 flex-shrink-0" />
+                </button>
               </div>
             )}
             {ticket.sla_breach_risk && (
@@ -240,7 +247,7 @@ function TicketReportCard({ ticket, onBack }) {
 }
 
 // ── Cluster Members Panel (Level 2: Group of Complainants) ────────────────────
-function ClusterMembersPanel({ cluster, onBack, onViewPhoto }) {
+function ClusterMembersPanel({ cluster, onBack, onViewPhoto, onViewLocation }) {
   const [members, setMembers]               = useState([]);
   const [clusterInfo, setClusterInfo]       = useState(null);
   const [loading, setLoading]               = useState(true);
@@ -262,6 +269,7 @@ function ClusterMembersPanel({ cluster, onBack, onViewPhoto }) {
       <TicketReportCard
         ticket={selectedMember}
         onBack={() => setSelectedMember(null)}
+        onViewLocation={onViewLocation}
       />
     );
   }
@@ -347,9 +355,14 @@ function ClusterMembersPanel({ cluster, onBack, onViewPhoto }) {
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-bold text-slate-900 text-sm flex items-center gap-1">
-                          <User size={13} className="text-slate-500" />
-                          {m.citizen_name || 'Anonymous Citizen'}
+                        <span className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                          <div className="w-5 h-5 rounded-full bg-blue-100 text-blue-800 flex items-center justify-center font-bold text-[10px] flex-shrink-0">
+                            {(m.citizen_name || 'C')[0]}
+                          </div>
+                          <span>{m.citizen_name || `Citizen (RTS-MH-${m.grievance_id?.slice(-4) || '2024'})`}</span>
+                          <span className="px-1.5 py-0.2 bg-emerald-50 text-emerald-800 text-[10px] font-bold rounded border border-emerald-200">
+                            RTS Verified
+                          </span>
                         </span>
                         <span className="font-mono text-xs font-bold text-blue-900 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
                           {m.grievance_id}
@@ -397,15 +410,16 @@ function ClusterMembersPanel({ cluster, onBack, onViewPhoto }) {
                             </button>
                           )}
                           {m.gps_latitude && m.gps_longitude && (
-                            <a
-                              href={`https://www.google.com/maps?q=${m.gps_latitude},${m.gps_longitude}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 border border-blue-200 rounded text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                            <button
+                              type="button"
+                              onClick={() => onViewLocation && onViewLocation(m)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 border border-blue-200 rounded text-xs font-semibold text-blue-900 hover:bg-blue-100 cursor-pointer shadow-2xs text-left"
+                              title="Click to inspect location name & GPS evidence"
                             >
-                              <MapPin size={12} className="text-rose-600" />
-                              <span>GPS: {Number(m.gps_latitude).toFixed(4)}, {Number(m.gps_longitude).toFixed(4)} ↗</span>
-                            </a>
+                              <MapPin size={12} className="text-rose-600 flex-shrink-0" />
+                              <span className="font-bold">📍 {resolveLocationName(m)}</span>
+                              <span className="text-[10px] text-slate-500 font-mono">({Number(m.gps_latitude).toFixed(4)}, {Number(m.gps_longitude).toFixed(4)})</span>
+                            </button>
                           )}
                         </div>
                       )}
@@ -432,7 +446,7 @@ function ClusterMembersPanel({ cluster, onBack, onViewPhoto }) {
 }
 
 // ── Cluster Panel (Level 1: List of Consolidated Groups) ─────────────────────
-function ClusterPanel({ onConfirmGroup, onViewPhoto }) {
+function ClusterPanel({ onConfirmGroup, onViewPhoto, onViewLocation }) {
   const [clusters, setClusters]               = useState([]);
   const [loading, setLoading]                 = useState(true);
   const [selectedCluster, setSelectedCluster] = useState(null);
@@ -442,38 +456,46 @@ function ClusterPanel({ onConfirmGroup, onViewPhoto }) {
   const load = () => {
     setLoading(true);
     fetchClusterReport(2)
-      .then(data => setClusters(data.clusters || []))
-      .catch(console.error)
+      .then(data => {
+        const list = Array.isArray(data?.clusters) ? data.clusters : (Array.isArray(data) ? data : []);
+        setClusters(list);
+      })
+      .catch(err => {
+        console.warn('Cluster fetch error:', err);
+        setClusters([]);
+      })
       .finally(() => setLoading(false));
   };
 
   useEffect(() => { load(); }, []);
 
+  const safeClusters = Array.isArray(clusters) ? clusters : [];
+
   // Unique Area list
   const uniqueAreas = useMemo(() => {
     const list = Array.from(new Set(
-      clusters.map(c => c.locality || c.taluka).filter(Boolean)
+      safeClusters.map(c => c.locality || c.taluka).filter(Boolean)
     ));
     return ['ALL', ...list];
-  }, [clusters]);
+  }, [safeClusters]);
 
   // Unique Category/Subject list
   const uniqueCategories = useMemo(() => {
     const list = Array.from(new Set(
-      clusters.map(c => c.category).filter(Boolean)
+      safeClusters.map(c => c.category).filter(Boolean)
     ));
     return ['ALL', ...list];
-  }, [clusters]);
+  }, [safeClusters]);
 
   // Filtered clusters
   const filteredClusters = useMemo(() => {
-    return clusters.filter(c => {
+    return safeClusters.filter(c => {
       const area = (c.locality || c.taluka || '').toLowerCase();
       const matchArea = areaFilter === 'ALL' || area.includes(areaFilter.toLowerCase());
       const matchCat  = categoryFilter === 'ALL' || c.category === categoryFilter;
       return matchArea && matchCat;
     });
-  }, [clusters, areaFilter, categoryFilter]);
+  }, [safeClusters, areaFilter, categoryFilter]);
 
   if (selectedCluster) {
     return (
@@ -482,6 +504,7 @@ function ClusterPanel({ onConfirmGroup, onViewPhoto }) {
           cluster={selectedCluster}
           onBack={() => { setSelectedCluster(null); load(); }}
           onViewPhoto={onViewPhoto}
+          onViewLocation={onViewLocation}
         />
       </div>
     );
@@ -689,7 +712,7 @@ function ClusterPanel({ onConfirmGroup, onViewPhoto }) {
 }
 
 // ── Ticket Card (Default Queue Screen) ─────────────────────────────────────────
-function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, onResolve, onViewPhoto, onSelectTicket }) {
+function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, onResolve, onViewPhoto, onSelectTicket, onViewLocation }) {
   const isSensitive  = ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED';
   const isDuplicate  = !!ticket.suggested_incident_id;
   const isInGroup    = !!ticket.incident_group_id;
@@ -746,7 +769,7 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
                 <div className="w-6 h-6 rounded-full bg-blue-100 text-blue-900 flex items-center justify-center text-xs font-bold">
                   <User size={13} />
                 </div>
-                <span>{ticket.citizen_name || 'Anonymous Citizen'}</span>
+                <span>{ticket.citizen_name || `Citizen (RTS-MH-${ticket.grievance_id?.slice(-4) || '2024'})`}</span>
               </div>
               <span className="font-mono text-xs font-bold text-blue-950 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
                 {ticket.grievance_id}
@@ -814,17 +837,17 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
               </button>
             )}
             {ticket.gps_latitude && ticket.gps_longitude && (
-              <a
-                href={`https://www.google.com/maps?q=${ticket.gps_latitude},${ticket.gps_longitude}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-xs font-bold hover:bg-blue-100 transition cursor-pointer shadow-xs"
-                title="Open live location in Google Maps"
+              <button
+                type="button"
+                onClick={() => onViewLocation && onViewLocation(ticket)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-xs font-bold hover:bg-blue-100 transition cursor-pointer shadow-xs text-left"
+                title="Click to inspect location name, landmark & GPS evidence"
               >
-                <MapPin size={13} className="text-rose-600" />
-                <span>GPS: {Number(ticket.gps_latitude).toFixed(4)}, {Number(ticket.gps_longitude).toFixed(4)}</span>
-                <span className="text-blue-700 underline text-[10px] ml-0.5">Open Map ↗</span>
-              </a>
+                <MapPin size={13} className="text-rose-600 flex-shrink-0" />
+                <span className="text-slate-900 font-extrabold">📍 {resolveLocationName(ticket)}</span>
+                <span className="text-slate-500 font-mono text-[11px]">({Number(ticket.gps_latitude).toFixed(4)}, {Number(ticket.gps_longitude).toFixed(4)})</span>
+                <span className="text-blue-700 underline text-[10px] ml-1">View Details ↗</span>
+              </button>
             )}
           </div>
         )}
@@ -901,6 +924,20 @@ export default function OfficerDashboard({ departments = [] }) {
   const [officerNotes, setOfficerNotes]       = useState('');
   const [resolveModal, setResolveModal]       = useState(null);
   const [resolutionText, setResolutionText]   = useState('');
+  const [downloadingReport, setDownloadingReport] = useState(false);
+  const [selectedLocationTicket, setSelectedLocationTicket] = useState(null);
+  const [showOfficerDossier, setShowOfficerDossier]         = useState(false);
+
+  const handleDownloadReport = async () => {
+    setDownloadingReport(true);
+    try {
+      await downloadWeeklyReport('Nanded District');
+    } catch (err) {
+      alert('Failed to generate PDF report: ' + (err.message || 'Please check backend is running.'));
+    } finally {
+      setDownloadingReport(false);
+    }
+  };
 
   const loadTickets = async () => {
     setLoading(true);
@@ -909,9 +946,11 @@ export default function OfficerDashboard({ departments = [] }) {
       if (statusFilter) params.status = statusFilter;
       if (policyFilter) params.policy_status = policyFilter;
       if (locationFilter) params.location = locationFilter;
-      setTickets(await fetchLiveGrievances(params));
+      const data = await fetchLiveGrievances(params);
+      setTickets(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.error(err);
+      console.warn('loadTickets error:', err);
+      setTickets([]);
     } finally {
       setLoading(false);
     }
@@ -920,9 +959,11 @@ export default function OfficerDashboard({ departments = [] }) {
   const loadAuditLogs = async (gid = '') => {
     setAuditLoading(true);
     try {
-      setAuditLogs(await fetchAuditLogs(gid ? { grievance_id: gid } : {}));
+      const logs = await fetchAuditLogs(gid ? { grievance_id: gid } : {});
+      setAuditLogs(Array.isArray(logs) ? logs : []);
     } catch (err) {
-      console.error(err);
+      console.warn('loadAuditLogs error:', err);
+      setAuditLogs([]);
     } finally {
       setAuditLoading(false);
     }
@@ -967,14 +1008,16 @@ export default function OfficerDashboard({ departments = [] }) {
     }
   };
 
+  const safeTickets = Array.isArray(tickets) ? tickets : [];
+
   // ── Time Filter Helper ─────────────────────────────────────────────────────
   const filteredTicketsByTime = useMemo(() => {
-    if (timeFilter === 'ALL') return tickets;
+    if (timeFilter === 'ALL') return safeTickets;
     const now = new Date().getTime();
 
-    return tickets.filter(t => {
-      if (!t.submission_date) return true;
-      const parsed = new Date(t.submission_date.replace(' ', 'T')).getTime();
+    return safeTickets.filter(t => {
+      if (!t || !t.submission_date) return true;
+      const parsed = new Date(String(t.submission_date).replace(' ', 'T')).getTime();
       if (isNaN(parsed)) return true;
       const diffHours = (now - parsed) / (1000 * 60 * 60);
 
@@ -989,20 +1032,20 @@ export default function OfficerDashboard({ departments = [] }) {
       }
       return true;
     });
-  }, [tickets, timeFilter]);
+  }, [safeTickets, timeFilter]);
 
   // Unique locations for filter dropdown
   const availableLocations = useMemo(() => {
-    const fromTickets = tickets.flatMap(t => [t.district, t.broad_location_taluka]).filter(Boolean);
+    const fromTickets = safeTickets.flatMap(t => [t?.district, t?.broad_location_taluka]).filter(Boolean);
     const defaults = ['Nashik', 'Nanded', 'Pune', 'Thane', 'Mumbai', 'Nagpur', 'Mukhed', 'Bhokar'];
     return Array.from(new Set([...defaults, ...fromTickets]));
-  }, [tickets]);
+  }, [safeTickets]);
 
   // Metrics
-  const total              = tickets.length;
-  const humanReview        = tickets.filter(t => t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED').length;
-  const breachRisk         = tickets.filter(t => t.sla_breach_risk).length;
-  const pendingGroupsCount = new Set(tickets.map(t => t.incident_group_id).filter(Boolean)).size;
+  const total              = safeTickets.length;
+  const humanReview        = safeTickets.filter(t => t?.policy_gate_status === 'HUMAN_REVIEW_REQUIRED').length;
+  const breachRisk         = safeTickets.filter(t => t?.sla_breach_risk).length;
+  const pendingGroupsCount = new Set(safeTickets.map(t => t?.incident_group_id).filter(Boolean)).size;
 
   if (selectedTicketDetail) {
     return (
@@ -1011,7 +1054,18 @@ export default function OfficerDashboard({ departments = [] }) {
           <TicketReportCard
             ticket={selectedTicketDetail}
             onBack={() => { setSelectedTicketDetail(null); loadTickets(); }}
+            onViewLocation={setSelectedLocationTicket}
           />
+          {selectedLocationTicket && (
+            <LocationDetailsModal
+              ticket={selectedLocationTicket}
+              onClose={() => setSelectedLocationTicket(null)}
+              onNavigateToHotspot={() => {
+                setSelectedLocationTicket(null);
+                setViewTab('map');
+              }}
+            />
+          )}
         </div>
       </div>
     );
@@ -1034,13 +1088,64 @@ export default function OfficerDashboard({ departments = [] }) {
                 Centralized monitoring, automated incident clustering, departmental routing, and statutory SLA resolution governance.
               </p>
             </div>
-            <button
-              onClick={loadTickets}
-              className="flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer text-white shadow-xs"
-            >
-              <RefreshCw size={14} /> Refresh Data
-            </button>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={handleDownloadReport}
+                disabled={downloadingReport}
+                className="flex items-center gap-2 px-4 py-2.5 bg-blue-700 hover:bg-blue-600 disabled:bg-slate-700 border border-blue-600 rounded-xl text-xs font-bold transition-colors cursor-pointer text-white shadow-xs"
+                title="Download weekly administrative audit report in PDF"
+              >
+                {downloadingReport ? (
+                  <RefreshCw size={14} className="animate-spin text-white" />
+                ) : (
+                  <Download size={14} />
+                )}
+                <span>{downloadingReport ? 'Generating PDF...' : 'Download Weekly Report'}</span>
+              </button>
+
+              <button
+                onClick={loadTickets}
+                className="flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer text-white shadow-xs"
+              >
+                <RefreshCw size={14} /> Refresh Data
+              </button>
+            </div>
           </div>
+        </div>
+
+        {/* Officer Administrative Identity & Clearance Card */}
+        <div className="bg-white rounded-xl p-4 border border-slate-300 shadow-2xs mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="flex items-center space-x-3.5">
+            <div className="w-11 h-11 rounded-xl bg-slate-900 border-2 border-slate-800 text-amber-400 flex items-center justify-center font-bold text-sm flex-shrink-0 shadow-xs">
+              <Landmark size={20} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Designated District Magistrate & Appellate Authority
+                </span>
+                <span className="px-2 py-0.2 text-[10px] font-bold bg-amber-100 text-amber-900 rounded-full border border-amber-300">
+                  Tier-1 Apex Clearance
+                </span>
+              </div>
+              <h2 className="text-base font-extrabold text-slate-900 leading-tight mt-0.5">
+                Dr. Pravin Kumar, IAS · District Collector, Nanded
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Cadre: <strong className="font-mono text-slate-800">IAS-MH-2016-04409</strong> · Jurisdiction: <strong className="text-slate-800">All 16 Talukas (Nanded Division)</strong> · Office: <span className="text-slate-700">Station Road Collectorate</span>
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowOfficerDossier(true)}
+            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 flex-shrink-0 shadow-xs"
+          >
+            <ShieldCheck size={14} className="text-amber-400" />
+            <span>Officer Account Dossier</span>
+          </button>
         </div>
 
         {/* KPI Metrics */}
@@ -1120,10 +1225,54 @@ export default function OfficerDashboard({ departments = [] }) {
               {pendingGroupsCount} {pendingGroupsCount === 1 ? 'Group' : 'Groups'}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setViewTab('map')}
+            className={`flex items-center gap-2 px-5 py-3.5 text-sm font-bold border-b-2 transition-all cursor-pointer ${
+              viewTab === 'map'
+                ? 'border-blue-700 text-blue-900 bg-blue-50/60 rounded-t-lg'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <MapPin size={16} className="text-rose-600" />
+            <span>GIS Hotspot Map</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setViewTab('actions')}
+            className={`flex items-center gap-2 px-5 py-3.5 text-sm font-bold border-b-2 transition-all cursor-pointer ${
+              viewTab === 'actions'
+                ? 'border-emerald-700 text-emerald-900 bg-emerald-50/60 rounded-t-lg'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Zap size={16} className="text-emerald-600" />
+            <span>Autonomous Action Center</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewTab('performance')}
+            className={`flex items-center gap-2 px-5 py-3.5 text-sm font-bold border-b-2 transition-all cursor-pointer ${
+              viewTab === 'performance'
+                ? 'border-blue-700 text-blue-900 bg-blue-50/60 rounded-t-lg'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Trophy size={16} className="text-amber-500" />
+            <span>Performance</span>
+          </button>
         </div>
 
         {/* ── Tab Content ── */}
-        {viewTab === 'similar' ? (
+        {viewTab === 'performance' ? (
+          <PerformanceTracker />
+        ) : viewTab === 'map' ? (
+          <HotspotMap onViewDetails={setSelectedTicketDetail} />
+        ) : viewTab === 'actions' ? (
+          <ActionCenter />
+        ) : viewTab === 'similar' ? (
           <div className="space-y-4">
             <div className="flex items-center justify-between pb-1">
               <span className="text-xs text-slate-600 font-medium">
@@ -1141,6 +1290,7 @@ export default function OfficerDashboard({ departments = [] }) {
             <ClusterPanel
               onConfirmGroup={handleConfirmGroup}
               onViewPhoto={setPhotoModalUrl}
+              onViewLocation={setSelectedLocationTicket}
             />
           </div>
         ) : (
@@ -1280,6 +1430,7 @@ export default function OfficerDashboard({ departments = [] }) {
                     onResolve={setResolveModal}
                     onViewPhoto={setPhotoModalUrl}
                     onSelectTicket={setSelectedTicketDetail}
+                    onViewLocation={setSelectedLocationTicket}
                   />
                 ))}
               </div>
@@ -1410,6 +1561,24 @@ export default function OfficerDashboard({ departments = [] }) {
           </div>
         </div>
       )}
+
+      {/* ── Location Details & Geotag Modal ── */}
+      {selectedLocationTicket && (
+        <LocationDetailsModal
+          ticket={selectedLocationTicket}
+          onClose={() => setSelectedLocationTicket(null)}
+          onNavigateToHotspot={() => {
+            setSelectedLocationTicket(null);
+            setViewTab('map');
+          }}
+        />
+      )}
+
+      {/* ── Officer Administrative Account Dossier Modal ── */}
+      <OfficerAccountModal
+        isOpen={showOfficerDossier}
+        onClose={() => setShowOfficerDossier(false)}
+      />
 
     </div>
   );

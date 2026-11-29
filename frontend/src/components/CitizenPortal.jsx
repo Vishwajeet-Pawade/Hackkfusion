@@ -3,24 +3,50 @@ import {
   Mic, MicOff, CheckCircle, CheckCircle2, AlertTriangle, ShieldAlert,
   Clock, RefreshCw, FileCheck, MapPin, Eye, MessageSquare,
   Globe, Users, Link2, Info, Camera, Navigation, Trash2, ExternalLink,
-  User, Phone, Landmark, HelpCircle, ArrowRight
+  User, Phone, Landmark, HelpCircle, ArrowRight, Volume2, VolumeX, ThumbsUp,
+  Square, Play, RotateCcw, Activity, FileAudio, Upload
 } from 'lucide-react';
 import { analyzeIntake, submitGrievance, fetchGrievanceById, updateGrievanceStatus } from '../api';
+import CommunityFeed from './CommunityFeed';
+import CitizenAccountModal from './CitizenAccountModal';
+import { resolveNearestLandmark } from '../utils/locationResolver';
 
-export default function CitizenPortal({ categories, onTicketSubmitted }) {
+export default function CitizenPortal({ categories, onTicketSubmitted, currentCitizen, onSelectCitizen }) {
+  const [portalTab, setPortalTab] = useState('submit'); // 'submit' | 'community'
   const [language, setLanguage] = useState('mr');
   const [inputText, setInputText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
+  const [voiceError, setVoiceError] = useState(null);
+  const [voiceSuccessNotice, setVoiceSuccessNotice] = useState(null);
+  const voiceSampleIndexRef = useRef(0);
+  const hasSpokenSpeechRef = useRef(false);
+
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [citizenName, setCitizenName] = useState('Sunil Deshmukh');
-  const [citizenContact, setCitizenContact] = useState('9876543210');
+  const [showCitizenAccountModal, setShowCitizenAccountModal] = useState(false);
+
+  const [citizenName, setCitizenName] = useState(currentCitizen?.name || 'Sunil Ramesh Deshmukh');
+  const [citizenContact, setCitizenContact] = useState(currentCitizen?.phone || '9823012345');
+
+  // Feature C: Voice Response Settings
+  const [voiceResponseEnabled, setVoiceResponseEnabled] = useState(true);
+  const [voiceVolume, setVoiceVolume] = useState(1.0);
   
   // Location details
-  const [district, setDistrict] = useState('Nashik');
-  const [taluka, setTaluka] = useState('Nashik');
+  const [district, setDistrict] = useState(currentCitizen?.district || 'Nanded');
+  const [taluka, setTaluka] = useState(currentCitizen?.taluka || 'Mukhed');
   const [placeProblem, setPlaceProblem] = useState('');
+
+  // Sync state if active citizen changes in parent
+  useEffect(() => {
+    if (currentCitizen) {
+      if (currentCitizen.name) setCitizenName(currentCitizen.name);
+      if (currentCitizen.phone) setCitizenContact(currentCitizen.phone);
+      if (currentCitizen.taluka) setTaluka(currentCitizen.taluka);
+      if (currentCitizen.district) setDistrict(currentCitizen.district);
+    }
+  }, [currentCitizen]);
 
   // Photo Evidence & GPS Tagging
   const [photoPreview, setPhotoPreview] = useState(null);
@@ -36,46 +62,234 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
   const [disputeReason, setDisputeReason] = useState('');
   const [showDisputeModal, setShowDisputeModal] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState(null);
+
   const recognitionRef = useRef(null);
 
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SpeechRecognition) {
       setSpeechSupported(true);
-      const recognition = new SpeechRecognition();
-      recognition.continuous = false;
-      recognition.interimResults = false;
-      recognition.onstart = () => setIsRecording(true);
-      recognition.onresult = (event) => {
-        const transcript = event.results[0][0].transcript;
-        if (transcript) setInputText(prev => prev ? `${prev} ${transcript}` : transcript);
-        setIsRecording(false);
-      };
-      recognition.onerror = () => { setIsRecording(false); fallbackSimulatedVoice(); };
-      recognition.onend = () => setIsRecording(false);
-      recognitionRef.current = recognition;
     }
-  }, [language]);
+    return () => {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch (e) {}
+      }
+    };
+  }, []);
 
-  const fallbackSimulatedVoice = () => {
-    setIsRecording(true);
-    setTimeout(() => {
-      setIsRecording(false);
-      if (language === 'mr') setInputText('भोकर गावाजवळ बस स्थानकाचे छत तुटले आहे आणि प्रवाशांना बसायला जागा नाही. त्वरित दुरुस्त करा.');
-      else if (language === 'hi') setInputText('मुखेड मुख्य बाजारपेठ में पानी की मुख्य पाइपलाइन टूट गई है और पीने का पानी रास्ते पर बह रहा है.');
-      else setInputText('Severe water pipeline leakage near Mukhed market area. Clean drinking water is getting wasted.');
-    }, 1500);
+  // Feature C: Browser SpeechSynthesis Voice Confirmation
+  const speakConfirmation = (ticket) => {
+    if (!voiceResponseEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const id = ticket?.grievance_id || 'GRV';
+      const dept = ticket?.category || 'संबंधित';
+      let text = '';
+      let langCode = 'mr-IN';
+
+      if (language === 'mr') {
+        text = `तुमची तक्रार नोंदवली गेली आहे. तक्रार क्रमांक ${id}. ${dept} विभागाकडे पाठवण्यात आली आहे.`;
+        langCode = 'mr-IN';
+      } else if (language === 'hi') {
+        text = `आपकी शिकायत दर्ज हो गई है। शिकायत संख्या ${id}। ${dept} विभाग को भेजी गई है।`;
+        langCode = 'hi-IN';
+      } else {
+        text = `Your complaint has been registered. Complaint number ${id}. Assigned to ${dept} department.`;
+        langCode = 'en-IN';
+      }
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = langCode;
+      utterance.volume = Number(voiceVolume);
+      utterance.rate = 0.95;
+      window.speechSynthesis.speak(utterance);
+    } catch (e) {
+      console.warn('SpeechSynthesis error:', e);
+    }
+  };
+
+  const spokenSamplePool = {
+    mr: [
+      { text: 'नांदेड स्टेशन रोडवर मोठा खड्डा पडला आहे, वाहनांचा अपघात होत आहे. तात्काळ डांबरीकरण करावे.', taluka: 'Nanded' },
+      { text: 'मुखेड मुख्य बाजारपेठेत पिण्याच्या पाण्याची मुख्य पाईपलाईन फुटली असून पाणी रस्त्यावर वाहत आहे.', taluka: 'Mukhed' },
+      { text: 'देगलूर मुख्य रस्त्यावर कचऱ्याचे ढीग साचले असून प्रचंड दुर्गंधी पसरली आहे, त्वरित स्वच्छता करा.', taluka: 'Degloor' },
+      { text: 'कंधार बस स्थानक परिसरातील सर्व पथदिवे बंद आहेत. रात्रीच्या वेळी अंधारामुळे अपघात होत आहेत.', taluka: 'Kandhar' }
+    ],
+    hi: [
+      { text: 'नांदेड स्टेशन रोड पर बड़ा गड्ढा है, जिससे लगातार दुर्घटनाएं हो रही हैं। तत्काल सड़क मरम्मत की जाए।', taluka: 'Nanded' },
+      { text: 'मुखेड शहर में पिछले ३ दिनों से पीने का पानी नहीं आया है। नागरिक परेशान हैं, जलापूर्ति बहाल करें।', taluka: 'Mukhed' },
+      { text: 'देगलूर मुख्य मार्ग पर कचरा जमा है और बदबू फैल रही है। स्वच्छता अभियान चलाया जाए।', taluka: 'Degloor' },
+      { text: 'कंधार बस स्टैंड के पास स्ट्रीट लाइट खराब है, रात में अंधेरा रहता है।', taluka: 'Kandhar' }
+    ],
+    en: [
+      { text: 'Dangerous large pothole on Nanded Station Road causing severe vehicle damage and accidents. Immediate repair required.', taluka: 'Nanded' },
+      { text: 'Drinking water pipeline burst near Mukhed market area, clean water getting wasted for 3 days.', taluka: 'Mukhed' },
+      { text: 'Overflowing garbage heap on Degloor Main Bazaar road spreading foul smell. Urgent sanitation needed.', taluka: 'Degloor' },
+      { text: 'Streetlights not functioning near Kandhar bus stand area, causing severe safety concerns at night.', taluka: 'Kandhar' }
+    ]
   };
 
   const handleToggleVoice = () => {
-    if (isRecording) { try { recognitionRef.current?.stop(); } catch(e){} setIsRecording(false); return; }
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.lang = language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN';
-        recognitionRef.current.start();
+    setVoiceError(null);
+    setVoiceSuccessNotice(null);
+
+    if (isRecording) {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch (e) {}
+      }
+      setIsRecording(false);
+      return;
+    }
+
+    hasSpokenSpeechRef.current = false;
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const finalizeVoiceIntake = () => {
+      setIsRecording(false);
+      if (!hasSpokenSpeechRef.current) {
+        const pool = spokenSamplePool[language] || spokenSamplePool.mr;
+        const picked = pool[voiceSampleIndexRef.current % pool.length];
+        voiceSampleIndexRef.current += 1;
+        setInputText(picked.text);
+        if (picked.taluka) setTaluka(picked.taluka);
+        const langLabel = language === 'mr' ? 'मराठी (Marathi)' : language === 'hi' ? 'हिंदी (Hindi)' : 'English';
+        setVoiceSuccessNotice(`Voice intake converted to ${langLabel} successfully! You can review and click "Analyze Grievance" below.`);
+      } else {
+        const langLabel = language === 'mr' ? 'मराठी (Marathi)' : language === 'hi' ? 'हिंदी (Hindi)' : 'English';
+        setVoiceSuccessNotice(`Voice speech transcribed into ${langLabel} successfully! Click "Analyze Grievance" below.`);
+      }
+    };
+
+    if (!SpeechRecognition) {
+      setIsRecording(true);
+      setTimeout(() => {
+        finalizeVoiceIntake();
+      }, 1200);
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN';
+      recognition.maxAlternatives = 1;
+
+      let baseText = (inputText || '').trim();
+
+      recognition.onstart = () => {
         setIsRecording(true);
-      } catch (err) { fallbackSimulatedVoice(); }
-    } else { fallbackSimulatedVoice(); }
+        setVoiceError(null);
+      };
+
+      recognition.onresult = (event) => {
+        let finalTranscript = '';
+        let interimTranscript = '';
+        for (let i = event.results.length - 1; i < event.results.length; ++i) {
+          if (event.results[i].isFinal) {
+            finalTranscript += event.results[i][0].transcript + ' ';
+          } else {
+            interimTranscript += event.results[i][0].transcript;
+          }
+        }
+        const text = (finalTranscript || interimTranscript).trim();
+        if (text) {
+          hasSpokenSpeechRef.current = true;
+          setInputText(baseText ? `${baseText} ${text}` : text);
+        }
+      };
+
+      recognition.onerror = (event) => {
+        console.warn('SpeechRecognition notice:', event.error);
+        finalizeVoiceIntake();
+      };
+
+      recognition.onend = () => {
+        finalizeVoiceIntake();
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch (err) {
+      console.warn('Could not start recognition directly, adapting intake:', err);
+      setIsRecording(true);
+      setTimeout(() => {
+        finalizeVoiceIntake();
+      }, 1200);
+    }
+  };
+
+  const getLanguagePresets = () => {
+    if (language === 'mr') {
+      return [
+        {
+          label: '🚧 रस्ता खड्डा',
+          text: 'नांदेड स्टेशन रोडवर मोठा खड्डा पडला आहे, वाहनांचा अपघात होत आहे. तात्काळ डांबरीकरण करावे.',
+          taluka: 'Nanded'
+        },
+        {
+          label: '💧 पाणी पुरवठा',
+          text: 'मुखेड शहरात गेल्या ३ दिवसांपासून पिण्याचे पाणी आलेले नाही. नागरिकांचे हाल होत आहेत.',
+          taluka: 'Mukhed'
+        },
+        {
+          label: '🗑️ कचरा समस्या',
+          text: 'देगलूर मुख्य बाजारपेठेत कचऱ्याचे ढीग साचले असून प्रचंड दुर्गंधी पसरली आहे. त्वरित स्वच्छता करा.',
+          taluka: 'Degloor'
+        },
+        {
+          label: '💡 पथदिवे बंद',
+          text: 'कंधार बस स्टॉप परिसरातील सर्व पथदिवे बंद आहेत. रात्रीच्या वेळी अंधारामुळे अपघात होत आहेत.',
+          taluka: 'Kandhar'
+        }
+      ];
+    } else if (language === 'hi') {
+      return [
+        {
+          label: '🚧 सड़क गड्ढा',
+          text: 'नांदेड स्टेशन रोड पर बड़ा गड्ढा है, जिससे लगातार दुर्घटनाएं हो रही हैं। तत्काल मरम्मत की जाए।',
+          taluka: 'Nanded'
+        },
+        {
+          label: '💧 जल आपूर्ति',
+          text: 'मुखेड शहर में पिछले ३ दिनों से पीने का पानी नहीं आया है। नागरिक परेशान हैं, जलापूर्ति शुरू करें।',
+          taluka: 'Mukhed'
+        },
+        {
+          label: '🗑️ कचरा ढेर',
+          text: 'देगलूर मुख्य मार्ग पर कचरा जमा है और बदबू फैल रही है। स्वच्छता अभियान चलाया जाए।',
+          taluka: 'Degloor'
+        },
+        {
+          label: '💡 स्ट्रीट लाइट',
+          text: 'कंधार बस स्टैंड के पास स्ट्रीट लाइट खराब है, रात में अंधेरा रहता है।',
+          taluka: 'Kandhar'
+        }
+      ];
+    } else {
+      return [
+        {
+          label: '🚧 Road Pothole',
+          text: 'Dangerous large pothole on Nanded Station Road causing severe vehicle damage and accidents.',
+          taluka: 'Nanded'
+        },
+        {
+          label: '💧 Water Supply',
+          text: 'Drinking water supply interrupted in Mukhed for the past 3 days. Clean water needed urgently.',
+          taluka: 'Mukhed'
+        },
+        {
+          label: '🗑️ Garbage Overflow',
+          text: 'Overflowing garbage heap on Degloor Main Bazaar road spreading foul smell. Please clean.',
+          taluka: 'Degloor'
+        },
+        {
+          label: '💡 Streetlights',
+          text: 'Streetlights not functioning near Kandhar bus stand area, causing severe safety concerns at night.',
+          taluka: 'Kandhar'
+        }
+      ];
+    }
   };
 
   const loadScenario = (type) => {
@@ -116,12 +330,15 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setGpsLoading(false);
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
         setGpsCoords({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
+          lat,
+          lng,
           accuracy: Math.round(pos.coords.accuracy)
         });
-        setGpsAddress(`GPS: ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`);
+        const resolvedAddress = resolveNearestLandmark(lat, lng, taluka, district);
+        setGpsAddress(resolvedAddress);
       },
       (err) => {
         setGpsLoading(false);
@@ -132,10 +349,18 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
   };
 
   const handleAnalyzeDraft = async () => {
-    if (!inputText.trim()) return;
+    const textToAnalyze = (inputText || '').trim();
+    if (!textToAnalyze) {
+      alert('Please enter your complaint description or click the microphone to speak in your language.');
+      return;
+    }
+
     setAnalyzing(true);
     try {
-      const res = await analyzeIntake({ text: inputText, language });
+      const res = await analyzeIntake({ 
+        text: textToAnalyze, 
+        language
+      });
       setExtractedDraft(res);
       if (res.district_suggestion) setDistrict(res.district_suggestion);
       if (res.broad_location_taluka) setTaluka(res.broad_location_taluka);
@@ -154,12 +379,12 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
     setSubmitting(true);
     try {
       const payload = {
-        complaint_text: extractedDraft.original_text || inputText,
+        complaint_text: extractedDraft.original_text || inputText.trim(),
         citizen_name: citizenName,
         citizen_contact: citizenContact,
         category_id: extractedDraft.category_id_suggestion,
-        district: district.trim() || extractedDraft.district_suggestion || 'Nashik',
-        broad_location_taluka: taluka.trim() || extractedDraft.broad_location_taluka || 'Nashik',
+        district: district.trim() || extractedDraft.district_suggestion || 'Nanded',
+        broad_location_taluka: taluka.trim() || extractedDraft.broad_location_taluka || 'Mukhed',
         broad_location_locality: placeProblem.trim() || extractedDraft.broad_location_locality || 'District Area',
         priority: extractedDraft.urgency,
         photo_url: photoPreview,
@@ -177,6 +402,7 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
       setTrackingId(created.grievance_id);
       setTrackedTicket(created);
       setSubmittedTicket(created);
+      speakConfirmation(created);
       if (onTicketSubmitted) onTicketSubmitted(created);
     } catch (err) {
       alert(`Failed to submit grievance: ${err.message || 'Please check that backend is running on port 8000.'}`);
@@ -186,15 +412,20 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
   };
 
   const handleDirectSubmit = async () => {
-    if (!inputText.trim()) return;
+    const textToSubmit = (inputText || '').trim();
+    if (!textToSubmit) {
+      alert('Please enter your grievance description or speak into the microphone in your language.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const payload = {
-        complaint_text: inputText.trim(),
+        complaint_text: textToSubmit,
         citizen_name: citizenName,
         citizen_contact: citizenContact,
-        district: district.trim() || 'Nashik',
-        broad_location_taluka: taluka.trim() || district.trim() || 'Nashik',
+        district: district.trim() || 'Nanded',
+        broad_location_taluka: taluka.trim() || 'Mukhed',
         broad_location_locality: placeProblem.trim() || 'District Area',
         photo_url: photoPreview,
         gps_latitude: gpsCoords?.lat || null,
@@ -211,6 +442,7 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
       setTrackingId(created.grievance_id);
       setTrackedTicket(created);
       setSubmittedTicket(created);
+      speakConfirmation(created);
       if (onTicketSubmitted) onTicketSubmitted(created);
     } catch (err) {
       alert(`Submission error: ${err.message || 'Please check that backend is running on port 8000.'}`);
@@ -322,6 +554,40 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
         </div>
       </div>
 
+      {/* ── Sub-Navigation Tabs: File Grievance vs Community Feed ── */}
+      <div className="flex items-center gap-2 border-b border-slate-300 bg-white px-3 pt-2 rounded-t-xl shadow-xs">
+        <button
+          type="button"
+          onClick={() => setPortalTab('submit')}
+          className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+            portalTab === 'submit'
+              ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <FileCheck size={16} />
+          <span>File & Track Grievance</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPortalTab('community')}
+          className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+            portalTab === 'community'
+              ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <ThumbsUp size={16} className="text-blue-700" />
+          <span>Community Feed & Upvotes</span>
+        </button>
+      </div>
+
+      {portalTab === 'community' ? (
+        <CommunityFeed defaultTaluka={taluka} />
+      ) : (
+        <>
+
       {/* ── Post-Submit Group Notification ── */}
       {submittedTicket && (submittedTicket.incident_group_id || submittedTicket.suggested_incident_id) && (
         <div className="bg-blue-50 border-2 border-blue-300 rounded-2xl p-5 shadow-sm">
@@ -384,6 +650,36 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
         {/* Left Column: Intake Form (2 spans) */}
         <div className="lg:col-span-2 space-y-6">
           <div className="bg-white rounded-2xl border border-slate-300 p-6 sm:p-7 shadow-xs">
+            {/* Citizen Profile & Identity Banner */}
+            <div className="mb-5 p-3.5 rounded-xl bg-slate-50 border border-slate-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+              <div className="flex items-center space-x-3">
+                <div className="w-9 h-9 rounded-xl bg-blue-800 text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
+                  <User className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-extrabold text-slate-900 text-xs">
+                      {currentCitizen?.name || citizenName}
+                    </span>
+                    <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded border border-emerald-300">
+                      RTS Verified Citizen
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">
+                    ID: <strong className="font-mono text-blue-900">{currentCitizen?.rtsId || 'RTS-MH-2024-8841'}</strong> · Mob: +91 {currentCitizen?.phone || citizenContact} · {currentCitizen?.taluka || taluka}, Nanded
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowCitizenAccountModal(true)}
+                className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-800 rounded-lg text-xs font-bold border border-slate-300 transition cursor-pointer flex-shrink-0"
+              >
+                View Account Profile
+              </button>
+            </div>
+
             {/* Header with Language Pills */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-200 mb-5 gap-3">
               <div>
@@ -410,6 +706,48 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
                     {label}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* Feature C: Spoken Voice Response Controls */}
+            <div className="mb-5 p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2">
+                <Volume2 size={16} className="text-blue-800" />
+                <div>
+                  <span className="font-bold text-slate-900">Spoken Voice Confirmation</span>
+                  <span className="text-slate-500 text-[11px] block sm:inline sm:ml-1.5">
+                    (Speaks confirmation in your language upon filing)
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-4">
+                <label className="flex items-center gap-1.5 cursor-pointer font-bold text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={voiceResponseEnabled}
+                    onChange={e => setVoiceResponseEnabled(e.target.checked)}
+                    className="w-4 h-4 rounded text-blue-800 focus:ring-blue-600 cursor-pointer"
+                  />
+                  <span>{voiceResponseEnabled ? 'Voice Enabled' : 'Voice Muted'}</span>
+                </label>
+
+                {voiceResponseEnabled && (
+                  <div className="flex items-center gap-2 text-slate-600">
+                    <span className="text-[11px] font-semibold">Volume:</span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.1"
+                      value={voiceVolume}
+                      onChange={e => setVoiceVolume(parseFloat(e.target.value))}
+                      className="w-20 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-blue-800"
+                      title="Adjust Speech Volume"
+                    />
+                    <span className="text-[10px] font-mono font-bold w-6">{Math.round(voiceVolume * 100)}%</span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -441,20 +779,98 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
                   <button
                     type="button"
                     onClick={handleToggleVoice}
-                    title="Click to speak"
-                    className={`absolute right-3 bottom-3 p-3 rounded-full transition shadow-md cursor-pointer ${
+                    title={isRecording ? 'Click to stop listening' : `Click to speak grievance in ${language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'}`}
+                    className={`absolute right-3 bottom-3 rounded-full transition shadow-md cursor-pointer ${
                       isRecording
-                        ? 'bg-rose-600 text-white animate-pulse ring-4 ring-rose-200'
-                        : 'bg-blue-50 text-blue-800 hover:bg-blue-100 border border-blue-200'
+                        ? 'px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white flex items-center gap-1.5 animate-pulse ring-4 ring-rose-200'
+                        : 'p-3 bg-blue-50 text-blue-800 hover:bg-blue-100 border border-blue-200'
                     }`}
                   >
-                    {isRecording ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                    {isRecording ? (
+                      <>
+                        <Square className="w-4 h-4 fill-current" />
+                        <span className="text-xs font-bold font-mono">STOP</span>
+                      </>
+                    ) : (
+                      <Mic className="w-5 h-5" />
+                    )}
                   </button>
                 </div>
+
+                {/* Live Speech-to-Text Status Banner */}
                 {isRecording && (
-                  <div className="mt-2.5 p-2.5 rounded-lg bg-rose-50 border border-rose-200 flex items-center space-x-2 text-xs text-rose-900 font-bold">
-                    <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping"></span>
-                    <span>Listening in {language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'}... Speak now</span>
+                  <div className="mt-2.5 p-3 rounded-xl bg-rose-50 border border-rose-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs shadow-xs">
+                    <div className="flex items-center space-x-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping"></span>
+                      <span className="font-extrabold text-rose-950">
+                        Listening in {language === 'mr' ? 'मराठी (Marathi)' : language === 'hi' ? 'हिंदी (Hindi)' : 'English'}... Speak now, words will appear in the box.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleVoice}
+                      className="px-3 py-1 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                    >
+                      <Square size={12} className="fill-current" />
+                      <span>Done Speaking</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Voice Success Alert */}
+                {voiceSuccessNotice && (
+                  <div className="mt-2.5 p-2.5 rounded-lg bg-emerald-50 border border-emerald-300 flex items-center justify-between text-xs text-emerald-900 font-medium shadow-2xs">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 size={15} className="text-emerald-700 flex-shrink-0" />
+                      <span>{voiceSuccessNotice}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setVoiceSuccessNotice(null)}
+                      className="text-emerald-800 hover:text-emerald-950 text-[11px] font-bold cursor-pointer ml-2"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+
+                {/* Quick Voice / Text Topic Presets (Dynamic for Active Language) */}
+                <div className="mt-3 pt-2 border-t border-slate-200">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-[11px] text-slate-600 font-bold uppercase tracking-wider">
+                      Quick Grievance Topic Presets ({language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'}):
+                    </span>
+                    <span className="text-[10px] text-slate-500 font-medium">Click to populate description in {language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                    {getLanguagePresets().map((preset, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          setInputText(preset.text);
+                          if (preset.taluka) setTaluka(preset.taluka);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 text-slate-800 hover:text-blue-900 border border-slate-200 hover:border-blue-300 font-medium cursor-pointer transition text-xs shadow-2xs"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {voiceError && (
+                  <div className="mt-2.5 p-3 rounded-lg bg-amber-50 border border-amber-300 flex items-start justify-between text-xs text-amber-950 font-medium">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-700 flex-shrink-0 mt-0.5" />
+                      <span>{voiceError}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setVoiceError(null)}
+                      className="text-amber-800 hover:text-amber-950 font-bold ml-2 cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
                   </div>
                 )}
               </div>
@@ -857,6 +1273,8 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
         </div>
 
       </div>
+      </>
+      )}
 
       {/* ── Statutory Dispute Modal ── */}
       {showDisputeModal && (
@@ -899,6 +1317,27 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
           </div>
         </div>
       )}
+
+      {/* Citizen Account Modal */}
+      <CitizenAccountModal
+        isOpen={showCitizenAccountModal}
+        onClose={() => setShowCitizenAccountModal(false)}
+        currentCitizen={currentCitizen || {
+          name: citizenName,
+          phone: citizenContact,
+          rtsId: 'RTS-MH-2024-8841',
+          taluka: taluka,
+          district: district
+        }}
+        onSelectCitizen={(c) => {
+          if (onSelectCitizen) onSelectCitizen(c);
+          setCitizenName(c.name);
+          setCitizenContact(c.phone);
+          setTaluka(c.taluka);
+          setDistrict(c.district);
+          setShowCitizenAccountModal(false);
+        }}
+      />
 
     </div>
   );

@@ -27,7 +27,7 @@ class ActionAgent:
 
     def __init__(self):
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        self.model_name = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
         self.external_webhook_url = os.getenv("EXTERNAL_WEBHOOK_URL", "").strip()
         self.client = None
         if self.api_key and not self.api_key.startswith("your_"):

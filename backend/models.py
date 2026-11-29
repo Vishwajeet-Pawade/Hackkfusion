@@ -102,6 +102,9 @@ class LiveGrievance(Base):
     gps_longitude = Column(Float, nullable=True)
     gps_address = Column(String, nullable=True)
 
+    # Feature D: Community Upvotes
+    vote_count = Column(Integer, nullable=False, default=0)
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
 

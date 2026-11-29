@@ -94,6 +94,7 @@ class GrievanceOut(BaseModel):
     sla_breach_risk: bool = False
     dispute_count: int = 0
     dispute_reason: Optional[str] = None
+    vote_count: int = 0
 
     class Config:
         from_attributes = True
