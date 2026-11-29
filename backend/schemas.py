@@ -38,12 +38,18 @@ class GrievanceCreate(BaseModel):
     citizen_name: Optional[str] = None
     citizen_contact: Optional[str] = None
     category_id: Optional[str] = None
+    district: Optional[str] = None
     broad_location_taluka: Optional[str] = None
     broad_location_locality: Optional[str] = None
+    district_suggestion: Optional[str] = None
     priority: Optional[str] = None
     sensitive: Optional[bool] = None
     identity_hiding: Optional[bool] = None
     audio_base64: Optional[str] = None
+    photo_url: Optional[str] = None
+    gps_latitude: Optional[float] = None
+    gps_longitude: Optional[float] = None
+    gps_address: Optional[str] = None
 
 class GrievanceOut(BaseModel):
     grievance_id: str
@@ -52,8 +58,14 @@ class GrievanceOut(BaseModel):
     category: Optional[str] = None
     subcategory: Optional[str] = None
     department_id: Optional[str] = None
+    district: Optional[str] = None
     broad_location_taluka: Optional[str] = None
     broad_location_locality: Optional[str] = None
+    district_suggestion: Optional[str] = None
+    photo_url: Optional[str] = None
+    gps_latitude: Optional[float] = None
+    gps_longitude: Optional[float] = None
+    gps_address: Optional[str] = None
     submission_date: Optional[str] = None
     resolution_date: Optional[str] = None
     status: str
@@ -139,6 +151,7 @@ class IntakeResponse(BaseModel):
     category_name_suggestion: Optional[str] = None
     broad_location_taluka: Optional[str] = None
     broad_location_locality: Optional[str] = None
+    district_suggestion: Optional[str] = None
     urgency: str = "MEDIUM"
     missing_details: List[str] = []
     detected_language: str = "en"

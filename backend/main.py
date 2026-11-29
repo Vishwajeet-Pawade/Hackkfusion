@@ -107,6 +107,8 @@ def get_grievance_history(
 def get_live_grievances(
     status: Optional[str] = None,
     taluka: Optional[str] = None,
+    district: Optional[str] = None,
+    location: Optional[str] = None,
     policy_status: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
@@ -116,10 +118,18 @@ def get_live_grievances(
         query = query.filter(LiveGrievance.status.ilike(status))
     if taluka:
         query = query.filter(LiveGrievance.broad_location_taluka.ilike(f"%{taluka}%"))
+    if district:
+        query = query.filter(LiveGrievance.district.ilike(f"%{district}%"))
+    if location:
+        query = query.filter(
+            (LiveGrievance.broad_location_taluka.ilike(f"%{location}%")) |
+            (LiveGrievance.broad_location_locality.ilike(f"%{location}%")) |
+            (LiveGrievance.district.ilike(f"%{location}%"))
+        )
     if policy_status:
         query = query.filter(LiveGrievance.policy_gate_status == policy_status)
     
-    records = query.order_by(desc(LiveGrievance.submission_date)).all()
+    records = query.order_by(desc(LiveGrievance.submission_date), desc(LiveGrievance.grievance_id)).all()
     
     # Recalculate live SLA breach risks on read
     for r in records:
@@ -178,8 +188,6 @@ def create_grievance(
     new_id = f"GRV-LIVE-{count:04d}"
 
     complaint_raw = payload.complaint_text.strip()
-    taluka = payload.broad_location_taluka or "Nanded"
-    locality = payload.broad_location_locality or "District Area"
 
     # Step 1: Intake Agent Analysis
     intake_data = intake_agent.process_intake(
@@ -189,6 +197,10 @@ def create_grievance(
     )
     confidence = intake_data.get("ai_confidence", 0.90)
     category_id = payload.category_id or intake_data.get("category_id_suggestion") or "C001"
+
+    district = (payload.district or intake_data.get("district_suggestion") or "Nanded").strip()
+    taluka = (payload.broad_location_taluka or intake_data.get("broad_location_taluka") or district or "Nanded").strip()
+    locality = (payload.broad_location_locality or intake_data.get("broad_location_locality") or "District Area").strip()
     
     # Query category info dynamically
     cat_obj = db.query(Category).filter(Category.category_id == category_id).first()
@@ -200,8 +212,21 @@ def create_grievance(
     similar_cases = rag_agent.retrieve_similar_cases(complaint_raw, n_results=3)
     retrieved_case_ids = [c["grievance_id"] for c in similar_cases]
 
-    # Step 3: Duplicate Check (Within 48h in same Taluka)
-    suggested_group = rag_agent.check_duplicate_clusters(complaint_raw, taluka, db)
+    # Step 3: Incident Matching & Duplicate Clustering (Multi-stage multilingual pipeline)
+    match_res = rag_agent.match_grievance(
+        new_complaint=complaint_raw,
+        taluka=taluka,
+        db=db,
+        category_id=category_id,
+        normalized_text=intake_data.get("description")
+    )
+    auto_group_id = None
+    suggested_group_id = None
+    if match_res.get("decision") == "MATCH":
+        auto_group_id = match_res.get("incident_group_id")
+        suggested_group_id = match_res.get("incident_group_id")
+    elif match_res.get("decision") == "REVIEW":
+        suggested_group_id = match_res.get("suggested_incident_id")
 
     # Step 4: Policy Gate Enforcement
     policy_res = policy_agent.evaluate(
@@ -249,8 +274,13 @@ def create_grievance(
         category=category_name,
         subcategory=subcategory_name,
         department_id=dept_id,
+        district=district,
         broad_location_taluka=taluka,
         broad_location_locality=locality,
+        photo_url=payload.photo_url,
+        gps_latitude=payload.gps_latitude,
+        gps_longitude=payload.gps_longitude,
+        gps_address=payload.gps_address,
         submission_date=now_str,
         resolution_date=now_str if initial_status == "Resolved" else None,
         status=initial_status,
@@ -271,8 +301,8 @@ def create_grievance(
         policy_gate_status=policy_status,
         policy_gate_reason=policy_reason,
         retrieved_case_ids=json.dumps(retrieved_case_ids),
-        incident_group_id=suggested_group,
-        suggested_incident_id=suggested_group,
+        incident_group_id=auto_group_id,
+        suggested_incident_id=suggested_group_id,
         sla_due_date=sla_calc["sla_due_date"],
         sla_breach_risk=sla_calc["sla_breach_risk"],
         dispute_count=0,
@@ -314,15 +344,16 @@ def create_grievance(
         confidence=confidence
     )
 
-    if suggested_group:
+    if match_res.get("decision") in ("MATCH", "REVIEW"):
+        target_group = auto_group_id or suggested_group_id
         AuditLogger.log(
             db=db,
             actor="AI_SYSTEM",
             grievance_id=new_id,
-            tool_action="DUPLICATE_CLUSTER_SUGGESTION",
-            policy_rule="TALUKA_48H_SIMILARITY_CHECK",
-            reasoning=f"Suggested duplicate incident group {suggested_group} for human confirmation without deleting records.",
-            confidence=0.88
+            tool_action="INCIDENT_CLUSTER_EVALUATION",
+            policy_rule="MULTILINGUAL_MULTI_STAGE_INCIDENT_MATCH",
+            reasoning=f"Incident decision: {match_res['decision_type']} for group {target_group} (confidence: {match_res['confidence']}). {match_res.get('reason', '')}",
+            confidence=match_res["confidence"]
         )
 
     # If routine auto-routed, trigger mock webhook work order
@@ -521,6 +552,10 @@ def health_check():
         "service": "District Grievance AI",
         "timestamp": datetime.now().isoformat()
     }
+
+# MCP Routes (called by TypeScript MCP server)
+from mcp_routes import router as mcp_router
+app.include_router(mcp_router)
 
 # Mount static frontend build if present
 from pathlib import Path

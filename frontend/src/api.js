@@ -27,6 +27,10 @@ export async function analyzeIntake(data) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data)
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Server error: ${res.status}`);
+  }
   return res.json();
 }
 
@@ -36,6 +40,10 @@ export async function submitGrievance(payload) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Server error: ${res.status}`);
+  }
   return res.json();
 }
 
@@ -63,6 +71,19 @@ export async function confirmIncidentGroup(id, payload = {}) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
+  return res.json();
+}
+
+// ── MCP Cluster APIs ──────────────────────────────────────────────────────────
+export async function fetchClusterReport(minCount = 2) {
+  const res = await fetch(`${API_BASE}/mcp/cluster-report?min_count=${minCount}`);
+  if (!res.ok) throw new Error('Failed to fetch cluster report');
+  return res.json();
+}
+
+export async function fetchClusterMembers(incidentGroupId) {
+  const res = await fetch(`${API_BASE}/mcp/cluster-members/${encodeURIComponent(incidentGroupId)}`);
+  if (!res.ok) throw new Error('Failed to fetch cluster members');
   return res.json();
 }
 

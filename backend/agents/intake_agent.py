@@ -1,9 +1,15 @@
+import sys
 import os
 import json
 import base64
 import re
 from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
+
+_backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _backend_dir not in sys.path:
+    sys.path.insert(0, _backend_dir)
+
 from models import Category
 from .tracer import trace_step
 
@@ -24,7 +30,8 @@ class IntakeAgent:
     def __init__(self, db: Optional[Session] = None):
         self.db = db
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+        self._network_offline = False
         self._init_client()
 
     def _init_client(self):
@@ -69,8 +76,8 @@ class IntakeAgent:
         if audio_base64 and not raw_input:
             raw_input = "Voice grievance recording received for district administration."
 
-        # If Gemini client is configured, call Gemini 2.5 Flash
-        if self.client and raw_input:
+        # If Gemini client is configured, call Gemini
+        if self.client and not self._network_offline and raw_input:
             try:
                 category_context = "\n".join([
                     f"- ID: {c['category_id']}, Category: {c['category']}, Subcategory: {c['subcategory']}, Sensitive: {c['sensitive']}, IdentityHiding: {c['identity_hiding']}"
@@ -123,132 +130,62 @@ Return ONLY a valid JSON object with the following fields:
                         if matched_cat:
                             parsed["sensitive_flag"] = matched_cat.sensitive
                             parsed["identity_hiding_flag"] = matched_cat.identity_hiding
-                    if "original_text" not in parsed or not parsed["original_text"]:
-                        parsed["original_text"] = raw_input
+                    parsed["original_text"] = raw_input
                     return parsed
             except Exception as e:
+                self._network_offline = True
                 print(f"[IntakeAgent] Gemini API call error: {e}. Falling back to dynamic rule & translation engine.")
 
         # Robust Dynamic Multilingual Translator & Rule-Based Fallback
         return self._heuristic_intake(raw_input, categories)
 
     def _heuristic_intake(self, text: str, categories: List[Dict[str, Any]]) -> Dict[str, Any]:
-        lowered = text.lower()
-        talukas = [
-            "nanded", "ardhapur", "mudkhed", "bhokar", "biloli", "degloor",
-            "kandhar", "loha", "naigaon", "hadgaon", "kinwat", "mahur",
-            "dharmabad", "umri", "himayatnagar", "mukhed"
-        ]
-        detected_taluka = None
-        for t in talukas:
-            if t in lowered:
-                detected_taluka = t.capitalize()
+        """
+        Deterministic canonical entity and category extraction engine.
+        Leverages the verified incident_extractor for accurate multilingual understanding
+        without hallucinating unrelated topics or prepending synthetic prefixes.
+        """
+        from agents.incident_extractor import extract_structured_incident
+        inc = extract_structured_incident(text)
+
+        # Match inc.category_id against actual DB categories
+        matched_cat = None
+        for cat in categories:
+            if cat.get("category_id") == inc.category_id:
+                matched_cat = cat
                 break
-        if not detected_taluka:
-            # Check Marathi / Hindi script talukas
-            mr_talukas = {
-                "नांदेड": "Nanded", "भोकर": "Bhokar", "कंधार": "Kandhar", "मुखेड": "Mukhed",
-                "लोहा": "Loha", "देगलूर": "Degloor", "बिलोली": "Biloli", "मुदखेड": "Mudkhed",
-                "किनवट": "Kinwat", "माहूर": "Mahur", "हदगाव": "Hadgaon", "अर्धापूर": "Ardhapur"
-            }
-            for mr_name, en_name in mr_talukas.items():
-                if mr_name in text:
-                    detected_taluka = en_name
-                    break
-        if not detected_taluka:
-            detected_taluka = "Nanded"
 
-        # Detect Marathi / Hindi / English
-        has_devanagari = bool(re.search(r'[\u0900-\u097F]', text))
-        detected_lang = "mr" if has_devanagari and any(w in text for w in ["आहे", "पाणी", "रस्ता", "नाही", "खड्डा", "छत", "तुटले", "खूप", "करा"]) else ("hi" if has_devanagari else "en")
-
-        # Dynamic match against DB categories
-        best_cat = None
-        best_score = 0
-        translated_topic = "General citizen grievance reported"
-
-        # Semantic colloquial translations
-        if any(w in text for w in ["पाणी", "नल", "water", "leakage", "फूट गई", "गळती"]):
-            translated_topic = f"Drinking water supply pipeline leakage and irregular supply reported in {detected_taluka}"
+        if not matched_cat:
+            cat_lower = inc.category.lower()
             for cat in categories:
-                if "water" in cat['category'].lower() or "pipeline" in cat['subcategory'].lower():
-                    best_score = 10
-                    best_cat = cat
+                c_name = (cat.get("category") or "").lower()
+                if c_name in cat_lower or cat_lower in c_name:
+                    matched_cat = cat
                     break
 
-        elif any(w in text for w in ["रस्ता", "खड्डा", "खड्डे", "सडक", "road", "pothole", "तुटला"]):
-            translated_topic = f"Severe potholes and damaged road condition causing traffic hazard reported in {detected_taluka}"
-            for cat in categories:
-                if "road" in cat['category'].lower() or "pothole" in cat['subcategory'].lower():
-                    best_score = 10
-                    best_cat = cat
-                    break
+        if not matched_cat and categories:
+            matched_cat = categories[0]
 
-        elif any(w in text for w in ["कचरा", "घाण", "सांडपाणी", "garbage", "waste", "drain"]):
-            translated_topic = f"Sanitation issue, uncollected waste accumulation, and open drainage overflow in {detected_taluka}"
-            for cat in categories:
-                if "sanitation" in cat['category'].lower() or "waste" in cat['subcategory'].lower():
-                    best_score = 10
-                    best_cat = cat
-                    break
-
-        elif any(w in text for w in ["वीज", "लाईट", "बिजली", "power", "electricity", "light"]):
-            translated_topic = f"Frequent electrical power outages and street lighting failure in {detected_taluka}"
-            for cat in categories:
-                if "electric" in cat['category'].lower() or "power" in cat['category'].lower():
-                    best_score = 10
-                    best_cat = cat
-                    break
-
-        elif any(w in text for w in ["बस", "bus", " shelter", "थांबा", "stop"]):
-            translated_topic = f"Public transport infrastructure damage: damaged bus shelter roof and seating issue in {detected_taluka}"
-            for cat in categories:
-                if "transport" in cat['category'].lower() or "bus" in cat['subcategory'].lower():
-                    best_score = 10
-                    best_cat = cat
-                    break
-
-        elif any(w in text for w in ["safety", "threat", "child", "सुरक्षा", "बाळ", "संरक्षण", "मुल"]):
-            translated_topic = f"Confidential child welfare / public safety concern reported in {detected_taluka}"
-            for cat in categories:
-                if cat.get("sensitive"):
-                    best_score = 12
-                    best_cat = cat
-                    break
-
-        if not best_cat and categories:
-            best_cat = categories[0]
-
-        is_sensitive = best_cat.get("sensitive", False) if best_cat else False
-        is_identity_hiding = best_cat.get("identity_hiding", False) if best_cat else False
-        urgency = "HIGH" if ("urgent" in lowered or "danger" in lowered or "threat" in lowered or "accident" in lowered or "तातडीने" in text or "त्वरित" in text or is_sensitive) else (best_cat.get("default_priority", "MEDIUM") if best_cat else "MEDIUM")
-
-        # English translation normalization
-        if detected_lang in ["mr", "hi"]:
-            normalized_english = f"{translated_topic}. Citizen statement: '{text}'."
-            translation_note = f"Translated from colloquial { 'Marathi' if detected_lang == 'mr' else 'Hindi' } to English for internal administration."
-        else:
-            normalized_english = text
-            translation_note = "English verbatim intake."
+        is_sensitive = matched_cat.get("sensitive", False) if matched_cat else False
+        is_identity_hiding = matched_cat.get("identity_hiding", False) if matched_cat else False
 
         missing_details = []
-        if not re.search(r'\d+', text):
-            missing_details.append("Specific ward number, house number, or contact phone")
-        if "near" not in lowered and "opposite" not in lowered and "जवळ" not in text and "पास" not in text and "समोर" not in text:
-            missing_details.append("Prominent landmark for field verification")
+        if not inc.landmark and not inc.street_road:
+            missing_details.append("Specific street, road, or prominent landmark")
 
         return {
             "original_text": text,
-            "description": normalized_english,
-            "translation_note": translation_note,
-            "category_id_suggestion": best_cat["category_id"] if best_cat else "C001",
-            "category_name_suggestion": f"{best_cat['category']} - {best_cat['subcategory']}" if best_cat else "Roads and Infrastructure",
-            "broad_location_taluka": detected_taluka,
-            "broad_location_locality": "Main Ward Area",
-            "urgency": urgency,
+            "description": inc.normalized_text,
+            "translation_note": f"Canonical extraction ({inc.language.upper()}) for district administration.",
+            "category_id_suggestion": matched_cat["category_id"] if matched_cat else inc.category_id,
+            "category_name_suggestion": f"{matched_cat['category']} - {matched_cat['subcategory']}" if matched_cat else inc.category,
+            "broad_location_taluka": inc.taluka,
+            "broad_location_locality": inc.locality or inc.street_road or "Main Ward Area",
+            "district_suggestion": getattr(inc, "district", "Nanded") or "Nanded",
+            "urgency": inc.severity,
             "missing_details": missing_details,
-            "detected_language": detected_lang,
-            "ai_confidence": 0.94 if best_score > 0 else 0.85,
+            "detected_language": inc.language,
+            "ai_confidence": 0.94,
             "sensitive_flag": is_sensitive,
             "identity_hiding_flag": is_identity_hiding
         }
