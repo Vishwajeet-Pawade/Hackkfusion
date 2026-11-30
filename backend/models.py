@@ -95,6 +95,13 @@ class LiveGrievance(Base):
     dispute_count = Column(Integer, nullable=False, default=0)
     dispute_reason = Column(Text, nullable=True)
 
+    # Location, GPS and Image Evidence
+    district = Column(String, nullable=True, default="Nanded")
+    photo_url = Column(Text, nullable=True)
+    gps_latitude = Column(Float, nullable=True)
+    gps_longitude = Column(Float, nullable=True)
+    gps_address = Column(String, nullable=True)
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
 

@@ -8,6 +8,7 @@ import numpy as np
 
 from models import GrievanceHistory, LiveGrievance
 from .tracer import trace_step
+from agents.incident_matcher import IncidentMatchingPipeline
 
 def _get_env_float(name: str, default: float) -> float:
     val = os.getenv(name)
@@ -330,6 +331,7 @@ class RAGDuplicateAgent:
             print("RAG embedder: FALLBACK (hashing)")
             print(f"[RAGDuplicateAgent] Real embedder init note: {e}")
 
+        self.pipeline = IncidentMatchingPipeline()
         self._init_chroma()
 
     def _init_chroma(self):
@@ -673,6 +675,28 @@ class RAGDuplicateAgent:
             "embedder": mode
         }
 
+    def match_grievance(
+        self,
+        new_complaint: str,
+        taluka: str,
+        db: Session,
+        category_id: Optional[str] = None,
+        normalized_text: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Executes the production 9-stage IncidentMatchingPipeline:
+        Normalization -> Extraction -> Retrieval -> Multilingual Embeddings ->
+        Strict Location Validation -> Category/Problem Type -> Temporal (72h) ->
+        Consequence Correlation -> Anti-Chaining Consistency.
+        """
+        return self.pipeline.match_grievance(
+            complaint_text=new_complaint,
+            taluka=taluka,
+            db=db,
+            category_id=category_id,
+            normalized_hint=normalized_text
+        )
+
     @trace_step(run_type="tool", name="Check_Duplicate_Clusters")
     def check_duplicate_clusters(
         self,
@@ -680,21 +704,64 @@ class RAGDuplicateAgent:
         taluka: str,
         db: Session,
         similarity_threshold: Optional[float] = None,
+        category_id: Optional[str] = None,
+        normalized_text: Optional[str] = None,
         locality: Optional[str] = None,
         current_ticket_id: Optional[str] = None,
     ) -> Optional[str]:
         """
-        Duplicate Check Rule:
-        Match open live tickets in same taluka within DUPLICATE_WINDOW_HOURS (default 48h).
-        If similarity >= DUPLICATE_SIM_THRESHOLD (default 0.75), suggests incident_group_id
-        WITHOUT merging or deleting records.
+        Runs multi-stage incident matching.
+        If AUTOMATIC_MERGE (confidence >= 0.82), returns target incident_group_id.
+        If OFFICER_REVIEW (confidence 0.60-0.82), returns suggested_incident_id.
+        Otherwise returns None.
         """
-        res = self.check_duplicate_clusters_detailed(
+        res = self.match_grievance(
             new_complaint=new_complaint,
             taluka=taluka,
             db=db,
-            similarity_threshold=similarity_threshold,
-            locality=locality,
-            current_ticket_id=current_ticket_id,
+            category_id=category_id,
+            normalized_text=normalized_text
         )
-        return res.get("suggested_incident_id")
+        if res.get("decision") == "MATCH":
+            return res.get("incident_group_id")
+        elif res.get("decision") == "REVIEW":
+            return res.get("suggested_incident_id")
+        return None
+
+    def scan_all_duplicates(self, db: Session) -> List[Dict[str, Any]]:
+        """Returns all incident groups for the officer dashboard."""
+        tickets = db.query(LiveGrievance).filter(
+            (LiveGrievance.incident_group_id.isnot(None)) |
+            (LiveGrievance.suggested_incident_id.isnot(None))
+        ).all()
+        clusters: Dict[str, Dict] = {}
+        for t in tickets:
+            gid = t.incident_group_id or t.suggested_incident_id
+            if not gid:
+                continue
+            is_review = (t.incident_group_id is None and t.suggested_incident_id is not None)
+            if gid not in clusters:
+                clusters[gid] = {
+                    "incident_group_id": gid,
+                    "ticket_ids":        [],
+                    "category":          t.category or "Unknown",
+                    "taluka":            t.broad_location_taluka or "Unknown",
+                    "locality":          t.broad_location_locality or "District Area",
+                    "count":             0,
+                    "complaint_count":   0,
+                    "highest_priority":  t.priority or "MEDIUM",
+                    "any_breach_risk":   False,
+                    "has_breach_risk":   False,
+                    "is_pending_review": False,
+                }
+            clusters[gid]["ticket_ids"].append(t.grievance_id)
+            clusters[gid]["count"] += 1
+            clusters[gid]["complaint_count"] += 1
+            if t.broad_location_locality and t.broad_location_locality != "District Area":
+                clusters[gid]["locality"] = t.broad_location_locality
+            if is_review:
+                clusters[gid]["is_pending_review"] = True
+            if t.sla_breach_risk:
+                clusters[gid]["any_breach_risk"] = True
+                clusters[gid]["has_breach_risk"] = True
+        return sorted(clusters.values(), key=lambda x: x["count"], reverse=True)

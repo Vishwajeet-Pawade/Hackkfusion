@@ -1,6 +1,7 @@
 import os
 import json
 import uuid
+import base64
 from datetime import datetime
 from contextlib import asynccontextmanager
 from typing import List, Optional
@@ -107,6 +108,8 @@ def get_grievance_history(
 def get_live_grievances(
     status: Optional[str] = None,
     taluka: Optional[str] = None,
+    district: Optional[str] = None,
+    location: Optional[str] = None,
     policy_status: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
@@ -116,10 +119,18 @@ def get_live_grievances(
         query = query.filter(LiveGrievance.status.ilike(status))
     if taluka:
         query = query.filter(LiveGrievance.broad_location_taluka.ilike(f"%{taluka}%"))
+    if district:
+        query = query.filter(LiveGrievance.district.ilike(f"%{district}%"))
+    if location:
+        query = query.filter(
+            (LiveGrievance.broad_location_taluka.ilike(f"%{location}%")) |
+            (LiveGrievance.broad_location_locality.ilike(f"%{location}%")) |
+            (LiveGrievance.district.ilike(f"%{location}%"))
+        )
     if policy_status:
         query = query.filter(LiveGrievance.policy_gate_status == policy_status)
     
-    records = query.order_by(desc(LiveGrievance.submission_date)).all()
+    records = query.order_by(desc(LiveGrievance.submission_date), desc(LiveGrievance.grievance_id)).all()
     
     # Recalculate live SLA breach risks on read
     category_risk_cache: Dict[str, Optional[str]] = {}
@@ -170,22 +181,41 @@ def create_grievance(
 ):
     """
     Full Agent Pipeline Execution:
-    1. Intake structured normalization
-    2. RAG retrieval of top-3 historical cases as evidence
-    3. Duplicate check in same taluka within 48h (suggests incident_group_id without deleting/merging)
-    4. Policy Gate decision (enforces sensitive, identity_hiding, auto_resolution_allowed, confidence >= 0.85)
-    5. SLA Predictor calculates sla_due_date and breach risk
-    6. Action Tool dispatches mock webhook if routine auto-routed
-    7. Complete audit trail logged with AI_SYSTEM
+    1. Validate photo size limit (max ~6 MB decoded)
+    2. Intake structured normalization
+    3. Category master lookup & extraction of sensitive / identity_hiding flags
+    4. RAG retrieval of top-3 historical cases as evidence
+    5. Incident matching & duplicate clustering (multi-stage multilingual pipeline; skipped if sensitive)
+    6. Policy Gate enforcement
+    7. SLA Predictor calculates sla_due_date and breach risk
+    8. Initial status determination & LiveGrievance persistence (photo/GPS stripped if sensitive)
+    9. Complete audit trail logged with AI_SYSTEM
+    10. Work order webhook dispatch if routine auto-routed
     """
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    # Photo evidence size limit check (max ~6 MB decoded)
+    if payload.photo_url:
+        photo_str = payload.photo_url
+        if "," in photo_str:
+            photo_data_part = photo_str.split(",", 1)[1]
+        else:
+            photo_data_part = photo_str
+        try:
+            decoded_bytes = base64.b64decode(photo_data_part)
+            if len(decoded_bytes) > 6 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail="Photo size exceeds maximum limit of 6 MB")
+        except HTTPException:
+            raise
+        except Exception:
+            if len(photo_str.encode('utf-8')) > 6 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail="Photo size exceeds maximum limit of 6 MB")
+
     # Generate custom Grievance ID
     count = db.query(LiveGrievance).count() + 1
     new_id = f"GRV-LIVE-{count:04d}"
 
     complaint_raw = payload.complaint_text.strip()
-    taluka = payload.broad_location_taluka or "Nanded"
-    locality = payload.broad_location_locality or "District Area"
 
     # Step 1: Intake Agent Analysis
     intake_data = intake_agent.process_intake(
@@ -195,20 +225,52 @@ def create_grievance(
     )
     confidence = intake_data.get("ai_confidence", 0.90)
     category_id = payload.category_id or intake_data.get("category_id_suggestion") or "C001"
+
+    district = (payload.district or intake_data.get("district_suggestion") or "Nanded").strip()
+    taluka = (payload.broad_location_taluka or intake_data.get("broad_location_taluka") or district or "Nanded").strip()
+    locality = (payload.broad_location_locality or intake_data.get("broad_location_locality") or "District Area").strip()
     
-    # Query category info dynamically
+    # Query category info dynamically & identify master sensitive / identity_hiding flags
     cat_obj = db.query(Category).filter(Category.category_id == category_id).first()
     category_name = cat_obj.category if cat_obj else "General"
     subcategory_name = cat_obj.subcategory if cat_obj else "General Grievance"
     default_dept_id = cat_obj.responsible_department_id if cat_obj else "D001"
+    is_sensitive_cat = bool(cat_obj.sensitive) if cat_obj else False
+    is_identity_hiding_cat = bool(cat_obj.identity_hiding) if cat_obj else False
+    pre_sensitive = is_sensitive_cat or bool(payload.sensitive)
+    pre_identity_hiding = is_identity_hiding_cat or bool(payload.identity_hiding)
 
     # Step 2: RAG Retrieval (Top-3 historical evidence)
     similar_cases = rag_agent.retrieve_similar_cases(complaint_raw, n_results=3, db=db)
     retrieved_case_ids = [c["grievance_id"] for c in similar_cases]
     evidence_data = rag_agent.compute_evidence(similar_cases, category_id)
 
-    # Step 3: Duplicate Check (Within 48h in same Taluka)
-    suggested_group = rag_agent.check_duplicate_clusters(complaint_raw, taluka, db)
+    # Step 3: Incident Matching & Duplicate Clustering (Multi-stage multilingual pipeline)
+    # If category/payload is sensitive or identity_hiding, skip clustering: decision NEW_INCIDENT
+    auto_group_id = None
+    suggested_group_id = None
+    if pre_sensitive or pre_identity_hiding:
+        match_res = {
+            "decision": "NEW",
+            "decision_type": "NEW_INCIDENT",
+            "incident_group_id": None,
+            "suggested_incident_id": None,
+            "confidence": 0.0,
+            "reason": "sensitive: never clustered"
+        }
+    else:
+        match_res = rag_agent.match_grievance(
+            new_complaint=complaint_raw,
+            taluka=taluka,
+            db=db,
+            category_id=category_id,
+            normalized_text=intake_data.get("description")
+        )
+        if match_res.get("decision") == "MATCH":
+            auto_group_id = match_res.get("incident_group_id")
+            suggested_group_id = match_res.get("incident_group_id")
+        elif match_res.get("decision") == "REVIEW":
+            suggested_group_id = match_res.get("suggested_incident_id")
 
     # Step 4: Policy Gate Enforcement
     policy_res = policy_agent.evaluate(
@@ -223,10 +285,15 @@ def create_grievance(
 
     policy_status = policy_res["policy_gate_status"]
     policy_reason = policy_res["policy_gate_reason"]
-    sensitive = policy_res["sensitive"]
-    identity_hiding = policy_res["identity_hiding"]
+    sensitive = policy_res["sensitive"] or pre_sensitive
+    identity_hiding = policy_res["identity_hiding"] or pre_identity_hiding
     sla_days = policy_res["sla_days"]
     dept_id = policy_res["department_id"] or default_dept_id
+
+    # If policy evaluation confirmed sensitive/identity_hiding, ensure cluster links are cleared
+    if sensitive or identity_hiding:
+        auto_group_id = None
+        suggested_group_id = None
 
     # Step 5: SLA Prediction
     delay_pred = sla_predictor.predict_delay(category_id, sla_days, db)
@@ -250,6 +317,18 @@ def create_grievance(
         initial_status = "Pending Review"
         resolution_actor = "HUMAN_OFFICER_QUEUED"
 
+    # Privacy enforcement: if sensitive or identity_hiding, store NULL for photo and GPS
+    if sensitive or identity_hiding:
+        final_photo_url = None
+        final_gps_lat = None
+        final_gps_lon = None
+        final_gps_addr = None
+    else:
+        final_photo_url = payload.photo_url
+        final_gps_lat = payload.gps_latitude
+        final_gps_lon = payload.gps_longitude
+        final_gps_addr = payload.gps_address
+
     # Save to LiveGrievance
     live_ticket = LiveGrievance(
         grievance_id=new_id,
@@ -258,8 +337,13 @@ def create_grievance(
         category=category_name,
         subcategory=subcategory_name,
         department_id=dept_id,
+        district=district,
         broad_location_taluka=taluka,
         broad_location_locality=locality,
+        photo_url=final_photo_url,
+        gps_latitude=final_gps_lat,
+        gps_longitude=final_gps_lon,
+        gps_address=final_gps_addr,
         submission_date=now_str,
         resolution_date=now_str if initial_status == "Resolved" else None,
         status=initial_status,
@@ -280,8 +364,8 @@ def create_grievance(
         policy_gate_status=policy_status,
         policy_gate_reason=policy_reason,
         retrieved_case_ids=json.dumps(retrieved_case_ids),
-        incident_group_id=suggested_group,
-        suggested_incident_id=suggested_group,
+        incident_group_id=auto_group_id,
+        suggested_incident_id=suggested_group_id,
         sla_due_date=sla_calc["sla_due_date"],
         sla_breach_risk=sla_calc["sla_breach_risk"],
         dispute_count=0,
@@ -338,18 +422,19 @@ def create_grievance(
         confidence=None
     )
 
-    if suggested_group:
+    if not (sensitive or identity_hiding) and match_res.get("decision") in ("MATCH", "REVIEW"):
+        target_group = auto_group_id or suggested_group_id
         AuditLogger.log(
             db=db,
             actor="AI_SYSTEM",
             grievance_id=new_id,
-            tool_action="DUPLICATE_CLUSTER_SUGGESTION",
-            policy_rule="TALUKA_48H_SIMILARITY_CHECK",
-            reasoning=f"Suggested duplicate incident group {suggested_group} for human confirmation without deleting records.",
-            confidence=0.88
+            tool_action="INCIDENT_CLUSTER_EVALUATION",
+            policy_rule="MULTILINGUAL_MULTI_STAGE_INCIDENT_MATCH",
+            reasoning=f"Incident decision: {match_res['decision_type']} for group {target_group} (confidence: {match_res['confidence']}). {match_res.get('reason', '')}",
+            confidence=match_res["confidence"]
         )
 
-    # If routine auto-routed, trigger mock webhook work order
+    # Step 8: If routine auto-routed, trigger mock webhook work order
     if policy_status == "AUTO_ROUTED":
         mock_order = WorkOrderRequest(
             grievance_id=new_id,
@@ -545,6 +630,10 @@ def health_check():
         "service": "District Grievance AI",
         "timestamp": datetime.now().isoformat()
     }
+
+# MCP Routes (called by TypeScript MCP server)
+from mcp_routes import router as mcp_router
+app.include_router(mcp_router)
 
 # Mount static frontend build if present
 from pathlib import Path
