@@ -66,7 +66,7 @@ export default function App() {
       </main>
 
       <footer className="bg-white border-t border-slate-200 py-6 text-center text-xs text-slate-500">
-        <p>District Grievance Portal &copy; 2026 District Administration. Powered by Multi-Agent AI (Gemini 2.5 Flash + ChromaDB + LangSmith/Langfuse).</p>
+        <p>District Grievance Portal &copy; 2026 District Administration. Powered by Multi-Agent AI (Gemini + ChromaDB + LangSmith tracing).</p>
         <p className="mt-1 text-slate-400">Compliant with dynamic category ingestion, PII identity protection, and non-destructive duplicate clustering.</p>
       </footer>
     </div>

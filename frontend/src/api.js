@@ -71,3 +71,21 @@ export async function fetchAuditLogs(params = {}) {
   const res = await fetch(`${API_BASE}/audit-logs${query ? `?${query}` : ''}`);
   return res.json();
 }
+
+export async function fetchSLABacktest(params = {}) {
+  const query = new URLSearchParams(params).toString();
+  const res = await fetch(`${API_BASE}/sla/backtest${query ? `?${query}` : ''}`);
+  return res.json();
+}
+
+export async function fetchSLARisk(id) {
+  const res = await fetch(`${API_BASE}/sla/risk/${id}`);
+  return res.json();
+}
+
+export async function fetchSLAPreMortem(id) {
+  const res = await fetch(`${API_BASE}/sla/premortem/${id}`, {
+    method: 'POST'
+  });
+  return res.json();
+}

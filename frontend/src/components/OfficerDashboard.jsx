@@ -8,8 +8,10 @@ import {
   fetchLiveGrievances, confirmIncidentGroup, assignGrievance,
   updateGrievanceStatus, fetchAuditLogs, fetchDepartments
 } from '../api';
+import SLABacktestProof from './SLABacktestProof';
 
 export default function OfficerDashboard({ departments = [] }) {
+  const [dashboardView, setDashboardView] = useState('tickets'); // 'tickets' | 'proof'
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('');
@@ -120,7 +122,10 @@ export default function OfficerDashboard({ departments = [] }) {
   const totalCount = tickets.length;
   const autoRoutedCount = tickets.filter(t => t.policy_gate_status === 'AUTO_ROUTED').length;
   const humanReviewCount = tickets.filter(t => t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED').length;
-  const slaAlertCount = tickets.filter(t => t.sla_breach_risk).length;
+  // SLA Timeliness & Risk Metrics (mutually exclusive)
+  const overdueCount = tickets.filter(t => Boolean(t.is_overdue)).length;
+  const predictedRiskCount = tickets.filter(t => !t.is_overdue && (t.sla_alert_tier === 'RED' || t.sla_alert_tier === 'ORANGE')).length;
+  const greenYellowCount = tickets.filter(t => !t.is_overdue && (t.sla_alert_tier === 'GREEN' || t.sla_alert_tier === 'YELLOW' || !t.sla_alert_tier)).length;
   const duplicateAlertCount = tickets.filter(t => t.suggested_incident_id).length;
 
   return (
@@ -158,27 +163,76 @@ export default function OfficerDashboard({ departments = [] }) {
         </div>
       </div>
 
-      {/* Metrics Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-          <span className="text-xs font-semibold text-slate-500 block">Total Live Tickets</span>
+      {/* Sub-tab Navigation */}
+      <div className="flex items-center space-x-2 border-b border-slate-200 pb-3">
+        <button
+          onClick={() => setDashboardView('tickets')}
+          className={`px-4 py-2 rounded-xl text-sm font-semibold transition flex items-center space-x-2 ${
+            dashboardView === 'tickets'
+              ? 'bg-slate-900 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+          <span>Live Grievances & Triage ({tickets.length})</span>
+        </button>
+
+        <button
+          onClick={() => setDashboardView('proof')}
+          className={`px-4 py-2 rounded-xl text-sm font-semibold transition flex items-center space-x-2 ${
+            dashboardView === 'proof'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Sparkles className="w-4 h-4 text-amber-300" />
+          <span>Proof: SLA Weather Backtest</span>
+          <span className="px-2 py-0.5 text-[10px] font-extrabold bg-amber-400 text-slate-900 rounded-full">
+            75/25 Split
+          </span>
+        </button>
+      </div>
+
+      {dashboardView === 'proof' ? (
+        <SLABacktestProof />
+      ) : (
+        <>
+          {/* Metrics Row */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+        <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
+          <span className="text-xs font-semibold text-slate-500 block truncate">Total Live Tickets</span>
           <span className="text-2xl font-bold text-slate-900 mt-1 block">{totalCount}</span>
+          <span className="text-[10px] text-slate-400 mt-0.5 block">Active queue</span>
         </div>
-        <div className="bg-emerald-50/70 p-4 rounded-xl border border-emerald-200 shadow-sm">
-          <span className="text-xs font-semibold text-emerald-800 block">Auto-Routed</span>
+        <div className="bg-emerald-50/70 p-3.5 rounded-xl border border-emerald-200 shadow-sm">
+          <span className="text-xs font-semibold text-emerald-800 block truncate">Auto-Routed</span>
           <span className="text-2xl font-bold text-emerald-700 mt-1 block">{autoRoutedCount}</span>
+          <span className="text-[10px] text-emerald-600 mt-0.5 block">Gate passed</span>
         </div>
-        <div className="bg-amber-50/70 p-4 rounded-xl border border-amber-200 shadow-sm">
-          <span className="text-xs font-semibold text-amber-800 block">Human Review Req.</span>
+        <div className="bg-amber-50/70 p-3.5 rounded-xl border border-amber-200 shadow-sm">
+          <span className="text-xs font-semibold text-amber-800 block truncate">Human Review</span>
           <span className="text-2xl font-bold text-amber-700 mt-1 block">{humanReviewCount}</span>
+          <span className="text-[10px] text-amber-600 mt-0.5 block">Policy exception</span>
         </div>
-        <div className="bg-rose-50/70 p-4 rounded-xl border border-rose-200 shadow-sm">
-          <span className="text-xs font-semibold text-rose-800 block">SLA Breach Alerts</span>
-          <span className="text-2xl font-bold text-rose-700 mt-1 block">{slaAlertCount}</span>
+        <div className="bg-rose-50/70 p-3.5 rounded-xl border border-rose-300 shadow-sm">
+          <span className="text-xs font-semibold text-rose-900 block truncate">Overdue (Breached)</span>
+          <span className="text-2xl font-bold text-rose-700 mt-1 block">{overdueCount}</span>
+          <span className="text-[10px] text-rose-600 mt-0.5 block">Past SLA deadline</span>
         </div>
-        <div className="bg-teal-50/70 p-4 rounded-xl border border-teal-200 shadow-sm col-span-2 sm:col-span-1">
-          <span className="text-xs font-semibold text-teal-800 block">Duplicate Clusters</span>
+        <div className="bg-orange-50/70 p-3.5 rounded-xl border border-orange-300 shadow-sm">
+          <span className="text-xs font-semibold text-orange-900 block truncate">Predicted Risk</span>
+          <span className="text-2xl font-bold text-orange-700 mt-1 block">{predictedRiskCount}</span>
+          <span className="text-[10px] text-orange-700 mt-0.5 block">Orange + Red tier</span>
+        </div>
+        <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 shadow-sm">
+          <span className="text-xs font-semibold text-slate-700 block truncate">Green / Yellow</span>
+          <span className="text-2xl font-bold text-slate-800 mt-1 block">{greenYellowCount}</span>
+          <span className="text-[10px] text-slate-500 mt-0.5 block">No elevated risk / low</span>
+        </div>
+        <div className="bg-teal-50/70 p-3.5 rounded-xl border border-teal-200 shadow-sm col-span-2 sm:col-span-1">
+          <span className="text-xs font-semibold text-teal-800 block truncate">Duplicate Clusters</span>
           <span className="text-2xl font-bold text-teal-700 mt-1 block">{duplicateAlertCount}</span>
+          <span className="text-[10px] text-teal-600 mt-0.5 block">RAG linked cases</span>
         </div>
       </div>
 
@@ -231,14 +285,18 @@ export default function OfficerDashboard({ departments = [] }) {
             const isSensitive = t.sensitive;
             const isIdentityHiding = t.identity_hiding;
             const hasDuplicateSuggestion = Boolean(t.suggested_incident_id);
-            const isSlaBreached = Boolean(t.sla_breach_risk);
+            const isOverdue = Boolean(t.is_overdue);
+            const isElapsedHigh = (t.elapsed_ratio !== null && t.elapsed_ratio !== undefined) ? (t.elapsed_ratio >= 0.75) : Boolean(t.sla_breach_risk);
 
             return (
               <div 
                 key={t.grievance_id}
                 className={`bg-white rounded-2xl border transition-all shadow-sm p-6 space-y-4 ${
-                  isSlaBreached ? 'border-l-4 border-l-rose-500' :
-                  isSensitive ? 'border-l-4 border-l-amber-500' : 'border-slate-200'
+                  isOverdue ? 'border-l-4 border-l-rose-600' :
+                  t.sla_alert_tier === 'RED' ? 'border-l-4 border-l-red-500' :
+                  t.sla_alert_tier === 'ORANGE' ? 'border-l-4 border-l-amber-500' :
+                  t.sla_alert_tier === 'YELLOW' ? 'border-l-4 border-l-yellow-400' :
+                  isSensitive ? 'border-l-4 border-l-purple-500' : 'border-slate-200'
                 }`}
               >
                 {/* Header row */}
@@ -324,6 +382,51 @@ export default function OfficerDashboard({ departments = [] }) {
                         <p className="text-rose-800">Reason: {t.dispute_reason}</p>
                       </div>
                     )}
+
+                    {/* Phase 4: SLA Pre-Mortem Breach Analysis Box */}
+                    {(t.sla_alert_tier === 'ORANGE' || t.sla_alert_tier === 'RED' || t.sla_alert_tier === 'OVERDUE' || t.sla_premortem_explanation) && (
+                      <div className={`p-4 rounded-xl border text-xs shadow-sm transition-all ${
+                        t.sla_alert_tier === 'RED' || t.sla_alert_tier === 'OVERDUE'
+                          ? 'bg-rose-50/70 border-rose-300 text-rose-950'
+                          : 'bg-amber-50/70 border-amber-300 text-amber-950'
+                      }`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2 pb-2 border-b border-black/5">
+                          <div className="flex items-center space-x-2 font-bold">
+                            <AlertTriangle className={`w-4 h-4 ${t.sla_alert_tier === 'RED' || t.sla_alert_tier === 'OVERDUE' ? 'text-rose-600' : 'text-amber-600'}`} />
+                            <span className="font-extrabold uppercase tracking-wide text-xs">
+                              [ESTIMATE] Pre-Mortem Breach Analysis
+                            </span>
+                          </div>
+                          <div className="flex items-center space-x-2">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              t.sla_alert_tier === 'RED' ? 'bg-rose-200 text-rose-900' :
+                              t.sla_alert_tier === 'OVERDUE' ? 'bg-red-800 text-white' :
+                              'bg-amber-200 text-amber-900'
+                            }`}>
+                              Tier: {t.sla_alert_tier || 'ORANGE'}
+                            </span>
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-slate-200 font-semibold text-slate-600">
+                              Model: {t.sla_premortem_actor || t.premortem_actor || 'Pending'}
+                            </span>
+                          </div>
+                        </div>
+                        
+                        <p className="leading-relaxed font-medium text-slate-800 mb-2.5">
+                          {t.sla_premortem_explanation || (
+                            t.sla_sample_size
+                              ? `[ESTIMATE] Based on ${t.sla_sample_size} resolved cases showing historical delay patterns, this grievance has elevated risk of delay. Recommended Action: Review with the responsible department (${t.department_id || 'responsible department'}), confirm an assigned owner, and set an agreed completion date.`
+                              : `[ESTIMATE] Based on historical empirical delay patterns and elapsed SLA time, this grievance has elevated risk of delay. Recommended Action: Review with the responsible department (${t.department_id || 'responsible department'}), confirm an assigned owner, and set an agreed completion date.`
+                          )}
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 pt-2 border-t border-black/5">
+                          <span><strong>Delay Risk:</strong> {t.sla_risk_score !== null && t.sla_risk_score !== undefined ? `${(t.sla_risk_score * 100).toFixed(1)}%` : 'Elevated'}</span>
+                          <span><strong>Sample Size:</strong> {t.sla_sample_size !== null && t.sla_sample_size !== undefined ? `${t.sla_sample_size} cases` : 'N/A'}</span>
+                          <span><strong>Evidence Level:</strong> {t.sla_fallback_level || 'L3_category'}</span>
+                          <span className="text-[10px] text-slate-400 italic">Predictive advisory only</span>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Right col: Governance & SLA Status */}
@@ -353,19 +456,30 @@ export default function OfficerDashboard({ departments = [] }) {
                     </div>
 
                     {/* SLA Monitor */}
-                    <div className="pt-2 border-t border-slate-200">
-                      <div className="flex items-center justify-between mb-1">
+                    <div className="pt-2 border-t border-slate-200 space-y-1">
+                      <div className="flex items-center justify-between">
                         <span className="font-semibold text-slate-600">SLA Due Date:</span>
-                        {isSlaBreached && (
-                          <span className="px-2 py-0.5 bg-rose-500 text-white font-bold rounded text-[10px] uppercase animate-pulse">
-                            Escalation Alert
-                          </span>
-                        )}
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          t.sla_alert_tier === 'RED' ? 'bg-rose-600 text-white animate-pulse' :
+                          t.sla_alert_tier === 'ORANGE' ? 'bg-amber-500 text-white' :
+                          t.sla_alert_tier === 'YELLOW' ? 'bg-yellow-400 text-slate-900' :
+                          'bg-emerald-100 text-emerald-800'
+                        }`}>
+                          {t.sla_alert_tier || 'GREEN'}
+                        </span>
                       </div>
                       <p className="font-mono font-semibold text-slate-800">{t.sla_due_date || 'Within SLA'}</p>
-                      {isSlaBreached && (
-                        <p className="text-rose-600 font-bold mt-1">Elapsed time &gt;= 75% of {t.sla_days} days SLA!</p>
+                      {t.sla_risk_score !== null && t.sla_risk_score !== undefined && (
+                        <div className="flex items-center justify-between text-[11px] text-slate-500">
+                          <span>Delay Risk (ESTIMATE):</span>
+                          <span className="font-bold font-mono text-slate-800">{(t.sla_risk_score * 100).toFixed(1)}%</span>
+                        </div>
                       )}
+                      {isOverdue ? (
+                        <p className="text-rose-600 font-bold text-[11px]">SLA Breached - Action Overdue</p>
+                      ) : isElapsedHigh ? (
+                        <p className="text-amber-600 font-bold text-[11px]">Elapsed time &gt;= 75% of {t.sla_days} days SLA</p>
+                      ) : null}
                     </div>
 
                     {/* Action Buttons */}
@@ -407,6 +521,8 @@ export default function OfficerDashboard({ departments = [] }) {
           })
         )}
       </div>
+      </>
+      )}
 
       {/* Audit Log Sliding Drawer */}
       {showAuditDrawer && (

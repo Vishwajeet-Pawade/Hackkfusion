@@ -92,6 +92,20 @@ class LiveGrievance(Base):
     suggested_incident_id = Column(String, nullable=True)
     sla_due_date = Column(String, nullable=True)
     sla_breach_risk = Column(Boolean, nullable=False, default=False)
+    sla_risk_score = Column(Float, nullable=True)
+    sla_alert_tier = Column(String, nullable=True, default="GREEN")
+    sla_last_alerted_tier = Column(String, nullable=True)
+    sla_fallback_level = Column(String, nullable=True)
+    sla_sample_size = Column(Integer, nullable=True)
+    sla_breach_count = Column(Integer, nullable=True)
+    elapsed_ratio = Column(Float, nullable=True)
+    sla_premortem_explanation = Column(Text, nullable=True)
+    sla_premortem_actor = Column(String, nullable=True)
+    sla_premortem_risk = Column(Float, nullable=True)
+    sla_premortem_sample_size = Column(Integer, nullable=True)
+    sla_premortem_breach_count = Column(Integer, nullable=True)
+    sla_premortem_days_elapsed = Column(Float, nullable=True)
+    is_overdue = Column(Boolean, nullable=False, default=False)
     dispute_count = Column(Integer, nullable=False, default=0)
     dispute_reason = Column(Text, nullable=True)
 
@@ -103,6 +117,8 @@ class AuditLog(Base):
     actor = Column(String, nullable=False) # AI_SYSTEM | HUMAN_OFFICER | CITIZEN
     model = Column(String, nullable=True)
     confidence = Column(Float, nullable=True)
+    risk_score = Column(Float, nullable=True) # Distinct empirical delay risk
+    sample_size = Column(Integer, nullable=True) # Historical cases sample size
     tool_action = Column(String, nullable=True)
     policy_rule = Column(String, nullable=True)
     reasoning = Column(Text, nullable=True)

@@ -162,68 +162,107 @@ Return ONLY a valid JSON object with the following fields:
         has_devanagari = bool(re.search(r'[\u0900-\u097F]', text))
         detected_lang = "mr" if has_devanagari and any(w in text for w in ["आहे", "पाणी", "रस्ता", "नाही", "खड्डा", "छत", "तुटले", "खूप", "करा"]) else ("hi" if has_devanagari else "en")
 
-        # Dynamic match against DB categories
+        # Dynamic semantic token extraction
+        input_words = set(re.findall(r'\b[a-zA-Z\u0900-\u097F]{3,}\b', lowered))
+        expanded = set(input_words)
+        for w in list(input_words):
+            if w.endswith('s'): expanded.add(w[:-1])
+            if w.endswith('es'): expanded.add(w[:-2])
+            if w.endswith('ed'): expanded.add(w[:-2])
+            if w.endswith('ing'): expanded.add(w[:-3])
+            if w in ('pothole', 'potholes'): expanded.update(['pothole', 'potholes'])
+            if w in ('road', 'roads'): expanded.update(['road', 'roads'])
+            if w in ('child', 'children'): expanded.update(['child', 'children'])
+            if w in ('wire', 'wires'): expanded.update(['wire', 'wires'])
+            if w in ('leak', 'leaks', 'leakage'): expanded.update(['leak', 'leakage', 'pipeline'])
+            if w in ('supply', 'supplied', 'supplies'): expanded.update(['supply'])
+
+        # Multilingual conceptual mappings (Marathi/Hindi to English domain tokens)
+        mr_concepts = {
+            'पाणी': ['water', 'pipeline', 'supply', 'leakage'],
+            'खड्डा': ['pothole', 'potholes', 'road', 'roads'],
+            'खड्डे': ['pothole', 'potholes', 'road', 'roads'],
+            'रस्ता': ['road', 'roads', 'pothole'],
+            'कचरा': ['sanitation', 'waste', 'garbage', 'dumping'],
+            'घाण': ['sanitation', 'waste', 'garbage'],
+            'सांडपाणी': ['drainage', 'sanitation', 'waste'],
+            'वीज': ['electricity', 'lighting', 'wire', 'power'],
+            'लाईट': ['electricity', 'lighting', 'light'],
+            'बिजली': ['electricity', 'power', 'lighting'],
+            'मुल': ['child', 'children', 'welfare'],
+            'मुले': ['child', 'children', 'welfare'],
+            'बाळ': ['child', 'children', 'welfare'],
+            'महिला': ['women', 'woman', 'welfare'],
+            'स्त्री': ['women', 'woman', 'welfare'],
+            'सुरक्षा': ['safety', 'protection'],
+            'संरक्षण': ['protection', 'safety'],
+            'आरोग्य': ['health', 'hospital', 'medical'],
+            'दवाखाना': ['health', 'hospital'],
+            'रुग्णालय': ['hospital', 'health'],
+            'शाळा': ['school', 'education'],
+            'बस': ['bus', 'transport'],
+            'शेती': ['agriculture', 'irrigation']
+        }
+        for mr_word, en_tokens in mr_concepts.items():
+            if mr_word in text:
+                expanded.update(en_tokens)
+
+        # Dynamic match against DB categories (never hard-code IDs)
+        def _score_category(cat: Dict[str, Any]) -> float:
+            cat_name = (cat.get('category') or '').lower()
+            subcat_name = (cat.get('subcategory') or '').lower()
+
+            stop_words = {'and', 'or', 'the', 'in', 'of', 'for', 'a', 'an', 'issue', 'concern', 'request', 'service'}
+            subcat_tokens = {w for w in re.findall(r'\b[a-zA-Z]{3,}\b', subcat_name) if w not in stop_words}
+            cat_tokens = {w for w in re.findall(r'\b[a-zA-Z]{3,}\b', cat_name) if w not in stop_words}
+
+            score = 0.0
+            # Subcategory word match (+5 per word)
+            matching_subcat = expanded.intersection(subcat_tokens)
+            score += len(matching_subcat) * 5.0
+
+            # Category word match (+2.5 per word)
+            matching_cat = expanded.intersection(cat_tokens)
+            score += len(matching_cat) * 2.5
+
+            # Multi-word phrase matching
+            for phrase in [subcat_name, cat_name]:
+                clean_phrase = phrase.replace('/', ' ').replace('-', ' ')
+                parts = [p.strip() for p in clean_phrase.split() if len(p.strip()) > 3 and p.strip() not in stop_words]
+                for i in range(len(parts) - 1):
+                    two_word = f'{parts[i]} {parts[i+1]}'
+                    if two_word in lowered:
+                        score += 6.0
+
+            # Sensitive topic alignment: if grievance contains sensitive/threat tokens and category is sensitive
+            # Give boost ONLY if the category already has some topic overlap!
+            is_cat_sensitive = str(cat.get('sensitive', '')).lower() in ('true', '1')
+            if score > 0 and is_cat_sensitive:
+                if any(w in lowered or w in expanded for w in ['safety', 'threat', 'protection', 'harassment', 'danger', 'hazard', 'exposed', 'abuse', 'urgent', 'confidential']):
+                    score += 4.0
+
+            return score
+
         best_cat = None
-        best_score = 0
-        translated_topic = "General citizen grievance reported"
+        best_score = 0.0
 
-        # Semantic colloquial translations
-        if any(w in text for w in ["पाणी", "नल", "water", "leakage", "फूट गई", "गळती"]):
-            translated_topic = f"Drinking water supply pipeline leakage and irregular supply reported in {detected_taluka}"
-            for cat in categories:
-                if "water" in cat['category'].lower() or "pipeline" in cat['subcategory'].lower():
-                    best_score = 10
-                    best_cat = cat
-                    break
-
-        elif any(w in text for w in ["रस्ता", "खड्डा", "खड्डे", "सडक", "road", "pothole", "तुटला"]):
-            translated_topic = f"Severe potholes and damaged road condition causing traffic hazard reported in {detected_taluka}"
-            for cat in categories:
-                if "road" in cat['category'].lower() or "pothole" in cat['subcategory'].lower():
-                    best_score = 10
-                    best_cat = cat
-                    break
-
-        elif any(w in text for w in ["कचरा", "घाण", "सांडपाणी", "garbage", "waste", "drain"]):
-            translated_topic = f"Sanitation issue, uncollected waste accumulation, and open drainage overflow in {detected_taluka}"
-            for cat in categories:
-                if "sanitation" in cat['category'].lower() or "waste" in cat['subcategory'].lower():
-                    best_score = 10
-                    best_cat = cat
-                    break
-
-        elif any(w in text for w in ["वीज", "लाईट", "बिजली", "power", "electricity", "light"]):
-            translated_topic = f"Frequent electrical power outages and street lighting failure in {detected_taluka}"
-            for cat in categories:
-                if "electric" in cat['category'].lower() or "power" in cat['category'].lower():
-                    best_score = 10
-                    best_cat = cat
-                    break
-
-        elif any(w in text for w in ["बस", "bus", " shelter", "थांबा", "stop"]):
-            translated_topic = f"Public transport infrastructure damage: damaged bus shelter roof and seating issue in {detected_taluka}"
-            for cat in categories:
-                if "transport" in cat['category'].lower() or "bus" in cat['subcategory'].lower():
-                    best_score = 10
-                    best_cat = cat
-                    break
-
-        elif any(w in text for w in ["safety", "threat", "child", "सुरक्षा", "बाळ", "संरक्षण", "मुल"]):
-            translated_topic = f"Confidential child welfare / public safety concern reported in {detected_taluka}"
-            for cat in categories:
-                if cat.get("sensitive"):
-                    best_score = 12
-                    best_cat = cat
-                    break
-
-        if not best_cat and categories:
-            best_cat = categories[0]
+        if categories:
+            scored_cats = [(c, _score_category(c)) for c in categories]
+            scored_cats.sort(key=lambda x: x[1], reverse=True)
+            if scored_cats and scored_cats[0][1] > 0:
+                best_cat, best_score = scored_cats[0]
+            else:
+                best_cat = categories[0]
 
         is_sensitive = best_cat.get("sensitive", False) if best_cat else False
         is_identity_hiding = best_cat.get("identity_hiding", False) if best_cat else False
         urgency = "HIGH" if ("urgent" in lowered or "danger" in lowered or "threat" in lowered or "accident" in lowered or "तातडीने" in text or "त्वरित" in text or is_sensitive) else (best_cat.get("default_priority", "MEDIUM") if best_cat else "MEDIUM")
 
-        # English translation normalization
+        # Dynamic translation topic and description
+        cat_title = best_cat.get("category", "Civic Grievance") if best_cat else "Civic Grievance"
+        subcat_title = best_cat.get("subcategory", "General Issue") if best_cat else "General Issue"
+        translated_topic = f"{cat_title} ({subcat_title}) reported in {detected_taluka}"
+
         if detected_lang in ["mr", "hi"]:
             normalized_english = f"{translated_topic}. Citizen statement: '{text}'."
             translation_note = f"Translated from colloquial { 'Marathi' if detected_lang == 'mr' else 'Hindi' } to English for internal administration."
@@ -242,7 +281,7 @@ Return ONLY a valid JSON object with the following fields:
             "description": normalized_english,
             "translation_note": translation_note,
             "category_id_suggestion": best_cat["category_id"] if best_cat else "C001",
-            "category_name_suggestion": f"{best_cat['category']} - {best_cat['subcategory']}" if best_cat else "Roads and Infrastructure",
+            "category_name_suggestion": f"{cat_title} - {subcat_title}",
             "broad_location_taluka": detected_taluka,
             "broad_location_locality": "Main Ward Area",
             "urgency": urgency,

@@ -1,6 +1,8 @@
 # Python & virtual environment
 .venv/
 __pycache__/
+.pytest_cache/
+backend/.pytest_cache/
 *.py[cod]
 *$py.class
 *.sqlite3
@@ -17,6 +19,8 @@ frontend/.env.local
 
 # Node & Frontend
 node_modules/
+package-lock.json
+backend/package-lock.json
 dist/
 .vite/
 npm-debug.log*

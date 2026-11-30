@@ -1,10 +1,23 @@
+import os
 import sys
 import json
+import uuid
+import tempfile
 from pathlib import Path
 
 # Add backend to sys.path
 backend_dir = Path(__file__).resolve().parent
 sys.path.insert(0, str(backend_dir))
+
+# Configure isolated temp database so verification NEVER touches real grievance.db
+temp_db = Path(tempfile.gettempdir()) / f"verify_test_{uuid.uuid4().hex[:8]}.db"
+import database
+database.configure_db(str(temp_db))
+
+import main
+main.engine = database.engine
+main.SessionLocal = database.SessionLocal
+main.DB_PATH = database.DB_PATH
 
 from fastapi.testclient import TestClient
 from main import app, lifespan
@@ -186,6 +199,12 @@ def run_verification():
         assert "AI_SYSTEM" in actors
 
     print("\n=== ALL BACKEND ENDPOINTS AND AGENT LOGIC VERIFIED 100% OK! ===")
+    try:
+        database.engine.dispose()
+        if temp_db.exists():
+            temp_db.unlink()
+    except Exception:
+        pass
 
 if __name__ == "__main__":
     run_verification()

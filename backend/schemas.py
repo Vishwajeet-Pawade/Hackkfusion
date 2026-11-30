@@ -80,8 +80,63 @@ class GrievanceOut(BaseModel):
     suggested_incident_id: Optional[str] = None
     sla_due_date: Optional[str] = None
     sla_breach_risk: bool = False
+    sla_risk_score: Optional[float] = None
+    sla_alert_tier: Optional[str] = "GREEN"
+    sla_last_alerted_tier: Optional[str] = None
+    sla_fallback_level: Optional[str] = None
+    sla_sample_size: Optional[int] = None
+    sla_breach_count: Optional[int] = None
+    elapsed_ratio: Optional[float] = None
+    sla_premortem_explanation: Optional[str] = None
+    sla_premortem_actor: Optional[str] = None
+    sla_premortem_risk: Optional[float] = None
+    sla_premortem_sample_size: Optional[int] = None
+    sla_premortem_breach_count: Optional[int] = None
+    sla_premortem_days_elapsed: Optional[float] = None
+    is_overdue: bool = False
     dispute_count: int = 0
     dispute_reason: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+class SLARiskOut(BaseModel):
+    grievance_id: str
+    category_id: Optional[str] = None
+    taluka: Optional[str] = None
+    department_id: Optional[str] = None
+    sla_days: int
+    sla_due_date: str
+    elapsed_ratio: float
+    hours_remaining: float
+    base_risk: float
+    raw_risk: float
+    risk: float
+    alert_tier: str
+    status_label: str
+    is_already_breached: bool
+    days_overdue: int
+    sample_size: int
+    breach_count: int
+    fallback_level_used: str
+    neutral_prior: float
+    suggested_action: str
+    similar_case_ids: List[str] = []
+    premortem_explanation: Optional[str] = None
+    premortem_actor: Optional[str] = None
+    label: str = "ESTIMATE"
+
+    class Config:
+        from_attributes = True
+
+class PreMortemResponse(BaseModel):
+    grievance_id: str
+    tier: str
+    premortem_explanation: Optional[str] = None
+    premortem_actor: Optional[str] = None
+    premortem_generated: bool = False
+    label: str = "ESTIMATE"
+    computed_facts: Optional[dict] = None
 
     class Config:
         from_attributes = True
@@ -117,6 +172,8 @@ class AuditLogOut(BaseModel):
     actor: str
     model: Optional[str] = None
     confidence: Optional[float] = None
+    risk_score: Optional[float] = None
+    sample_size: Optional[int] = None
     tool_action: Optional[str] = None
     policy_rule: Optional[str] = None
     reasoning: Optional[str] = None

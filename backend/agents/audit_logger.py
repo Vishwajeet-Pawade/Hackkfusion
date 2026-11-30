@@ -18,6 +18,8 @@ class AuditLogger:
         policy_rule: str,
         reasoning: str,
         confidence: Optional[float] = None,
+        risk_score: Optional[float] = None,
+        sample_size: Optional[int] = None,
         model: str = "gemini-2.5-flash"
     ) -> AuditLog:
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -26,6 +28,8 @@ class AuditLogger:
             actor=actor,
             model=model,
             confidence=confidence,
+            risk_score=risk_score,
+            sample_size=sample_size,
             tool_action=tool_action,
             policy_rule=policy_rule,
             reasoning=reasoning,

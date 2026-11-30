@@ -1,6 +1,7 @@
 import os
 import re
 import math
+from pathlib import Path
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
@@ -58,7 +59,14 @@ class RAGDuplicateAgent:
     """
 
     def __init__(self, chroma_path: Optional[str] = None):
-        self.chroma_path = chroma_path or os.getenv("CHROMA_PATH", "./chroma_db")
+        if not chroma_path:
+            env_path = os.getenv("CHROMA_PATH", "./chroma_db")
+            if not os.path.isabs(env_path):
+                backend_dir = Path(__file__).resolve().parent.parent
+                chroma_path = str((backend_dir / env_path).resolve())
+            else:
+                chroma_path = env_path
+        self.chroma_path = chroma_path
         self.collection_name = "grievance_history_rag"
         self.client = None
         self.collection = None
