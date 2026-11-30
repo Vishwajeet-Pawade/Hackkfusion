@@ -23,12 +23,14 @@ from agents import (
     IntakeAgent, RAGDuplicateAgent, PolicyGateAgent,
     SLAPredictor, AuditLogger
 )
+from agents.priority_scorer import PriorityScorer, compute_priority
 
 # Initialize AI Agents
 intake_agent = IntakeAgent()
 rag_agent = RAGDuplicateAgent()
 policy_agent = PolicyGateAgent()
 sla_predictor = SLAPredictor()
+priority_scorer = PriorityScorer()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -133,16 +135,12 @@ def get_live_grievances(
     records = query.order_by(desc(LiveGrievance.submission_date), desc(LiveGrievance.grievance_id)).all()
     
     # Recalculate live SLA breach risks on read
-    category_risk_cache: Dict[str, Optional[str]] = {}
     for r in records:
         if r.status not in ["Resolved", "Closed"]:
-            cat_id = r.category_id or "UNKNOWN"
-            if cat_id not in category_risk_cache:
-                pred = sla_predictor.predict_delay(r.category_id, r.sla_days, db)
-                category_risk_cache[cat_id] = pred.get("risk")
-            pred_risk = category_risk_cache[cat_id]
-            sla_info = sla_predictor.calculate_sla(r.submission_date, r.sla_days, predicted_risk=pred_risk)
-            r.sla_breach_risk = sla_info["sla_breach_risk"]
+            sla_info = sla_predictor.calculate_sla(r.submission_date, r.sla_days)
+            # Elapsed-time breach can trigger alarm; never erase a True flag set by creation alarm
+            if sla_info["sla_breach_risk"]:
+                r.sla_breach_risk = True
     db.commit()
     return records
 
@@ -157,6 +155,85 @@ def get_grievance_by_id(grievance_id: str, db: Session = Depends(get_db)):
             return hist
         raise HTTPException(status_code=404, detail="Grievance not found")
     return record
+
+@app.get("/api/grievances/{grievance_id}/evidence")
+def get_grievance_evidence(grievance_id: str, db: Session = Depends(get_db)):
+    """
+    Read-only evidence inspection endpoint.
+    Retrieves top similar past cases, evidence verdict, predicted delay reason, and explainable priority breakdown.
+    Does NOT write anything to the database.
+    """
+    record = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not record:
+        record = db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id == grievance_id).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="Grievance not found")
+
+    complaint_text = record.complaint_text or ""
+    category_id = record.category_id or "C001"
+    sla_days = getattr(record, "sla_days", 7) or 7
+    sensitive = getattr(record, "sensitive", False) or False
+
+    # 1. Retrieve top 3 similar past cases
+    similar_raw = rag_agent.retrieve_similar_cases(complaint_text, n_results=3, db=db)
+    similar_cases = []
+    for c in similar_raw:
+        snippet_raw = str(c.get("complaint_text") or "")
+        snippet = snippet_raw[:160]
+        similar_cases.append({
+            "id": c.get("grievance_id"),
+            "grievance_id": c.get("grievance_id"),
+            "category": c.get("category", ""),
+            "subcategory": c.get("subcategory", ""),
+            "similarity": round(float(c.get("similarity", 0.0)), 3),
+            "days_to_resolve": c.get("days_to_resolve"),
+            "citizen_feedback": c.get("citizen_feedback") or "Not provided",
+            "resolution_actor": c.get("resolution_actor") or "OFFICER",
+            "status": c.get("status") or "Resolved",
+            "snippet": snippet,
+        })
+
+    # 2. Compute evidence verdict
+    evidence_data = rag_agent.compute_evidence(similar_raw, category_id)
+
+    # 3. Predict SLA delay
+    delay_pred = sla_predictor.predict_delay(category_id, sla_days, db)
+
+    # 4. Explainable priority breakdown
+    cat_obj = db.query(Category).filter(Category.category_id == category_id).first()
+    cat_default_priority = cat_obj.default_priority if cat_obj else "MEDIUM"
+    if evidence_data.get("verdict") in ("WEAK", "NO_PRECEDENT"):
+        eff_start_severity = "MEDIUM"
+    else:
+        eff_start_severity = cat_default_priority or "MEDIUM"
+
+    priority_res = priority_scorer.score(
+        category_default_priority=eff_start_severity,
+        urgency="MEDIUM",
+        sensitive=sensitive,
+        complaint_text=complaint_text,
+        duplicate_count=0
+    )
+
+    return {
+        "grievance_id": grievance_id,
+        "similar_cases": similar_cases,
+        "evidence": {
+            "verdict": evidence_data.get("verdict"),
+            "score": evidence_data.get("score"),
+            "reasons": evidence_data.get("reasons", []),
+            "agree_count": evidence_data.get("agree_count", 0),
+            "failed_count": evidence_data.get("failed_count", 0),
+            "median_days": evidence_data.get("median_days")
+        },
+        "predicted_delay_reason": delay_pred.get("reason"),
+        "priority_details": {
+            "parts": priority_res.get("parts"),
+            "reasons": priority_res.get("reasons"),
+            "score": priority_res.get("score"),
+            "label": priority_res.get("label")
+        }
+    }
 
 @app.post("/api/intake", response_model=IntakeResponse)
 def analyze_intake(request: IntakeRequest, db: Session = Depends(get_db)):
@@ -245,6 +322,21 @@ def create_grievance(
     retrieved_case_ids = [c["grievance_id"] for c in similar_cases]
     evidence_data = rag_agent.compute_evidence(similar_cases, category_id)
 
+    # Priority Scoring: explainable multi-factor priority
+    cat_default_priority = cat_obj.default_priority if cat_obj else "MEDIUM"
+    if evidence_data.get("verdict") in ("WEAK", "NO_PRECEDENT"):
+        start_severity = "MEDIUM"
+    else:
+        start_severity = cat_default_priority or "MEDIUM"
+
+    priority_res = priority_scorer.score(
+        category_default_priority=start_severity,
+        urgency=intake_data.get("urgency", "MEDIUM"),
+        sensitive=pre_sensitive,
+        complaint_text=complaint_raw,
+        duplicate_count=0
+    )
+
     # Step 3: Incident Matching & Duplicate Clustering (Multi-stage multilingual pipeline)
     # If category/payload is sensitive or identity_hiding, skip clustering: decision NEW_INCIDENT
     auto_group_id = None
@@ -294,10 +386,20 @@ def create_grievance(
     if sensitive or identity_hiding:
         auto_group_id = None
         suggested_group_id = None
+        if not pre_sensitive:
+            priority_res = priority_scorer.score(
+                category_default_priority=start_severity,
+                urgency=intake_data.get("urgency", "MEDIUM"),
+                sensitive=True,
+                complaint_text=complaint_raw,
+                duplicate_count=0
+            )
 
     # Step 5: SLA Prediction
     delay_pred = sla_predictor.predict_delay(category_id, sla_days, db)
-    sla_calc = sla_predictor.calculate_sla(now_str, sla_days, predicted_risk=delay_pred.get("risk"))
+    # The predicted-delay alarm (LIKELY_BREACH) may set sla_breach_risk only when evidence verdict is STRONG
+    eff_pred_risk = delay_pred.get("risk") if evidence_data.get("verdict") == "STRONG" else None
+    sla_calc = sla_predictor.calculate_sla(now_str, sla_days, predicted_risk=eff_pred_risk)
 
     # Step 6: Initial Status determination
     initial_status = "In Progress"
@@ -349,7 +451,7 @@ def create_grievance(
         status=initial_status,
         resolution_text=resolution_text,
         citizen_feedback="Not yet provided",
-        priority=payload.priority or cat_obj.default_priority if cat_obj else "MEDIUM",
+        priority=priority_res["label"],
         sla_days=sla_days,
         sensitive=sensitive,
         identity_hiding=identity_hiding,
@@ -422,6 +524,16 @@ def create_grievance(
         confidence=None
     )
 
+    AuditLogger.log(
+        db=db,
+        actor="AI_SYSTEM",
+        grievance_id=new_id,
+        tool_action="PRIORITY_SCORE",
+        policy_rule="EXPLAINABLE_MULTI_FACTOR_PRIORITY",
+        reasoning=f"Priority {priority_res['label']} (score: {priority_res['score']}). Parts: {priority_res['parts']}. Reasons: {'; '.join(priority_res['reasons'])}",
+        confidence=None
+    )
+
     if not (sensitive or identity_hiding) and match_res.get("decision") in ("MATCH", "REVIEW"):
         target_group = auto_group_id or suggested_group_id
         AuditLogger.log(
@@ -434,18 +546,17 @@ def create_grievance(
             confidence=match_res["confidence"]
         )
 
-    # Step 8: If routine auto-routed, trigger mock webhook work order
-    if policy_status == "AUTO_ROUTED":
-        mock_order = WorkOrderRequest(
+    # Step 8: Autonomous Action Execution (Feature 06: Assignment, Webhook Dispatch & Notifications)
+    try:
+        from agents.action_agent import ActionAgent
+        action_agent = ActionAgent()
+        action_agent.execute_for_grievance(
+            db=db,
             grievance_id=new_id,
-            department_id=dept_id,
-            category_id=category_id,
-            action_type="DISPATCH_WORK_ORDER",
-            taluka=taluka,
-            locality=locality,
-            priority=live_ticket.priority
+            language=intake_data.get("detected_language", "en")
         )
-        dispatch_work_order(mock_order, db=db)
+    except Exception as e:
+        print(f"[ActionAgent] Execution note for {new_id}: {e}")
 
     return live_ticket
 
@@ -630,6 +741,10 @@ def health_check():
         "service": "District Grievance AI",
         "timestamp": datetime.now().isoformat()
     }
+
+# Feature 06 - Autonomous Action Agent Routes
+from actions_router import router as actions_router
+app.include_router(actions_router)
 
 # MCP Routes (called by TypeScript MCP server)
 from mcp_routes import router as mcp_router

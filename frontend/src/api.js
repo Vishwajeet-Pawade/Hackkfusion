@@ -92,3 +92,9 @@ export async function fetchAuditLogs(params = {}) {
   const res = await fetch(`${API_BASE}/audit-logs${query ? `?${query}` : ''}`);
   return res.json();
 }
+
+export async function fetchGrievanceEvidence(id) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(id)}/evidence`);
+  if (!res.ok) throw new Error('Failed to fetch evidence dossier');
+  return res.json();
+}

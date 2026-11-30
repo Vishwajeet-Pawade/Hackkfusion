@@ -3,12 +3,14 @@ import {
   ShieldAlert, AlertTriangle, Users, RefreshCw, CheckCircle, CheckCircle2, Eye,
   X, ChevronRight, ChevronDown, Layers, Lock, UserCheck,
   MessageSquare, MapPin, Calendar, ArrowLeft, User, Phone, FileText, Filter,
-  Camera, ExternalLink, Clock, Building2, Search, ShieldCheck
+  Camera, ExternalLink, Clock, Building2, Search, ShieldCheck, Zap
 } from 'lucide-react';
 import {
   fetchLiveGrievances, confirmIncidentGroup, assignGrievance,
   updateGrievanceStatus, fetchAuditLogs, fetchClusterReport, fetchClusterMembers
 } from '../api';
+import EvidenceCard from './EvidenceCard';
+import ActionCenter from './ActionCenter';
 
 // ── Language Configuration ───────────────────────────────────────────────────
 const LANG_CONFIG = {
@@ -234,6 +236,9 @@ function TicketReportCard({ ticket, onBack }) {
             )}
           </div>
         )}
+
+        {/* Evidence Card & Explainable Priority Dossier */}
+        <EvidenceCard grievanceId={ticket.grievance_id} />
       </div>
     </div>
   );
@@ -1120,10 +1125,39 @@ export default function OfficerDashboard({ departments = [] }) {
               {pendingGroupsCount} {pendingGroupsCount === 1 ? 'Group' : 'Groups'}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setViewTab('actions')}
+            className={`flex items-center gap-2 px-5 py-3.5 text-sm font-bold border-b-2 transition-all cursor-pointer ${
+              viewTab === 'actions'
+                ? 'border-emerald-600 text-emerald-900 bg-emerald-50/60 rounded-t-lg'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Zap size={16} className="text-emerald-600" />
+            <span>Autonomous Action Center</span>
+          </button>
         </div>
 
         {/* ── Tab Content ── */}
-        {viewTab === 'similar' ? (
+        {viewTab === 'actions' ? (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between pb-1">
+              <span className="text-xs text-slate-600 font-medium">
+                Live autonomous execution of department assignments, webhooks, and simulated citizen notifications.
+              </span>
+              <button
+                type="button"
+                onClick={() => setViewTab('all')}
+                className="text-xs font-bold text-blue-800 hover:text-blue-950 flex items-center gap-1 cursor-pointer"
+              >
+                ← Back to All Complaints Queue
+              </button>
+            </div>
+            <ActionCenter />
+          </div>
+        ) : viewTab === 'similar' ? (
           <div className="space-y-4">
             <div className="flex items-center justify-between pb-1">
               <span className="text-xs text-slate-600 font-medium">

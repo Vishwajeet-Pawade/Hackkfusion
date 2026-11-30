@@ -170,6 +170,7 @@ class ActionAgent:
             "sla_due_date": ticket.sla_due_date,
             "sla_breach_risk": bool(ticket.sla_breach_risk),
             "incident_group_id": ticket.incident_group_id,
+            "possible_duplicate_of": ticket.incident_group_id or ticket.suggested_incident_id,
             "timestamp": now_str,
         }
 
@@ -205,13 +206,16 @@ class ActionAgent:
         db.commit()
         db.refresh(log_row)
 
+        possible_dup = ticket.incident_group_id or ticket.suggested_incident_id
+        dup_text = f" (possible duplicate of {possible_dup})" if possible_dup else ""
+
         AuditLogger.log(
             db=db,
             actor="AI_SYSTEM",
             grievance_id=ticket.grievance_id,
             tool_action="TOOL_DISPATCH_WEBHOOK",
             policy_rule="EXTERNAL_WORKFLOW_TRIGGER",
-            reasoning=f"Dispatched {action_type} ({exec_mode}, HTTP {http_status}) to {mock_webhook_id}. WorkOrder={work_order_id}.",
+            reasoning=f"Dispatched {action_type} ({exec_mode}, HTTP {http_status}) to {mock_webhook_id}. WorkOrder={work_order_id}.{dup_text}",
             confidence=ticket.ai_confidence,
             model=self.model_name,
         )
