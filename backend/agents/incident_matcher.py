@@ -110,7 +110,8 @@ class IncidentMatchingPipeline:
                 LiveGrievance.broad_location_taluka.ilike(f"%{incident.taluka}%"),
                 LiveGrievance.status.in_([
                     "In Progress", "Open", "Assigned", "Pending Review",
-                    "Reopened - Dispute Under Review"
+                    "Reopened - Dispute Under Review",
+                    "Resolved - awaiting citizen confirmation", "Proposed Resolved"
                 ]),
                 LiveGrievance.sensitive.isnot(True),
                 LiveGrievance.identity_hiding.isnot(True),

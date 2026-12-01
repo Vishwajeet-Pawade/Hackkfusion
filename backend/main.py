@@ -1,18 +1,21 @@
 import os
+import re
 import json
 import uuid
 import base64
-from datetime import datetime
+import hashlib
+from datetime import datetime, timedelta
 from contextlib import asynccontextmanager
 from typing import List, Optional
 
 from fastapi import FastAPI, Depends, HTTPException, Query, BackgroundTasks, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
 from database import engine, Base, get_db, SessionLocal
-from models import Category, Department, GrievanceHistory, LiveGrievance, AuditLog
+from models import Category, Department, GrievanceHistory, LiveGrievance, AuditLog, Reminder
 from schemas import (
     CategoryBase, DepartmentBase, GrievanceCreate, GrievanceOut,
     AssignRequest, StatusUpdateRequest, ConfirmGroupRequest,
@@ -32,6 +35,94 @@ rag_agent = RAGDuplicateAgent()
 policy_agent = PolicyGateAgent()
 sla_predictor = SLAPredictor()
 priority_scorer = PriorityScorer()
+
+_PRIORITY_LADDER = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+
+
+def _hash_contact(contact: Optional[str]) -> Optional[str]:
+    raw = (contact or "").strip()
+    if not raw:
+        return None
+    digits = re.sub(r"\D", "", raw)
+    norm = digits if len(digits) >= 6 else raw.lower()
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+
+
+def _bump_priority_one_level(current: Optional[str]) -> str:
+    cur = (current or "MEDIUM").strip().upper()
+    if cur in _PRIORITY_LADDER:
+        idx = _PRIORITY_LADDER.index(cur)
+        return _PRIORITY_LADDER[min(len(_PRIORITY_LADDER) - 1, idx + 1)]
+    return "HIGH"
+
+
+def _parse_dt(dt_str: Optional[str]) -> Optional[datetime]:
+    if not dt_str:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.strptime(str(dt_str).split(".")[0], fmt)
+        except ValueError:
+            pass
+    return None
+
+
+def _is_sla_passed(sla_due_date_str: Optional[str]) -> bool:
+    if os.getenv("DEMO_ALLOW_PAST_SLA", "false").strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    due_dt = _parse_dt(sla_due_date_str)
+    if not due_dt:
+        return False
+    return datetime.now() > due_dt
+
+
+def _notify_supervisor_five_stars(db: Session, ticket: LiveGrievance) -> None:
+    try:
+        from agents.action_agent import ActionAgent
+        action_agent = ActionAgent()
+        action_agent.ensure_tables()
+        dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()
+        cat_obj = db.query(Category).filter(Category.category_id == ticket.category_id).first()
+        assignee = (cat_obj.default_assignee if cat_obj and cat_obj.default_assignee else "Department Supervisor")
+        action_agent.send_status_notifications(
+            db, ticket, dept_obj, assignee=assignee, event_type="SLA_ESCALATION", language=ticket.original_language or "en"
+        )
+    except Exception as e:
+        print(f"[SupervisorEscalation] Note for {ticket.grievance_id}: {e}")
+
+
+def _auto_close_expired_confirmations(db: Session) -> None:
+    pending = (
+        db.query(LiveGrievance)
+        .filter(
+            LiveGrievance.status.in_(["Resolved - awaiting citizen confirmation", "Proposed Resolved"]),
+            LiveGrievance.awaiting_confirmation_since.isnot(None),
+        )
+        .all()
+    )
+    now = datetime.now()
+    now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+    changed = False
+    for t in pending:
+        awaiting_dt = _parse_dt(t.awaiting_confirmation_since)
+        if awaiting_dt and (now - awaiting_dt).total_seconds() >= 72 * 3600:
+            t.status = "Resolved"
+            t.resolution_date = now_str
+            t.awaiting_confirmation_since = None
+            if not t.citizen_feedback or t.citizen_feedback == "Not yet provided":
+                t.citizen_feedback = "Auto-closed after 72h with no citizen objection"
+            changed = True
+            AuditLogger.log(
+                db=db,
+                actor="AI_SYSTEM",
+                grievance_id=t.grievance_id,
+                tool_action="AUTO_CLOSE_72H_TIMEOUT",
+                policy_rule="CITIZEN_CONFIRMATION_72H_EXPIRY",
+                reasoning="Ticket automatically closed after 72 hours awaiting citizen confirmation with no dispute.",
+                confidence=1.0
+            )
+    if changed:
+        db.commit()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -117,6 +208,7 @@ def get_live_grievances(
     db: Session = Depends(get_db)
 ):
     """Retrieves all live grievances submitted through the portal."""
+    _auto_close_expired_confirmations(db)
     query = db.query(LiveGrievance)
     if status:
         query = query.filter(LiveGrievance.status.ilike(status))
@@ -148,6 +240,7 @@ def get_live_grievances(
 @app.get("/api/grievances/{grievance_id}", response_model=GrievanceOut)
 def get_grievance_by_id(grievance_id: str, db: Session = Depends(get_db)):
     """Retrieves a single live grievance by ID."""
+    _auto_close_expired_confirmations(db)
     record = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
     if not record:
         # Check history table as fallback
@@ -294,6 +387,7 @@ def create_grievance(
     new_id = f"GRV-LIVE-{count:04d}"
 
     complaint_raw = payload.complaint_text.strip()
+    contact_hash = _hash_contact(payload.citizen_contact)
 
     # Step 1: Intake Agent Analysis
     intake_data = intake_agent.process_intake(
@@ -301,6 +395,7 @@ def create_grievance(
         audio_base64=payload.audio_base64,
         db=db
     )
+    detected_lang = (intake_data.get("detected_language") or "en").strip().lower()
     confidence = intake_data.get("ai_confidence", 0.90)
     category_id = payload.category_id or intake_data.get("category_id_suggestion") or "C001"
 
@@ -377,6 +472,134 @@ def create_grievance(
         elif match_res.get("decision") == "REVIEW":
             suggested_group_id = match_res.get("suggested_incident_id")
 
+    # Task 1: Repeat-complaint detection (Same citizen contact hash + duplicate match + original unresolved)
+    # Sensitive tickets stay ungrouped, but the same citizen may still remind on their own ticket.
+    repeat_orig = None
+    if contact_hash:
+        matched_gid = match_res.get("matched_grievance_id") if match_res.get("decision") in ("MATCH", "REVIEW") else None
+        if matched_gid and not (pre_sensitive or pre_identity_hiding):
+            cand = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == matched_gid).first()
+            if cand and cand.citizen_contact_hash == contact_hash and cand.status not in ("Resolved", "Closed"):
+                repeat_orig = cand
+
+        if not repeat_orig:
+            own_open = (
+                db.query(LiveGrievance)
+                .filter(
+                    LiveGrievance.citizen_contact_hash == contact_hash,
+                    LiveGrievance.status.notin_(["Resolved", "Closed"]),
+                )
+                .order_by(desc(LiveGrievance.submission_date))
+                .all()
+            )
+            new_inc = rag_agent.pipeline.extract_incident(
+                text=complaint_raw,
+                normalized_hint=intake_data.get("description"),
+                category_hint=category_id,
+            )
+            for cand in own_open:
+                if bool(cand.sensitive) != bool(pre_sensitive or pre_identity_hiding):
+                    continue
+                cand_text = cand.original_complaint_text or cand.complaint_text or ""
+                cand_inc = rag_agent.pipeline.extract_incident(
+                    text=cand_text,
+                    normalized_hint=None,
+                    category_hint=cand.category_id,
+                )
+                cat_ok, _prob_ok, _cscore = rag_agent.pipeline.validate_category_and_problem(new_inc, cand_inc)
+                if not cat_ok and cand.category_id != category_id:
+                    continue
+                _lscore, _lm, loc_conflict, _lexp = rag_agent.pipeline.validate_location(new_inc, cand_inc)
+                if loc_conflict:
+                    continue
+                sim = rag_agent.pipeline.embedder.compute_similarity(
+                    new_inc.normalized_text or complaint_raw,
+                    cand_inc.normalized_text or cand_text,
+                )
+                if sim >= 0.55 or (cand.incident_group_id and cand.incident_group_id == auto_group_id):
+                    repeat_orig = cand
+                    break
+
+    if repeat_orig:
+        if not _is_sla_passed(repeat_orig.sla_due_date):
+            out_data = GrievanceOut.model_validate(repeat_orig).model_dump()
+            out_data.update({
+                "repeat_detected": True,
+                "new_ticket_created": False,
+                "reminder_added": False,
+                "message": f"Already registered as {repeat_orig.grievance_id}, expected by {repeat_orig.sla_due_date}",
+            })
+            return JSONResponse(status_code=200, content=out_data)
+
+        # SLA deadline HAS passed: max 1 reminder per 24h
+        last_rem_dt = _parse_dt(repeat_orig.last_reminder_at)
+        if last_rem_dt and (datetime.now() - last_rem_dt).total_seconds() < 24 * 3600:
+            out_data = GrievanceOut.model_validate(repeat_orig).model_dump()
+            out_data.update({
+                "repeat_detected": True,
+                "new_ticket_created": False,
+                "reminder_added": False,
+                "message": f"Already registered as {repeat_orig.grievance_id}; reminder cooldown active (max 1 reminder per 24h). Current stars: {repeat_orig.stars}/5",
+            })
+            return JSONResponse(status_code=200, content=out_data)
+
+        repeat_orig.repeat_count = (repeat_orig.repeat_count or 0) + 1
+        repeat_orig.stars = min(5, 1 + repeat_orig.repeat_count)
+        repeat_orig.last_reminder_at = now_str
+
+        safe_rem_text = (
+            policy_agent.mask_pii(complaint_raw)["masked_text"]
+            if (repeat_orig.sensitive or repeat_orig.identity_hiding)
+            else complaint_raw
+        )
+        rem_row = Reminder(
+            grievance_id=repeat_orig.grievance_id,
+            citizen_contact_hash=contact_hash,
+            complaint_text=safe_rem_text,
+            detected_language=detected_lang,
+            stars_after=repeat_orig.stars,
+            created_at=now_str,
+        )
+        db.add(rem_row)
+
+        escalation_notes = []
+        if repeat_orig.stars == 3:
+            old_p = repeat_orig.priority
+            repeat_orig.priority = _bump_priority_one_level(old_p)
+            escalation_notes.append(f"priority raised {old_p} -> {repeat_orig.priority}")
+        if repeat_orig.stars >= 5:
+            repeat_orig.sla_breach_risk = True
+            escalation_notes.append("SLA breach flagged and supervisor notified")
+
+        db.commit()
+        db.refresh(repeat_orig)
+
+        AuditLogger.log(
+            db=db,
+            actor="CITIZEN",
+            grievance_id=repeat_orig.grievance_id,
+            tool_action="REPEAT_REMINDER",
+            policy_rule="SLA_REPEAT_STAR_ESCALATION",
+            reasoning=(
+                f"Citizen sent repeat reminder after SLA ({repeat_orig.sla_due_date}). "
+                f"repeat_count={repeat_orig.repeat_count}, stars={repeat_orig.stars}/5. "
+                + ("; ".join(escalation_notes) if escalation_notes else "Standard reminder logged.")
+            ),
+            confidence=None,
+        )
+
+        if repeat_orig.stars >= 5:
+            _notify_supervisor_five_stars(db, repeat_orig)
+
+        out_data = GrievanceOut.model_validate(repeat_orig).model_dump()
+        out_data.update({
+            "repeat_detected": True,
+            "new_ticket_created": False,
+            "reminder_added": True,
+            "message": f"Reminder logged on {repeat_orig.grievance_id} (Stars: {repeat_orig.stars}/5)",
+        })
+        return JSONResponse(status_code=200, content=out_data)
+
     # Step 4: Policy Gate Enforcement
     policy_res = policy_agent.evaluate(
         category_id=category_id,
@@ -417,13 +640,34 @@ def create_grievance(
     eff_pred_risk = delay_pred.get("risk") if evidence_data.get("verdict") == "STRONG" else None
     sla_calc = sla_predictor.calculate_sla(now_str, sla_days, predicted_risk=eff_pred_risk)
 
-    # Step 6: Initial Status determination
+    # Step 6: Initial Status determination (Auto-Resolved + Confirmation Loop)
     initial_status = "In Progress"
     resolution_text = None
     ai_auto_closed = False
     resolution_actor = "NOT_RESOLVED"
+    awaiting_conf_since = None
 
-    if policy_status == "AUTO_RESOLVED":
+    is_guard_or_sensitive = bool(sensitive or identity_hiding or guard_res.get("triggered"))
+    allow_auto_res = bool(cat_obj.auto_resolution_allowed) if cat_obj else False
+
+    if (
+        not is_guard_or_sensitive
+        and allow_auto_res
+        and policy_status == "AUTO_ROUTED"
+        and evidence_data.get("verdict") == "STRONG"
+        and confidence >= 0.85
+    ):
+        initial_status = "Resolved - awaiting citizen confirmation"
+        precedent_str = ", ".join(retrieved_case_ids) if retrieved_case_ids else "historical records"
+        resolution_text = (
+            f"AI-suggested, based on similar past cases ({precedent_str}): "
+            f"Standard {subcategory_name} remediation steps prepared and routed to department. "
+            f"Physical field work is NOT claimed as completed; please confirm if fixed or report 'Not fixed'."
+        )
+        ai_auto_closed = True
+        resolution_actor = "AI_SYSTEM"
+        awaiting_conf_since = now_str
+    elif policy_status == "AUTO_RESOLVED":
         initial_status = "Resolved"
         resolution_text = f"Auto-resolved under policy {category_id}: standard automated routine process completed."
         ai_auto_closed = True
@@ -476,6 +720,13 @@ def create_grievance(
         data_origin="LIVE_PORTAL",
         citizen_name=policy_res["masked_name"],
         citizen_contact=policy_res["masked_contact"],
+        citizen_contact_hash=contact_hash,
+        repeat_count=0,
+        stars=1,
+        last_reminder_at=None,
+        original_language=detected_lang,
+        original_complaint_text=policy_res["masked_text"],
+        awaiting_confirmation_since=awaiting_conf_since,
         ai_summary=(
             f"Confidential {category_name} ({subcategory_name}) grievance held for mandatory human review."
             if (sensitive or identity_hiding)
@@ -640,13 +891,25 @@ def update_status(
     actor = payload.actor.upper()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    if payload.status.lower() in ["reopened", "disputed"] or payload.dispute_reason:
-        # Reopen on citizen dispute
+    if payload.status.lower() in ["reopened", "disputed", "not fixed", "not_fixed"] or payload.dispute_reason:
+        # Reopen on citizen dispute / Not fixed (+1 star and a new SLA)
         ticket.status = "Reopened - Dispute Under Review"
         ticket.dispute_count += 1
-        ticket.dispute_reason = payload.dispute_reason or "Citizen disputed resolution quality."
+        ticket.dispute_reason = payload.dispute_reason or "Citizen reported issue not fixed."
         ticket.policy_gate_status = "HUMAN_REVIEW_REQUIRED"
         ticket.resolution_date = None
+        ticket.awaiting_confirmation_since = None
+
+        ticket.repeat_count = (ticket.repeat_count or 0) + 1
+        ticket.stars = min(5, (ticket.stars or 1) + 1)
+        new_sla = sla_predictor.calculate_sla(now_str, ticket.sla_days or 7)
+        ticket.sla_due_date = new_sla["sla_due_date"]
+        ticket.sla_breach_risk = False
+
+        if ticket.stars == 3:
+            ticket.priority = _bump_priority_one_level(ticket.priority)
+        if ticket.stars >= 5:
+            ticket.sla_breach_risk = True
 
         db.commit()
         db.refresh(ticket)
@@ -657,17 +920,63 @@ def update_status(
             grievance_id=grievance_id,
             tool_action="CITIZEN_DISPUTE_REOPEN",
             policy_rule="CITIZEN_RIGHT_TO_DISPUTE",
-            reasoning=f"Ticket reopened by citizen. Dispute count: {ticket.dispute_count}. Reason: {ticket.dispute_reason}",
+            reasoning=(
+                f"Ticket reopened by citizen ('Not fixed'). Dispute count: {ticket.dispute_count}. "
+                f"Stars: {ticket.stars}/5. New SLA: {ticket.sla_due_date}. Reason: {ticket.dispute_reason}"
+            ),
+            confidence=1.0
+        )
+        if ticket.stars >= 5:
+            _notify_supervisor_five_stars(db, ticket)
+        return ticket
+
+    # Citizen confirmation closes awaiting-confirmation / Proposed Resolved ticket
+    if "CITIZEN" in actor and payload.status.lower() in ["resolved", "confirmed", "confirm", "closed"]:
+        ticket.status = "Resolved"
+        ticket.resolution_date = now_str
+        ticket.awaiting_confirmation_since = None
+        ticket.citizen_feedback = payload.citizen_feedback or "Confirmed fixed by citizen"
+
+        db.commit()
+        db.refresh(ticket)
+
+        AuditLogger.log(
+            db=db,
+            actor="CITIZEN",
+            grievance_id=grievance_id,
+            tool_action="CITIZEN_CONFIRM_RESOLUTION",
+            policy_rule="CITIZEN_CONFIRMATION_CLOSED",
+            reasoning=f"Citizen confirmed resolution and closed grievance. Feedback: {ticket.citizen_feedback}.",
             confidence=1.0
         )
         return ticket
 
-    # Normal officer update
-    ticket.status = payload.status
-    if payload.status.lower() == "resolved":
-        ticket.resolution_date = now_str
-        ticket.resolution_text = payload.resolution_text or "Resolved by department duty officer."
+    # Officer close goes to "Proposed Resolved" awaiting citizen confirmation (72h auto-close)
+    if payload.status.lower() in ["resolved", "proposed resolved"]:
+        ticket.status = "Proposed Resolved"
+        ticket.resolution_date = None
+        ticket.awaiting_confirmation_since = now_str
+        ticket.resolution_text = payload.resolution_text or "Proposed resolved by department duty officer."
         ticket.resolution_actor = actor
+        if payload.citizen_feedback:
+            ticket.citizen_feedback = payload.citizen_feedback
+
+        db.commit()
+        db.refresh(ticket)
+
+        AuditLogger.log(
+            db=db,
+            actor=actor,
+            grievance_id=grievance_id,
+            tool_action="OFFICER_PROPOSED_RESOLUTION",
+            policy_rule="OFFICER_CLOSE_AWAITING_CITIZEN_CONFIRM",
+            reasoning=f"Officer marked as Proposed Resolved (awaiting citizen confirmation / 72h auto-close). Resolution: {ticket.resolution_text}.",
+            confidence=1.0
+        )
+        return ticket
+
+    # Other status update
+    ticket.status = payload.status
     if payload.citizen_feedback:
         ticket.citizen_feedback = payload.citizen_feedback
 
@@ -684,6 +993,30 @@ def update_status(
         confidence=1.0
     )
 
+    return ticket
+
+
+@app.post("/api/grievances/{grievance_id}/expire-sla", response_model=GrievanceOut)
+def expire_sla_for_demo(grievance_id: str, db: Session = Depends(get_db)):
+    """Admin/demo endpoint: moves a ticket's SLA deadline into the past for repeat-reminder demos."""
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Live grievance not found")
+
+    past_due = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S")
+    ticket.sla_due_date = past_due
+    db.commit()
+    db.refresh(ticket)
+
+    AuditLogger.log(
+        db=db,
+        actor="HUMAN_OFFICER",
+        grievance_id=grievance_id,
+        tool_action="DEMO_EXPIRE_SLA",
+        policy_rule="ADMIN_DEMO_SLA_OVERRIDE",
+        reasoning=f"Moved SLA deadline to the past ({past_due}) for demo verification.",
+        confidence=1.0
+    )
     return ticket
 
 @app.post("/api/grievances/{grievance_id}/confirm-group", response_model=GrievanceOut)

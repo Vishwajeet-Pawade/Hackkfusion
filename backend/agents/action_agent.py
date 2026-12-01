@@ -122,7 +122,8 @@ class ActionAgent:
             ticket.department_id = dept_id
             if ticket.status in ("Open", "Pending Review", "In Progress"):
                 ticket.status = "Assigned"
-            ticket.resolution_actor = assignee
+            if not ticket.ai_auto_closed:
+                ticket.resolution_actor = assignee
             mode = "AUTO_ASSIGNED"
 
         db.commit()
@@ -153,6 +154,13 @@ class ActionAgent:
         mock_webhook_id = (dept_obj.mock_webhook_id if dept_obj and dept_obj.mock_webhook_id else f"MOCK-WEBHOOK-{ticket.department_id or 'D001'}")
         work_order_id = f"WO-{uuid.uuid4().hex[:8].upper()}"
 
+        is_protected = bool(ticket.sensitive or ticket.identity_hiding)
+        safe_summary = (
+            f"Confidential {ticket.category or 'District'} case held for mandatory officer review (location and identity details redacted)."
+            if is_protected
+            else (ticket.ai_summary or ticket.complaint_text[:200])
+        )
+
         payload = {
             "work_order_id": work_order_id,
             "mock_webhook_id": mock_webhook_id,
@@ -165,7 +173,7 @@ class ActionAgent:
             "priority": ticket.priority,
             "taluka": ticket.broad_location_taluka,
             "locality": "[REDACTED_LOCALITY]" if ticket.identity_hiding else ticket.broad_location_locality,
-            "summary": ticket.ai_summary or ticket.complaint_text[:200],
+            "summary": safe_summary,
             "policy_gate_status": ticket.policy_gate_status,
             "sla_due_date": ticket.sla_due_date,
             "sla_breach_risk": bool(ticket.sla_breach_risk),
@@ -251,8 +259,18 @@ class ActionAgent:
         created.append(wa_row)
 
         # 2. Email to Department Contact
+        is_protected = bool(ticket.sensitive or ticket.identity_hiding)
         dept_email = (dept_obj.contact_email_demo if dept_obj and dept_obj.contact_email_demo else "demo-dept@example.invalid")
-        email_subject = f"[{ticket.priority}] Grievance {ticket.grievance_id} — {ticket.category or 'District Issue'} ({ticket.broad_location_taluka})"
+        email_subject = (
+            f"[{ticket.priority}] Confidential Grievance {ticket.grievance_id} — {ticket.category or 'District Issue'}"
+            if is_protected
+            else f"[{ticket.priority}] Grievance {ticket.grievance_id} — {ticket.category or 'District Issue'} ({ticket.broad_location_taluka})"
+        )
+        email_summary = (
+            f"Confidential {ticket.category or 'District'} grievance held for mandatory human officer review (location and identity details redacted)."
+            if is_protected
+            else (ticket.ai_summary or ticket.complaint_text)
+        )
         email_body = (
             f"Department: {dept_obj.department_name if dept_obj else ticket.department_id}\n"
             f"Designated Assignee: {assignee}\n"
@@ -260,7 +278,7 @@ class ActionAgent:
             f"Taluka: {ticket.broad_location_taluka}\n"
             f"SLA Due Date: {ticket.sla_due_date}\n"
             f"Identity Protected: {bool(ticket.identity_hiding)}\n\n"
-            f"Normalized Summary:\n{ticket.ai_summary or ticket.complaint_text}"
+            f"Normalized Summary:\n{email_summary}"
         )
         email_row = ActionNotificationLog(
             grievance_id=ticket.grievance_id,
@@ -361,16 +379,25 @@ class ActionAgent:
         assign_res = self.assign_department_and_assignee(db, ticket, cat_obj, dept_obj)
 
         # 2. Webhook dispatch (for AUTO_ROUTED, SLA escalation, or explicit force_webhook)
-        webhook_row = None
+        # Task 5: When a complaint gets an escalation dispatch, it must also get its normal department work order.
+        webhook_rows: List[ActionWebhookLog] = []
         if (
             force_webhook
             or ticket.policy_gate_status == "AUTO_ROUTED"
             or ticket.sla_breach_risk
         ):
-            action_type = "SLA_ESCALATION_DISPATCH" if ticket.sla_breach_risk else "WORK_ORDER_DISPATCH"
-            webhook_row = self.dispatch_department_webhook(
-                db, ticket, dept_obj, action_type=action_type, assignee=assign_res["assignee"]
+            webhook_rows.append(
+                self.dispatch_department_webhook(
+                    db, ticket, dept_obj, action_type="WORK_ORDER_DISPATCH", assignee=assign_res["assignee"]
+                )
             )
+            if ticket.sla_breach_risk:
+                webhook_rows.append(
+                    self.dispatch_department_webhook(
+                        db, ticket, dept_obj, action_type="SLA_ESCALATION_DISPATCH", assignee=assign_res["assignee"]
+                    )
+                )
+        webhook_row = webhook_rows[-1] if webhook_rows else None
 
         # 3. Simulated WhatsApp & Email Notifications
         event_type = "SLA_ESCALATION" if ticket.sla_breach_risk else assign_res["mode"]

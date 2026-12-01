@@ -25,8 +25,19 @@ def _get_env_int(name: str, default: int) -> int:
         return default
 
 
+def _get_env_float(name: str, default: float) -> float:
+    val = os.getenv(name)
+    if val is None:
+        return default
+    try:
+        return float(str(val).strip())
+    except (ValueError, TypeError):
+        return default
+
+
 SENSITIVITY_GUARD_ENABLED: bool = _get_env_bool("SENSITIVITY_GUARD_ENABLED", True)
 SENSITIVITY_PRECEDENT_VOTES: int = _get_env_int("SENSITIVITY_PRECEDENT_VOTES", 2)
+SENSITIVITY_MIN_SIMILARITY: float = _get_env_float("SENSITIVITY_MIN_SIMILARITY", 0.45)
 
 # Multilingual sensitivity safety-net lexicon grouped by domain and language (en, mr, hi).
 # Matched using whole-word / whole-phrase token boundaries (not raw substrings).
@@ -96,6 +107,12 @@ SENSITIVITY_LEXICON: Dict[str, Dict[str, List[str]]] = {
             "groped",
             "unwanted touching",
             "indecent behavior",
+            "chhed-chhad",
+            "chhedchhad",
+            "chedchad",
+            "ched-chad",
+            "harrasment",
+            "molestaton",
             "women safety",
             "harassing women",
             "harassing girls",
@@ -168,6 +185,8 @@ SENSITIVITY_LEXICON: Dict[str, Dict[str, List[str]]] = {
             "threatening",
             "threatened",
             "threatens",
+            "threatning",
+            "thret",
             "threat to kill",
             "threat to life",
             "life threat",
@@ -177,6 +196,10 @@ SENSITIVITY_LEXICON: Dict[str, Dict[str, List[str]]] = {
             "blackmail",
             "blackmailing",
             "extortion",
+            "extorsion",
+            "dhamki",
+            "dhamkee",
+            "dhamaki",
         ],
         "mr": [
             "जीवे मारण्याची धमकी",
@@ -206,14 +229,20 @@ SENSITIVITY_LEXICON: Dict[str, Dict[str, List[str]]] = {
     "bribery_corruption": {
         "en": [
             "bribe",
+            "bribary",
             "bribery",
             "demanding bribe",
             "demanded bribe",
             "asking for bribe",
             "corruption",
+            "coruption",
             "kickback",
             "illegal gratification",
             "under the table",
+            "rishwat",
+            "rishvat",
+            "laach",
+            "lach",
         ],
         "mr": [
             "लाच",
@@ -237,8 +266,11 @@ SENSITIVITY_LEXICON: Dict[str, Dict[str, List[str]]] = {
             "child trafficking",
             "trafficking",
             "trafficked",
+            "traficking",
+            "traffiking",
             "kidnapping",
             "kidnapped",
+            "kidnaping",
             "abduction",
             "abducted",
             "bonded labor",
@@ -247,6 +279,8 @@ SENSITIVITY_LEXICON: Dict[str, Dict[str, List[str]]] = {
             "forced labour",
             "selling child",
             "selling children",
+            "tuskari",
+            "taskari",
         ],
         "mr": [
             "मानवी तस्करी",
@@ -287,7 +321,7 @@ def _compile_lexicon_patterns() -> List[Tuple[str, str, re.Pattern]]:
                 # Allow flexible whitespace inside multi-word phrases
                 escaped = re.sub(r"(\\ )+", r"\\s+", escaped)
                 pattern_str = f"(?<![{_TOKEN_CHAR_CLASS}]){escaped}(?![{_TOKEN_CHAR_CLASS}])"
-                flags = re.IGNORECASE if lang == "en" else 0
+                flags = re.IGNORECASE if clean_term.isascii() else 0
                 compiled.append((domain, clean_term, re.compile(pattern_str, flags)))
     return compiled
 
@@ -327,10 +361,15 @@ def assess_sensitivity(
             signals.append("intake_flag")
 
         if enabled:
-            # Signal 3: Precedent vote among top-3 similar historical cases
+            # Signal 3: Precedent vote among top-3 similar historical cases above similarity threshold
+            min_sim = _get_env_float("SENSITIVITY_MIN_SIMILARITY", SENSITIVITY_MIN_SIMILARITY)
             top_cases = list(similar_cases or [])[:3]
             sensitive_votes = sum(
-                1 for c in top_cases if isinstance(c, dict) and bool(c.get("sensitive"))
+                1
+                for c in top_cases
+                if isinstance(c, dict)
+                and bool(c.get("sensitive"))
+                and float(c.get("similarity") or 0.0) >= min_sim
             )
             if sensitive_votes >= min_votes:
                 by_precedent = True

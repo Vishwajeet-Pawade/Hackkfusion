@@ -54,10 +54,12 @@ function PriorityBadge({ priority }) {
 
 function StatusBadge({ status }) {
   const map = {
-    'In Progress':                     'bg-blue-50 text-blue-800 border-blue-200',
-    'Resolved':                        'bg-emerald-50 text-emerald-800 border-emerald-200',
-    'AUTO_RESOLVED':                   'bg-teal-50 text-teal-800 border-teal-200',
-    'Reopened - Dispute Under Review': 'bg-amber-50 text-amber-900 border-amber-300 font-semibold',
+    'In Progress':                              'bg-blue-50 text-blue-800 border-blue-200',
+    'Resolved':                                 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    'Resolved - awaiting citizen confirmation': 'bg-teal-50 text-teal-800 border-teal-200',
+    'Proposed Resolved':                        'bg-teal-50 text-teal-800 border-teal-200',
+    'AUTO_RESOLVED':                            'bg-teal-50 text-teal-800 border-teal-200',
+    'Reopened - Dispute Under Review':          'bg-amber-50 text-amber-900 border-amber-300 font-semibold',
   };
   return (
     <span className={`px-2.5 py-0.5 rounded text-xs font-medium border ${map[status] || 'bg-slate-100 text-slate-700 border-slate-200'}`}>
@@ -66,9 +68,18 @@ function StatusBadge({ status }) {
   );
 }
 
+function StarsBadge({ stars = 1 }) {
+  const count = Math.max(1, Math.min(5, Number(stars) || 1));
+  return (
+    <span className="px-2 py-0.5 rounded text-xs font-bold border bg-amber-50 text-amber-900 border-amber-300" title="Citizen repeat urgency stars">
+      {'★'.repeat(count)}{'☆'.repeat(5 - count)} ({count}/5)
+    </span>
+  );
+}
+
 // ── Full Report Card (Level 3: Individual Grievance View) ─────────────────────
 function TicketReportCard({ ticket, onBack }) {
-  const lang = ticket.language || detectLang(ticket.complaint_text || '');
+  const lang = ticket.original_language || ticket.language || detectLang(ticket.original_complaint_text || ticket.complaint_text || '');
   const cfg  = LANG_CONFIG[lang] || LANG_CONFIG.en;
 
   const locationDisplay = [
@@ -98,8 +109,14 @@ function TicketReportCard({ ticket, onBack }) {
             <span>Submission Date: <strong>{ticket.submission_date}</strong></span>
           </div>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2 flex-wrap">
           <LangBadge lang={lang} />
+          <StarsBadge stars={ticket.stars} />
+          {ticket.ai_auto_closed && (
+            <span className="px-2.5 py-0.5 rounded text-xs font-bold bg-teal-50 text-teal-900 border border-teal-300">
+              AI-closed
+            </span>
+          )}
           <StatusBadge status={ticket.status} />
           <PriorityBadge priority={ticket.priority} />
         </div>
@@ -188,11 +205,17 @@ function TicketReportCard({ ticket, onBack }) {
         {/* Verbatim Citizen Complaint */}
         <div className="md:col-span-2 space-y-2">
           <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide flex items-center gap-2">
-            <MessageSquare size={14} className="text-blue-700" /> Original Citizen Complaint ({cfg.label})
+            <MessageSquare size={14} className="text-blue-700" /> Original Citizen Complaint ({cfg.label} · {String(lang).toUpperCase()})
           </h3>
           <div className="bg-slate-50 border border-slate-300 rounded-lg p-4 text-sm text-slate-900 leading-relaxed font-medium">
-            "{ticket.complaint_text || 'No text provided'}"
+            "{ticket.original_complaint_text || ticket.complaint_text || 'No text provided'}"
           </div>
+          {ticket.resolution_text && (
+            <div className="bg-teal-50/60 border border-teal-200 rounded-lg p-3.5 text-xs text-slate-800 leading-relaxed">
+              <span className="font-bold text-teal-900 block mb-1">Resolution Note ({ticket.resolution_actor || 'SYSTEM'}):</span>
+              {ticket.resolution_text}
+            </div>
+          )}
         </div>
 
         {/* Verified Department Summary */}
@@ -698,7 +721,7 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
   const isSensitive  = ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED';
   const isDuplicate  = !!ticket.suggested_incident_id;
   const isInGroup    = !!ticket.incident_group_id;
-  const lang         = detectLang(ticket.complaint_text || '');
+  const lang         = ticket.original_language || detectLang(ticket.original_complaint_text || ticket.complaint_text || '');
 
   const locationDisplay = [
     ticket.district ? `${ticket.district} District` : '',
@@ -732,6 +755,12 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
         )}
         <div className="ml-auto flex items-center gap-1.5 flex-wrap">
           <LangBadge lang={lang} />
+          <StarsBadge stars={ticket.stars} />
+          {ticket.ai_auto_closed && (
+            <span className="px-2 py-0.5 rounded text-xs font-bold bg-teal-50 text-teal-900 border border-teal-300">
+              AI-closed
+            </span>
+          )}
           <StatusBadge status={ticket.status} />
           <PriorityBadge priority={ticket.priority} />
           {ticket.sla_breach_risk && (

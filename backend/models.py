@@ -95,12 +95,32 @@ class LiveGrievance(Base):
     dispute_count = Column(Integer, nullable=False, default=0)
     dispute_reason = Column(Text, nullable=True)
 
+    # Repeat-complaint stars, confirmation loop & original text preservation
+    citizen_contact_hash = Column(String, nullable=True, index=True)
+    repeat_count = Column(Integer, nullable=False, default=0)
+    stars = Column(Integer, nullable=False, default=1)
+    last_reminder_at = Column(String, nullable=True)
+    original_language = Column(String, nullable=True)
+    original_complaint_text = Column(Text, nullable=True)
+    awaiting_confirmation_since = Column(String, nullable=True)
+
     # Location, GPS and Image Evidence
     district = Column(String, nullable=True, default="Nanded")
     photo_url = Column(Text, nullable=True)
     gps_latitude = Column(Float, nullable=True)
     gps_longitude = Column(Float, nullable=True)
     gps_address = Column(String, nullable=True)
+
+class Reminder(Base):
+    __tablename__ = "reminders"
+
+    reminder_id = Column(Integer, primary_key=True, autoincrement=True, index=True)
+    grievance_id = Column(String, nullable=False, index=True)
+    citizen_contact_hash = Column(String, nullable=True, index=True)
+    complaint_text = Column(Text, nullable=True)
+    detected_language = Column(String, nullable=True)
+    stars_after = Column(Integer, nullable=False, default=1)
+    created_at = Column(String, nullable=False)
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"

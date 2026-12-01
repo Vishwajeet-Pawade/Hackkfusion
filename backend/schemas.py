@@ -95,6 +95,20 @@ class GrievanceOut(BaseModel):
     dispute_count: int = 0
     dispute_reason: Optional[str] = None
 
+    # Repeat stars, confirmation loop & original text
+    repeat_count: int = 0
+    stars: int = 1
+    last_reminder_at: Optional[str] = None
+    original_language: Optional[str] = None
+    original_complaint_text: Optional[str] = None
+    awaiting_confirmation_since: Optional[str] = None
+
+    # Repeat detection response hints
+    repeat_detected: bool = False
+    new_ticket_created: bool = True
+    reminder_added: bool = False
+    message: Optional[str] = None
+
     class Config:
         from_attributes = True
 

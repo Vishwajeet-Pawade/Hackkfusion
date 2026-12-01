@@ -98,3 +98,11 @@ export async function fetchGrievanceEvidence(id) {
   if (!res.ok) throw new Error('Failed to fetch evidence dossier');
   return res.json();
 }
+
+export async function expireTicketSla(id) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(id)}/expire-sla`, {
+    method: 'POST',
+  });
+  if (!res.ok) throw new Error('Failed to expire SLA');
+  return res.json();
+}

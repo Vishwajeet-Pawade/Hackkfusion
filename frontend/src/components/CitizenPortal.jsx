@@ -238,9 +238,21 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
       setTrackedTicket(updated);
       setShowDisputeModal(false);
       setDisputeReason('');
-      alert('Statutory Dispute Logged! Your grievance has been reopened and transferred for mandatory senior officer review.');
+      alert(`Reopened (+1 star, now ${updated.stars || 1}/5 stars) with a new SLA deadline.`);
       if (onTicketSubmitted) onTicketSubmitted(updated);
     } catch (err) { alert('Failed to log dispute.'); }
+  };
+
+  const handleConfirmResolution = async () => {
+    if (!trackedTicket) return;
+    try {
+      const updated = await updateGrievanceStatus(trackedTicket.grievance_id, {
+        status: 'Resolved', actor: 'CITIZEN', citizen_feedback: 'Confirmed fixed by citizen'
+      });
+      setTrackedTicket(updated);
+      alert('Thank you! Grievance confirmed fixed and closed.');
+      if (onTicketSubmitted) onTicketSubmitted(updated);
+    } catch (err) { alert('Failed to confirm resolution.'); }
   };
 
   return (
@@ -363,8 +375,27 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
         </div>
       )}
 
-      {/* ── Post-Submit Success (Stand-alone ticket) ── */}
-      {submittedTicket && !submittedTicket.incident_group_id && !submittedTicket.suggested_incident_id && (
+      {/* ── Post-Submit Success / Repeat Reminder Banner ── */}
+      {submittedTicket && submittedTicket.repeat_detected && (
+        <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-5 shadow-sm">
+          <div className="flex items-start space-x-3.5">
+            <AlertTriangle className="w-6 h-6 text-amber-700 mt-0.5" />
+            <div>
+              <h3 className="font-bold text-amber-950 text-base flex items-center gap-2">
+                <span>{submittedTicket.reminder_added ? 'Repeat Reminder Logged' : 'Grievance Already Registered'}</span>
+                <span className="px-2 py-0.5 rounded-full text-xs bg-amber-200 text-amber-950 font-bold">
+                  {'★'.repeat(submittedTicket.stars || 1)}{'☆'.repeat(Math.max(0, 5 - (submittedTicket.stars || 1)))} ({submittedTicket.stars || 1}/5)
+                </span>
+              </h3>
+              <p className="text-amber-900 text-xs mt-1 font-semibold">
+                {submittedTicket.message || `Already registered as ${submittedTicket.grievance_id}, expected by ${submittedTicket.sla_due_date}.`}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {submittedTicket && !submittedTicket.repeat_detected && !submittedTicket.incident_group_id && !submittedTicket.suggested_incident_id && (
         <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-5 shadow-sm">
           <div className="flex items-center space-x-3.5">
             <CheckCircle2 className="w-6 h-6 text-emerald-700" />
@@ -803,10 +834,19 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
 
             {trackedTicket && (
               <div className="p-4 rounded-xl border border-slate-300 bg-slate-50 space-y-3 text-xs">
-                <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-                  <span className="font-bold text-slate-900 text-sm">{trackedTicket.grievance_id}</span>
+                <div className="flex items-center justify-between pb-2 border-b border-slate-200 flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-slate-900 text-sm">{trackedTicket.grievance_id}</span>
+                    <span
+                      className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px]"
+                      title="Citizen repeat urgency stars"
+                    >
+                      {'★'.repeat(trackedTicket.stars || 1)}{'☆'.repeat(Math.max(0, 5 - (trackedTicket.stars || 1)))} ({trackedTicket.stars || 1}/5)
+                    </span>
+                  </div>
                   <span className={`px-2.5 py-0.5 rounded-full font-bold text-xs ${
                     trackedTicket.status === 'Resolved' ? 'bg-emerald-100 text-emerald-900' :
+                    trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved' ? 'bg-teal-100 text-teal-900' :
                     trackedTicket.status?.includes('Dispute') ? 'bg-rose-100 text-rose-900' :
                     'bg-blue-100 text-blue-900'
                   }`}>
@@ -839,18 +879,39 @@ export default function CitizenPortal({ categories, onTicketSubmitted }) {
 
                 {trackedTicket.resolution_text && (
                   <div className="bg-white p-3 rounded-lg border border-slate-300">
-                    <span className="text-emerald-800 font-bold block mb-1">Official Department Resolution:</span>
+                    <span className="text-emerald-800 font-bold block mb-1">
+                      {trackedTicket.ai_auto_closed ? 'AI-Suggested Resolution (Awaiting Confirmation):' : 'Official Department Resolution:'}
+                    </span>
                     <p className="text-slate-800 font-medium">{trackedTicket.resolution_text}</p>
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => setShowDisputeModal(true)}
-                  className="w-full py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg font-bold transition cursor-pointer text-xs"
-                >
-                  Dispute Resolution / Reopen Case
-                </button>
+                {(trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved') ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleConfirmResolution}
+                      className="py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition cursor-pointer text-xs"
+                    >
+                      Confirm Fixed
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowDisputeModal(true)}
+                      className="py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg font-bold transition cursor-pointer text-xs"
+                    >
+                      Not fixed (+1 ★)
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowDisputeModal(true)}
+                    className="w-full py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg font-bold transition cursor-pointer text-xs"
+                  >
+                    Not fixed / Dispute Resolution
+                  </button>
+                )}
               </div>
             )}
           </div>
