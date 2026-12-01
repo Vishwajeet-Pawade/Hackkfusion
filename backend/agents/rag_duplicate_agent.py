@@ -450,12 +450,14 @@ class RAGDuplicateAgent:
                         citizen_feedback = None
                         priority = "MEDIUM"
                         hist_category_id = None
+                        hist_sensitive = False
 
                         if hist_rec:
                             days_to_resolve = parse_days_to_resolve(hist_rec.submission_date, hist_rec.resolution_date)
                             citizen_feedback = hist_rec.citizen_feedback
                             priority = hist_rec.priority or "MEDIUM"
                             hist_category_id = hist_rec.category_id
+                            hist_sensitive = bool(hist_rec.sensitive)
 
                         failed = (citizen_feedback == "Not satisfied")
 
@@ -473,7 +475,8 @@ class RAGDuplicateAgent:
                             "days_to_resolve": days_to_resolve,
                             "citizen_feedback": citizen_feedback,
                             "priority": priority,
-                            "failed": failed
+                            "failed": failed,
+                            "sensitive": hist_sensitive
                         })
                     return output
             except Exception as e:

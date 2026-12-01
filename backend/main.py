@@ -24,6 +24,7 @@ from agents import (
     SLAPredictor, AuditLogger
 )
 from agents.priority_scorer import PriorityScorer, compute_priority
+from agents.sensitivity_guard import assess_sensitivity
 
 # Initialize AI Agents
 intake_agent = IntakeAgent()
@@ -322,6 +323,18 @@ def create_grievance(
     retrieved_case_ids = [c["grievance_id"] for c in similar_cases]
     evidence_data = rag_agent.compute_evidence(similar_cases, category_id)
 
+    # Sensitivity Safety Net (before priority & incident matching; only ADDS caution)
+    guard_res = assess_sensitivity(
+        text=complaint_raw,
+        category_sensitive=is_sensitive_cat,
+        intake_sensitive=bool(intake_data.get("sensitive_flag") or payload.sensitive),
+        intake_identity_hiding=bool(intake_data.get("identity_hiding_flag") or payload.identity_hiding),
+        similar_cases=similar_cases
+    )
+    if guard_res.get("triggered"):
+        pre_sensitive = True
+        pre_identity_hiding = True
+
     # Priority Scoring: explainable multi-factor priority
     cat_default_priority = cat_obj.default_priority if cat_obj else "MEDIUM"
     if evidence_data.get("verdict") in ("WEAK", "NO_PRECEDENT"):
@@ -372,7 +385,10 @@ def create_grievance(
         citizen_name=payload.citizen_name,
         citizen_contact=payload.citizen_contact,
         db=db,
-        evidence=evidence_data
+        evidence=evidence_data,
+        guard_triggered=guard_res.get("triggered"),
+        guard_signals=guard_res.get("signals"),
+        force_identity_hiding=pre_identity_hiding
     )
 
     policy_status = policy_res["policy_gate_status"]
@@ -460,7 +476,11 @@ def create_grievance(
         data_origin="LIVE_PORTAL",
         citizen_name=policy_res["masked_name"],
         citizen_contact=policy_res["masked_contact"],
-        ai_summary=intake_data.get("description", complaint_raw)[:250],
+        ai_summary=(
+            f"Confidential {category_name} ({subcategory_name}) grievance held for mandatory human review."
+            if (sensitive or identity_hiding)
+            else intake_data.get("description", complaint_raw)[:250]
+        ),
         sentiment="Neutral" if not sensitive else "High Concern",
         ai_confidence=confidence,
         policy_gate_status=policy_status,
@@ -513,6 +533,17 @@ def create_grievance(
         reasoning=f"Policy decision: {policy_status}. Reason: {policy_reason}. Sensitive: {sensitive}, Identity Hiding: {identity_hiding}.",
         confidence=confidence
     )
+
+    if guard_res.get("by_precedent") or guard_res.get("by_keywords"):
+        AuditLogger.log(
+            db=db,
+            actor="AI_SYSTEM",
+            grievance_id=new_id,
+            tool_action="SENSITIVITY_GUARD",
+            policy_rule="SENSITIVITY_SAFETY_NET",
+            reasoning=f"Sensitivity safety net triggered. Signals: {guard_res.get('signals', [])}. Matched terms: {guard_res.get('matched_terms', [])}.",
+            confidence=None
+        )
 
     AuditLogger.log(
         db=db,

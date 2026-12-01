@@ -47,7 +47,10 @@ class PolicyGateAgent:
         citizen_name: Optional[str],
         citizen_contact: Optional[str],
         db: Session,
-        evidence: Optional[Dict[str, Any]] = None
+        evidence: Optional[Dict[str, Any]] = None,
+        guard_triggered: Optional[bool] = None,
+        guard_signals: Optional[list] = None,
+        force_identity_hiding: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         Dynamically fetches category policy flags from SQLite.
@@ -57,21 +60,34 @@ class PolicyGateAgent:
 
         # If category is not in DB or unknown, must route to HUMAN_REVIEW_REQUIRED
         if not category_obj:
+            eff_sensitive = bool(guard_triggered)
+            eff_identity_hiding = bool(force_identity_hiding) or bool(guard_triggered)
+            m_text, m_name, m_contact = complaint_text, citizen_name, citizen_contact
+            if eff_identity_hiding:
+                pii = self.mask_pii(complaint_text, citizen_name, citizen_contact)
+                m_text = pii["masked_text"]
+                m_name = pii["masked_name"]
+                m_contact = pii["masked_contact"]
+            reason_msg = "Category unrecognized in district database; routed for manual officer assessment."
+            if guard_triggered:
+                sig_text = ", ".join(guard_signals) if guard_signals else "triggered"
+                reason_msg += f" Sensitivity safety net: {sig_text}"
             return {
                 "policy_gate_status": "HUMAN_REVIEW_REQUIRED",
-                "policy_gate_reason": "Category unrecognized in district database; routed for manual officer assessment.",
-                "sensitive": False,
-                "identity_hiding": False,
+                "policy_gate_reason": reason_msg,
+                "sensitive": eff_sensitive,
+                "identity_hiding": eff_identity_hiding,
                 "auto_resolution_allowed": False,
                 "sla_days": 7,
                 "department_id": "D001",
-                "masked_text": complaint_text,
-                "masked_name": citizen_name,
-                "masked_contact": citizen_contact
+                "masked_text": m_text,
+                "masked_name": m_name,
+                "masked_contact": m_contact
             }
 
-        sensitive = bool(category_obj.sensitive)
-        identity_hiding = bool(category_obj.identity_hiding)
+        cat_sensitive = bool(category_obj.sensitive)
+        sensitive = cat_sensitive or bool(guard_triggered)
+        identity_hiding = bool(category_obj.identity_hiding) or bool(force_identity_hiding) or bool(guard_triggered)
         auto_resolution_allowed = bool(category_obj.auto_resolution_allowed)
         sla_days = category_obj.sla_days or 7
         dept_id = category_obj.responsible_department_id
@@ -89,8 +105,11 @@ class PolicyGateAgent:
         # Hard Rule 1 & 2: Policy Gate Decision
         # Never auto-close if sensitive == True, auto_resolution_allowed == False, or confidence < 0.85
         reasons = []
-        if sensitive:
+        if cat_sensitive:
             reasons.append("Category flagged as SENSITIVE/confidential in District Master")
+        if guard_triggered:
+            sig_text = ", ".join(guard_signals) if guard_signals else "triggered"
+            reasons.append(f"Sensitivity safety net: {sig_text}")
         if not auto_resolution_allowed:
             reasons.append("Auto-resolution NOT allowed for this category policy")
         if ai_confidence < 0.85:
