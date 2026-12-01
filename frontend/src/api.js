@@ -185,6 +185,81 @@ export async function upvoteGrievance(id) {
   return res.json();
 }
 
+// ── Multilingual AI Chatbot & Timeline APIs ─────────────────────────────────
+export async function sendChatMessage(payload) {
+  const res = await fetch(`${API_BASE}/chatbot/message`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Chatbot error: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchChatSession(sessionId) {
+  const res = await fetch(`${API_BASE}/chatbot/session/${encodeURIComponent(sessionId)}`);
+  if (!res.ok) throw new Error('Failed to retrieve chat session');
+  return res.json();
+}
+
+export async function confirmChatbotComplaint(payload) {
+  const res = await fetch(`${API_BASE}/chatbot/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Confirmation error: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchComplaintTimeline(grievanceId, role = 'citizen') {
+  const res = await fetch(`${API_BASE}/complaints/${encodeURIComponent(grievanceId)}/timeline?role=${encodeURIComponent(role)}`);
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
+}
+
+export async function addTimelineMilestone(grievanceId, payload) {
+  const res = await fetch(`${API_BASE}/complaints/${encodeURIComponent(grievanceId)}/timeline`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Failed to append timeline event`);
+  }
+  return res.json();
+}
+
+export async function fetchComplaintReceipt(grievanceId) {
+  const res = await fetch(`${API_BASE}/complaints/${encodeURIComponent(grievanceId)}/receipt`);
+  if (!res.ok) throw new Error('Failed to generate receipt');
+  return res.json();
+}
+
+export async function downloadComplaintReceiptPdf(grievanceId) {
+  const url = `${API_BASE}/complaints/${encodeURIComponent(grievanceId)}/receipt/pdf`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Failed to download receipt PDF');
+  const blob = await res.blob();
+  const downloadUrl = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = downloadUrl;
+  a.download = `RTS_Receipt_${grievanceId}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.URL.revokeObjectURL(downloadUrl);
+  return true;
+}
+
 // ── Feature E Weekly Report Download API ────────────────────────────────────
 export async function downloadWeeklyReport(district = 'Nanded District') {
   const url = `${API_BASE}/reports/weekly?district=${encodeURIComponent(district)}`;

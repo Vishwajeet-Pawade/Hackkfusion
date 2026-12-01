@@ -119,6 +119,77 @@ const TOOLS: Tool[] = [
       required: ["incident_group_id"],
     },
   },
+  {
+    name: "get_complaint_timeline",
+    description:
+      "Retrieve the complete chronological lifecycle milestone timeline for a complaint. " +
+      "Shows registration, department routing, field actions, and status updates under the Maharashtra RTS Act 2015.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        grievance_id: {
+          type: "string",
+          description: "Complaint reference number (e.g. GRV-LIVE-0001)",
+        },
+      },
+      required: ["grievance_id"],
+    },
+  },
+  {
+    name: "get_complaint_tracking_details",
+    description:
+      "Retrieve full tracking status, statutory SLA resolution deadline, responsible department, " +
+      "and formal acknowledgment receipt summary for any citizen complaint.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        grievance_id: {
+          type: "string",
+          description: "Complaint reference number (e.g. GRV-LIVE-0001)",
+        },
+      },
+      required: ["grievance_id"],
+    },
+  },
+  {
+    name: "validate_complaint_details",
+    description:
+      "Validate whether a drafted citizen grievance has all 5 mandatory details: " +
+      "nature/category, taluka, locality/landmark, problem description, and citizen contact.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        category_or_nature: { type: "string", description: "Category or problem type" },
+        taluka: { type: "string", description: "Taluka name in Nanded" },
+        locality: { type: "string", description: "Specific locality, village, or area" },
+        description: { type: "string", description: "Detailed complaint problem text" },
+        citizen_contact: { type: "string", description: "Citizen mobile number or masked identifier" },
+      },
+      required: ["category_or_nature", "taluka", "locality", "description"],
+    },
+  },
+  {
+    name: "register_confirmed_complaint",
+    description:
+      "Officially registers a citizen-confirmed complaint into the live district database. " +
+      "Generates unique GRV-LIVE-XXXX ID, calculates statutory SLA, initiates lifecycle timeline, and creates receipt.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        category_id: { type: "string", description: "Grievance category ID (e.g. C001)", default: "C001" },
+        problem_type: { type: "string", description: "Brief issue title", default: "Civic Grievance" },
+        description: { type: "string", description: "Full problem description in English" },
+        original_text: { type: "string", description: "Original citizen statement in Marathi/Hindi/English" },
+        taluka: { type: "string", description: "Taluka name" },
+        locality: { type: "string", description: "Locality name" },
+        landmark: { type: "string", description: "Nearby landmark" },
+        priority: { type: "string", enum: ["LOW", "MEDIUM", "HIGH", "CRITICAL"], default: "MEDIUM" },
+        citizen_name: { type: "string", description: "Citizen name" },
+        citizen_contact: { type: "string", description: "Citizen mobile number" },
+      },
+      required: ["description", "taluka", "locality"],
+    },
+  },
 ];
 
 // ─── Tool Handlers ────────────────────────────────────────────────────────────
@@ -314,6 +385,46 @@ async function handleGetClusterMembers(args: {
   }
 }
 
+async function handleGetComplaintTimeline(args: { grievance_id: string }): Promise<string> {
+  try {
+    const res = await axios.get(`${BACKEND_URL}/api/mcp/complaints/${encodeURIComponent(args.grievance_id)}/timeline`);
+    return JSON.stringify({
+      grievance_id: args.grievance_id,
+      timeline: res.data,
+      total_events: Array.isArray(res.data) ? res.data.length : 0
+    });
+  } catch (error: any) {
+    return JSON.stringify({ error: true, message: `Timeline retrieval failed: ${error.message}` });
+  }
+}
+
+async function handleGetComplaintTrackingDetails(args: { grievance_id: string }): Promise<string> {
+  try {
+    const res = await axios.get(`${BACKEND_URL}/api/mcp/complaints/${encodeURIComponent(args.grievance_id)}/tracking`);
+    return JSON.stringify(res.data);
+  } catch (error: any) {
+    return JSON.stringify({ error: true, message: `Tracking retrieval failed: ${error.message}` });
+  }
+}
+
+async function handleValidateComplaintDetails(args: any): Promise<string> {
+  try {
+    const res = await axios.post(`${BACKEND_URL}/api/mcp/validate-complaint`, args);
+    return JSON.stringify(res.data);
+  } catch (error: any) {
+    return JSON.stringify({ error: true, message: `Complaint validation failed: ${error.message}` });
+  }
+}
+
+async function handleRegisterConfirmedComplaint(args: any): Promise<string> {
+  try {
+    const res = await axios.post(`${BACKEND_URL}/api/mcp/register-complaint`, args);
+    return JSON.stringify(res.data);
+  } catch (error: any) {
+    return JSON.stringify({ error: true, message: `Registration failed: ${error.message}` });
+  }
+}
+
 // ─── Server Setup ─────────────────────────────────────────────────────────────
 
 const server = new Server(
@@ -342,6 +453,18 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       break;
     case "get_cluster_members":
       result = await handleGetClusterMembers(args as any);
+      break;
+    case "get_complaint_timeline":
+      result = await handleGetComplaintTimeline(args as any);
+      break;
+    case "get_complaint_tracking_details":
+      result = await handleGetComplaintTrackingDetails(args as any);
+      break;
+    case "validate_complaint_details":
+      result = await handleValidateComplaintDetails(args as any);
+      break;
+    case "register_confirmed_complaint":
+      result = await handleRegisterConfirmedComplaint(args as any);
       break;
     default:
       result = JSON.stringify({ error: true, message: `Unknown tool: ${name}` });

@@ -4,15 +4,20 @@ import {
   Clock, RefreshCw, FileCheck, MapPin, Eye, MessageSquare,
   Globe, Users, Link2, Info, Camera, Navigation, Trash2, ExternalLink,
   User, Phone, Landmark, HelpCircle, ArrowRight, Volume2, VolumeX, ThumbsUp,
-  Square, Play, RotateCcw, Activity, FileAudio, Upload
+  Square, Play, RotateCcw, Activity, FileAudio, Upload, Bot, FileText, Calendar, QrCode
 } from 'lucide-react';
 import { analyzeIntake, submitGrievance, fetchGrievanceById, updateGrievanceStatus } from '../api';
 import CommunityFeed from './CommunityFeed';
 import CitizenAccountModal from './CitizenAccountModal';
+import CitizenChatbot from './CitizenChatbot';
+import ComplaintTimeline from './ComplaintTimeline';
+import ComplaintReceiptModal from './ComplaintReceiptModal';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 
 export default function CitizenPortal({ categories, onTicketSubmitted, currentCitizen, onSelectCitizen }) {
-  const [portalTab, setPortalTab] = useState('submit'); // 'submit' | 'community'
+  const [portalTab, setPortalTab] = useState('chatbot'); // 'chatbot' | 'submit' | 'community'
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [receiptGrievanceId, setReceiptGrievanceId] = useState(null);
   const [language, setLanguage] = useState('mr');
   const [inputText, setInputText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
@@ -603,8 +608,24 @@ export default function CitizenPortal({ categories, onTicketSubmitted, currentCi
         </div>
       </div>
 
-      {/* ── Sub-Navigation Tabs: File Grievance vs Community Feed ── */}
+      {/* ── Sub-Navigation Tabs: AI Chatbot vs Form vs Community Feed ── */}
       <div className="flex items-center gap-2 border-b border-slate-300 bg-white px-3 pt-2 rounded-t-xl shadow-xs">
+        <button
+          type="button"
+          onClick={() => setPortalTab('chatbot')}
+          className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+            portalTab === 'chatbot'
+              ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Bot size={16} className="text-blue-700" />
+          <span>Multilingual AI Chatbot</span>
+          <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-400 text-slate-900">
+            RTS 2015
+          </span>
+        </button>
+
         <button
           type="button"
           onClick={() => setPortalTab('submit')}
@@ -615,7 +636,7 @@ export default function CitizenPortal({ categories, onTicketSubmitted, currentCi
           }`}
         >
           <FileCheck size={16} />
-          <span>File & Track Grievance</span>
+          <span>Standard Form Filing</span>
         </button>
 
         <button
@@ -632,7 +653,18 @@ export default function CitizenPortal({ categories, onTicketSubmitted, currentCi
         </button>
       </div>
 
-      {portalTab === 'community' ? (
+      {portalTab === 'chatbot' ? (
+        <CitizenChatbot
+          currentCitizen={currentCitizen}
+          categories={categories}
+          onComplaintSubmitted={(t) => {
+            if (onTicketSubmitted) onTicketSubmitted(t);
+            setTrackedTicket(t);
+            setSubmittedTicket(t);
+            setReceiptGrievanceId(t?.grievance_id);
+          }}
+        />
+      ) : portalTab === 'community' ? (
         <CommunityFeed defaultTaluka={taluka} />
       ) : (
         <>
@@ -1363,6 +1395,20 @@ export default function CitizenPortal({ categories, onTicketSubmitted, currentCi
                   </div>
                 )}
 
+                {/* RTS Official Receipt Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReceiptGrievanceId(trackedTicket.grievance_id);
+                    setShowReceiptModal(true);
+                  }}
+                  className="w-full py-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-lg font-bold transition cursor-pointer text-xs flex items-center justify-center gap-1.5 shadow-xs"
+                >
+                  <FileText size={14} />
+                  <span>Official RTS Receipt & QR Code</span>
+                </button>
+
+                {/* Dispute / Reopen Button */}
                 <button
                   type="button"
                   onClick={() => setShowDisputeModal(true)}
@@ -1370,6 +1416,11 @@ export default function CitizenPortal({ categories, onTicketSubmitted, currentCi
                 >
                   Dispute Resolution / Reopen Case
                 </button>
+
+                {/* Embedded Live Lifecycle Timeline */}
+                <div className="pt-3 border-t border-slate-200">
+                  <ComplaintTimeline grievanceId={trackedTicket.grievance_id} role="citizen" />
+                </div>
               </div>
             )}
           </div>
@@ -1377,6 +1428,15 @@ export default function CitizenPortal({ categories, onTicketSubmitted, currentCi
 
       </div>
       </>
+      )}
+
+      {/* ── Official Complaint Receipt Modal ── */}
+      {receiptGrievanceId && (
+        <ComplaintReceiptModal
+          grievanceId={receiptGrievanceId}
+          isOpen={showReceiptModal}
+          onClose={() => setShowReceiptModal(false)}
+        />
       )}
 
       {/* ── Statutory Dispute Modal ── */}

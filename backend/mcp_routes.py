@@ -9,6 +9,7 @@ from sqlalchemy import desc
 from pydantic import BaseModel
 from typing import Optional
 import json
+import uuid
 
 from database import get_db
 from models import LiveGrievance
@@ -223,6 +224,97 @@ def get_cluster_members(incident_group_id: str, db: Session = Depends(get_db)):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ─── New MCP Grievance Tracking & Verification Tools ─────────────────────────
+
+class ValidateComplaintRequest(BaseModel):
+    category_or_nature: Optional[str] = None
+    taluka: Optional[str] = None
+    locality: Optional[str] = None
+    description: Optional[str] = None
+    citizen_name: Optional[str] = None
+    citizen_contact: Optional[str] = None
+
+class RegisterConfirmedComplaintRequest(BaseModel):
+    category_id: Optional[str] = "C001"
+    problem_type: Optional[str] = "Civic Grievance"
+    description: str
+    original_text: Optional[str] = None
+    taluka: Optional[str] = "Nanded"
+    locality: Optional[str] = "District Area"
+    landmark: Optional[str] = None
+    priority: Optional[str] = "MEDIUM"
+    citizen_name: Optional[str] = "Sunil Ramesh Deshmukh"
+    citizen_contact: Optional[str] = "9823012345"
+    photo_url: Optional[str] = None
+    incident_group_id: Optional[str] = None
+
+@router.get("/complaints/{grievance_id}/timeline")
+def get_complaint_timeline_mcp(grievance_id: str, db: Session = Depends(get_db)):
+    """MCP Tool: Retrieves the full lifecycle timeline for a grievance."""
+    from timeline_routes import get_complaint_timeline
+    return get_complaint_timeline(grievance_id=grievance_id, role="officer", db=db)
+
+@router.get("/complaints/{grievance_id}/tracking")
+def get_complaint_tracking_details(grievance_id: str, db: Session = Depends(get_db)):
+    """MCP Tool: Retrieves complete tracking details, SLA status, and receipt metadata."""
+    from receipt_generator import get_receipt_data
+    from timeline_routes import get_complaint_timeline
+    receipt = get_receipt_data(db, grievance_id)
+    timeline = get_complaint_timeline(grievance_id=grievance_id, role="officer", db=db)
+    return {
+        "grievance_id": grievance_id,
+        "receipt": receipt,
+        "timeline": [t.dict() for t in timeline]
+    }
+
+@router.post("/validate-complaint")
+def validate_complaint_details(req: ValidateComplaintRequest):
+    """
+    MCP Tool: Validates whether a drafted citizen complaint possesses all mandatory details
+    required by the Maharashtra Right to Public Services Act (RTS), 2015.
+    """
+    missing = []
+    if not req.category_or_nature or len(req.category_or_nature.strip()) < 3:
+        missing.append("category_or_nature")
+    if not req.taluka or req.taluka.strip().lower() in ("", "unknown", "none"):
+        missing.append("taluka")
+    if not req.locality or req.locality.strip().lower() in ("", "unknown", "none"):
+        missing.append("locality")
+    if not req.description or len(req.description.strip()) < 10:
+        missing.append("description")
+    if not req.citizen_contact or len(req.citizen_contact.strip()) < 8:
+        missing.append("citizen_contact")
+
+    is_valid = len(missing) == 0
+    return {
+        "is_valid": is_valid,
+        "missing_fields": missing,
+        "readiness_score": round((5 - len(missing)) / 5.0, 2),
+        "guidance": "All mandatory details captured. Ready for citizen confirmation." if is_valid else f"Please ask citizen for missing details: {', '.join(missing)}."
+    }
+
+@router.post("/register-complaint")
+def register_confirmed_complaint_mcp(req: RegisterConfirmedComplaintRequest, db: Session = Depends(get_db)):
+    """MCP Tool: Registers an officially affirmed complaint and provisions tracking receipt."""
+    from chatbot_routes import confirm_complaint, ChatConfirmRequest
+    payload = ChatConfirmRequest(
+        session_id=f"MCP-{uuid.uuid4().hex[:8].upper()}" if 'uuid' in dir() else f"MCP-SESSION",
+        category_id=req.category_id,
+        problem_type=req.problem_type,
+        description=req.description,
+        original_text=req.original_text,
+        taluka=req.taluka,
+        locality=req.locality,
+        landmark=req.landmark,
+        priority=req.priority,
+        citizen_name=req.citizen_name,
+        citizen_contact=req.citizen_contact,
+        photo_url=req.photo_url,
+        incident_group_id=req.incident_group_id
+    )
+    return confirm_complaint(payload=payload, db=db)
 
 
 # ─── Helper ───────────────────────────────────────────────────────────────────

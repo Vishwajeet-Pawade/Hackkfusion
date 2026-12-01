@@ -10,6 +10,8 @@ import HotspotMap from './HotspotMap';
 import PerformanceTracker from './PerformanceTracker';
 import LocationDetailsModal from './LocationDetailsModal';
 import OfficerAccountModal from './OfficerAccountModal';
+import ComplaintTimeline from './ComplaintTimeline';
+import ComplaintReceiptModal from './ComplaintReceiptModal';
 import { resolveLocationName } from '../utils/locationResolver';
 import {
   fetchLiveGrievances, confirmIncidentGroup, assignGrievance,
@@ -73,6 +75,7 @@ function StatusBadge({ status }) {
 
 // ── Full Report Card (Level 3: Individual Grievance View) ─────────────────────
 function TicketReportCard({ ticket, onBack, onViewLocation }) {
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
   const lang = ticket.language || detectLang(ticket.complaint_text || '');
   const cfg  = LANG_CONFIG[lang] || LANG_CONFIG.en;
 
@@ -104,6 +107,14 @@ function TicketReportCard({ ticket, onBack, onViewLocation }) {
           </div>
         </div>
         <div className="ml-auto flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowReceiptModal(true)}
+            className="flex items-center gap-1.5 px-3 py-1 bg-blue-800 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+          >
+            <FileText size={13} />
+            <span>RTS Receipt & QR</span>
+          </button>
           <LangBadge lang={lang} />
           <StatusBadge status={ticket.status} />
           <PriorityBadge priority={ticket.priority} />
@@ -241,7 +252,19 @@ function TicketReportCard({ ticket, onBack, onViewLocation }) {
             )}
           </div>
         )}
+
+        {/* Statutory Complaint Lifecycle Timeline (Officer View with Milestone Logging) */}
+        <div className="md:col-span-2 pt-4 border-t border-slate-200">
+          <ComplaintTimeline grievanceId={ticket.grievance_id} role="officer" />
+        </div>
       </div>
+
+      {/* Official Receipt Modal */}
+      <ComplaintReceiptModal
+        grievanceId={ticket.grievance_id}
+        isOpen={showReceiptModal}
+        onClose={() => setShowReceiptModal(false)}
+      />
     </div>
   );
 }

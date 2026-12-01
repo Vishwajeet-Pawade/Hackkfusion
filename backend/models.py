@@ -117,3 +117,33 @@ class AuditLog(Base):
     policy_rule = Column(String, nullable=True)
     reasoning = Column(Text, nullable=True)
     timestamp = Column(String, nullable=False)
+
+class ComplaintStatusHistory(Base):
+    """Stores full chronological lifecycle transitions for grievances."""
+    __tablename__ = "complaint_status_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True, index=True)
+    grievance_id = Column(String, nullable=False, index=True)
+    previous_status = Column(String, nullable=True)
+    new_status = Column(String, nullable=False)
+    stage_name = Column(String, nullable=False)
+    description = Column(Text, nullable=False)
+    remarks = Column(Text, nullable=True)
+    updated_by = Column(String, nullable=False)
+    updated_by_role = Column(String, nullable=False, default="DEPARTMENT_OFFICER") # CITIZEN | DEPARTMENT_OFFICER | AI_SYSTEM | MAGISTRATE
+    department_id = Column(String, nullable=True)
+    timestamp = Column(String, nullable=False)
+    is_public = Column(Boolean, nullable=False, default=True)
+
+class ChatSession(Base):
+    """Stores persistent citizen chatbot conversations and accumulated complaint drafts."""
+    __tablename__ = "chat_sessions"
+
+    session_id = Column(String, primary_key=True, index=True)
+    language = Column(String, nullable=False, default="mr") # mr | hi | en
+    collected_data_json = Column(Text, nullable=False, default="{}")
+    messages_json = Column(Text, nullable=False, default="[]")
+    is_submitted = Column(Boolean, nullable=False, default=False)
+    grievance_id = Column(String, nullable=True, index=True)
+    created_at = Column(String, nullable=False)
+    updated_at = Column(String, nullable=False)

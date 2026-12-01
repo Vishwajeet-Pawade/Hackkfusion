@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
 from database import engine, Base, get_db, SessionLocal
-from models import Category, Department, GrievanceHistory, LiveGrievance, AuditLog
+from models import Category, Department, GrievanceHistory, LiveGrievance, AuditLog, ComplaintStatusHistory
 from schemas import (
     CategoryBase, DepartmentBase, GrievanceCreate, GrievanceOut,
     AssignRequest, StatusUpdateRequest, ConfirmGroupRequest,
@@ -448,6 +448,41 @@ def create_grievance(
         )
         dispatch_work_order(mock_order, db=db)
 
+    # Initial Complaint Lifecycle History
+    try:
+        t1 = ComplaintStatusHistory(
+            grievance_id=new_id,
+            previous_status=None,
+            new_status="Submitted",
+            stage_name="Complaint Registered",
+            description=f"Grievance lodged for {category_name} in {taluka}.",
+            remarks=f"Lodged under Maharashtra Right to Public Services Act 2015. Priority: {live_ticket.priority}.",
+            updated_by=live_ticket.citizen_name or "Citizen",
+            updated_by_role="CITIZEN",
+            department_id=dept_id,
+            timestamp=now_str,
+            is_public=True
+        )
+        db.add(t1)
+
+        t2 = ComplaintStatusHistory(
+            grievance_id=new_id,
+            previous_status="Submitted",
+            new_status=initial_status,
+            stage_name="Department Triage & Allocation" if initial_status == "Assigned" else "Triage & Review",
+            description=f"Assigned to Department {dept_id} for field redressal.",
+            remarks=f"Policy gate decision: {policy_status}. Statutory SLA: {sla_calc['sla_due_date']}.",
+            updated_by="AI Governance Engine",
+            updated_by_role="AI_SYSTEM",
+            department_id=dept_id,
+            timestamp=now_str,
+            is_public=True
+        )
+        db.add(t2)
+        db.commit()
+    except Exception as e:
+        print(f"[Main] Lifecycle history creation notice: {e}")
+
     return live_ticket
 
 @app.patch("/api/grievances/{grievance_id}/assign", response_model=GrievanceOut)
@@ -468,6 +503,27 @@ def assign_grievance(
 
     db.commit()
     db.refresh(ticket)
+
+    # Record in Timeline Lifecycle History
+    try:
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        ev = ComplaintStatusHistory(
+            grievance_id=grievance_id,
+            previous_status=ticket.status,
+            new_status="Assigned",
+            stage_name="Department Reassigned",
+            description=f"Reassigned from Department {old_dept} to {ticket.department_id}.",
+            remarks=payload.officer_notes or "Reassigned by duty officer during administrative review.",
+            updated_by="Duty Officer",
+            updated_by_role="OFFICER",
+            department_id=ticket.department_id,
+            timestamp=now_str,
+            is_public=True
+        )
+        db.add(ev)
+        db.commit()
+    except Exception as e:
+        print(f"[Main] Reassign timeline notice: {e}")
 
     AuditLogger.log(
         db=db,
@@ -501,6 +557,7 @@ def update_status(
 
     if payload.status.lower() in ["reopened", "disputed"] or payload.dispute_reason:
         # Reopen on citizen dispute
+        prev_st = ticket.status
         ticket.status = "Reopened - Dispute Under Review"
         ticket.dispute_count += 1
         ticket.dispute_reason = payload.dispute_reason or "Citizen disputed resolution quality."
@@ -509,6 +566,25 @@ def update_status(
 
         db.commit()
         db.refresh(ticket)
+
+        try:
+            ev = ComplaintStatusHistory(
+                grievance_id=grievance_id,
+                previous_status=prev_st,
+                new_status="Reopened - Dispute Under Review",
+                stage_name="Dispute Raised / Case Reopened",
+                description="Citizen disputed resolution quality under Maharashtra Right to Public Services Act (RTS), 2015.",
+                remarks=f"Citizen dispute: {ticket.dispute_reason}",
+                updated_by=ticket.citizen_name or "Citizen",
+                updated_by_role="CITIZEN",
+                department_id=ticket.department_id,
+                timestamp=now_str,
+                is_public=True
+            )
+            db.add(ev)
+            db.commit()
+        except Exception as e:
+            print(f"[Main] Dispute timeline notice: {e}")
 
         AuditLogger.log(
             db=db,
@@ -522,6 +598,7 @@ def update_status(
         return ticket
 
     # Normal officer update
+    prev_st = ticket.status
     ticket.status = payload.status
     if payload.status.lower() == "resolved":
         ticket.resolution_date = now_str
@@ -532,6 +609,26 @@ def update_status(
 
     db.commit()
     db.refresh(ticket)
+
+    try:
+        stage = "Case Resolved" if payload.status.lower() == "resolved" else "Investigation & Status Progress"
+        ev = ComplaintStatusHistory(
+            grievance_id=grievance_id,
+            previous_status=prev_st,
+            new_status=payload.status,
+            stage_name=stage,
+            description=f"Status transitioned from {prev_st} to {payload.status}.",
+            remarks=payload.resolution_text or payload.citizen_feedback or "Official departmental progress updated.",
+            updated_by="Duty Officer",
+            updated_by_role=actor,
+            department_id=ticket.department_id,
+            timestamp=now_str,
+            is_public=True
+        )
+        db.add(ev)
+        db.commit()
+    except Exception as e:
+        print(f"[Main] Status timeline notice: {e}")
 
     AuditLogger.log(
         db=db,
@@ -565,6 +662,26 @@ def confirm_incident_group(
 
     db.commit()
     db.refresh(ticket)
+
+    try:
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        ev = ComplaintStatusHistory(
+            grievance_id=grievance_id,
+            previous_status=ticket.status,
+            new_status=ticket.status,
+            stage_name="Incident Cluster Linked",
+            description=f"Complaint linked with Incident Group {target_group} without merging or removing citizen record.",
+            remarks="Clustered under multilingual duplicate detection monitoring.",
+            updated_by="Duty Officer",
+            updated_by_role="OFFICER",
+            department_id=ticket.department_id,
+            timestamp=now_str,
+            is_public=True
+        )
+        db.add(ev)
+        db.commit()
+    except Exception as e:
+        print(f"[Main] Cluster timeline notice: {e}")
 
     AuditLogger.log(
         db=db,
@@ -663,6 +780,16 @@ print("[Startup] Actions router registered.")
 from performance_router import router as performance_router
 app.include_router(performance_router)
 print("[Startup] Performance router registered.")
+
+# Multilingual AI Citizen Chatbot Router
+from chatbot_routes import router as chatbot_router
+app.include_router(chatbot_router)
+print("[Startup] AI Citizen Chatbot router registered.")
+
+# Complaint Lifecycle Timeline & Receipt Router
+from timeline_routes import router as timeline_router
+app.include_router(timeline_router)
+print("[Startup] Complaint Timeline & Receipt router registered.")
 
 # Mount static frontend build if present
 from pathlib import Path
