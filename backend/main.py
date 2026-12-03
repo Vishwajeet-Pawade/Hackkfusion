@@ -8,18 +8,30 @@ from datetime import datetime, timedelta
 from contextlib import asynccontextmanager
 from typing import List, Optional
 
-from fastapi import FastAPI, Depends, HTTPException, Query, BackgroundTasks, status
+from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request, BackgroundTasks, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
 from database import engine, Base, get_db, SessionLocal
-from models import Category, Department, GrievanceHistory, LiveGrievance, AuditLog, Reminder
+from models import (
+    Category, Department, GrievanceHistory, LiveGrievance,
+    AuditLog, Reminder, User, AuthSession
+)
+from action_models import ActionWebhookLog, ActionNotificationLog
 from schemas import (
     CategoryBase, DepartmentBase, GrievanceCreate, GrievanceOut,
     AssignRequest, StatusUpdateRequest, ConfirmGroupRequest,
-    WorkOrderRequest, AuditLogOut, IntakeRequest, IntakeResponse
+    WorkOrderRequest, AuditLogOut, IntakeRequest, IntakeResponse,
+    CitizenSignupRequest, LoginRequest, AuthUserOut, AuthSessionOut,
+    OfficerCreateRequest, OfficerStatusToggleRequest, OfficerAccountOut
+)
+from auth import (
+    AuthPrincipal, hash_password, verify_password, normalize_contact,
+    hash_contact, check_login_lockout, record_login_failure, clear_login_failures,
+    authenticate_env_role, create_auth_session, revoke_token, revoke_user_sessions,
+    get_current_user, require_roles, mask_ticket_for_developer
 )
 from ingestion import ingest_csv_data
 from agents import (
@@ -37,15 +49,6 @@ sla_predictor = SLAPredictor()
 priority_scorer = PriorityScorer()
 
 _PRIORITY_LADDER = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
-
-
-def _hash_contact(contact: Optional[str]) -> Optional[str]:
-    raw = (contact or "").strip()
-    if not raw:
-        return None
-    digits = re.sub(r"\D", "", raw)
-    norm = digits if len(digits) >= 6 else raw.lower()
-    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
 
 
 def _bump_priority_one_level(current: Optional[str]) -> str:
@@ -178,7 +181,8 @@ def get_grievance_history(
     taluka: Optional[str] = None,
     category_id: Optional[str] = None,
     status: Optional[str] = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "developer"))
 ):
     """Retrieves historical grievances from mock_grievance_history table."""
     query = db.query(GrievanceHistory)
@@ -205,11 +209,21 @@ def get_live_grievances(
     district: Optional[str] = None,
     location: Optional[str] = None,
     policy_status: Optional[str] = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
 ):
-    """Retrieves all live grievances submitted through the portal."""
+    """Retrieves live grievances scoped strictly by role (citizen sees own; developer sees protected masked)."""
     _auto_close_expired_confirmations(db)
     query = db.query(LiveGrievance)
+    if current_user.role == "citizen":
+        ch = hash_contact(current_user.phone)
+        if ch:
+            query = query.filter(
+                (LiveGrievance.citizen_user_id == current_user.user_id) |
+                (LiveGrievance.citizen_contact_hash == ch)
+            )
+        else:
+            query = query.filter(LiveGrievance.citizen_user_id == current_user.user_id)
     if status:
         query = query.filter(LiveGrievance.status.ilike(status))
     if taluka:
@@ -235,23 +249,43 @@ def get_live_grievances(
             if sla_info["sla_breach_risk"]:
                 r.sla_breach_risk = True
     db.commit()
+    if current_user.role == "developer":
+        return [mask_ticket_for_developer(GrievanceOut.model_validate(r).model_dump()) for r in records]
     return records
 
 @app.get("/api/grievances/{grievance_id}", response_model=GrievanceOut)
-def get_grievance_by_id(grievance_id: str, db: Session = Depends(get_db)):
-    """Retrieves a single live grievance by ID."""
+def get_grievance_by_id(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
+):
+    """Retrieves a single live grievance by ID (scoped by role)."""
     _auto_close_expired_confirmations(db)
     record = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
     if not record:
-        # Check history table as fallback
+        if current_user.role == "citizen":
+            raise HTTPException(status_code=404, detail="Grievance not found")
+        # Check history table as fallback for officer/admin/developer
         hist = db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id == grievance_id).first()
         if hist:
             return hist
         raise HTTPException(status_code=404, detail="Grievance not found")
+
+    if current_user.role == "citizen":
+        ch = hash_contact(current_user.phone)
+        owns = (record.citizen_user_id == current_user.user_id) or (ch and record.citizen_contact_hash == ch)
+        if not owns:
+            raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
+    if current_user.role == "developer":
+        return mask_ticket_for_developer(GrievanceOut.model_validate(record).model_dump())
     return record
 
 @app.get("/api/grievances/{grievance_id}/evidence")
-def get_grievance_evidence(grievance_id: str, db: Session = Depends(get_db)):
+def get_grievance_evidence(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "developer"))
+):
     """
     Read-only evidence inspection endpoint.
     Retrieves top similar past cases, evidence verdict, predicted delay reason, and explainable priority breakdown.
@@ -330,7 +364,11 @@ def get_grievance_evidence(grievance_id: str, db: Session = Depends(get_db)):
     }
 
 @app.post("/api/intake", response_model=IntakeResponse)
-def analyze_intake(request: IntakeRequest, db: Session = Depends(get_db)):
+def analyze_intake(
+    request: IntakeRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
+):
     """
     Intake Agent endpoint:
     Accepts text or voice (Marathi/Hindi/English), extracts structured JSON draft:
@@ -348,7 +386,8 @@ def analyze_intake(request: IntakeRequest, db: Session = Depends(get_db)):
 def create_grievance(
     payload: GrievanceCreate,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen"))
 ):
     """
     Full Agent Pipeline Execution:
@@ -387,7 +426,9 @@ def create_grievance(
     new_id = f"GRV-LIVE-{count:04d}"
 
     complaint_raw = payload.complaint_text.strip()
-    contact_hash = _hash_contact(payload.citizen_contact)
+    eff_citizen_name = (payload.citizen_name or current_user.name or "").strip() or None
+    eff_citizen_contact = (payload.citizen_contact or current_user.phone or "").strip() or None
+    contact_hash = hash_contact(eff_citizen_contact)
 
     # Step 1: Intake Agent Analysis
     intake_data = intake_agent.process_intake(
@@ -472,26 +513,33 @@ def create_grievance(
         elif match_res.get("decision") == "REVIEW":
             suggested_group_id = match_res.get("suggested_incident_id")
 
-    # Task 1: Repeat-complaint detection (Same citizen contact hash + duplicate match + original unresolved)
+    # Task 1: Repeat-complaint detection (Same citizen account/contact hash + duplicate match + original unresolved)
     # Sensitive tickets stay ungrouped, but the same citizen may still remind on their own ticket.
     repeat_orig = None
-    if contact_hash:
-        matched_gid = match_res.get("matched_grievance_id") if match_res.get("decision") in ("MATCH", "REVIEW") else None
-        if matched_gid and not (pre_sensitive or pre_identity_hiding):
-            cand = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == matched_gid).first()
-            if cand and cand.citizen_contact_hash == contact_hash and cand.status not in ("Resolved", "Closed"):
-                repeat_orig = cand
+    matched_gid = match_res.get("matched_grievance_id") if match_res.get("decision") in ("MATCH", "REVIEW") else None
+    if matched_gid and not (pre_sensitive or pre_identity_hiding):
+        cand = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == matched_gid).first()
+        same_owner = cand and (
+            cand.citizen_user_id == current_user.user_id
+            or (contact_hash and cand.citizen_contact_hash == contact_hash)
+        )
+        if same_owner and cand.status not in ("Resolved", "Closed"):
+            repeat_orig = cand
 
-        if not repeat_orig:
-            own_open = (
-                db.query(LiveGrievance)
-                .filter(
-                    LiveGrievance.citizen_contact_hash == contact_hash,
-                    LiveGrievance.status.notin_(["Resolved", "Closed"]),
-                )
-                .order_by(desc(LiveGrievance.submission_date))
-                .all()
+    if not repeat_orig:
+        if contact_hash:
+            own_query = db.query(LiveGrievance).filter(
+                (LiveGrievance.citizen_user_id == current_user.user_id) |
+                (LiveGrievance.citizen_contact_hash == contact_hash),
+                LiveGrievance.status.notin_(["Resolved", "Closed"]),
             )
+        else:
+            own_query = db.query(LiveGrievance).filter(
+                LiveGrievance.citizen_user_id == current_user.user_id,
+                LiveGrievance.status.notin_(["Resolved", "Closed"]),
+            )
+        own_open = own_query.order_by(desc(LiveGrievance.submission_date)).all()
+        if own_open:
             new_inc = rag_agent.pipeline.extract_incident(
                 text=complaint_raw,
                 normalized_hint=intake_data.get("description"),
@@ -605,8 +653,8 @@ def create_grievance(
         category_id=category_id,
         ai_confidence=confidence,
         complaint_text=complaint_raw,
-        citizen_name=payload.citizen_name,
-        citizen_contact=payload.citizen_contact,
+        citizen_name=eff_citizen_name,
+        citizen_contact=eff_citizen_contact,
         db=db,
         evidence=evidence_data,
         guard_triggered=guard_res.get("triggered"),
@@ -720,6 +768,7 @@ def create_grievance(
         data_origin="LIVE_PORTAL",
         citizen_name=policy_res["masked_name"],
         citizen_contact=policy_res["masked_contact"],
+        citizen_user_id=current_user.user_id,
         citizen_contact_hash=contact_hash,
         repeat_count=0,
         stars=1,
@@ -846,7 +895,8 @@ def create_grievance(
 def assign_grievance(
     grievance_id: str,
     payload: AssignRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin"))
 ):
     """Officer reassigns a grievance to a new department/assignee."""
     ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
@@ -867,7 +917,7 @@ def assign_grievance(
         grievance_id=grievance_id,
         tool_action="REASSIGN_DEPARTMENT",
         policy_rule="OFFICER_MANUAL_DISPATCH",
-        reasoning=f"Reassigned from {old_dept} to {ticket.department_id}. Note: {payload.officer_notes or 'None'}.",
+        reasoning=f"Reassigned from {old_dept} to {ticket.department_id} by {current_user.name}. Note: {payload.officer_notes or 'None'}.",
         confidence=1.0
     )
 
@@ -877,18 +927,28 @@ def assign_grievance(
 def update_status(
     grievance_id: str,
     payload: StatusUpdateRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin"))
 ):
     """
-    Updates status.
-    If Citizen clicks 'Dispute Resolution':
-    Reopens resolved ticket, increments dispute_count, records dispute_reason, and logs CITIZEN audit event.
+    Updates status with strict role and ownership enforcement.
     """
     ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
     if not ticket:
         raise HTTPException(status_code=404, detail="Live grievance not found")
 
-    actor = payload.actor.upper()
+    if current_user.role == "citizen":
+        ch = hash_contact(current_user.phone)
+        owns = (ticket.citizen_user_id == current_user.user_id) or (ch and ticket.citizen_contact_hash == ch)
+        if not owns:
+            raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
+        allowed_citizen_statuses = {"resolved", "confirmed", "confirm", "closed", "reopened", "disputed", "not fixed", "not_fixed"}
+        if payload.status.lower() not in allowed_citizen_statuses and not payload.dispute_reason:
+            raise HTTPException(status_code=403, detail="Citizens may only confirm resolution or mark a ticket Not fixed / Disputed.")
+        actor = "CITIZEN"
+    else:
+        actor = "HUMAN_OFFICER"
+
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     if payload.status.lower() in ["reopened", "disputed", "not fixed", "not_fixed"] or payload.dispute_reason:
@@ -997,8 +1057,12 @@ def update_status(
 
 
 @app.post("/api/grievances/{grievance_id}/expire-sla", response_model=GrievanceOut)
-def expire_sla_for_demo(grievance_id: str, db: Session = Depends(get_db)):
-    """Admin/demo endpoint: moves a ticket's SLA deadline into the past for repeat-reminder demos."""
+def expire_sla_for_demo(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("developer", "admin"))
+):
+    """Developer/Admin demo endpoint: moves a ticket's SLA deadline into the past for repeat-reminder demos."""
     ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
     if not ticket:
         raise HTTPException(status_code=404, detail="Live grievance not found")
@@ -1010,20 +1074,23 @@ def expire_sla_for_demo(grievance_id: str, db: Session = Depends(get_db)):
 
     AuditLogger.log(
         db=db,
-        actor="HUMAN_OFFICER",
+        actor=current_user.role.upper(),
         grievance_id=grievance_id,
         tool_action="DEMO_EXPIRE_SLA",
         policy_rule="ADMIN_DEMO_SLA_OVERRIDE",
-        reasoning=f"Moved SLA deadline to the past ({past_due}) for demo verification.",
+        reasoning=f"Moved SLA deadline to the past ({past_due}) by {current_user.role}.",
         confidence=1.0
     )
+    if current_user.role == "developer":
+        return mask_ticket_for_developer(GrievanceOut.model_validate(ticket).model_dump())
     return ticket
 
 @app.post("/api/grievances/{grievance_id}/confirm-group", response_model=GrievanceOut)
 def confirm_incident_group(
     grievance_id: str,
     payload: ConfirmGroupRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin"))
 ):
     """
     Officer confirms duplicate incident group.
@@ -1055,7 +1122,8 @@ def confirm_incident_group(
 @app.post("/api/work-orders")
 def dispatch_work_order(
     request: WorkOrderRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin"))
 ):
     """
     Mock Webhook Dispatcher:
@@ -1088,15 +1156,344 @@ def get_audit_logs(
     grievance_id: Optional[str] = None,
     actor: Optional[str] = None,
     limit: int = Query(100, ge=1, le=500),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "developer"))
 ):
-    """Returns chronological audit trail for transparency and LangSmith/Langfuse validation."""
+    """Returns chronological audit trail (protected citizen references redacted for developer)."""
     query = db.query(AuditLog)
     if grievance_id:
         query = query.filter(AuditLog.grievance_id == grievance_id)
     if actor:
         query = query.filter(AuditLog.actor == actor)
-    return query.order_by(desc(AuditLog.log_id)).limit(limit).all()
+    rows = query.order_by(desc(AuditLog.log_id)).limit(limit).all()
+    if current_user.role == "developer":
+        protected_ids = {
+            t.grievance_id
+            for t in db.query(LiveGrievance).filter(
+                (LiveGrievance.sensitive == True) | (LiveGrievance.identity_hiding == True)
+            ).all()
+        }
+        masked_rows = []
+        for r in rows:
+            d = AuditLogOut.model_validate(r).model_dump()
+            if r.grievance_id in protected_ids and d.get("reasoning"):
+                d["reasoning"] = policy_agent.mask_pii(d["reasoning"])["masked_text"]
+            masked_rows.append(d)
+        return masked_rows
+    return rows
+
+
+# -------------------------------------------------------------
+# Role-Based Auth, Admin & Developer Endpoints
+# -------------------------------------------------------------
+
+@app.post("/api/auth/signup", response_model=AuthSessionOut, status_code=status.HTTP_201_CREATED)
+def citizen_signup(payload: CitizenSignupRequest, db: Session = Depends(get_db)):
+    """Public sign-up creates citizen accounts ONLY. Officers can only be created by Admin."""
+    name = (payload.name or "").strip()
+    phone_norm = normalize_contact(payload.phone)
+    password = payload.password or ""
+
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="Full name is required.")
+    if len(re.sub(r"\D", "", payload.phone or "")) < 8:
+        raise HTTPException(status_code=400, detail="Valid phone number (at least 8 digits) is required.")
+    if len(password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+
+    existing = db.query(User).filter(
+        (User.phone == phone_norm) | (User.username == phone_norm)
+    ).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="An account with this phone number already exists.")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    uid = f"USR-CIT-{uuid.uuid4().hex[:8].upper()}"
+    user_row = User(
+        user_id=uid,
+        role="citizen",
+        name=name,
+        phone=phone_norm,
+        username=phone_norm,
+        department_id=None,
+        password_hash=hash_password(password),
+        is_active=True,
+        created_by="SELF_SIGNUP",
+        created_at=now_str,
+    )
+    db.add(user_row)
+    db.commit()
+
+    principal = AuthPrincipal(
+        user_id=uid,
+        role="citizen",
+        name=name,
+        username=phone_norm,
+        phone=phone_norm,
+    )
+    token = create_auth_session(db, principal)
+
+    AuditLogger.log(
+        db=db,
+        actor="CITIZEN",
+        grievance_id=None,
+        tool_action="AUTH_CITIZEN_SIGNUP",
+        policy_rule="SELF_SERVICE_CITIZEN_REGISTRATION",
+        reasoning=f"Citizen account created: {uid}.",
+        confidence=None,
+    )
+    return AuthSessionOut(token=token, user=AuthUserOut(**principal.model_dump()))
+
+
+@app.post("/api/auth/login", response_model=AuthSessionOut)
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    """
+    Unified role-routed login endpoint with 5-attempt lockout protection.
+    Admin & Developer credentials are validated exclusively from .env hashes.
+    """
+    identifier = (payload.identifier or "").strip()
+    password = payload.password or ""
+    if not identifier or not password:
+        raise HTTPException(status_code=400, detail="Identifier and password are required.")
+
+    check_login_lockout(db, identifier, request)
+
+    # 1. Check .env Admin / Developer hashes first (routed cleanly regardless of UI toggle)
+    env_principal = authenticate_env_role(identifier, password)
+    if env_principal:
+        clear_login_failures(db, identifier, request)
+        token = create_auth_session(db, env_principal)
+        AuditLogger.log(
+            db=db,
+            actor=env_principal.role.upper(),
+            grievance_id=None,
+            tool_action="AUTH_LOGIN_SUCCESS",
+            policy_rule="ENV_HASH_ROLE_AUTH",
+            reasoning=f"{env_principal.role} signed in.",
+            confidence=None,
+        )
+        return AuthSessionOut(token=token, user=AuthUserOut(**env_principal.model_dump()))
+
+    # 2. Check database users (citizen / officer) by phone or username
+    norm_id = normalize_contact(identifier)
+    user_row = db.query(User).filter(
+        (User.username == identifier.lower()) |
+        (User.username == norm_id) |
+        (User.phone == norm_id)
+    ).first()
+
+    if not user_row or not verify_password(password, user_row.password_hash):
+        record_login_failure(db, identifier, request)
+        raise HTTPException(status_code=401, detail="Invalid credentials.")
+
+    if not user_row.is_active:
+        raise HTTPException(status_code=403, detail="Account has been disabled by administrator.")
+
+    clear_login_failures(db, identifier, request)
+    principal = AuthPrincipal(
+        user_id=user_row.user_id,
+        role=user_row.role,
+        name=user_row.name,
+        username=user_row.username,
+        phone=user_row.phone,
+        department_id=user_row.department_id,
+    )
+    token = create_auth_session(db, principal)
+    AuditLogger.log(
+        db=db,
+        actor=user_row.role.upper(),
+        grievance_id=None,
+        tool_action="AUTH_LOGIN_SUCCESS",
+        policy_rule="DB_USER_TOKEN_AUTH",
+        reasoning=f"{user_row.role} {user_row.user_id} signed in.",
+        confidence=None,
+    )
+    return AuthSessionOut(token=token, user=AuthUserOut(**principal.model_dump()))
+
+
+@app.post("/api/auth/logout")
+def logout(authorization: Optional[str] = Header(None), db: Session = Depends(get_db)):
+    revoked = revoke_token(db, authorization)
+    return {"status": "logged_out", "revoked": revoked}
+
+
+@app.get("/api/auth/me", response_model=AuthUserOut)
+def get_me(current_user: AuthPrincipal = Depends(get_current_user)):
+    return AuthUserOut(**current_user.model_dump())
+
+
+@app.get("/api/admin/officers", response_model=List[OfficerAccountOut])
+def list_officers(
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("admin"))
+):
+    return db.query(User).filter(User.role == "officer").order_by(desc(User.created_at)).all()
+
+
+@app.post("/api/admin/officers", response_model=OfficerAccountOut, status_code=status.HTTP_201_CREATED)
+def create_officer(
+    payload: OfficerCreateRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("admin"))
+):
+    """Admin-only creation of Officer accounts."""
+    name = (payload.name or "").strip()
+    dept_id = (payload.department_id or "").strip()
+    temp_pw = payload.temporary_password or ""
+
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="Officer name is required.")
+    if len(temp_pw) < 6:
+        raise HTTPException(status_code=400, detail="Temporary password must be at least 6 characters.")
+    if dept_id:
+        dept = db.query(Department).filter(Department.department_id == dept_id).first()
+        if not dept:
+            raise HTTPException(status_code=404, detail=f"Department {dept_id} not found.")
+
+    raw_uname = (payload.username or "").strip().lower()
+    if not raw_uname:
+        base_slug = re.sub(r"[^a-z0-9]+", ".", name.lower()).strip(".") or "officer"
+        raw_uname = f"{base_slug}.{uuid.uuid4().hex[:4]}"
+
+    if db.query(User).filter(User.username == raw_uname).first():
+        raise HTTPException(status_code=409, detail=f"Officer username '{raw_uname}' already exists.")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    uid = f"USR-OFF-{uuid.uuid4().hex[:8].upper()}"
+    officer_row = User(
+        user_id=uid,
+        role="officer",
+        name=name,
+        phone=None,
+        username=raw_uname,
+        department_id=dept_id,
+        password_hash=hash_password(temp_pw),
+        is_active=True,
+        created_by=current_user.username,
+        created_at=now_str,
+    )
+    db.add(officer_row)
+    db.commit()
+    db.refresh(officer_row)
+
+    AuditLogger.log(
+        db=db,
+        actor="ADMIN",
+        grievance_id=None,
+        tool_action="ADMIN_CREATE_OFFICER",
+        policy_rule="ADMIN_ONLY_OFFICER_PROVISIONING",
+        reasoning=f"Created officer account {uid} ({raw_uname}) for department {dept_id}.",
+        confidence=None,
+    )
+    return officer_row
+
+
+@app.patch("/api/admin/officers/{user_id}/status", response_model=OfficerAccountOut)
+def toggle_officer_status(
+    user_id: str,
+    payload: OfficerStatusToggleRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("admin"))
+):
+    officer = db.query(User).filter(User.user_id == user_id, User.role == "officer").first()
+    if not officer:
+        raise HTTPException(status_code=404, detail="Officer account not found.")
+
+    officer.is_active = bool(payload.is_active)
+    db.commit()
+    db.refresh(officer)
+
+    if not officer.is_active:
+        revoke_user_sessions(db, officer.user_id)
+
+    AuditLogger.log(
+        db=db,
+        actor="ADMIN",
+        grievance_id=None,
+        tool_action="ADMIN_TOGGLE_OFFICER",
+        policy_rule="ADMIN_ACCOUNT_GOVERNANCE",
+        reasoning=f"Officer {officer.user_id} ({officer.username}) is_active set to {officer.is_active}.",
+        confidence=None,
+    )
+    return officer
+
+
+@app.get("/api/dev/system")
+def developer_system_health(
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("developer"))
+):
+    """Developer system health & runtime telemetry (never exposes API keys or secrets)."""
+    gemini_configured = bool(os.getenv("GEMINI_API_KEY", "").strip() and not os.getenv("GEMINI_API_KEY", "").strip().startswith("your_"))
+    chroma_count = 0
+    try:
+        if rag_agent.collection:
+            chroma_count = rag_agent.collection.count()
+    except Exception:
+        chroma_count = 0
+
+    return {
+        "status": "healthy",
+        "timestamp": datetime.now().isoformat(),
+        "counts": {
+            "categories": db.query(Category).count(),
+            "departments": db.query(Department).count(),
+            "grievance_history": db.query(GrievanceHistory).count(),
+            "live_grievances": db.query(LiveGrievance).count(),
+            "reminders": db.query(Reminder).count(),
+            "audit_logs": db.query(AuditLog).count(),
+            "users": db.query(User).count(),
+            "active_sessions": db.query(AuthSession).filter(AuthSession.revoked == False).count(),
+        },
+        "rag": {
+            "embedder_mode": getattr(rag_agent, "embedder_mode", "UNKNOWN"),
+            "collection_name": getattr(rag_agent, "collection_name", ""),
+            "indexed_vectors": chroma_count,
+        },
+        "flags": {
+            "gemini_api_configured": gemini_configured,
+            "demo_allow_past_sla": os.getenv("DEMO_ALLOW_PAST_SLA", "false").strip().lower() in ("1", "true", "yes", "on"),
+            "incident_embedder": os.getenv("INCIDENT_EMBEDDER", "hybrid"),
+        },
+    }
+
+
+@app.post("/api/dev/reset-db")
+def developer_reset_database(
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("developer"))
+):
+    """Developer demo tool: resets live grievances, reminders, logs, and action tables while keeping user accounts & active sessions."""
+    deleted_live = db.query(LiveGrievance).delete()
+    deleted_rem = db.query(Reminder).delete()
+    deleted_wh = db.query(ActionWebhookLog).delete()
+    deleted_notif = db.query(ActionNotificationLog).delete()
+    deleted_audit = db.query(AuditLog).delete()
+    db.commit()
+
+    ingest_csv_data(db, force_reload=False)
+    AuditLogger.log(
+        db=db,
+        actor="DEVELOPER",
+        grievance_id=None,
+        tool_action="DEV_RESET_DB",
+        policy_rule="DEVELOPER_DEMO_RESET",
+        reasoning=(
+            f"Reset live tables (live={deleted_live}, reminders={deleted_rem}, "
+            f"webhooks={deleted_wh}, notifs={deleted_notif}, audits={deleted_audit})."
+        ),
+        confidence=None,
+    )
+    return {
+        "status": "reset_complete",
+        "deleted": {
+            "live_grievances": deleted_live,
+            "reminders": deleted_rem,
+            "webhooks": deleted_wh,
+            "notifications": deleted_notif,
+            "audit_logs": deleted_audit,
+        },
+    }
 
 @app.get("/api/health")
 def health_check():

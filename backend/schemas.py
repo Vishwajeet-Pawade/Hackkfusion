@@ -96,6 +96,7 @@ class GrievanceOut(BaseModel):
     dispute_reason: Optional[str] = None
 
     # Repeat stars, confirmation loop & original text
+    citizen_user_id: Optional[str] = None
     repeat_count: int = 0
     stars: int = 1
     last_reminder_at: Optional[str] = None
@@ -172,3 +173,56 @@ class IntakeResponse(BaseModel):
     ai_confidence: float = 0.90
     sensitive_flag: bool = False
     identity_hiding_flag: bool = False
+
+
+# ── Auth & Role Management Schemas ────────────────────────────────────────────
+
+class CitizenSignupRequest(BaseModel):
+    name: str
+    phone: str
+    password: str
+
+
+class LoginRequest(BaseModel):
+    identifier: str
+    password: str
+    login_type: Optional[str] = None  # UI hint only ('citizen' | 'officer'); backend routes by true role
+
+
+class AuthUserOut(BaseModel):
+    user_id: str
+    role: str
+    name: str
+    username: str
+    phone: Optional[str] = None
+    department_id: Optional[str] = None
+
+
+class AuthSessionOut(BaseModel):
+    token: str
+    user: AuthUserOut
+
+
+class OfficerCreateRequest(BaseModel):
+    name: str
+    department_id: str
+    temporary_password: str
+    username: Optional[str] = None
+
+
+class OfficerStatusToggleRequest(BaseModel):
+    is_active: bool
+
+
+class OfficerAccountOut(BaseModel):
+    user_id: str
+    role: str
+    name: str
+    username: str
+    department_id: Optional[str] = None
+    is_active: bool
+    created_by: Optional[str] = None
+    created_at: str
+
+    class Config:
+        from_attributes = True

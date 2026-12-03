@@ -1,0 +1,261 @@
+import React, { useState } from 'react';
+import {
+  Landmark, User, Shield, Lock, Phone, KeyRound,
+  LogIn, UserPlus, AlertCircle, RefreshCw
+} from 'lucide-react';
+import { loginUser, signupCitizen } from '../api';
+
+export default function LoginScreen({ onAuthenticated }) {
+  // Only Citizen and Officer choices are visible; admin/developer log in via the same form.
+  const [portalChoice, setPortalChoice] = useState('citizen'); // 'citizen' | 'officer'
+  const [isSignup, setIsSignup] = useState(false);
+
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+
+  // Citizen sign-up fields
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [signupPassword, setSignupPassword] = useState('');
+
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const handlePortalSwitch = (choice) => {
+    setPortalChoice(choice);
+    setErrorMsg('');
+    if (choice === 'officer') {
+      setIsSignup(false);
+    }
+  };
+
+  const handleLoginSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+    if (!identifier.trim() || !password) {
+      setErrorMsg('Please enter your credentials.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await loginUser({
+        identifier: identifier.trim(),
+        password,
+        login_type: portalChoice,
+      });
+      if (onAuthenticated) onAuthenticated(res.user);
+    } catch (err) {
+      setErrorMsg(err.message || 'Sign in failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSignupSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+    if (!name.trim() || !phone.trim() || !signupPassword) {
+      setErrorMsg('Please fill in name, phone number, and password.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await signupCitizen({
+        name: name.trim(),
+        phone: phone.trim(),
+        password: signupPassword,
+      });
+      if (onAuthenticated) onAuthenticated(res.user);
+    } catch (err) {
+      setErrorMsg(err.message || 'Citizen sign-up failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="max-w-md mx-auto my-8 bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden">
+      {/* Header */}
+      <div className="bg-slate-900 p-6 text-white border-b border-slate-800">
+        <div className="flex items-center space-x-3">
+          <div className="w-11 h-11 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-amber-400">
+            <Landmark className="w-6 h-6" />
+          </div>
+          <div>
+            <h2 className="text-lg font-extrabold tracking-tight">District Grievance Portal</h2>
+            <p className="text-xs text-slate-300">Role-Based Access Authentication</p>
+          </div>
+        </div>
+
+        {/* Citizen / Officer Selector ONLY */}
+        <div className="grid grid-cols-2 gap-2 mt-5 bg-slate-800 p-1 rounded-xl border border-slate-700">
+          <button
+            type="button"
+            onClick={() => handlePortalSwitch('citizen')}
+            className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              portalChoice === 'citizen'
+                ? 'bg-blue-700 text-white shadow-xs'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <User className="w-3.5 h-3.5" />
+            <span>Citizen</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handlePortalSwitch('officer')}
+            className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              portalChoice === 'officer'
+                ? 'bg-emerald-700 text-white shadow-xs'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5" />
+            <span>Officer</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="p-6 space-y-5">
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs font-semibold flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-700 flex-shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {isSignup && portalChoice === 'citizen' ? (
+          <form onSubmit={handleSignupSubmit} className="space-y-4">
+            <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <UserPlus className="w-4 h-4 text-blue-700" />
+              <span>Create Citizen Account</span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
+              <div className="relative flex items-center">
+                <User className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Ramesh Kumar"
+                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Phone Number</label>
+              <div className="relative flex items-center">
+                <Phone className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                <input
+                  type="text"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="9876543210"
+                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Password (min 6 chars)</label>
+              <div className="relative flex items-center">
+                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                <input
+                  type="password"
+                  value={signupPassword}
+                  onChange={(e) => setSignupPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 bg-blue-800 hover:bg-blue-900 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
+              <span>Register & Sign In</span>
+            </button>
+
+            <div className="text-center pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => { setIsSignup(false); setErrorMsg(''); }}
+                className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
+              >
+                Already registered? Back to Citizen Login
+              </button>
+            </div>
+          </form>
+        ) : (
+          <form onSubmit={handleLoginSubmit} className="space-y-4">
+            <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <LogIn className="w-4 h-4 text-slate-700" />
+              <span>{portalChoice === 'citizen' ? 'Citizen Sign In' : 'Officer Sign In'}</span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                {portalChoice === 'citizen' ? 'Phone Number / Username' : 'Username / ID'}
+              </label>
+              <div className="relative flex items-center">
+                <User className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                <input
+                  type="text"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder={portalChoice === 'citizen' ? '9876543210 or username' : 'officer username'}
+                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Password</label>
+              <div className="relative flex items-center">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
+              <span>Sign In</span>
+            </button>
+
+            {portalChoice === 'citizen' ? (
+              <div className="text-center pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => { setIsSignup(true); setErrorMsg(''); }}
+                  className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
+                >
+                  New citizen? Create an account
+                </button>
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500 text-center pt-2 border-t border-slate-200">
+                Officer accounts are provisioned exclusively by District Administration.
+              </p>
+            )}
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

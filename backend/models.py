@@ -96,6 +96,7 @@ class LiveGrievance(Base):
     dispute_reason = Column(Text, nullable=True)
 
     # Repeat-complaint stars, confirmation loop & original text preservation
+    citizen_user_id = Column(String, nullable=True, index=True)
     citizen_contact_hash = Column(String, nullable=True, index=True)
     repeat_count = Column(Integer, nullable=False, default=0)
     stars = Column(Integer, nullable=False, default=1)
@@ -121,6 +122,45 @@ class Reminder(Base):
     detected_language = Column(String, nullable=True)
     stars_after = Column(Integer, nullable=False, default=1)
     created_at = Column(String, nullable=False)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    user_id = Column(String, primary_key=True, index=True)
+    role = Column(String, nullable=False, index=True)  # citizen | officer
+    name = Column(String, nullable=False)
+    phone = Column(String, nullable=True, unique=True, index=True)
+    username = Column(String, nullable=False, unique=True, index=True)
+    department_id = Column(String, nullable=True)
+    password_hash = Column(String, nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_by = Column(String, nullable=True)
+    created_at = Column(String, nullable=False)
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+
+    session_id = Column(Integer, primary_key=True, autoincrement=True, index=True)
+    token_hash = Column(String, nullable=False, unique=True, index=True)
+    user_id = Column(String, nullable=False, index=True)
+    role = Column(String, nullable=False, index=True)
+    username = Column(String, nullable=False)
+    display_name = Column(String, nullable=False)
+    department_id = Column(String, nullable=True)
+    expires_at = Column(String, nullable=False)
+    revoked = Column(Boolean, nullable=False, default=False)
+    created_at = Column(String, nullable=False)
+
+
+class LoginAttempt(Base):
+    __tablename__ = "login_attempts"
+
+    attempt_key = Column(String, primary_key=True, index=True)
+    fail_count = Column(Integer, nullable=False, default=0)
+    locked_until = Column(String, nullable=True)
+    last_attempt_at = Column(String, nullable=False)
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"

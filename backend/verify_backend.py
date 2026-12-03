@@ -1,5 +1,7 @@
+import os
 import sys
 import json
+import uuid
 from pathlib import Path
 
 # Add backend to sys.path
@@ -7,14 +9,37 @@ backend_dir = Path(__file__).resolve().parent
 sys.path.insert(0, str(backend_dir))
 
 from fastapi.testclient import TestClient
+from auth import hash_password
+
+# Configure ephemeral process-local admin/dev hashes for TestClient if not already provided
+_TEST_ADMIN_USER = os.getenv("ADMIN_USERNAME") or "verify_admin"
+_TEST_ADMIN_PASS = "VerifyAdmin#2026"
+if not os.getenv("ADMIN_PASSWORD_HASH") or os.getenv("ADMIN_PASSWORD_HASH", "").startswith("your_"):
+    os.environ["ADMIN_USERNAME"] = _TEST_ADMIN_USER
+    os.environ["ADMIN_PASSWORD_HASH"] = hash_password(_TEST_ADMIN_PASS)
+    _ADMIN_LOGIN = (_TEST_ADMIN_USER, _TEST_ADMIN_PASS)
+else:
+    _ADMIN_LOGIN = None
+
+_TEST_DEV_USER = os.getenv("DEV_USERNAME") or "verify_dev"
+_TEST_DEV_PASS = "VerifyDev#2026"
+if not os.getenv("DEV_PASSWORD_HASH") or os.getenv("DEV_PASSWORD_HASH", "").startswith("your_"):
+    os.environ["DEV_USERNAME"] = _TEST_DEV_USER
+    os.environ["DEV_PASSWORD_HASH"] = hash_password(_TEST_DEV_PASS)
+    _DEV_LOGIN = (_TEST_DEV_USER, _TEST_DEV_PASS)
+else:
+    _DEV_LOGIN = None
+
 from main import app, lifespan
 from database import SessionLocal, Base, engine
-from models import Category, Department, GrievanceHistory, LiveGrievance, AuditLog
+from models import Category, Department, GrievanceHistory, LiveGrievance, AuditLog, User, AuthSession, LoginAttempt
 from ingestion import ingest_csv_data
+
 
 def run_verification():
     print("=== STARTING BACKEND VERIFICATION ===")
-    
+    Base.metadata.create_all(bind=engine)
+
     # 1. Ingest CSV data
     db = SessionLocal()
     try:
@@ -34,13 +59,104 @@ def run_verification():
 
     # 2. Test Endpoints via TestClient
     with TestClient(app) as client:
-        print("\n[2] Testing REST Endpoints:")
+        print("\n[2] Testing Auth, RBAC & REST Endpoints:")
 
         # 0. Root frontend
         r_root = client.get("/")
         print(f"    GET / (Frontend Delivery) -> Status: {r_root.status_code}")
         assert r_root.status_code == 200
         assert "District Grievance" in r_root.text
+
+        # Unauthenticated guard check
+        r_unauth = client.get("/api/grievances")
+        print(f"    GET /api/grievances (Unauthenticated) -> Status: {r_unauth.status_code}")
+        assert r_unauth.status_code == 401
+
+        # Citizen 1 signup
+        suffix = uuid.uuid4().hex[:4]
+        phone1 = f"987654{int(suffix, 16) % 10000:04d}"
+        r_s1 = client.post("/api/auth/signup", json={
+            "name": "Ramesh Kumar",
+            "phone": phone1,
+            "password": "CitizenPassword1!"
+        })
+        assert r_s1.status_code == 201, r_s1.text
+        cit1_headers = {"Authorization": f"Bearer {r_s1.json()['token']}"}
+        assert r_s1.json()["user"]["role"] == "citizen"
+
+        # Citizen 2 signup
+        phone2 = f"912345{int(suffix, 16) % 10000:04d}"
+        r_s2 = client.post("/api/auth/signup", json={
+            "name": "Vijay Deshmukh",
+            "phone": phone2,
+            "password": "CitizenPassword2!"
+        })
+        assert r_s2.status_code == 201, r_s2.text
+        cit2_headers = {"Authorization": f"Bearer {r_s2.json()['token']}"}
+
+        # Admin login & Officer provisioning
+        off_headers = None
+        if _ADMIN_LOGIN:
+            r_adm = client.post("/api/auth/login", json={
+                "identifier": _ADMIN_LOGIN[0],
+                "password": _ADMIN_LOGIN[1],
+                "login_type": "citizen"
+            })
+            assert r_adm.status_code == 200, r_adm.text
+            assert r_adm.json()["user"]["role"] == "admin"
+            adm_headers = {"Authorization": f"Bearer {r_adm.json()['token']}"}
+
+            off_uname = f"officer_{suffix}"
+            r_co = client.post("/api/admin/officers", headers=adm_headers, json={
+                "name": "Inspector Joshi",
+                "department_id": "D001",
+                "temporary_password": "TempOfficer#123",
+                "username": off_uname
+            })
+            assert r_co.status_code == 201, r_co.text
+            r_ol = client.post("/api/auth/login", json={
+                "identifier": off_uname,
+                "password": "TempOfficer#123",
+                "login_type": "officer"
+            })
+            assert r_ol.status_code == 200, r_ol.text
+            assert r_ol.json()["user"]["role"] == "officer"
+            off_headers = {"Authorization": f"Bearer {r_ol.json()['token']}"}
+
+            # Citizen cannot create officers or access admin endpoints
+            assert client.get("/api/admin/officers", headers=cit1_headers).status_code == 403
+            print(f"    Auth & Admin officer provisioning verified (officer: {off_uname})")
+        else:
+            # Fallback if external .env admin hash already set: create officer directly for verification
+            off_uname = f"officer_{suffix}"
+            db = SessionLocal()
+            try:
+                db.add(User(
+                    user_id=f"USR-OFF-{suffix.upper()}",
+                    role="officer",
+                    name="Inspector Joshi",
+                    username=off_uname,
+                    department_id="D001",
+                    password_hash=hash_password("TempOfficer#123"),
+                    is_active=True,
+                    created_by="VERIFY",
+                    created_at="2026-12-01 00:00:00"
+                ))
+                db.commit()
+            finally:
+                db.close()
+            r_ol = client.post("/api/auth/login", json={"identifier": off_uname, "password": "TempOfficer#123"})
+            assert r_ol.status_code == 200
+            off_headers = {"Authorization": f"Bearer {r_ol.json()['token']}"}
+
+        # Failed login lockout test (5 failures -> 429)
+        lock_user = f"lock_probe_{suffix}"
+        for _ in range(5):
+            r_fail = client.post("/api/auth/login", json={"identifier": lock_user, "password": "wrong"})
+            assert r_fail.status_code == 401
+        r_locked = client.post("/api/auth/login", json={"identifier": lock_user, "password": "wrong"})
+        print(f"    Login lockout after 5 failures -> Status: {r_locked.status_code}")
+        assert r_locked.status_code == 429
 
         # 1. GET /api/categories
         r = client.get("/api/categories")
@@ -56,14 +172,14 @@ def run_verification():
         first_dept = r.json()[0]
         assert "department_id" in first_dept and "department_name" in first_dept
 
-        # 3. GET /api/grievances/history
-        r = client.get("/api/grievances/history?limit=5")
+        # 3. GET /api/grievances/history (Officer)
+        r = client.get("/api/grievances/history?limit=5", headers=off_headers)
         print(f"    GET /api/grievances/history -> Status: {r.status_code}, Total: {r.json()['total']}")
         assert r.status_code == 200
         assert len(r.json()["items"]) > 0
 
-        # 4. POST /api/intake (Multilingual)
-        r = client.post("/api/intake", json={
+        # 4. POST /api/intake (Multilingual, Citizen)
+        r = client.post("/api/intake", headers=cit1_headers, json={
             "text": "नांदेड मध्ये खड्डे खूप आहेत आणि रस्ता तुटला आहे. तातडीने दुरुस्ती करा.",
             "language": "mr"
         })
@@ -72,17 +188,17 @@ def run_verification():
         intake_res = r.json()
         print(f"    Intake Result: Category suggestion: {intake_res.get('category_id_suggestion')}, Taluka: {intake_res.get('broad_location_taluka')}")
 
-        # 5. POST /api/grievances (Routine Auto-Routed Case)
+        # 5. POST /api/grievances (Routine Auto-Routed Case, Citizen 1)
         payload_routine = {
             "complaint_text": "Large pothole in front of Government Hospital, Nanded. Damaged road causing severe traffic.",
             "citizen_name": "Ramesh Kumar",
-            "citizen_contact": "9876543210",
+            "citizen_contact": phone1,
             "category_id": "C001",
             "broad_location_taluka": "Nanded",
             "broad_location_locality": "Station Road",
             "priority": "HIGH"
         }
-        r_routine = client.post("/api/grievances", json=payload_routine)
+        r_routine = client.post("/api/grievances", headers=cit1_headers, json=payload_routine)
         print(f"    POST /api/grievances (Routine) -> Status: {r_routine.status_code}")
         assert r_routine.status_code == 201
         routine_data = r_routine.json()
@@ -90,17 +206,17 @@ def run_verification():
         print(f"    Routine Case Created: {gid_routine}, Policy Status: {routine_data['policy_gate_status']}")
         assert routine_data["policy_gate_status"] == "AUTO_ROUTED"
 
-        # 6. POST /api/grievances (Sensitive / Confidential Case -> Must Force HUMAN_REVIEW_REQUIRED & Mask PII)
+        # 6. POST /api/grievances (Sensitive / Confidential Case, Citizen 1)
         payload_sensitive = {
             "complaint_text": "Urgent confidential child safety concern near Bahadarpura school. Contact father Ramesh at 9876543210.",
             "citizen_name": "Suresh Patil",
-            "citizen_contact": "9876543210",
-            "category_id": "C018", # Child safety / protection concern (sensitive = True, identity_hiding = True)
+            "citizen_contact": phone1,
+            "category_id": "C018",
             "broad_location_taluka": "Kandhar",
             "broad_location_locality": "Bahadarpura",
             "priority": "CRITICAL"
         }
-        r_sensitive = client.post("/api/grievances", json=payload_sensitive)
+        r_sensitive = client.post("/api/grievances", headers=cit1_headers, json=payload_sensitive)
         print(f"    POST /api/grievances (Sensitive) -> Status: {r_sensitive.status_code}")
         assert r_sensitive.status_code == 201
         sensitive_data = r_sensitive.json()
@@ -112,16 +228,16 @@ def run_verification():
         assert sensitive_data["citizen_name"] == "[ANONYMOUS_CITIZEN]"
         assert "[REDACTED_PHONE]" in sensitive_data["complaint_text"]
 
-        # 7. Duplicate Check Test (Open ticket in same taluka within 48h)
+        # 7. Duplicate Check Test (Different Citizen 2 in same taluka within 48h)
         payload_dup = {
             "complaint_text": "Very large pothole near Station Road Government Hospital, Nanded road is broken.",
             "citizen_name": "Vijay Deshmukh",
-            "citizen_contact": "9123456789",
+            "citizen_contact": phone2,
             "category_id": "C001",
             "broad_location_taluka": "Nanded",
             "broad_location_locality": "Station Road"
         }
-        r_dup = client.post("/api/grievances", json=payload_dup)
+        r_dup = client.post("/api/grievances", headers=cit2_headers, json=payload_dup)
         print(f"    POST /api/grievances (Potential Duplicate) -> Status: {r_dup.status_code}")
         assert r_dup.status_code == 201
         dup_data = r_dup.json()
@@ -129,14 +245,31 @@ def run_verification():
         print(f"    Suggested Incident Group: {dup_data.get('suggested_incident_id')}")
         assert dup_data.get("suggested_incident_id") is not None or dup_data.get("incident_group_id") is not None
 
-        # 8. GET /api/grievances (Live tickets)
-        r = client.get("/api/grievances")
-        print(f"    GET /api/grievances -> Status: {r.status_code}, Count: {len(r.json())}")
+        # 8. GET /api/grievances (Officer sees all, Citizen 2 sees only own, Developer sees protected masked)
+        r = client.get("/api/grievances", headers=off_headers)
+        print(f"    GET /api/grievances (Officer) -> Status: {r.status_code}, Count: {len(r.json())}")
         assert r.status_code == 200
         assert len(r.json()) >= 3
 
-        # 9. PATCH /api/grievances/{id}/assign
-        r = client.patch(f"/api/grievances/{gid_sensitive}/assign", json={
+        r_c2_list = client.get("/api/grievances", headers=cit2_headers)
+        assert r_c2_list.status_code == 200
+        assert all(t["grievance_id"] == gid_dup for t in r_c2_list.json()), "Citizen 2 should only see own ticket"
+
+        if _DEV_LOGIN:
+            r_dl = client.post("/api/auth/login", json={"identifier": _DEV_LOGIN[0], "password": _DEV_LOGIN[1]})
+            assert r_dl.status_code == 200
+            dev_headers = {"Authorization": f"Bearer {r_dl.json()['token']}"}
+            r_dev_t = client.get(f"/api/grievances/{gid_sensitive}", headers=dev_headers)
+            assert r_dev_t.status_code == 200
+            assert r_dev_t.json()["complaint_text"] == "[PROTECTED_CITIZEN_COMPLAINT_MASKED]"
+            assert r_dev_t.json()["broad_location_locality"] == "[REDACTED_LOCALITY]"
+            assert client.get("/api/dev/system", headers=dev_headers).status_code == 200
+            assert client.get("/api/dev/system", headers=off_headers).status_code == 403
+            print("    Developer role health & protected-citizen masking verified OK!")
+
+        # 9. PATCH /api/grievances/{id}/assign (Officer allowed, Citizen 403)
+        assert client.patch(f"/api/grievances/{gid_sensitive}/assign", headers=cit1_headers, json={"department_id": "D018"}).status_code == 403
+        r = client.patch(f"/api/grievances/{gid_sensitive}/assign", headers=off_headers, json={
             "department_id": "D018",
             "officer_notes": "Assigned to Women & Child Welfare senior inspector for confidential inquiry."
         })
@@ -144,16 +277,15 @@ def run_verification():
         assert r.status_code == 200
         assert r.json()["status"] == "Assigned"
 
-        # 10. PATCH /api/grievances/{id}/status (Officer Proposed Resolve, then Citizen Dispute Reopen)
-        r_res = client.patch(f"/api/grievances/{gid_routine}/status", json={
+        # 10. PATCH /api/grievances/{id}/status (Officer Proposed Resolve, then Citizen 1 Dispute Reopen)
+        r_res = client.patch(f"/api/grievances/{gid_routine}/status", headers=off_headers, json={
             "status": "Resolved",
             "resolution_text": "Pothole filled with cold mix asphalt."
         })
         assert r_res.status_code == 200
         assert r_res.json()["status"] in ("Proposed Resolved", "Resolved")
 
-        # Citizen dispute reopen
-        r_disp = client.patch(f"/api/grievances/{gid_routine}/status", json={
+        r_disp = client.patch(f"/api/grievances/{gid_routine}/status", headers=cit1_headers, json={
             "status": "Disputed",
             "actor": "CITIZEN",
             "dispute_reason": "Pothole was only partially covered and broke again after morning rain!"
@@ -164,8 +296,8 @@ def run_verification():
         assert disp_data["dispute_count"] == 1
         assert "Dispute" in disp_data["status"]
 
-        # 11. POST /api/work-orders
-        r_wo = client.post("/api/work-orders", json={
+        # 11. POST /api/work-orders (Officer)
+        r_wo = client.post("/api/work-orders", headers=off_headers, json={
             "grievance_id": gid_routine,
             "department_id": "D001",
             "category_id": "C001",
@@ -176,8 +308,8 @@ def run_verification():
         print(f"    POST /api/work-orders -> Status: {r_wo.status_code}, Order ID: {r_wo.json().get('work_order_id')}")
         assert r_wo.status_code == 200
 
-        # 12. GET /api/audit-logs
-        r_audit = client.get("/api/audit-logs")
+        # 12. GET /api/audit-logs (Officer)
+        r_audit = client.get("/api/audit-logs", headers=off_headers)
         print(f"    GET /api/audit-logs -> Status: {r_audit.status_code}, Total logs: {len(r_audit.json())}")
         assert r_audit.status_code == 200
         assert len(r_audit.json()) > 0
@@ -186,6 +318,7 @@ def run_verification():
         assert "AI_SYSTEM" in actors
 
     print("\n=== ALL BACKEND ENDPOINTS AND AGENT LOGIC VERIFIED 100% OK! ===")
+
 
 if __name__ == "__main__":
     run_verification()

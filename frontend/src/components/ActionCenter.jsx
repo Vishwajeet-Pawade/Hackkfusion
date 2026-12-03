@@ -3,6 +3,7 @@ import {
   Webhook, Mail, MessageCircle, RefreshCw, Zap, AlertTriangle,
   CheckCircle2, Lock, Send
 } from 'lucide-react';
+import { authHeaders } from '../api';
 
 export default function ActionCenter({ apiBase = '/api/actions' }) {
   const [webhooks, setWebhooks] = useState([]);
@@ -16,8 +17,8 @@ export default function ActionCenter({ apiBase = '/api/actions' }) {
     setLoading(true);
     try {
       const [whRes, notifRes] = await Promise.all([
-        fetch(`${apiBase}/webhooks`),
-        fetch(`${apiBase}/notifications`)
+        fetch(`${apiBase}/webhooks`, { headers: authHeaders() }),
+        fetch(`${apiBase}/notifications`, { headers: authHeaders() })
       ]);
       if (whRes.ok) setWebhooks(await whRes.json());
       if (notifRes.ok) setNotifications(await notifRes.json());
@@ -39,7 +40,7 @@ export default function ActionCenter({ apiBase = '/api/actions' }) {
     try {
       const res = await fetch(`${apiBase}/execute/${grievanceIdInput.trim()}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ language: 'mr', force_webhook: true })
       });
       const data = await res.json();
@@ -56,7 +57,7 @@ export default function ActionCenter({ apiBase = '/api/actions' }) {
     setLoading(true);
     setActionMsg('');
     try {
-      const res = await fetch(`${apiBase}/escalate-sla`, { method: 'POST' });
+      const res = await fetch(`${apiBase}/escalate-sla`, { method: 'POST', headers: authHeaders() });
       const data = await res.json();
       setActionMsg(`SLA Escalation sweep complete: ${data.escalated_count} ticket(s) escalated.`);
       await loadData();

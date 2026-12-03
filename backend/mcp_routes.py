@@ -13,6 +13,7 @@ import json
 from database import get_db
 from models import LiveGrievance
 from agents import RAGDuplicateAgent
+from auth import AuthPrincipal, require_roles
 
 router = APIRouter(prefix="/api/mcp", tags=["MCP"])
 rag_agent = RAGDuplicateAgent()
@@ -74,7 +75,11 @@ def check_duplicate(req: CheckDuplicateRequest, db: Session = Depends(get_db)):
 
 
 @router.get("/cluster-report")
-def get_cluster_report(min_count: int = 2, db: Session = Depends(get_db)):
+def get_cluster_report(
+    min_count: int = 2,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "developer")),
+):
     """
     Returns all duplicate clusters with language breakdown.
     Used by Officer Dashboard cluster panel.
@@ -127,7 +132,11 @@ def get_cluster_report(min_count: int = 2, db: Session = Depends(get_db)):
 
 
 @router.get("/cluster-members/{incident_group_id}")
-def get_cluster_members(incident_group_id: str, db: Session = Depends(get_db)):
+def get_cluster_members(
+    incident_group_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "developer")),
+):
     """
     Get all tickets in a specific cluster with full details.
     Called when officer clicks on a cluster row.

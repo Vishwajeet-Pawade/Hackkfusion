@@ -7,15 +7,15 @@ import {
 } from 'lucide-react';
 import { analyzeIntake, submitGrievance, fetchGrievanceById, updateGrievanceStatus } from '../api';
 
-export default function CitizenPortal({ categories, onTicketSubmitted }) {
+export default function CitizenPortal({ categories, currentUser, onTicketSubmitted }) {
   const [language, setLanguage] = useState('mr');
   const [inputText, setInputText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [citizenName, setCitizenName] = useState('Sunil Deshmukh');
-  const [citizenContact, setCitizenContact] = useState('9876543210');
+  const [citizenName, setCitizenName] = useState(currentUser?.name || 'Sunil Deshmukh');
+  const [citizenContact, setCitizenContact] = useState(currentUser?.phone || '9876543210');
   
   // Location details
   const [district, setDistrict] = useState('Nashik');

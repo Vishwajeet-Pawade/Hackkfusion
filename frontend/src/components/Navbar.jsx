@@ -1,7 +1,14 @@
 import React from 'react';
-import { Landmark, User, Users, Phone, ShieldCheck, Clock } from 'lucide-react';
+import { Landmark, User, Phone, ShieldCheck, LogOut } from 'lucide-react';
 
-export default function Navbar({ activeTab, setActiveTab, liveCount = 0 }) {
+export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
+  const roleColors = {
+    citizen: 'bg-blue-100 text-blue-900 border-blue-300',
+    officer: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+    admin: 'bg-amber-100 text-amber-900 border-amber-300',
+    developer: 'bg-slate-800 text-emerald-300 border-slate-700',
+  };
+
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-slate-300 shadow-xs">
       {/* ── National Tricolor Stripe ── */}
@@ -52,37 +59,31 @@ export default function Navbar({ activeTab, setActiveTab, liveCount = 0 }) {
           </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <nav className="flex items-center space-x-2.5">
-          <button
-            onClick={() => setActiveTab('citizen')}
-            className={`flex items-center space-x-2 px-4.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'citizen'
-                ? 'bg-blue-800 text-white shadow-sm ring-2 ring-blue-200'
-                : 'text-slate-700 hover:bg-slate-100 border border-slate-200'
-            }`}
-          >
-            <User className="w-4 h-4" />
-            <span>Citizen Submission</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('officer')}
-            className={`flex items-center space-x-2 px-4.5 py-2.5 rounded-xl text-xs font-bold transition-all relative cursor-pointer ${
-              activeTab === 'officer'
-                ? 'bg-slate-900 text-white shadow-sm ring-2 ring-slate-300'
-                : 'text-slate-700 hover:bg-slate-100 border border-slate-200'
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            <span>Officer Dashboard</span>
-            {liveCount > 0 && (
-              <span className="ml-1 px-2 py-0.5 text-[10px] bg-blue-600 text-white rounded-full font-extrabold">
-                {liveCount}
+        {/* User Session & Role Status */}
+        {currentUser && (
+          <div className="flex items-center space-x-3">
+            <div className="hidden sm:flex items-center space-x-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">
+              <User className="w-4 h-4 text-slate-600" />
+              <span className="text-xs font-bold text-slate-900">{currentUser.name}</span>
+              <span className={`px-2 py-0.5 text-[10px] font-extrabold rounded-full border uppercase ${roleColors[currentUser.role] || roleColors.citizen}`}>
+                {currentUser.role}
               </span>
-            )}
-          </button>
-        </nav>
+              {liveCount > 0 && (
+                <span className="px-2 py-0.5 text-[10px] bg-blue-600 text-white rounded-full font-extrabold">
+                  {liveCount}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white transition cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );
