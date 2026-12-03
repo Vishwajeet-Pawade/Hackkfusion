@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import {
   Landmark, User, Shield, Lock, Phone, KeyRound,
-  LogIn, UserPlus, AlertCircle, RefreshCw
+  LogIn, UserPlus, AlertCircle, RefreshCw, Settings
 } from 'lucide-react';
 import { loginUser, signupCitizen } from '../api';
 
 export default function LoginScreen({ onAuthenticated }) {
-  // Only Citizen and Officer choices are visible; admin/developer log in via the same form.
-  const [portalChoice, setPortalChoice] = useState('citizen'); // 'citizen' | 'officer'
+  // Three portal choices: Citizen, Officer, Other (Admin / Developer).
+  const [portalChoice, setPortalChoice] = useState('citizen'); // 'citizen' | 'officer' | 'other'
   const [isSignup, setIsSignup] = useState(false);
 
   const [identifier, setIdentifier] = useState('');
@@ -24,7 +24,7 @@ export default function LoginScreen({ onAuthenticated }) {
   const handlePortalSwitch = (choice) => {
     setPortalChoice(choice);
     setErrorMsg('');
-    if (choice === 'officer') {
+    if (choice !== 'citizen') {
       setIsSignup(false);
     }
   };
@@ -73,6 +73,19 @@ export default function LoginScreen({ onAuthenticated }) {
     }
   };
 
+  const loginHeading =
+    portalChoice === 'citizen'
+      ? 'Citizen Sign In'
+      : portalChoice === 'officer'
+      ? 'Officer Sign In'
+      : 'Other Sign In';
+
+  const identifierLabel =
+    portalChoice === 'citizen' ? 'Username / Phone' : 'Username';
+
+  const identifierPlaceholder =
+    portalChoice === 'citizen' ? 'Enter phone number or username' : 'Enter username';
+
   return (
     <div className="max-w-md mx-auto my-8 bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden">
       {/* Header */}
@@ -87,12 +100,12 @@ export default function LoginScreen({ onAuthenticated }) {
           </div>
         </div>
 
-        {/* Citizen / Officer Selector ONLY */}
-        <div className="grid grid-cols-2 gap-2 mt-5 bg-slate-800 p-1 rounded-xl border border-slate-700">
+        {/* Citizen / Officer / Other Selector */}
+        <div className="grid grid-cols-3 gap-1.5 mt-5 bg-slate-800 p-1 rounded-xl border border-slate-700">
           <button
             type="button"
             onClick={() => handlePortalSwitch('citizen')}
-            className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               portalChoice === 'citizen'
                 ? 'bg-blue-700 text-white shadow-xs'
                 : 'text-slate-300 hover:text-white'
@@ -104,7 +117,7 @@ export default function LoginScreen({ onAuthenticated }) {
           <button
             type="button"
             onClick={() => handlePortalSwitch('officer')}
-            className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               portalChoice === 'officer'
                 ? 'bg-emerald-700 text-white shadow-xs'
                 : 'text-slate-300 hover:text-white'
@@ -112,6 +125,18 @@ export default function LoginScreen({ onAuthenticated }) {
           >
             <Shield className="w-3.5 h-3.5" />
             <span>Officer</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handlePortalSwitch('other')}
+            className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              portalChoice === 'other'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span>Other</span>
           </button>
         </div>
       </div>
@@ -139,7 +164,7 @@ export default function LoginScreen({ onAuthenticated }) {
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Ramesh Kumar"
+                  placeholder="Enter full name"
                   className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
@@ -153,7 +178,7 @@ export default function LoginScreen({ onAuthenticated }) {
                   type="text"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="9876543210"
+                  placeholder="Enter phone number"
                   className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
@@ -196,12 +221,12 @@ export default function LoginScreen({ onAuthenticated }) {
           <form onSubmit={handleLoginSubmit} className="space-y-4">
             <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <LogIn className="w-4 h-4 text-slate-700" />
-              <span>{portalChoice === 'citizen' ? 'Citizen Sign In' : 'Officer Sign In'}</span>
+              <span>{loginHeading}</span>
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                {portalChoice === 'citizen' ? 'Phone Number / Username' : 'Username / ID'}
+                {identifierLabel}
               </label>
               <div className="relative flex items-center">
                 <User className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
@@ -209,7 +234,7 @@ export default function LoginScreen({ onAuthenticated }) {
                   type="text"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder={portalChoice === 'citizen' ? '9876543210 or username' : 'officer username'}
+                  placeholder={identifierPlaceholder}
                   className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
@@ -245,12 +270,16 @@ export default function LoginScreen({ onAuthenticated }) {
                   onClick={() => { setIsSignup(true); setErrorMsg(''); }}
                   className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
                 >
-                  New citizen? Create an account
+                  New citizen? Sign up
                 </button>
               </div>
+            ) : portalChoice === 'officer' ? (
+              <p className="text-[11px] text-slate-500 text-center pt-2 border-t border-slate-200">
+                Officer accounts are provisioned by District Administration.
+              </p>
             ) : (
               <p className="text-[11px] text-slate-500 text-center pt-2 border-t border-slate-200">
-                Officer accounts are provisioned exclusively by District Administration.
+                Enter your username and password to continue.
               </p>
             )}
           </form>

@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import uuid
+import secrets
 from pathlib import Path
 
 # Add backend to sys.path
@@ -94,13 +95,19 @@ def run_verification():
         assert r_s2.status_code == 201, r_s2.text
         cit2_headers = {"Authorization": f"Bearer {r_s2.json()['token']}"}
 
+        # Resolve demo officer password from env, or generate a random one once
+        demo_officer_pw = os.getenv("DEMO_OFFICER_PASSWORD", "").strip()
+        if not demo_officer_pw or demo_officer_pw.startswith("your_"):
+            demo_officer_pw = secrets.token_urlsafe(16)
+            print(f"    [Auth] Generated random DEMO_OFFICER_PASSWORD: {demo_officer_pw}")
+
         # Admin login & Officer provisioning
         off_headers = None
         if _ADMIN_LOGIN:
             r_adm = client.post("/api/auth/login", json={
                 "identifier": _ADMIN_LOGIN[0],
                 "password": _ADMIN_LOGIN[1],
-                "login_type": "citizen"
+                "login_type": "other"
             })
             assert r_adm.status_code == 200, r_adm.text
             assert r_adm.json()["user"]["role"] == "admin"
@@ -110,13 +117,13 @@ def run_verification():
             r_co = client.post("/api/admin/officers", headers=adm_headers, json={
                 "name": "Inspector Joshi",
                 "department_id": "D001",
-                "temporary_password": "TempOfficer#123",
+                "temporary_password": demo_officer_pw,
                 "username": off_uname
             })
             assert r_co.status_code == 201, r_co.text
             r_ol = client.post("/api/auth/login", json={
                 "identifier": off_uname,
-                "password": "TempOfficer#123",
+                "password": demo_officer_pw,
                 "login_type": "officer"
             })
             assert r_ol.status_code == 200, r_ol.text
@@ -137,7 +144,7 @@ def run_verification():
                     name="Inspector Joshi",
                     username=off_uname,
                     department_id="D001",
-                    password_hash=hash_password("TempOfficer#123"),
+                    password_hash=hash_password(demo_officer_pw),
                     is_active=True,
                     created_by="VERIFY",
                     created_at="2026-12-01 00:00:00"
@@ -145,7 +152,7 @@ def run_verification():
                 db.commit()
             finally:
                 db.close()
-            r_ol = client.post("/api/auth/login", json={"identifier": off_uname, "password": "TempOfficer#123"})
+            r_ol = client.post("/api/auth/login", json={"identifier": off_uname, "password": demo_officer_pw})
             assert r_ol.status_code == 200
             off_headers = {"Authorization": f"Bearer {r_ol.json()['token']}"}
 
