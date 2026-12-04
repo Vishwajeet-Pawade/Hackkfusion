@@ -407,3 +407,26 @@ export async function downloadWeeklyReport(district = 'Nanded District') {
   window.URL.revokeObjectURL(downloadUrl);
   return true;
 }
+
+export async function fetchSLABacktest(params = {}) {
+  const query = new URLSearchParams(params).toString();
+  const res = await fetch(`${API_BASE}/sla/backtest${query ? `?${query}` : ''}`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch SLA backtest');
+}
+
+export async function fetchSLARisk(id) {
+  const res = await fetch(`${API_BASE}/sla/risk/${id}`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch SLA risk');
+}
+
+export async function fetchSLAPreMortem(id) {
+  const res = await fetch(`${API_BASE}/sla/premortem/${id}`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch SLA pre-mortem');
+}

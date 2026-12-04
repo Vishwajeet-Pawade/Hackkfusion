@@ -4,6 +4,7 @@ import json
 import uuid
 import base64
 import hashlib
+import asyncio
 from datetime import datetime, timedelta
 from contextlib import asynccontextmanager
 from typing import List, Optional
@@ -25,7 +26,8 @@ from schemas import (
     AssignRequest, StatusUpdateRequest, ConfirmGroupRequest,
     WorkOrderRequest, AuditLogOut, IntakeRequest, IntakeResponse,
     CitizenSignupRequest, LoginRequest, AuthUserOut, AuthSessionOut,
-    OfficerCreateRequest, OfficerStatusToggleRequest, OfficerAccountOut
+    OfficerCreateRequest, OfficerStatusToggleRequest, OfficerAccountOut,
+    SLARiskOut, PreMortemResponse
 )
 from auth import (
     AuthPrincipal, hash_password, verify_password, normalize_contact,
@@ -127,29 +129,108 @@ def _auto_close_expired_confirmations(db: Session) -> None:
     if changed:
         db.commit()
 
+def ensure_schema_migrations():
+    """Safely adds Phase 2/3 SLA tracking columns to live_grievances and audit_logs if not already present."""
+    import sqlite3
+    from database import DB_PATH
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        
+        # 1. Migrations for live_grievances
+        cursor.execute("PRAGMA table_info(live_grievances);")
+        existing_cols = [row[1] for row in cursor.fetchall()]
+        new_cols = [
+            ("sla_risk_score", "FLOAT"),
+            ("sla_alert_tier", "TEXT DEFAULT 'GREEN'"),
+            ("sla_last_alerted_tier", "TEXT"),
+            ("sla_fallback_level", "TEXT"),
+            ("sla_sample_size", "INTEGER"),
+            ("sla_breach_count", "INTEGER"),
+            ("elapsed_ratio", "FLOAT"),
+            ("sla_premortem_explanation", "TEXT"),
+            ("sla_premortem_actor", "TEXT"),
+            ("sla_premortem_risk", "FLOAT"),
+            ("sla_premortem_sample_size", "INTEGER"),
+            ("sla_premortem_breach_count", "INTEGER"),
+            ("sla_premortem_days_elapsed", "FLOAT"),
+            ("is_overdue", "BOOLEAN DEFAULT 0"),
+            ("vote_count", "INTEGER DEFAULT 0"),
+        ]
+        for col_name, col_type in new_cols:
+            if col_name not in existing_cols:
+                cursor.execute(f"ALTER TABLE live_grievances ADD COLUMN {col_name} {col_type};")
+
+        # 2. Migrations for audit_logs
+        cursor.execute("PRAGMA table_info(audit_logs);")
+        existing_audit_cols = [row[1] for row in cursor.fetchall()]
+        new_audit_cols = [
+            ("risk_score", "FLOAT"),
+            ("sample_size", "INTEGER")
+        ]
+        for col_name, col_type in new_audit_cols:
+            if col_name not in existing_audit_cols:
+                cursor.execute(f"ALTER TABLE audit_logs ADD COLUMN {col_name} {col_type};")
+
+        # 3. Additive columns for timeline photos and chat ownership
+        for tbl_name, col_name, col_type in (
+            ("complaint_status_history", "supporting_photo_url", "TEXT"),
+            ("chat_sessions", "citizen_user_id", "VARCHAR"),
+        ):
+            cursor.execute(f"PRAGMA table_info({tbl_name});")
+            tbl_cols = [row[1] for row in cursor.fetchall()]
+            if col_name not in tbl_cols:
+                cursor.execute(f"ALTER TABLE {tbl_name} ADD COLUMN {col_name} {col_type};")
+
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"[Migration] Note: {e}")
+
+_scheduler_task: Optional[asyncio.Task] = None
+_is_scheduler_loop_active = False
+
+async def periodic_sla_scheduler():
+    """
+    Background task: re-evaluates all open live tickets every 15 minutes.
+    Protected by a singleton active-loop guard so uvicorn reload or duplicate
+    invocations can never spawn parallel scheduler loops.
+    """
+    global _is_scheduler_loop_active
+    if _is_scheduler_loop_active:
+        print("[SLAScheduler] Singleton guard: Loop already active in another task, ignoring duplicate spawn.")
+        return
+
+    _is_scheduler_loop_active = True
+    print("[SLAScheduler] 15-minute background SLA scheduler loop started.")
+    try:
+        while True:
+            try:
+                await asyncio.sleep(900) # 15 minutes
+                with SessionLocal() as db:
+                    sla_predictor.evaluate_and_escalate_live_tickets(
+                        db=db,
+                        webhook_dispatcher=dispatch_work_order
+                    )
+            except asyncio.CancelledError:
+                print("[SLAScheduler] Background SLA scheduler received cancellation signal.")
+                break
+            except Exception as e:
+                print(f"[SLAScheduler] Unexpected error: {e}")
+                await asyncio.sleep(60)
+    finally:
+        _is_scheduler_loop_active = False
+        print("[SLAScheduler] Background SLA scheduler loop exited.")
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _scheduler_task
     # Startup: create tables, ingest CSV data dynamically, index RAG
     print("[Startup] Initializing SQLite database tables...")
     Base.metadata.create_all(bind=engine)
-    # Feature 06: ActionAgent tables (action_webhook_logs, action_notification_logs)
     from action_models import Base as ActionBase
     ActionBase.metadata.create_all(bind=engine)
-    print("[Startup] Action tables created.")
-
-    # Ensure additive columns exist on pre-existing SQLite databases
-    with engine.connect() as conn:
-        from sqlalchemy import text
-        for ddl in (
-            "ALTER TABLE live_grievances ADD COLUMN vote_count INTEGER DEFAULT 0",
-            "ALTER TABLE complaint_status_history ADD COLUMN supporting_photo_url TEXT",
-            "ALTER TABLE chat_sessions ADD COLUMN citizen_user_id VARCHAR",
-        ):
-            try:
-                conn.execute(text(ddl))
-                conn.commit()
-            except Exception:
-                pass
+    ensure_schema_migrations()
     
     db = SessionLocal()
     try:
@@ -159,7 +240,24 @@ async def lifespan(app: FastAPI):
         rag_agent.index_history_if_needed(db, max_records=800)
     finally:
         db.close()
+
+    # Launch 15-minute background SLA scheduler (singleton protected)
+    if _scheduler_task is None or _scheduler_task.done():
+        print("[Startup] Launching 15-minute background SLA scheduler singleton task...")
+        _scheduler_task = asyncio.create_task(periodic_sla_scheduler(), name="sla_periodic_scheduler")
+    else:
+        print("[Startup] SLA scheduler task already active, skipping duplicate task creation.")
+
     yield
+
+    print("[Shutdown] Stopping background SLA scheduler...")
+    if _scheduler_task and not _scheduler_task.done():
+        _scheduler_task.cancel()
+        try:
+            await _scheduler_task
+        except asyncio.CancelledError:
+            pass
+        _scheduler_task = None
     print("[Shutdown] Application stopping...")
 
 app = FastAPI(
@@ -259,13 +357,36 @@ def get_live_grievances(
     
     records = query.order_by(desc(LiveGrievance.submission_date), desc(LiveGrievance.grievance_id)).all()
     
-    # Recalculate live SLA breach risks on read
+    # Recalculate live SLA breach risks on read with empirical fallback features
     for r in records:
         if r.status not in ["Resolved", "Closed"]:
-            sla_info = sla_predictor.calculate_sla(r.submission_date, r.sla_days)
-            # Elapsed-time breach can trigger alarm; never erase a True flag set by creation alarm
+            sla_info = sla_predictor.calculate_sla(
+                submission_date_str=r.submission_date,
+                sla_days=r.sla_days,
+                category_id=r.category_id,
+                taluka=r.broad_location_taluka,
+                department_id=r.department_id,
+                sensitive=bool(r.sensitive or r.identity_hiding)
+            )
+            # Elapsed-time breach can trigger alarm; never erase a True flag set by creation/5-star alarm
             if sla_info["sla_breach_risk"]:
                 r.sla_breach_risk = True
+            elif r.sla_breach_risk is None:
+                r.sla_breach_risk = False
+            r.sla_risk_score = sla_info["risk"]
+            r.sla_alert_tier = sla_info["alert_tier"]
+            r.sla_fallback_level = sla_info["fallback_level_used"]
+            r.sla_sample_size = sla_info["sample_size"]
+            r.sla_breach_count = sla_info["breach_count"]
+            r.elapsed_ratio = sla_info["elapsed_ratio"]
+            r.is_overdue = sla_info["is_already_breached"]
+            if r.sla_alert_tier in ("GREEN", "YELLOW") and not sla_info["is_already_breached"]:
+                r.sla_premortem_explanation = None
+                r.sla_premortem_actor = None
+                r.sla_premortem_risk = None
+                r.sla_premortem_sample_size = None
+                r.sla_premortem_breach_count = None
+                r.sla_premortem_days_elapsed = None
     db.commit()
     if current_user.role == "developer":
         return [mask_ticket_for_developer(GrievanceOut.model_validate(r).model_dump()) for r in records]
@@ -487,7 +608,6 @@ def create_grievance_internal(
     10. Audit logs + Autonomous ActionAgent + ComplaintStatusHistory
     """
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
     # Photo evidence size limit check (max ~6 MB decoded)
     if payload.photo_url:
         photo_str = payload.photo_url
@@ -505,9 +625,17 @@ def create_grievance_internal(
             if len(photo_str.encode('utf-8')) > 6 * 1024 * 1024:
                 raise HTTPException(status_code=400, detail="Photo size exceeds maximum limit of 6 MB")
 
-    # Generate custom Grievance ID
-    count = db.query(LiveGrievance).count() + 1
-    new_id = f"GRV-LIVE-{count:04d}"
+    # Generate strictly unique Grievance ID
+    existing_ids = [row[0] for row in db.query(LiveGrievance.grievance_id).filter(LiveGrievance.grievance_id.like("GRV-LIVE-%")).all()]
+    max_num = 0
+    for gid in existing_ids:
+        try:
+            num = int(gid.split("-")[-1])
+            if num > max_num:
+                max_num = num
+        except (ValueError, IndexError):
+            pass
+    new_id = f"GRV-LIVE-{max_num + 1:04d}"
 
     complaint_raw = payload.complaint_text.strip()
     owner_user_id = current_user.user_id if isinstance(current_user, AuthPrincipal) else None
@@ -779,11 +907,51 @@ def create_grievance_internal(
                 duplicate_count=0
             )
 
-    # Step 5: SLA Prediction
-    delay_pred = sla_predictor.predict_delay(category_id, sla_days, db)
-    # The predicted-delay alarm (LIKELY_BREACH) may set sla_breach_risk only when evidence verdict is STRONG
+    # Step 5: SLA Prediction with empirical fallback + STRONG-evidence early alarm
+    delay_pred = sla_predictor.predict_delay(category_id, sla_days, db, taluka=taluka, department_id=dept_id)
     eff_pred_risk = delay_pred.get("risk") if evidence_data.get("verdict") == "STRONG" else None
-    sla_calc = sla_predictor.calculate_sla(now_str, sla_days, predicted_risk=eff_pred_risk)
+    is_protected_ticket = bool(sensitive or identity_hiding)
+    sla_calc = sla_predictor.calculate_sla(
+        submission_date_str=now_str,
+        sla_days=sla_days,
+        category_id=category_id,
+        taluka=taluka,
+        department_id=dept_id,
+        sensitive=is_protected_ticket,
+        predicted_risk=eff_pred_risk
+    )
+
+    # Phase 4: Pre-Mortem Explanation Engine for Orange/Red/Overdue at ticket creation
+    pm_explanation = None
+    pm_actor = None
+    pm_risk = None
+    pm_sample_size = None
+    pm_breach_count = None
+    pm_days_elapsed = None
+
+    if sla_calc["alert_tier"] in ("ORANGE", "RED", "OVERDUE"):
+        pm_res = sla_predictor.generate_premortem_explanation(
+            risk=sla_calc["risk"],
+            sample_size=sla_calc["sample_size"],
+            breach_count=sla_calc["breach_count"],
+            fallback_level=sla_calc["fallback_level_used"],
+            days_elapsed=sla_calc.get("days_elapsed", 0.0),
+            sla_days=sla_days,
+            tier=sla_calc["alert_tier"],
+            category=None if is_protected_ticket else category_name,
+            category_id=None if is_protected_ticket else category_id,
+            taluka=None if is_protected_ticket else taluka,
+            department_id=dept_id,
+            grievance_id=new_id,
+            db=db,
+            sensitive=is_protected_ticket
+        )
+        pm_explanation = pm_res.get("premortem_explanation")
+        pm_actor = pm_res.get("premortem_actor")
+        pm_risk = round(sla_calc["risk"], 4)
+        pm_sample_size = sla_calc["sample_size"]
+        pm_breach_count = sla_calc["breach_count"]
+        pm_days_elapsed = round(sla_calc.get("days_elapsed", 0.0), 2)
 
     # Step 6: Initial Status determination (Auto-Resolved + Confirmation Loop)
     initial_status = "In Progress"
@@ -888,6 +1056,20 @@ def create_grievance_internal(
         suggested_incident_id=suggested_group_id,
         sla_due_date=sla_calc["sla_due_date"],
         sla_breach_risk=sla_calc["sla_breach_risk"],
+        sla_risk_score=sla_calc["risk"],
+        sla_alert_tier=sla_calc["alert_tier"],
+        sla_last_alerted_tier=None,
+        sla_fallback_level=sla_calc["fallback_level_used"],
+        sla_sample_size=sla_calc["sample_size"],
+        sla_breach_count=sla_calc["breach_count"],
+        elapsed_ratio=sla_calc["elapsed_ratio"],
+        is_overdue=sla_calc["is_already_breached"],
+        sla_premortem_explanation=pm_explanation,
+        sla_premortem_actor=pm_actor,
+        sla_premortem_risk=pm_risk,
+        sla_premortem_sample_size=pm_sample_size,
+        sla_premortem_breach_count=pm_breach_count,
+        sla_premortem_days_elapsed=pm_days_elapsed,
         dispute_count=0,
         dispute_reason=None
     )
@@ -1048,6 +1230,42 @@ def assign_grievance(
         ticket.department_id = payload.department_id
     ticket.status = "Assigned"
 
+    # Fix 3: Recalculate SLA risk under the newly assigned department
+    is_sensitive = bool(ticket.sensitive or ticket.identity_hiding)
+    sla_calc = sla_predictor.calculate_sla(
+        submission_date_str=ticket.submission_date,
+        sla_days=ticket.sla_days,
+        category_id=ticket.category_id,
+        taluka=ticket.broad_location_taluka,
+        department_id=ticket.department_id,
+        sensitive=is_sensitive
+    )
+    new_tier = "OVERDUE" if sla_calc["is_already_breached"] else sla_calc["alert_tier"]
+    new_sev = sla_predictor.TIER_SEVERITY.get(new_tier, 0)
+    last_alerted = ticket.sla_last_alerted_tier or "GREEN"
+    last_sev = sla_predictor.TIER_SEVERITY.get(last_alerted, 0)
+
+    # If tier dropped upon reassignment, reset sla_last_alerted_tier so future worsening alerts again
+    if new_sev < last_sev:
+        ticket.sla_last_alerted_tier = new_tier
+
+    ticket.sla_risk_score = sla_calc["risk"]
+    ticket.sla_alert_tier = sla_calc["alert_tier"]
+    ticket.sla_breach_risk = sla_calc["sla_breach_risk"]
+    ticket.sla_fallback_level = sla_calc["fallback_level_used"]
+    ticket.sla_sample_size = sla_calc["sample_size"]
+    ticket.sla_breach_count = sla_calc["breach_count"]
+    ticket.elapsed_ratio = sla_calc["elapsed_ratio"]
+    ticket.is_overdue = sla_calc["is_already_breached"]
+
+    if new_tier in ("GREEN", "YELLOW") and not sla_calc["is_already_breached"]:
+        ticket.sla_premortem_explanation = None
+        ticket.sla_premortem_actor = None
+        ticket.sla_premortem_risk = None
+        ticket.sla_premortem_sample_size = None
+        ticket.sla_premortem_breach_count = None
+        ticket.sla_premortem_days_elapsed = None
+
     db.commit()
     db.refresh(ticket)
 
@@ -1078,7 +1296,7 @@ def assign_grievance(
         grievance_id=grievance_id,
         tool_action="REASSIGN_DEPARTMENT",
         policy_rule="OFFICER_MANUAL_DISPATCH",
-        reasoning=f"Reassigned from {old_dept} to {ticket.department_id} by {current_user.name}. Note: {payload.officer_notes or 'None'}.",
+        reasoning=f"Reassigned from {old_dept} to {ticket.department_id} by {current_user.name}. SLA Tier: {ticket.sla_alert_tier}. Note: {payload.officer_notes or 'None'}.",
         confidence=1.0
     )
 
@@ -1119,6 +1337,10 @@ def update_status(
         ticket.dispute_count += 1
         ticket.dispute_reason = payload.dispute_reason or "Citizen reported issue not fixed."
         ticket.policy_gate_status = "HUMAN_REVIEW_REQUIRED"
+        ticket.policy_gate_reason = (
+            f"Ticket reopened due to citizen dispute (Dispute #{ticket.dispute_count}): "
+            f"'{ticket.dispute_reason}'. Requires mandatory human officer re-evaluation."
+        )
         ticket.resolution_date = None
         ticket.awaiting_confirmation_since = None
 
@@ -1142,7 +1364,7 @@ def update_status(
                 previous_status=prev_st,
                 new_status="Reopened - Dispute Under Review",
                 stage_name="Dispute Raised / Case Reopened",
-                description="Citizen disputed resolution quality under Maharashtra Right to Public Services Act (RTS), 2015.",
+                description="Citizen disputed resolution quality and requested supervisory review.",
                 remarks=f"Citizen dispute: {ticket.dispute_reason}",
                 updated_by=ticket.citizen_name or "Citizen",
                 updated_by_role="CITIZEN",
@@ -1368,9 +1590,31 @@ def dispatch_work_order(
     """
     Mock Webhook Dispatcher:
     Simulates sending work-order payload to department field teams and logs AI_SYSTEM audit entry.
+    Ensures model honesty: logs 'sla-empirical-baseline-v1' and empirical risk confidence for SLA alerts.
     """
     work_order_id = f"WO-{uuid.uuid4().hex[:8].upper()}"
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    model_name = "gemini-2.5-flash"
+    conf = 0.95
+    sla_risk = None
+    sla_sample = None
+    if request.payload and isinstance(request.payload, dict):
+        if "model" in request.payload:
+            model_name = request.payload["model"]
+        elif request.payload.get("event") in ("SLA_BREACH_RISK_ALERT", "SLA_OVERDUE_ESCALATION"):
+            model_name = "sla-empirical-baseline-v1"
+            conf = None # Statistical delay risk is not AI model confidence
+        if "risk" in request.payload:
+            try:
+                sla_risk = float(request.payload["risk"])
+            except (ValueError, TypeError):
+                pass
+        if "based_on_cases" in request.payload:
+            try:
+                sla_sample = int(request.payload["based_on_cases"])
+            except (ValueError, TypeError):
+                pass
 
     AuditLogger.log(
         db=db,
@@ -1379,7 +1623,10 @@ def dispatch_work_order(
         tool_action="DISPATCH_MOCK_WEBHOOK",
         policy_rule="AUTOMATED_ACTION_TOOL",
         reasoning=f"Dispatched {request.action_type} for Department {request.department_id} in {request.taluka} ({request.locality}). Order ID: {work_order_id}.",
-        confidence=0.95
+        confidence=conf,
+        risk_score=sla_risk,
+        sample_size=sla_sample,
+        model=model_name
     )
 
     return {
@@ -1390,6 +1637,293 @@ def dispatch_work_order(
         "timestamp": now_str,
         "message": f"Field inspection order successfully dispatched via department webhook mock."
     }
+
+# -------------------------------------------------------------
+# Phase 2: Predictive SLA Risk & Scheduler Endpoints
+# -------------------------------------------------------------
+
+@app.get("/api/sla/risk/{grievance_id}", response_model=SLARiskOut)
+def get_sla_risk_by_id(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
+):
+    """
+    Returns real-time predictive SLA delay risk, dynamic alert tier (Green/Yellow/Orange/Red),
+    sample size, fallback hierarchy level used, similar case IDs, and overdue status.
+    Never auto-closes or alters grievance status.
+    """
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        if current_user.role == "citizen":
+            raise HTTPException(status_code=403, detail="Access denied")
+        ticket = db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id == grievance_id).first()
+        if not ticket:
+            raise HTTPException(status_code=404, detail="Grievance not found")
+    elif current_user.role == "citizen":
+        ch = hash_contact(current_user.phone)
+        owns = (ticket.citizen_user_id == current_user.user_id) or (ch and ticket.citizen_contact_hash == ch)
+        if not owns:
+            raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
+
+    is_sensitive = bool(getattr(ticket, "sensitive", False) or getattr(ticket, "identity_hiding", False))
+
+    sla_calc = sla_predictor.calculate_sla(
+        submission_date_str=ticket.submission_date,
+        sla_days=ticket.sla_days,
+        category_id=ticket.category_id,
+        taluka=ticket.broad_location_taluka,
+        department_id=ticket.department_id,
+        sensitive=is_sensitive
+    )
+
+    if is_sensitive:
+        suggested_action = "CONFIDENTIAL_INTERNAL_FLAG: Private supervisory SLA review required."
+    else:
+        suggested_action = sla_predictor.get_suggested_action(
+            tier=sla_calc["alert_tier"],
+            is_overdue=sla_calc["is_already_breached"],
+            days_overdue=sla_calc["days_overdue"],
+            category=ticket.category or "Civic Service",
+            dept_id=ticket.department_id or "D001"
+        )
+
+    target_tier = "OVERDUE" if sla_calc["is_already_breached"] else sla_calc["alert_tier"]
+
+    # Verify if stored pre-mortem matches current computed facts, or regenerate if stale
+    if isinstance(ticket, LiveGrievance):
+        if target_tier in ("ORANGE", "RED", "OVERDUE"):
+            facts_match = sla_predictor.premortem_matches_facts(
+                stored_tier=getattr(ticket, "sla_alert_tier", None),
+                stored_risk=getattr(ticket, "sla_premortem_risk", None),
+                stored_sample_size=getattr(ticket, "sla_premortem_sample_size", None),
+                stored_breach_count=getattr(ticket, "sla_premortem_breach_count", None),
+                stored_days_elapsed=getattr(ticket, "sla_premortem_days_elapsed", None),
+                current_tier=target_tier,
+                current_risk=sla_calc["risk"],
+                current_sample_size=sla_calc["sample_size"],
+                current_breach_count=sla_calc["breach_count"],
+                current_days_elapsed=sla_calc.get("days_elapsed", 0.0)
+            )
+            if not ticket.sla_premortem_explanation or not facts_match:
+                pm_res = sla_predictor.generate_premortem_explanation(
+                    risk=sla_calc["risk"],
+                    sample_size=sla_calc["sample_size"],
+                    breach_count=sla_calc["breach_count"],
+                    fallback_level=sla_calc["fallback_level_used"],
+                    days_elapsed=sla_calc.get("days_elapsed", 0.0),
+                    sla_days=sla_calc["sla_days"],
+                    tier=target_tier,
+                    category=None if is_sensitive else getattr(ticket, "category", None),
+                    category_id=None if is_sensitive else getattr(ticket, "category_id", None),
+                    taluka=None if is_sensitive else getattr(ticket, "broad_location_taluka", None),
+                    department_id=getattr(ticket, "department_id", None),
+                    grievance_id=ticket.grievance_id,
+                    db=db,
+                    sensitive=is_sensitive
+                )
+                ticket.sla_premortem_explanation = pm_res.get("premortem_explanation")
+                ticket.sla_premortem_actor = pm_res.get("premortem_actor")
+                ticket.sla_premortem_risk = round(sla_calc["risk"], 4)
+                ticket.sla_premortem_sample_size = sla_calc["sample_size"]
+                ticket.sla_premortem_breach_count = sla_calc["breach_count"]
+                ticket.sla_premortem_days_elapsed = round(sla_calc.get("days_elapsed", 0.0), 2)
+                ticket.sla_risk_score = sla_calc["risk"]
+                ticket.sla_alert_tier = sla_calc["alert_tier"]
+                if sla_calc["sla_breach_risk"]:
+                    ticket.sla_breach_risk = True
+                ticket.elapsed_ratio = sla_calc["elapsed_ratio"]
+                db.commit()
+        elif target_tier in ("GREEN", "YELLOW") and not sla_calc["is_already_breached"]:
+            if ticket.sla_premortem_explanation:
+                ticket.sla_premortem_explanation = None
+                ticket.sla_premortem_actor = None
+                ticket.sla_premortem_risk = None
+                ticket.sla_premortem_sample_size = None
+                ticket.sla_premortem_breach_count = None
+                ticket.sla_premortem_days_elapsed = None
+                db.commit()
+
+    mask_dev = (current_user.role == "developer" and is_sensitive)
+    return {
+        "grievance_id": ticket.grievance_id,
+        "category_id": "[PROTECTED]" if mask_dev else ticket.category_id,
+        "taluka": "[PROTECTED_LOCATION]" if mask_dev else ticket.broad_location_taluka,
+        "department_id": ticket.department_id,
+        "sla_days": sla_calc["sla_days"],
+        "sla_due_date": sla_calc["sla_due_date"],
+        "elapsed_ratio": sla_calc["elapsed_ratio"],
+        "hours_remaining": sla_calc["hours_remaining"],
+        "base_risk": sla_calc["base_risk"],
+        "raw_risk": sla_calc.get("raw_risk", sla_calc["base_risk"]),
+        "risk": sla_calc["risk"],
+        "alert_tier": sla_calc["alert_tier"],
+        "status_label": sla_calc["status_label"],
+        "is_already_breached": sla_calc["is_already_breached"],
+        "days_overdue": sla_calc["days_overdue"],
+        "sample_size": sla_calc["sample_size"],
+        "breach_count": sla_calc["breach_count"],
+        "fallback_level_used": sla_calc["fallback_level_used"],
+        "neutral_prior": sla_calc["neutral_prior"],
+        "suggested_action": suggested_action,
+        "similar_case_ids": [] if mask_dev else sla_calc.get("case_ids", [])[:5],
+        "premortem_explanation": getattr(ticket, "sla_premortem_explanation", None),
+        "premortem_actor": getattr(ticket, "sla_premortem_actor", None),
+        "label": "ESTIMATE" if not sla_calc["is_already_breached"] else "OVERDUE"
+    }
+
+@app.post("/api/sla/premortem/{grievance_id}", response_model=PreMortemResponse)
+def get_or_generate_premortem(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "developer"))
+):
+    """
+    Phase 4: Pre-Mortem Explanation Generation Endpoint
+    ---------------------------------------------------
+    - For Orange, Red, or Overdue grievances, generates (or retrieves cached) 2-sentence explanation.
+    - Strictly obeys 2 sentences: (1) why delayed based on empirical facts, (2) 1 recommended action.
+    - LLM never calculates risk; always labeled ESTIMATE.
+    - Green/Yellow returns premortem_generated=False.
+    """
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        ticket = db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id == grievance_id).first()
+        if not ticket:
+            raise HTTPException(status_code=404, detail="Grievance not found")
+
+    is_sensitive = bool(getattr(ticket, "sensitive", False) or getattr(ticket, "identity_hiding", False))
+
+    sla_calc = sla_predictor.calculate_sla(
+        submission_date_str=ticket.submission_date,
+        sla_days=ticket.sla_days,
+        category_id=ticket.category_id,
+        taluka=ticket.broad_location_taluka,
+        department_id=ticket.department_id,
+        sensitive=is_sensitive
+    )
+
+    tier = "OVERDUE" if sla_calc["is_already_breached"] else sla_calc["alert_tier"]
+
+    # Cache check - return persisted pre-mortem if already generated and facts match
+    if (
+        isinstance(ticket, LiveGrievance)
+        and ticket.sla_premortem_explanation
+        and sla_predictor.premortem_matches_facts(
+            stored_tier=getattr(ticket, "sla_alert_tier", None),
+            stored_risk=getattr(ticket, "sla_premortem_risk", None),
+            stored_sample_size=getattr(ticket, "sla_premortem_sample_size", None),
+            stored_breach_count=getattr(ticket, "sla_premortem_breach_count", None),
+            stored_days_elapsed=getattr(ticket, "sla_premortem_days_elapsed", None),
+            current_tier=tier,
+            current_risk=sla_calc["risk"],
+            current_sample_size=sla_calc["sample_size"],
+            current_breach_count=sla_calc["breach_count"],
+            current_days_elapsed=sla_calc.get("days_elapsed", 0.0)
+        )
+    ):
+        return {
+            "grievance_id": ticket.grievance_id,
+            "tier": tier,
+            "premortem_explanation": ticket.sla_premortem_explanation,
+            "premortem_actor": ticket.sla_premortem_actor,
+            "premortem_generated": True,
+            "label": "ESTIMATE",
+            "computed_facts": {
+                "tier": tier,
+                "risk": round(sla_calc["risk"], 4),
+                "sample_size": sla_calc["sample_size"],
+                "breach_count": sla_calc["breach_count"],
+                "fallback_level": sla_calc["fallback_level_used"],
+                "days_elapsed": round(sla_calc.get("days_elapsed", 0.0), 2),
+                "sla_days": sla_calc["sla_days"],
+                "category": "Confidential" if is_sensitive else (getattr(ticket, "category", None) or "Civic Service"),
+                "taluka": None if is_sensitive else getattr(ticket, "broad_location_taluka", None),
+                "department_id": getattr(ticket, "department_id", None)
+            }
+        }
+
+    # Generate pre-mortem explanation (only when not cached or when facts / tier worsened)
+    res = sla_predictor.generate_premortem_explanation(
+        risk=sla_calc["risk"],
+        sample_size=sla_calc["sample_size"],
+        breach_count=sla_calc["breach_count"],
+        fallback_level=sla_calc["fallback_level_used"],
+        days_elapsed=sla_calc.get("days_elapsed", 0.0),
+        sla_days=sla_calc["sla_days"],
+        tier=tier,
+        category=None if is_sensitive else getattr(ticket, "category", None),
+        category_id=None if is_sensitive else getattr(ticket, "category_id", None),
+        taluka=None if is_sensitive else getattr(ticket, "broad_location_taluka", None),
+        department_id=getattr(ticket, "department_id", None),
+        grievance_id=ticket.grievance_id,
+        db=db,
+        sensitive=is_sensitive
+    )
+
+    # If it is a live ticket and pre-mortem was generated, persist to database with generation facts
+    if isinstance(ticket, LiveGrievance) and res.get("premortem_generated"):
+        ticket.sla_premortem_explanation = res.get("premortem_explanation")
+        ticket.sla_premortem_actor = res.get("premortem_actor")
+        ticket.sla_premortem_risk = round(sla_calc["risk"], 4)
+        ticket.sla_premortem_sample_size = sla_calc["sample_size"]
+        ticket.sla_premortem_breach_count = sla_calc["breach_count"]
+        ticket.sla_premortem_days_elapsed = round(sla_calc.get("days_elapsed", 0.0), 2)
+        ticket.sla_risk_score = sla_calc["risk"]
+        ticket.sla_alert_tier = sla_calc["alert_tier"]
+        if sla_calc["sla_breach_risk"]:
+            ticket.sla_breach_risk = True
+        ticket.elapsed_ratio = sla_calc["elapsed_ratio"]
+        db.commit()
+
+    return {
+        "grievance_id": ticket.grievance_id,
+        "tier": tier,
+        "premortem_explanation": res.get("premortem_explanation"),
+        "premortem_actor": res.get("premortem_actor"),
+        "premortem_generated": res.get("premortem_generated", False),
+        "label": "ESTIMATE",
+        "computed_facts": res.get("computed_facts")
+    }
+
+@app.post("/api/sla/run-scheduler")
+def run_sla_scheduler(
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin"))
+):
+    """
+    Direct Python scheduler invocation:
+    Processes ONLY live open grievances in live_grievances.
+    De-duplicates alerts (only fires when tier gets worse).
+    Fires mock webhooks via /api/work-orders and logs AI_SYSTEM audit events.
+    """
+    result = sla_predictor.evaluate_and_escalate_live_tickets(
+        db=db,
+        webhook_dispatcher=dispatch_work_order
+    )
+    return result
+
+@app.get("/api/sla/backtest")
+def get_sla_backtest(
+    train_ratio: float = Query(0.75, ge=0.5, le=0.9),
+    enable_smoothing: bool = Query(False),
+    force_recompute: bool = Query(False),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "developer"))
+):
+    """
+    Phase 3 Proof Page Endpoint:
+    Returns the time-split backtest validation results:
+    - 75% Train (oldest 372 cases) / 25% Test (newest 124 cases)
+    - Zero data leakage (train percentiles & lookup tables only)
+    - Day-0 evaluation at ticket creation (u = 0)
+    - Precision, recall, F1, warning lead time, alerts/week, confusion matrix
+    - Comparative benchmarks against Naive '1-day-left' and 'Always-Breach' baselines
+    """
+    return sla_predictor.run_backtest(
+        train_ratio=train_ratio,
+        enable_smoothing=enable_smoothing,
+        save_results=True
+    )
 
 @app.get("/api/audit-logs", response_model=List[AuditLogOut])
 def get_audit_logs(

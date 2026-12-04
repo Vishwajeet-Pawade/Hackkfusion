@@ -19,6 +19,8 @@ class AuditLogger:
         policy_rule: str,
         reasoning: str,
         confidence: Optional[float] = None,
+        risk_score: Optional[float] = None,
+        sample_size: Optional[int] = None,
         model: Optional[str] = None
     ) -> AuditLog:
         resolved_model = model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
@@ -28,6 +30,8 @@ class AuditLogger:
             actor=actor,
             model=resolved_model,
             confidence=confidence,
+            risk_score=risk_score,
+            sample_size=sample_size,
             tool_action=tool_action,
             policy_rule=policy_rule,
             reasoning=reasoning,

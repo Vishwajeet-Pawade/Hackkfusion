@@ -7,8 +7,9 @@ _backend_dir = os.path.dirname(os.path.abspath(__file__))
 if _backend_dir not in sys.path:
     sys.path.insert(0, _backend_dir)
 
-from database import SessionLocal
+from database import SessionLocal, Base, engine
 from models import LiveGrievance, ComplaintStatusHistory, Category, Department
+from main import ensure_schema_migrations
 from chatbot_routes import chat_message, confirm_complaint, ChatMessageRequest, ChatConfirmRequest
 from timeline_routes import get_complaint_timeline, append_timeline_event, TimelineCreateRequest
 from receipt_generator import get_receipt_data, generate_complaint_receipt_pdf
@@ -19,6 +20,8 @@ def run_tests():
     print("HACKFUSION UPGRADE VERIFICATION: CHATBOT, TIMELINE & RECEIPT")
     print("=" * 70)
 
+    Base.metadata.create_all(bind=engine)
+    ensure_schema_migrations()
     db = SessionLocal()
     tests_passed = 0
     total_tests = 6

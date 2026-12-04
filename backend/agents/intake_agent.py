@@ -176,7 +176,7 @@ Return ONLY a valid JSON object with the following fields:
 
                 # Try preferred model (configured in .env e.g. gemini-2.5-flash), with fallback to active flash model
                 candidate_models = [self.model_name]
-                for fallback_m in ["gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite"]:
+                for fallback_m in ["gemini-2.5-flash-lite"]:
                     if fallback_m not in candidate_models:
                         candidate_models.append(fallback_m)
 
@@ -229,6 +229,96 @@ Return ONLY a valid JSON object with the following fields:
             if cat.get("category_id") == inc.category_id:
                 matched_cat = cat
                 break
+
+        lowered = (text or "").lower()
+
+        # Dynamic semantic token extraction + ported multilingual category keyword matching
+        input_words = set(re.findall(r'\b[a-zA-Z\u0900-\u097F]{3,}\b', lowered))
+        expanded = set(input_words)
+        for w in list(input_words):
+            if w.endswith('s'):
+                expanded.add(w[:-1])
+            if w.endswith('es'):
+                expanded.add(w[:-2])
+            if w.endswith('ed'):
+                expanded.add(w[:-2])
+            if w.endswith('ing'):
+                expanded.add(w[:-3])
+            if w in ('pothole', 'potholes'):
+                expanded.update(['pothole', 'potholes'])
+            if w in ('road', 'roads'):
+                expanded.update(['road', 'roads'])
+            if w in ('child', 'children'):
+                expanded.update(['child', 'children'])
+            if w in ('wire', 'wires'):
+                expanded.update(['wire', 'wires'])
+            if w in ('leak', 'leaks', 'leakage'):
+                expanded.update(['leak', 'leakage', 'pipeline'])
+            if w in ('supply', 'supplied', 'supplies'):
+                expanded.add('supply')
+
+        mr_concepts = {
+            'पाणी': ['water', 'pipeline', 'supply', 'leakage'],
+            'खड्डा': ['pothole', 'potholes', 'road', 'roads'],
+            'खड्डे': ['pothole', 'potholes', 'road', 'roads'],
+            'रस्ता': ['road', 'roads', 'pothole'],
+            'कचरा': ['sanitation', 'waste', 'garbage', 'dumping'],
+            'घाण': ['sanitation', 'waste', 'garbage'],
+            'सांडपाणी': ['drainage', 'sanitation', 'waste'],
+            'वीज': ['electricity', 'lighting', 'wire', 'power'],
+            'लाईट': ['electricity', 'lighting', 'light'],
+            'बिजली': ['electricity', 'power', 'lighting'],
+            'मुल': ['child', 'children', 'welfare'],
+            'मुले': ['child', 'children', 'welfare'],
+            'बाळ': ['child', 'children', 'welfare'],
+            'महिला': ['women', 'woman', 'welfare'],
+            'स्त्री': ['women', 'woman', 'welfare'],
+            'सुरक्षा': ['safety', 'protection'],
+            'संरक्षण': ['protection', 'safety'],
+            'आरोग्य': ['health', 'hospital', 'medical'],
+            'दवाखाना': ['health', 'hospital'],
+            'रुग्णालय': ['hospital', 'health'],
+            'शाळा': ['school', 'education'],
+            'बस': ['bus', 'transport'],
+            'शेती': ['agriculture', 'irrigation'],
+        }
+        for mr_word, en_tokens in mr_concepts.items():
+            if mr_word in (text or ""):
+                expanded.update(en_tokens)
+
+        def _score_category(cat: Dict[str, Any]) -> float:
+            cat_name = (cat.get('category') or '').lower()
+            subcat_name = (cat.get('subcategory') or '').lower()
+
+            stop_words = {'and', 'or', 'the', 'in', 'of', 'for', 'a', 'an', 'issue', 'concern', 'request', 'service'}
+            subcat_tokens = {w for w in re.findall(r'\b[a-zA-Z]{3,}\b', subcat_name) if w not in stop_words}
+            cat_tokens = {w for w in re.findall(r'\b[a-zA-Z]{3,}\b', cat_name) if w not in stop_words}
+
+            score = 0.0
+            score += len(expanded.intersection(subcat_tokens)) * 5.0
+            score += len(expanded.intersection(cat_tokens)) * 2.5
+
+            for phrase in [subcat_name, cat_name]:
+                clean_phrase = phrase.replace('/', ' ').replace('-', ' ')
+                parts = [p.strip() for p in clean_phrase.split() if len(p.strip()) > 3 and p.strip() not in stop_words]
+                for i in range(len(parts) - 1):
+                    if f'{parts[i]} {parts[i+1]}' in lowered:
+                        score += 6.0
+
+            is_cat_sensitive = str(cat.get('sensitive', '')).lower() in ('true', '1')
+            if score > 0 and is_cat_sensitive:
+                if any(w in lowered or w in expanded for w in ['safety', 'threat', 'protection', 'harassment', 'danger', 'hazard', 'exposed', 'abuse', 'urgent', 'confidential']):
+                    score += 4.0
+
+            return score
+
+        if categories:
+            scored_cats = [(c, _score_category(c)) for c in categories]
+            scored_cats.sort(key=lambda x: x[1], reverse=True)
+            best_scored_cat, best_score = scored_cats[0]
+            inc_score = _score_category(matched_cat) if matched_cat else -1.0
+            if best_score >= 5.0 and (not matched_cat or best_score > inc_score):
+                matched_cat = best_scored_cat
 
         if not matched_cat:
             cat_lower = inc.category.lower()

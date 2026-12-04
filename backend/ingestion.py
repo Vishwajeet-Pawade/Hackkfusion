@@ -20,7 +20,6 @@ def to_int(val, default=0) -> int:
         return default
 
 def get_data_dir() -> Path:
-    # Check env or relative to backend
     env_dir = os.getenv("DATA_DIR")
     if env_dir:
         p = Path(env_dir)
@@ -28,9 +27,17 @@ def get_data_dir() -> Path:
             p = (Path(__file__).resolve().parent / p).resolve()
         if p.exists():
             return p
-    # Standard location d:\Learning\Hackathon\Hackfusion\data
-    base = Path(__file__).resolve().parent.parent / "data"
-    return base
+    backend_dir = Path(__file__).resolve().parent
+    candidates = [
+        backend_dir.parent / "data",              # hackfusion/data
+        backend_dir / "data",                     # hackfusion/backend/data
+        backend_dir.parent.parent / "data",       # Hackfusion_4.0/data
+        backend_dir.parent.parent / "hackfusion" / "data",
+    ]
+    for c in candidates:
+        if c.exists() and (c / "grievance_category_master.csv").exists():
+            return c
+    return (backend_dir.parent / "data").resolve()
 
 def ingest_csv_data(db: Session, force_reload: bool = False):
     """

@@ -21,6 +21,26 @@ engine = create_engine(
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
+def configure_db(db_path: str):
+    """
+    Dynamically rebinds engine and SessionLocal to a specified database path.
+    Used for tests to ensure complete isolation from the production grievance.db.
+    """
+    global DB_PATH, SQLALCHEMY_DATABASE_URL, engine, SessionLocal
+    DB_PATH = str(Path(db_path).resolve())
+    os.environ["DB_PATH"] = DB_PATH
+    SQLALCHEMY_DATABASE_URL = f"sqlite:///{DB_PATH}"
+    if engine is not None:
+        try:
+            engine.dispose()
+        except Exception:
+            pass
+    engine = create_engine(
+        SQLALCHEMY_DATABASE_URL,
+        connect_args={"check_same_thread": False}
+    )
+    SessionLocal.configure(bind=engine)
+
 def get_db():
     db = SessionLocal()
     try:

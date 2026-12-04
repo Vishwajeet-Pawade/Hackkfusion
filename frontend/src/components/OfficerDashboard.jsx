@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   ShieldAlert, AlertTriangle, Users, RefreshCw, CheckCircle, CheckCircle2, Eye,
-  X, ChevronRight, ChevronDown, Layers, Lock, UserCheck,
+  X, ChevronRight, ChevronDown, Layers, Lock, UserCheck, Sparkles,
   MessageSquare, MapPin, Calendar, ArrowLeft, User, Phone, FileText, Filter,
   Camera, ExternalLink, Clock, Building2, Search, ShieldCheck, Zap, Trophy, Download, Landmark
 } from 'lucide-react';
@@ -19,6 +19,7 @@ import {
   downloadWeeklyReport
 } from '../api';
 import EvidenceCard from './EvidenceCard';
+import SLABacktestProof from './SLABacktestProof';
 
 // ── Language Configuration ───────────────────────────────────────────────────
 const LANG_CONFIG = {
@@ -808,6 +809,19 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
           )}
           <StatusBadge status={ticket.status} />
           <PriorityBadge priority={ticket.priority} />
+          {ticket.sla_alert_tier && (
+            <span className={`px-2 py-0.5 rounded text-xs font-bold uppercase ${
+              ticket.sla_alert_tier === 'RED' || ticket.is_overdue ? 'bg-rose-600 text-white' :
+              ticket.sla_alert_tier === 'ORANGE' ? 'bg-amber-500 text-white' :
+              ticket.sla_alert_tier === 'YELLOW' ? 'bg-yellow-300 text-slate-900' :
+              'bg-emerald-100 text-emerald-800'
+            }`}>
+              SLA {ticket.is_overdue ? 'OVERDUE' : ticket.sla_alert_tier}
+              {ticket.sla_risk_score !== null && ticket.sla_risk_score !== undefined
+                ? ` · ${(ticket.sla_risk_score * 100).toFixed(0)}%`
+                : ''}
+            </span>
+          )}
           {ticket.sla_breach_risk && (
             <span className="text-rose-800 bg-rose-50 border border-rose-300 px-2 py-0.5 rounded text-xs font-bold flex items-center gap-1">
               <AlertTriangle size={11} /> SLA Breach Risk
@@ -872,6 +886,35 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
             </div>
           )}
         </div>
+
+        {/* Predictive Pre-Mortem Breach Box ([ESTIMATE]) */}
+        {(ticket.sla_alert_tier === 'ORANGE' || ticket.sla_alert_tier === 'RED' || ticket.is_overdue || ticket.sla_premortem_explanation) && (
+          <div className={`mt-3 p-3 rounded-lg border text-xs ${
+            ticket.sla_alert_tier === 'RED' || ticket.is_overdue
+              ? 'bg-rose-50/70 border-rose-300 text-rose-950'
+              : 'bg-amber-50/70 border-amber-300 text-amber-950'
+          }`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <span className="font-extrabold uppercase tracking-wide flex items-center gap-1.5">
+                <AlertTriangle size={12} /> [ESTIMATE] Pre-Mortem SLA Advisory
+              </span>
+              <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                <span>
+                  Risk: {ticket.sla_risk_score !== null && ticket.sla_risk_score !== undefined
+                    ? `${(ticket.sla_risk_score * 100).toFixed(1)}%`
+                    : 'Elevated'}
+                </span>
+                {ticket.sla_sample_size !== null && ticket.sla_sample_size !== undefined && (
+                  <span>· Sample: {ticket.sla_sample_size}</span>
+                )}
+              </div>
+            </div>
+            <p className="leading-relaxed font-medium">
+              {ticket.sla_premortem_explanation ||
+                `[ESTIMATE] Elevated empirical delay risk detected (${ticket.sla_fallback_level || 'L3_category'}). Recommended Action: Review with assigned department (${ticket.department_id || 'D001'}), confirm owner, and set a target completion date.`}
+            </p>
+          </div>
+        )}
 
         {/* Photo Evidence & GPS Coordinates */}
         {(ticket.photo_url || (ticket.gps_latitude && ticket.gps_longitude)) && (
@@ -1100,7 +1143,7 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
   // Metrics
   const total              = safeTickets.length;
   const humanReview        = safeTickets.filter(t => t?.policy_gate_status === 'HUMAN_REVIEW_REQUIRED').length;
-  const breachRisk         = safeTickets.filter(t => t?.sla_breach_risk).length;
+  const breachRisk         = safeTickets.filter(t => t?.sla_breach_risk || t?.is_overdue || t?.sla_alert_tier === 'RED' || t?.sla_alert_tier === 'ORANGE').length;
   const pendingGroupsCount = new Set(safeTickets.map(t => t?.incident_group_id).filter(Boolean)).size;
 
   if (selectedTicketDetail) {
@@ -1141,7 +1184,7 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-white">Public Grievance Officer Dashboard</h1>
               <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                Centralized monitoring, automated incident clustering, departmental routing, and statutory SLA resolution governance.
+                Centralized monitoring, automated incident clustering, departmental routing, and SLA resolution governance.
               </p>
             </div>
             <div className="flex items-center gap-2.5 flex-wrap">
@@ -1320,10 +1363,25 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
             <Trophy size={16} className="text-amber-500" />
             <span>Performance</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setViewTab('backtest')}
+            className={`flex items-center gap-2 px-5 py-3.5 text-sm font-bold border-b-2 transition-all cursor-pointer ${
+              viewTab === 'backtest'
+                ? 'border-indigo-700 text-indigo-900 bg-indigo-50/60 rounded-t-lg'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Sparkles size={16} className="text-indigo-600" />
+            <span>SLA Backtest Proof</span>
+          </button>
         </div>
 
         {/* ── Tab Content ── */}
-        {viewTab === 'performance' ? (
+        {viewTab === 'backtest' ? (
+          <SLABacktestProof />
+        ) : viewTab === 'performance' ? (
           <PerformanceTracker />
         ) : viewTab === 'map' ? (
           <HotspotMap onViewDetails={setSelectedTicketDetail} />

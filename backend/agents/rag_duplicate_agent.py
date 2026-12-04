@@ -1,6 +1,7 @@
 import os
 import re
 import math
+from pathlib import Path
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
@@ -298,15 +299,12 @@ class RAGDuplicateAgent:
 
     def __init__(self, chroma_path: Optional[str] = None):
         if not chroma_path:
-            env_path = os.getenv("CHROMA_PATH")
+            env_path = os.getenv("CHROMA_PATH", "./chroma_db")
             backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-            default_backend_db = os.path.join(backend_dir, "chroma_db")
-            if env_path and os.path.isabs(env_path):
+            if os.path.isabs(env_path):
                 chroma_path = env_path
-            elif os.path.exists(default_backend_db):
-                chroma_path = default_backend_db
             else:
-                chroma_path = env_path or "./chroma_db"
+                chroma_path = os.path.abspath(os.path.join(backend_dir, env_path))
         self.chroma_path = chroma_path
         self.client = None
         self.collection = None

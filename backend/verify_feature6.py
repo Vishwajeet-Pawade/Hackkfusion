@@ -27,12 +27,13 @@ if not os.getenv("ADMIN_PASSWORD_HASH") or os.getenv("ADMIN_PASSWORD_HASH", "").
 else:
     _ADMIN_LOGIN = None
 
-from main import app
+from main import app, ensure_schema_migrations
 
 
 def run_feature6_verification():
     print("=== STARTING FEATURE 06 (ACTION AGENT) VERIFICATION ===")
     Base.metadata.create_all(bind=engine)
+    ensure_schema_migrations()
 
     db = SessionLocal()
     try:

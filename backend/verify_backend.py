@@ -3,11 +3,22 @@ import sys
 import json
 import uuid
 import secrets
+import tempfile
 from pathlib import Path
 
 # Add backend to sys.path
 backend_dir = Path(__file__).resolve().parent
 sys.path.insert(0, str(backend_dir))
+
+# Configure isolated temp database so verification NEVER touches real grievance.db
+temp_db = Path(tempfile.gettempdir()) / f"verify_test_{uuid.uuid4().hex[:8]}.db"
+import database
+database.configure_db(str(temp_db))
+
+import main
+main.engine = database.engine
+main.SessionLocal = database.SessionLocal
+main.DB_PATH = database.DB_PATH
 
 from fastapi.testclient import TestClient
 from auth import hash_password
@@ -324,7 +335,32 @@ def run_verification():
         print(f"    Audit actors verified: {actors}")
         assert "AI_SYSTEM" in actors
 
+        # 13. Predictive SLA Endpoints (Officer auth enforced, sensitive pre-mortem generic)
+        assert client.get(f"/api/sla/risk/{gid_routine}").status_code == 401
+        r_sla_risk = client.get(f"/api/sla/risk/{gid_routine}", headers=off_headers)
+        assert r_sla_risk.status_code == 200, r_sla_risk.text
+        sla_risk_data = r_sla_risk.json()
+        assert "risk" in sla_risk_data and "alert_tier" in sla_risk_data
+
+        r_sla_pm = client.post(f"/api/sla/premortem/{gid_sensitive}", headers=off_headers)
+        assert r_sla_pm.status_code == 200, r_sla_pm.text
+        pm_data = r_sla_pm.json()
+        if pm_data.get("premortem_generated"):
+            assert "Confidential case held under elevated SLA monitoring" in pm_data["premortem_explanation"]
+            assert "Bahadarpura" not in pm_data["premortem_explanation"]
+
+        r_bt = client.get("/api/sla/backtest", headers=off_headers)
+        assert r_bt.status_code == 200, r_bt.text
+        assert "predictive_model_performance" in r_bt.json() and "disclaimer" in r_bt.json()
+        print("    Predictive SLA endpoints (/api/sla/risk, /premortem, /backtest) verified OK!")
+
     print("\n=== ALL BACKEND ENDPOINTS AND AGENT LOGIC VERIFIED 100% OK! ===")
+    try:
+        database.engine.dispose()
+        if temp_db.exists():
+            temp_db.unlink()
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
