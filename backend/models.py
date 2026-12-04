@@ -117,6 +117,8 @@ class LiveGrievance(Base):
     last_reminder_at = Column(String, nullable=True)
     original_language = Column(String, nullable=True)
     original_complaint_text = Column(Text, nullable=True)
+    original_text = Column(Text, nullable=True)
+    detected_language = Column(String, nullable=True)
     awaiting_confirmation_since = Column(String, nullable=True)
 
     # Location, GPS and Image Evidence

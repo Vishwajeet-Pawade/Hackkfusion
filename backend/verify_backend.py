@@ -263,11 +263,44 @@ def run_verification():
         print(f"    Suggested Incident Group: {dup_data.get('suggested_incident_id')}")
         assert dup_data.get("suggested_incident_id") is not None or dup_data.get("incident_group_id") is not None
 
-        # 8. GET /api/grievances (Officer sees all, Citizen 2 sees only own, Developer sees protected masked)
+        # 8. GET /api/grievances (Officer sees only own department D001, Citizen 2 sees only own, Developer sees protected masked)
         r = client.get("/api/grievances", headers=off_headers)
-        print(f"    GET /api/grievances (Officer) -> Status: {r.status_code}, Count: {len(r.json())}")
+        print(f"    GET /api/grievances (Officer D001) -> Status: {r.status_code}, Count: {len(r.json())}")
         assert r.status_code == 200
-        assert len(r.json()) >= 3
+        assert len(r.json()) >= 2
+        assert all(t["department_id"] == "D001" for t in r.json()), "D001 officer must only see D001 tickets"
+        assert client.get(f"/api/grievances/{gid_sensitive}", headers=off_headers).status_code == 403
+
+        # Provision/login D018 officer to handle D018 sensitive ticket
+        off_d018_uname = f"officer_d018_{suffix}"
+        if _ADMIN_LOGIN:
+            r_co18 = client.post("/api/admin/officers", headers=adm_headers, json={
+                "name": "Inspector Deshmukh (D018)",
+                "department_id": "D018",
+                "temporary_password": demo_officer_pw,
+                "username": off_d018_uname
+            })
+            assert r_co18.status_code == 201, r_co18.text
+        else:
+            db = SessionLocal()
+            try:
+                db.add(User(
+                    user_id=f"USR-OFF18-{suffix.upper()}",
+                    role="officer",
+                    name="Inspector Deshmukh (D018)",
+                    username=off_d018_uname,
+                    department_id="D018",
+                    password_hash=hash_password(demo_officer_pw),
+                    is_active=True,
+                    created_by="VERIFY",
+                    created_at="2026-12-01 00:00:00"
+                ))
+                db.commit()
+            finally:
+                db.close()
+        r_ol18 = client.post("/api/auth/login", json={"identifier": off_d018_uname, "password": demo_officer_pw})
+        assert r_ol18.status_code == 200, r_ol18.text
+        off_d018_headers = {"Authorization": f"Bearer {r_ol18.json()['token']}"}
 
         r_c2_list = client.get("/api/grievances", headers=cit2_headers)
         assert r_c2_list.status_code == 200
@@ -285,9 +318,10 @@ def run_verification():
             assert client.get("/api/dev/system", headers=off_headers).status_code == 403
             print("    Developer role health & protected-citizen masking verified OK!")
 
-        # 9. PATCH /api/grievances/{id}/assign (Officer allowed, Citizen 403)
+        # 9. PATCH /api/grievances/{id}/assign (D018 officer allowed on D018, D001 officer 403, Citizen 403)
         assert client.patch(f"/api/grievances/{gid_sensitive}/assign", headers=cit1_headers, json={"department_id": "D018"}).status_code == 403
-        r = client.patch(f"/api/grievances/{gid_sensitive}/assign", headers=off_headers, json={
+        assert client.patch(f"/api/grievances/{gid_sensitive}/assign", headers=off_headers, json={"department_id": "D018"}).status_code == 403
+        r = client.patch(f"/api/grievances/{gid_sensitive}/assign", headers=off_d018_headers, json={
             "department_id": "D018",
             "officer_notes": "Assigned to Women & Child Welfare senior inspector for confidential inquiry."
         })
@@ -342,7 +376,7 @@ def run_verification():
         sla_risk_data = r_sla_risk.json()
         assert "risk" in sla_risk_data and "alert_tier" in sla_risk_data
 
-        r_sla_pm = client.post(f"/api/sla/premortem/{gid_sensitive}", headers=off_headers)
+        r_sla_pm = client.post(f"/api/sla/premortem/{gid_sensitive}", headers=off_d018_headers)
         assert r_sla_pm.status_code == 200, r_sla_pm.text
         pm_data = r_sla_pm.json()
         if pm_data.get("premortem_generated"):

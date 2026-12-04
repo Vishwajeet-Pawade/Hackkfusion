@@ -138,7 +138,7 @@ def generate_weekly_pdf_report(db: Session, district_name: str = "Nanded Distric
     now_str = datetime.now().strftime("%d %B %Y, %I:%M %p")
     header_data = [
         [
-            Paragraph("<b>महाराष्ट्र शासन | Government of Maharashtra</b><br/>District Collectorate & Grievance Redressal Cell", subtitle_style),
+            Paragraph("<b>District Grievance AI · Demo Prototype</b><br/>Nanded District Grievance Cell (Demo - not an official government service)", subtitle_style),
             Paragraph(f"<b>Generated:</b> {now_str}<br/><b>Jurisdiction:</b> {district_name}", subtitle_style)
         ]
     ]
@@ -153,7 +153,7 @@ def generate_weekly_pdf_report(db: Session, district_name: str = "Nanded Distric
 
     # Title
     story.append(Paragraph("Weekly Administrative Grievance Redressal Audit Report", title_style))
-    story.append(Paragraph(f"Official statutory audit under Maharashtra Right to Public Services Act 2015 · {district_name}", subtitle_style))
+    story.append(Paragraph(f"Demo prototype administrative summary · {district_name} (not an official government service)", subtitle_style))
     story.append(Spacer(1, 14))
 
     # Summary KPI Cards Table

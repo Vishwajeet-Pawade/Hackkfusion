@@ -52,6 +52,53 @@ class ActionAgent:
             return "Citizen (Identity Protected)"
         return ticket.citizen_name or "Citizen"
 
+    def localize_message(self, text: Optional[str], target_language: Optional[str] = "en") -> Optional[str]:
+        """
+        Translates status or resolution text into the citizen's detected language
+        ('mr' or 'hi') via Gemini with deterministic phrase fallback and strict
+        English fallback on failure.
+        """
+        if not text:
+            return text
+        lang = (target_language or "en").strip().lower()
+        if lang not in ("mr", "hi"):
+            return text
+
+        # Deterministic translations for standard workflow templates
+        lower_t = text.strip().lower()
+        known_phrases = {
+            "proposed resolved by department duty officer.": {
+                "mr": "विभाग अधिकाऱ्याने तक्रार निराकरण प्रस्तावित केले आहे. कृपया समस्येचे निराकरण झाले आहे का याची पुष्टी करा.",
+                "hi": "विभाग अधिकारी द्वारा शिकायत का समाधान प्रस्तावित किया गया है। कृपया पुष्टि करें कि समस्या हल हुई है या नहीं।",
+            },
+            "confirmed fixed by citizen": {
+                "mr": "नागरिकाने समस्येचे निराकरण झाल्याची पुष्टी केली आहे.",
+                "hi": "नागरिक ने समस्या के समाधान की पुष्टि की है।",
+            },
+        }
+        if lower_t in known_phrases:
+            return known_phrases[lower_t][lang]
+
+        if self.client:
+            lang_name = "Marathi" if lang == "mr" else "Hindi"
+            try:
+                resp = self.client.models.generate_content(
+                    model=self.model_name,
+                    contents=(
+                        f"Translate this official district grievance status/resolution notice accurately into {lang_name}. "
+                        f"Preserve any grievance IDs, department codes, numbers, and dates verbatim. Return ONLY the translated text.\n\n"
+                        f"{text}"
+                    ),
+                )
+                if resp and getattr(resp, "text", None):
+                    out = resp.text.strip()
+                    if out:
+                        return out
+            except Exception as e:
+                print(f"[ActionAgent] Notification translation fallback to English: {e}")
+
+        return text
+
     def _format_whatsapp_message(
         self,
         ticket: LiveGrievance,
@@ -63,27 +110,38 @@ class ActionAgent:
         gid = ticket.grievance_id
         status = ticket.status
         due = ticket.sla_due_date or f"within {ticket.sla_days} days"
+        eff_lang = (language or getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en").strip().lower()
+        res_note = self.localize_message(ticket.resolution_text, eff_lang) if ticket.resolution_text else None
 
-        if language == "mr":
-            return (
+        if eff_lang == "mr":
+            msg = (
                 f"नमस्कार {name}, तुमची तक्रार ({gid}) नोंदवली/अपडेट झाली आहे.\n"
                 f"स्थिती: {status} | विभाग: {ticket.department_id}\n"
                 f"जबाबदार अधिकारी: {assignee}\n"
                 f"अपेक्षित SLA मुदत: {due}"
             )
-        if language == "hi":
-            return (
+            if res_note:
+                msg += f"\nनिराकरण संदेश: {res_note}"
+            return msg
+        if eff_lang == "hi":
+            msg = (
                 f"नमस्ते {name}, आपकी शिकायत ({gid}) अपडेट की गई है।\n"
                 f"स्थिति: {status} | विभाग: {ticket.department_id}\n"
                 f"अधिकारी: {assignee}\n"
                 f"अपेक्षित SLA समय: {due}"
             )
-        return (
+            if res_note:
+                msg += f"\nसमाधान संदेश: {res_note}"
+            return msg
+        msg = (
             f"Hello {name}, update on your grievance {gid} ({event_type}):\n"
             f"Status: {status} | Dept: {ticket.department_id}\n"
             f"Assigned To: {assignee}\n"
             f"Target SLA: {due}"
         )
+        if res_note:
+            msg += f"\nResolution Note: {res_note}"
+        return msg
 
     def assign_department_and_assignee(
         self,
@@ -236,21 +294,32 @@ class ActionAgent:
         dept_obj: Optional[Department],
         assignee: str,
         event_type: str = "STATUS_UPDATE",
-        language: str = "en",
+        language: Optional[str] = None,
     ) -> List[ActionNotificationLog]:
-        """Tool 3: Delivers simulated WhatsApp (citizen) and Email (department/supervisor) alerts."""
+        """Tool 3: Delivers simulated WhatsApp (citizen) and Email notifications in citizen's detected language with English fallback."""
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         created: List[ActionNotificationLog] = []
+        eff_lang = (
+            language
+            or getattr(ticket, "detected_language", None)
+            or getattr(ticket, "original_language", None)
+            or "en"
+        ).strip().lower()
 
         # 1. WhatsApp to Citizen (respects PII hiding & citizen's language)
-        wa_body = self._format_whatsapp_message(ticket, event_type, assignee, language=language)
+        wa_body = self._format_whatsapp_message(ticket, event_type, assignee, language=eff_lang)
+        wa_subject = (
+            f"तक्रार {ticket.grievance_id} स्थिती अद्यतन" if eff_lang == "mr"
+            else f"शिकायत {ticket.grievance_id} स्थिति अपडेट" if eff_lang == "hi"
+            else f"Grievance {ticket.grievance_id} Update"
+        )
         wa_row = ActionNotificationLog(
             grievance_id=ticket.grievance_id,
             channel="WHATSAPP",
             recipient_role="CITIZEN",
             recipient_address=self._safe_recipient_contact(ticket),
-            language=language,
-            subject=f"Grievance {ticket.grievance_id} Update",
+            language=eff_lang,
+            subject=wa_subject,
             message_body=wa_body,
             delivery_status="SIMULATED_DELIVERED",
             created_at=now_str,
@@ -258,10 +327,10 @@ class ActionAgent:
         db.add(wa_row)
         created.append(wa_row)
 
-        # 2. Email to Department Contact
+        # 2. Email Notification (localized to citizen's detected language with fallback to English)
         is_protected = bool(ticket.sensitive or ticket.identity_hiding)
         dept_email = (dept_obj.contact_email_demo if dept_obj and dept_obj.contact_email_demo else "demo-dept@example.invalid")
-        email_subject = (
+        email_subject_en = (
             f"[{ticket.priority}] Confidential Grievance {ticket.grievance_id} — {ticket.category or 'District Issue'}"
             if is_protected
             else f"[{ticket.priority}] Grievance {ticket.grievance_id} — {ticket.category or 'District Issue'} ({ticket.broad_location_taluka})"
@@ -271,21 +340,48 @@ class ActionAgent:
             if is_protected
             else (ticket.ai_summary or ticket.complaint_text)
         )
-        email_body = (
-            f"Department: {dept_obj.department_name if dept_obj else ticket.department_id}\n"
+        dept_name = dept_obj.department_name if dept_obj else ticket.department_id
+        loc_display = "[REDACTED_TALUKA]" if is_protected else ticket.broad_location_taluka
+        email_body_en = (
+            f"Department: {dept_name}\n"
             f"Designated Assignee: {assignee}\n"
             f"Policy Gate Status: {ticket.policy_gate_status}\n"
-            f"Taluka: {ticket.broad_location_taluka}\n"
+            f"Status: {ticket.status}\n"
+            f"Taluka: {loc_display}\n"
             f"SLA Due Date: {ticket.sla_due_date}\n"
             f"Identity Protected: {bool(ticket.identity_hiding)}\n\n"
-            f"Normalized Summary:\n{email_summary}"
+            f"Summary:\n{email_summary}"
         )
+        if eff_lang == "mr":
+            email_subject = f"[{ticket.priority}] तक्रार {ticket.grievance_id} अद्यतन ({ticket.status})"
+            localized_note = self.localize_message(ticket.resolution_text or email_summary, "mr")
+            email_body = (
+                f"नमस्कार {self._safe_citizen_name(ticket)},\n"
+                f"तक्रार क्रमांक: {ticket.grievance_id} | स्थिती: {ticket.status}\n"
+                f"विभाग: {dept_name} | अधिकारी: {assignee}\n"
+                f"अपेक्षित SLA मुदत: {ticket.sla_due_date}\n\n"
+                f"संदेश: {localized_note}"
+            )
+        elif eff_lang == "hi":
+            email_subject = f"[{ticket.priority}] शिकायत {ticket.grievance_id} अपडेट ({ticket.status})"
+            localized_note = self.localize_message(ticket.resolution_text or email_summary, "hi")
+            email_body = (
+                f"नमस्ते {self._safe_citizen_name(ticket)},\n"
+                f"शिकायत क्रमांक: {ticket.grievance_id} | स्थिति: {ticket.status}\n"
+                f"विभाग: {dept_name} | अधिकारी: {assignee}\n"
+                f"अपेक्षित SLA समय: {ticket.sla_due_date}\n\n"
+                f"संदेश: {localized_note}"
+            )
+        else:
+            email_subject = email_subject_en
+            email_body = email_body_en
+
         email_row = ActionNotificationLog(
             grievance_id=ticket.grievance_id,
             channel="EMAIL",
             recipient_role="SUPERVISOR" if event_type == "SLA_ESCALATION" else "DEPARTMENT_OFFICER",
             recipient_address=dept_email,
-            language="en",
+            language=eff_lang,
             subject=email_subject,
             message_body=email_body,
             delivery_status="SIMULATED_DELIVERED",
@@ -304,7 +400,7 @@ class ActionAgent:
             grievance_id=ticket.grievance_id,
             tool_action="TOOL_SEND_NOTIFICATIONS",
             policy_rule="MULTICHANNEL_STATUS_UPDATE",
-            reasoning=f"Sent simulated WhatsApp ({language}) to citizen and Email to {dept_email} for {event_type}.",
+            reasoning=f"Sent simulated WhatsApp ({eff_lang}) and Email ({eff_lang}) to {dept_email} for {event_type}.",
             confidence=ticket.ai_confidence,
             model=self.model_name,
         )
@@ -436,7 +532,12 @@ class ActionAgent:
                 db, ticket, dept_obj, action_type="SLA_ESCALATION_DISPATCH", assignee=assignee
             )
             self.send_status_notifications(
-                db, ticket, dept_obj, assignee=assignee, event_type="SLA_ESCALATION", language="en"
+                db,
+                ticket,
+                dept_obj,
+                assignee=assignee,
+                event_type="SLA_ESCALATION",
+                language=getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en",
             )
             escalated_ids.append(ticket.grievance_id)
 

@@ -196,7 +196,7 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
                 </p>
               </div>
 
-              {/* QR Code & Statutory Guarantee */}
+              {/* QR Code & Demo Verification */}
               <div className="p-4 bg-slate-100 rounded-xl border border-slate-300 flex flex-col sm:flex-row items-center gap-4">
                 {receipt.qr_data_url ? (
                   <div className="p-2 bg-white rounded-lg border border-slate-300 shadow-xs flex-shrink-0">

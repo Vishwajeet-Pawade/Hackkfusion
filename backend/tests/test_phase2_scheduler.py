@@ -123,7 +123,26 @@ def test_tier_drop_and_re_escalation(db_session, officer_headers):
         ticket.submission_date = now.strftime("%Y-%m-%d %H:%M:%S")
         db_session.commit()
 
-        resp = client.patch(f"/api/grievances/{test_id}/assign", headers=officer_headers, json={
+        # Authenticate as D003 officer matching ticket.department_id before reassigning to D001
+        from models import User
+        from auth import hash_password, create_auth_session, AuthPrincipal
+        off_d3 = User(
+            user_id="USR-TEST-D3-SCHED",
+            role="officer",
+            name="D003 Duty Officer",
+            username="test_d3_sched",
+            department_id="D003",
+            password_hash=hash_password("TempPass#123"),
+            is_active=True,
+            created_by="PYTEST",
+            created_at=now.strftime("%Y-%m-%d %H:%M:%S"),
+        )
+        db_session.merge(off_d3)
+        db_session.commit()
+        d3_tok = create_auth_session(db_session, AuthPrincipal(user_id=off_d3.user_id, role="officer", name=off_d3.name, username=off_d3.username, department_id="D003"))
+        d3_headers = {"Authorization": f"Bearer {d3_tok}"}
+
+        resp = client.patch(f"/api/grievances/{test_id}/assign", headers=d3_headers, json={
             "department_id": "D001",
             "officer_notes": "Fast squad reassignment"
         })

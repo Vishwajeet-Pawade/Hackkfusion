@@ -349,6 +349,7 @@ def mask_ticket_for_developer(ticket_dict: Dict[str, Any]) -> Dict[str, Any]:
         masked["broad_location_locality"] = "[REDACTED_LOCALITY]"
         masked["complaint_text"] = "[PROTECTED_CITIZEN_COMPLAINT_MASKED]"
         masked["original_complaint_text"] = "[PROTECTED_CITIZEN_COMPLAINT_MASKED]"
+        masked["original_text"] = "[PROTECTED_CITIZEN_COMPLAINT_MASKED]"
         masked["photo_url"] = None
         masked["gps_latitude"] = None
         masked["gps_longitude"] = None

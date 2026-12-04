@@ -87,21 +87,27 @@ function StarsBadge({ stars = 1 }) {
 }
 
 // ── Full Report Card (Level 3: Individual Grievance View) ─────────────────────
-function TicketReportCard({ ticket, onBack, onViewLocation }) {
+function TicketReportCard({ ticket, onBack, onViewLocation, onResolve, onReassign, onAudit, onConfirmGroup, onStatusChange }) {
   const [showReceiptModal, setShowReceiptModal] = useState(false);
-  const lang = ticket.original_language || ticket.language || detectLang(ticket.original_complaint_text || ticket.complaint_text || '');
-  const cfg  = LANG_CONFIG[lang] || LANG_CONFIG.en;
+  const isSensitive  = Boolean(ticket.sensitive || ticket.identity_hiding || ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED');
+  const isProtected  = Boolean(ticket.sensitive || ticket.identity_hiding);
+  const lang         = ticket.detected_language || ticket.original_language || ticket.language || detectLang(ticket.original_text || ticket.original_complaint_text || ticket.complaint_text || '');
+  const cfg          = LANG_CONFIG[lang] || LANG_CONFIG.en;
+  const origText     = ticket.original_text || ticket.original_complaint_text;
+  const isTranslated = String(lang).toLowerCase() !== 'en' || Boolean(origText && origText !== ticket.complaint_text);
 
-  const locationDisplay = [
-    ticket.district ? `${ticket.district} District` : '',
-    ticket.broad_location_taluka ? `${ticket.broad_location_taluka} Taluka` : '',
-    ticket.broad_location_locality
-  ].filter(Boolean).join(' · ') || ticket.broad_location_taluka || 'District Area';
+  const locationDisplay = isProtected
+    ? [ticket.district ? `${ticket.district} District` : '', ticket.broad_location_taluka ? `${ticket.broad_location_taluka} Taluka` : '', '[REDACTED_LOCALITY]'].filter(Boolean).join(' · ')
+    : ([
+        ticket.district ? `${ticket.district} District` : '',
+        ticket.broad_location_taluka ? `${ticket.broad_location_taluka} Taluka` : '',
+        ticket.broad_location_locality
+      ].filter(Boolean).join(' · ') || ticket.broad_location_taluka || 'District Area');
 
   return (
     <div className="bg-white rounded-xl border border-slate-300 shadow-sm overflow-hidden">
       {/* Header */}
-      <div className="flex items-center gap-3 px-6 py-4 bg-slate-900 text-white">
+      <div className="flex flex-wrap items-center gap-3 px-6 py-4 bg-slate-900 text-white">
         <button
           onClick={onBack}
           className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white transition-colors cursor-pointer"
@@ -112,7 +118,12 @@ function TicketReportCard({ ticket, onBack, onViewLocation }) {
         <div>
           <div className="font-bold text-white text-base flex items-center gap-2">
             <span>{ticket.grievance_id}</span>
-            <span className="text-xs font-normal text-slate-300">· Official Case Dossier</span>
+            <span className="text-xs font-normal text-slate-300">· Case Dossier</span>
+            {isProtected && (
+              <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-extrabold uppercase">
+                Protected / Masked
+              </span>
+            )}
           </div>
           <div className="text-xs text-slate-300 flex items-center gap-2 mt-0.5">
             <Calendar size={12} />
@@ -126,7 +137,7 @@ function TicketReportCard({ ticket, onBack, onViewLocation }) {
             className="flex items-center gap-1.5 px-3 py-1 bg-blue-800 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
           >
             <FileText size={13} />
-            <span>RTS Receipt & QR</span>
+            <span>View Receipt & QR (Demo)</span>
           </button>
           <LangBadge lang={lang} />
           <StarsBadge stars={ticket.stars} />
@@ -140,6 +151,62 @@ function TicketReportCard({ ticket, onBack, onViewLocation }) {
         </div>
       </div>
 
+      {/* Officer Status & Routing Action Bar */}
+      {(onResolve || onReassign || onAudit || onStatusChange) && (
+        <div className="px-6 py-3 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+            Status Actions {isSensitive ? '· Human Review Queue' : ''}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {onStatusChange && ticket.status !== 'In Progress' && ticket.status !== 'Resolved' && (
+              <button
+                type="button"
+                onClick={() => onStatusChange(ticket, 'In Progress')}
+                className="px-3 py-1.5 text-xs bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-300 rounded-lg font-bold cursor-pointer"
+              >
+                Mark In Progress
+              </button>
+            )}
+            {onResolve && ticket.status !== 'Resolved' && (
+              <button
+                type="button"
+                onClick={() => onResolve(ticket)}
+                className="px-3 py-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <CheckCircle size={13} /> Resolve / Propose Resolution
+              </button>
+            )}
+            {onReassign && (
+              <button
+                type="button"
+                onClick={() => onReassign(ticket)}
+                className="px-3 py-1.5 text-xs bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-lg font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <UserCheck size={13} /> Reassign Department
+              </button>
+            )}
+            {onConfirmGroup && ticket.suggested_incident_id && !ticket.incident_group_id && (
+              <button
+                type="button"
+                onClick={() => onConfirmGroup(ticket)}
+                className="px-3 py-1.5 text-xs bg-indigo-700 hover:bg-indigo-800 text-white rounded-lg font-bold cursor-pointer"
+              >
+                Confirm Group ({ticket.suggested_incident_id})
+              </button>
+            )}
+            {onAudit && (
+              <button
+                type="button"
+                onClick={() => onAudit(ticket.grievance_id)}
+                className="px-3 py-1.5 text-xs bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-lg font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <Eye size={13} /> Audit Trail
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Citizen Information */}
         <div className="space-y-3">
@@ -149,11 +216,15 @@ function TicketReportCard({ ticket, onBack, onViewLocation }) {
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2.5 text-sm">
             <div className="flex items-center gap-2">
               <span className="text-slate-500 w-24">Full Name:</span>
-              <span className="font-bold text-slate-900">{ticket.citizen_name || `Citizen (RTS-MH-${ticket.grievance_id?.slice(-4) || '2024'})`}</span>
+              <span className="font-bold text-slate-900">
+                {isProtected ? '[ANONYMOUS_CITIZEN]' : (ticket.citizen_name || `Citizen (${ticket.grievance_id?.slice(-4) || 'DEMO'})`)}
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-slate-500 w-24">Contact:</span>
-              <span className="font-semibold text-slate-800">{ticket.citizen_contact || 'Not provided'}</span>
+              <span className="font-semibold text-slate-800">
+                {isProtected ? '[CONFIDENTIAL_PROTECTED]' : (ticket.citizen_contact || 'Not provided')}
+              </span>
             </div>
             <div className="flex items-start gap-2">
               <span className="text-slate-500 w-24">Location:</span>
@@ -161,9 +232,9 @@ function TicketReportCard({ ticket, onBack, onViewLocation }) {
             </div>
             <div className="flex items-center gap-2">
               <span className="text-slate-500 w-24">SLA Deadline:</span>
-              <span className="font-semibold text-slate-800">{ticket.sla_due_date || 'Standard Statutory SLA'}</span>
+              <span className="font-semibold text-slate-800">{ticket.sla_due_date || 'Standard Target SLA'}</span>
             </div>
-            {ticket.gps_latitude && ticket.gps_longitude && (
+            {!isProtected && ticket.gps_latitude && ticket.gps_longitude && (
               <div className="flex items-center gap-2 pt-1 border-t border-slate-200">
                 <MapPin size={14} className="text-rose-600 flex-shrink-0" />
                 <button
@@ -220,13 +291,25 @@ function TicketReportCard({ ticket, onBack, onViewLocation }) {
           </div>
         </div>
 
-        {/* Verbatim Citizen Complaint */}
+        {/* Verbatim Citizen Complaint & English Translation */}
         <div className="md:col-span-2 space-y-2">
           <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide flex items-center gap-2">
-            <MessageSquare size={14} className="text-blue-700" /> Original Citizen Complaint ({cfg.label} · {String(lang).toUpperCase()})
+            <MessageSquare size={14} className="text-blue-700" />
+            <span>Citizen Original Text ({cfg.label} · {String(lang).toUpperCase()})</span>
           </h3>
           <div className="bg-slate-50 border border-slate-300 rounded-lg p-4 text-sm text-slate-900 leading-relaxed font-medium">
-            "{ticket.original_complaint_text || ticket.complaint_text || 'No text provided'}"
+            "{origText || ticket.complaint_text || 'No text provided'}"
+          </div>
+          <div className="bg-blue-50/40 border border-blue-200 rounded-lg p-3 text-xs text-slate-900 leading-relaxed">
+            <div className="flex items-center gap-2 mb-1">
+              <span className="font-bold text-slate-700 uppercase">English Text:</span>
+              {isTranslated && (
+                <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                  AI-translated
+                </span>
+              )}
+            </div>
+            <p className="font-medium">"{ticket.complaint_text || 'No text provided'}"</p>
           </div>
           {ticket.resolution_text && (
             <div className="bg-teal-50/60 border border-teal-200 rounded-lg p-3.5 text-xs text-slate-800 leading-relaxed">
@@ -248,8 +331,8 @@ function TicketReportCard({ ticket, onBack, onViewLocation }) {
           </div>
         )}
 
-        {/* Attached Photo Evidence */}
-        {ticket.photo_url && (
+        {/* Attached Photo Evidence (never shown on protected tickets) */}
+        {!isProtected && ticket.photo_url && (
           <div className="md:col-span-2 space-y-2">
             <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide flex items-center gap-2">
               <Camera size={15} className="text-emerald-700" /> Attached Photo Evidence
@@ -268,7 +351,7 @@ function TicketReportCard({ ticket, onBack, onViewLocation }) {
         {ticket.dispute_count > 0 && (
           <div className="md:col-span-2 bg-amber-50 border border-amber-300 rounded-lg p-4 text-sm text-amber-950">
             <span className="font-bold flex items-center gap-1.5 text-amber-900">
-              <AlertTriangle size={15} /> Statutory Reopen Notice (Disputed {ticket.dispute_count} time(s))
+              <AlertTriangle size={15} /> Reopen Notice (Disputed {ticket.dispute_count} time(s))
             </span>
             {ticket.dispute_reason && (
               <p className="mt-1.5 text-xs text-amber-900 leading-relaxed">
@@ -281,7 +364,7 @@ function TicketReportCard({ ticket, onBack, onViewLocation }) {
         {/* Evidence Card & Explainable Priority Dossier */}
         <EvidenceCard grievanceId={ticket.grievance_id} />
 
-        {/* Statutory Complaint Lifecycle Timeline (Officer View with Milestone Logging) */}
+        {/* Complaint lifecycle timeline (Officer View with Milestone Logging) */}
         <div className="md:col-span-2 pt-4 border-t border-slate-200">
           <ComplaintTimeline grievanceId={ticket.grievance_id} role="officer" />
         </div>
@@ -410,9 +493,9 @@ function ClusterMembersPanel({ cluster, onBack, onViewPhoto, onViewLocation }) {
                           <div className="w-5 h-5 rounded-full bg-blue-100 text-blue-800 flex items-center justify-center font-bold text-[10px] flex-shrink-0">
                             {(m.citizen_name || 'C')[0]}
                           </div>
-                          <span>{m.citizen_name || `Citizen (RTS-MH-${m.grievance_id?.slice(-4) || '2024'})`}</span>
+                          <span>{m.citizen_name || `Citizen (${m.grievance_id?.slice(-4) || 'DEMO'})`}</span>
                           <span className="px-1.5 py-0.2 bg-emerald-50 text-emerald-800 text-[10px] font-bold rounded border border-emerald-200">
-                            RTS Verified
+                            Cluster Member
                           </span>
                         </span>
                         <span className="font-mono text-xs font-bold text-blue-900 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
@@ -765,20 +848,28 @@ function ClusterPanel({ onConfirmGroup, onViewPhoto, onViewLocation }) {
 // ── Ticket Card (Default Queue Screen) ─────────────────────────────────────────
 function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, onResolve, onViewPhoto, onSelectTicket, onViewLocation }) {
   const isSensitive  = ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED';
+  const isProtected  = Boolean(ticket.sensitive || ticket.identity_hiding);
   const isDuplicate  = !!ticket.suggested_incident_id;
   const isInGroup    = !!ticket.incident_group_id;
-  const lang         = ticket.original_language || detectLang(ticket.original_complaint_text || ticket.complaint_text || '');
+  const lang         = ticket.detected_language || ticket.original_language || detectLang(ticket.original_text || ticket.original_complaint_text || ticket.complaint_text || '');
+  const origText     = ticket.original_text || ticket.original_complaint_text;
+  const isTranslated = String(lang).toLowerCase() !== 'en';
 
-  const locationDisplay = [
-    ticket.district ? `${ticket.district} District` : '',
-    ticket.broad_location_taluka ? `${ticket.broad_location_taluka} Taluka` : '',
-    ticket.broad_location_locality
-  ].filter(Boolean).join(' · ') || ticket.broad_location_taluka || 'District Area';
+  const locationDisplay = isProtected
+    ? [ticket.district ? `${ticket.district} District` : '', ticket.broad_location_taluka ? `${ticket.broad_location_taluka} Taluka` : '', '[REDACTED_LOCALITY]'].filter(Boolean).join(' · ')
+    : ([
+        ticket.district ? `${ticket.district} District` : '',
+        ticket.broad_location_taluka ? `${ticket.broad_location_taluka} Taluka` : '',
+        ticket.broad_location_locality
+      ].filter(Boolean).join(' · ') || ticket.broad_location_taluka || 'District Area');
 
   return (
-    <div className={`bg-white rounded-xl border shadow-xs overflow-hidden transition-all ${
-      isSensitive ? 'border-amber-300' : isInGroup ? 'border-blue-300' : 'border-slate-300'
-    }`}>
+    <div
+      onClick={() => onSelectTicket && onSelectTicket(ticket)}
+      className={`bg-white rounded-xl border shadow-xs overflow-hidden transition-all cursor-pointer hover:shadow-md ${
+        isSensitive ? 'border-amber-300 hover:border-amber-500' : isInGroup ? 'border-blue-300 hover:border-blue-500' : 'border-slate-300 hover:border-blue-500'
+      }`}
+    >
       {/* Top Bar */}
       <div className={`px-4 py-2.5 flex items-center gap-2 text-xs border-b ${
         isSensitive ? 'bg-amber-50/80 border-amber-200' : isInGroup ? 'bg-blue-50/60 border-blue-100' : 'bg-slate-50 border-slate-200'
@@ -791,7 +882,7 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
         ) : ticket.policy_gate_status === 'AUTO_RESOLVED' ? (
           <>
             <CheckCircle size={13} className="text-teal-700" />
-            <span className="text-teal-900 font-semibold">Statutory Auto-Resolution Recorded</span>
+            <span className="text-teal-900 font-semibold">AI Auto-Resolution Recorded (Demo)</span>
           </>
         ) : (
           <>
@@ -839,7 +930,7 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
                 <div className="w-6 h-6 rounded-full bg-blue-100 text-blue-900 flex items-center justify-center text-xs font-bold">
                   <User size={13} />
                 </div>
-                <span>{ticket.citizen_name || `Citizen (RTS-MH-${ticket.grievance_id?.slice(-4) || '2024'})`}</span>
+                <span>{ticket.citizen_name || `Citizen (${ticket.grievance_id?.slice(-4) || 'DEMO'})`}</span>
               </div>
               <span className="font-mono text-xs font-bold text-blue-950 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
                 {ticket.grievance_id}
@@ -872,13 +963,26 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
           </div>
         </div>
 
-        {/* Verbatim Citizen Complaint */}
-        <div className="mt-3 bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-900 leading-relaxed font-medium">
-          <div className="font-bold text-slate-600 text-[11px] uppercase tracking-wider mb-1 flex items-center gap-1">
-            <MessageSquare size={12} className="text-slate-400" />
-            Submitted Grievance ({lang.toUpperCase()}):
+        {/* English & Original Citizen Complaint */}
+        <div className="mt-3 bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-900 leading-relaxed font-medium space-y-2">
+          <div>
+            <div className="font-bold text-slate-600 text-[11px] uppercase tracking-wider mb-1 flex items-center gap-1.5 flex-wrap">
+              <MessageSquare size={12} className="text-slate-400" />
+              <span>Submitted Grievance ({lang.toUpperCase()}):</span>
+              {isTranslated && (
+                <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold normal-case">
+                  AI-translated
+                </span>
+              )}
+            </div>
+            <p className="italic font-semibold text-slate-950">"{ticket.complaint_text}"</p>
           </div>
-          <p className="italic font-semibold text-slate-950">"{ticket.complaint_text}"</p>
+          {origText && (isTranslated || origText !== ticket.complaint_text) && (
+            <div className="pt-2 border-t border-slate-200 text-slate-700 text-xs">
+              <span className="font-bold text-slate-600 block mb-0.5">Original Text ({lang.toUpperCase()}):</span>
+              <p className="italic">"{origText}"</p>
+            </div>
+          )}
           {ticket.ai_summary && ticket.ai_summary !== ticket.complaint_text && (
             <div className="mt-2 pt-2 border-t border-slate-200 text-slate-700 text-xs flex items-start gap-1">
               <FileText size={12} className="text-blue-700 flex-shrink-0 mt-0.5" />
@@ -972,7 +1076,7 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
         )}
 
         {/* Actions Toolbar */}
-        <div className="mt-3.5 flex flex-wrap gap-2 pt-2.5 border-t border-slate-200">
+        <div className="mt-3.5 flex flex-wrap gap-2 pt-2.5 border-t border-slate-200" onClick={(e) => e.stopPropagation()}>
           {onSelectTicket && (
             <button onClick={() => onSelectTicket(ticket)}
               className="px-3 py-1.5 text-xs bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold flex items-center gap-1 transition-colors cursor-pointer">
@@ -983,12 +1087,10 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
             className="px-3 py-1.5 text-xs bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-lg font-semibold flex items-center gap-1 transition-colors cursor-pointer">
             <Eye size={12} /> Audit Trail
           </button>
-          {!isSensitive && (
-            <button onClick={() => onResolve(ticket)}
-              className="px-3 py-1.5 text-xs bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg font-bold flex items-center gap-1 transition-colors cursor-pointer">
-              <CheckCircle size={12} /> Resolve
-            </button>
-          )}
+          <button onClick={() => onResolve(ticket)}
+            className="px-3 py-1.5 text-xs bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg font-bold flex items-center gap-1 transition-colors cursor-pointer">
+            <CheckCircle size={12} /> Resolve
+          </button>
           <button onClick={() => onReassign(ticket)}
             className="px-3 py-1.5 text-xs bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-300 rounded-lg font-bold flex items-center gap-1 transition-colors cursor-pointer">
             <UserCheck size={12} /> Reassign Department
@@ -1046,7 +1148,12 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
       if (policyFilter) params.policy_status = policyFilter;
       if (locationFilter) params.location = locationFilter;
       const data = await fetchLiveGrievances(params);
-      setTickets(Array.isArray(data) ? data : []);
+      const list = Array.isArray(data) ? data : [];
+      setTickets(list);
+      if (selectedTicketDetail) {
+        const refreshed = list.find(t => t.grievance_id === selectedTicketDetail.grievance_id);
+        if (refreshed) setSelectedTicketDetail(refreshed);
+      }
     } catch (err) {
       console.warn('loadTickets error:', err);
       setTickets([]);
@@ -1087,27 +1194,56 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
     if (!reassignModal || !targetDept) return;
     try {
       await assignGrievance(reassignModal.grievance_id, { department_id: targetDept, officer_notes: officerNotes });
+      if (selectedTicketDetail && selectedTicketDetail.grievance_id === reassignModal.grievance_id) {
+        if (currentUser?.role === 'officer' && currentUser?.department_id && targetDept !== currentUser.department_id) {
+          setSelectedTicketDetail(null);
+        }
+      }
       setReassignModal(null); setTargetDept(''); setOfficerNotes('');
       loadTickets();
-    } catch {
-      alert('Failed to reassign.');
+    } catch (err) {
+      alert(err.message || 'Failed to reassign.');
     }
   };
 
   const handleResolveSubmit = async () => {
     if (!resolveModal || !resolutionText.trim()) return;
     try {
-      await updateGrievanceStatus(resolveModal.grievance_id, {
+      const updated = await updateGrievanceStatus(resolveModal.grievance_id, {
         status: 'Resolved', actor: 'HUMAN_OFFICER', resolution_text: resolutionText
       });
+      if (selectedTicketDetail && selectedTicketDetail.grievance_id === resolveModal.grievance_id) {
+        setSelectedTicketDetail(updated);
+      }
       setResolveModal(null); setResolutionText('');
       loadTickets();
-    } catch {
-      alert('Failed to resolve.');
+    } catch (err) {
+      alert(err.message || 'Failed to resolve.');
     }
   };
 
-  const safeTickets = Array.isArray(tickets) ? tickets : [];
+  const handleQuickStatusChange = async (ticket, newStatus) => {
+    try {
+      const updated = await updateGrievanceStatus(ticket.grievance_id, {
+        status: newStatus,
+        actor: 'HUMAN_OFFICER',
+      });
+      if (selectedTicketDetail && selectedTicketDetail.grievance_id === ticket.grievance_id) {
+        setSelectedTicketDetail(updated);
+      }
+      loadTickets();
+    } catch (err) {
+      alert(err.message || 'Failed to update status.');
+    }
+  };
+
+  const rawTickets = Array.isArray(tickets) ? tickets : [];
+  const safeTickets = useMemo(() => {
+    if (currentUser?.role === 'officer' && currentUser?.department_id) {
+      return rawTickets.filter(t => t?.department_id === currentUser.department_id);
+    }
+    return rawTickets;
+  }, [rawTickets, currentUser]);
 
   // ── Time Filter Helper ─────────────────────────────────────────────────────
   const filteredTicketsByTime = useMemo(() => {
@@ -1146,33 +1282,27 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
   const breachRisk         = safeTickets.filter(t => t?.sla_breach_risk || t?.is_overdue || t?.sla_alert_tier === 'RED' || t?.sla_alert_tier === 'ORANGE').length;
   const pendingGroupsCount = new Set(safeTickets.map(t => t?.incident_group_id).filter(Boolean)).size;
 
-  if (selectedTicketDetail) {
-    return (
-      <div className="min-h-screen bg-slate-50">
-        <div className="max-w-6xl mx-auto px-4 py-6">
-          <TicketReportCard
-            ticket={selectedTicketDetail}
-            onBack={() => { setSelectedTicketDetail(null); loadTickets(); }}
-            onViewLocation={setSelectedLocationTicket}
-          />
-          {selectedLocationTicket && (
-            <LocationDetailsModal
-              ticket={selectedLocationTicket}
-              onClose={() => setSelectedLocationTicket(null)}
-              onNavigateToHotspot={() => {
-                setSelectedLocationTicket(null);
-                setViewTab('map');
-              }}
-            />
-          )}
-        </div>
-      </div>
-    );
-  }
+  const officerDeptName = useMemo(() => {
+    if (!currentUser?.department_id) return null;
+    return departments.find(d => d.department_id === currentUser.department_id)?.department_name || currentUser.department_id;
+  }, [departments, currentUser]);
 
   return (
     <div className="min-h-screen bg-slate-50">
       <div className="max-w-6xl mx-auto px-4 py-6">
+        {selectedTicketDetail ? (
+          <TicketReportCard
+            ticket={selectedTicketDetail}
+            onBack={() => { setSelectedTicketDetail(null); loadTickets(); }}
+            onViewLocation={setSelectedLocationTicket}
+            onResolve={setResolveModal}
+            onReassign={setReassignModal}
+            onAudit={(gid) => { setAuditGrievanceId(gid); loadAuditLogs(gid); setShowAuditDrawer(true); }}
+            onConfirmGroup={handleConfirmGroup}
+            onStatusChange={handleQuickStatusChange}
+          />
+        ) : (
+        <>
 
         {/* Official Government Page Title Banner */}
         <div className="bg-slate-900 rounded-2xl p-6 text-white shadow-md mb-6 border border-slate-800">
@@ -1180,7 +1310,7 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
             <div>
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-blue-300 mb-1">
                 <ShieldCheck size={16} className="text-emerald-400" />
-                <span>Government of Maharashtra · District Administration</span>
+                <span>Demo - not an official government service · Nanded District</span>
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-white">Public Grievance Officer Dashboard</h1>
               <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
@@ -1229,7 +1359,7 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
                 </span>
               </div>
               <h2 className="text-base font-extrabold text-slate-900 leading-tight mt-0.5">
-                {currentUser?.name || 'Duty Officer'} · Dept {currentUser?.department_id || 'ALL'}
+                {currentUser?.name || 'Duty Officer'} · {officerDeptName ? `${officerDeptName} (${currentUser.department_id})` : 'All Departments'}
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">
                 Username: <strong className="font-mono text-slate-800">@{currentUser?.username || 'officer'}</strong> · Jurisdiction: <strong className="text-slate-800">Nanded District Division</strong>
@@ -1565,6 +1695,8 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
               </div>
             )}
           </div>
+        )}
+        </>
         )}
       </div>
 

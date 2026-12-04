@@ -66,9 +66,9 @@ def run_tests():
         print(f"  - Registered Grievance ID: {new_id}")
         print(f"  - Status: {conf_res['status']}")
         print(f"  - Assigned Dept: {conf_res['receipt']['department']}")
-        print(f"  - Statutory SLA Due: {conf_res['receipt']['sla_due_date']}")
+        print(f"  - Target SLA Due: {conf_res['receipt']['sla_due_date']}")
         assert new_id.startswith("GRV-LIVE-"), "ID must match GRV-LIVE-XXXX pattern"
-        print("  ✓ TEST 2 PASSED: Complaint registered with official RTS standards.")
+        print("  ✓ TEST 2 PASSED: Complaint registered via chatbot confirm pipeline.")
         tests_passed += 1
 
         # TEST 3: Lifecycle Timeline Retrieval & Milestone Logging
@@ -105,7 +105,7 @@ def run_tests():
         print(f"  - Receipt ID: {receipt_data['grievance_id']}")
         print(f"  - Citizen: {receipt_data['citizen_name']}")
         print(f"  - Department: {receipt_data['department']}")
-        print(f"  - Statutory Act: {receipt_data['act_name']}")
+        print(f"  - Demo Portal Label: {receipt_data['act_name']}")
         print(f"  - QR Code Data URL length: {len(receipt_data['qr_data_url'])} chars")
         assert receipt_data["qr_data_url"].startswith("data:image/svg+xml;base64,"), "QR Code must be SVG data URL"
         print("  ✓ TEST 4 PASSED: Structured receipt data & vector QR code verified.")

@@ -116,7 +116,7 @@ export default function LocationDetailsModal({ ticket, onClose, onNavigateToHots
                 Geographical Evidence & Location Details
               </h2>
               <p className="text-[11px] text-slate-300">
-                Official RTS Geotagged Complaint Location · Grievance {ticket.grievance_id}
+                Demo Geotagged Complaint Location · Grievance {ticket.grievance_id}
               </p>
             </div>
           </div>

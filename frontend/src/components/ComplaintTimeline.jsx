@@ -125,7 +125,7 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', onMil
         <div className="flex items-center space-x-2">
           <Clock className="w-4 h-4 text-blue-900" />
           <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-            Statutory Complaint Lifecycle Timeline
+            Complaint lifecycle timeline
           </h4>
           <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 font-bold font-mono">
             {timeline.length} {timeline.length === 1 ? 'Milestone' : 'Milestones'}
@@ -149,7 +149,7 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', onMil
         <form onSubmit={handleAddMilestone} className="p-4 bg-slate-50 rounded-xl border border-slate-300 space-y-3 text-xs">
           <div className="font-bold text-slate-900 flex items-center gap-1.5">
             <FileText size={14} className="text-blue-800" />
-            <span>Record Statutory Departmental Action</span>
+            <span>Record Departmental Action</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>

@@ -23,8 +23,8 @@ export default function OfficerAccountModal({ isOpen, onClose, currentUser }) {
                   Tier-1 Apex
                 </span>
               </div>
-              <p className="text-[11px] text-slate-300">
-                Office of the District Collector & District Magistrate, Nanded
+              <p className="text-[11px] text-amber-300 font-semibold">
+                Demo - not an official government service · Nanded District
               </p>
             </div>
           </div>
@@ -92,11 +92,11 @@ export default function OfficerAccountModal({ isOpen, onClose, currentUser }) {
             </div>
           </div>
 
-          {/* Statutory Appellate & Administrative Mandate */}
+          {/* Demo Officer Role & Workflow Summary */}
           <div className="p-4 rounded-xl bg-amber-50/60 border border-amber-200">
             <h4 className="text-xs font-bold text-amber-950 uppercase tracking-wide flex items-center gap-1.5 mb-2.5">
               <Award className="w-4 h-4 text-amber-800" />
-              Statutory Authority (Maharashtra RTS Act 2015 & CrPC)
+              Demo Officer Permissions (Nanded Prototype)
             </h4>
             <ul className="space-y-1.5 text-xs text-slate-700">
               <li className="flex items-start gap-2">

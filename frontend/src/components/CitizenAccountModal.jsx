@@ -23,8 +23,8 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser }) {
                   Authenticated
                 </span>
               </div>
-              <p className="text-[11px] text-slate-300">
-                Maharashtra Right to Public Services Act (RTS), 2015
+              <p className="text-[11px] text-amber-300 font-semibold">
+                Demo - not an official government service · Nanded District
               </p>
             </div>
           </div>
@@ -87,16 +87,16 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser }) {
             </div>
           </div>
 
-          {/* Statutory Citizen Rights Under RTS Act */}
+          {/* Demo Rights & Workflow Summary */}
           <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200">
             <h4 className="text-xs font-bold text-blue-950 uppercase tracking-wide flex items-center gap-1.5 mb-2.5">
               <ShieldCheck className="w-4 h-4 text-blue-800" />
-              Statutory Entitlements (Maharashtra RTS Act 2015)
+              Demo Portal Workflow & SLA Notice
             </h4>
             <ul className="space-y-1.5 text-xs text-slate-700">
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 flex-shrink-0 mt-0.5" />
-                <span><strong>Mandatory Redressal SLA:</strong> Civic grievances are tracked against statutory timelines (3 to 7 working days).</span>
+                <span><strong>Target SLA Window (Demo):</strong> Civic grievances are tracked against prototype category targets (3 to 7 days).</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 flex-shrink-0 mt-0.5" />

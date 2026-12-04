@@ -230,16 +230,30 @@ PROBLEM_DEFINITIONS = {
             "stray_dogs": ["dog", "कुत्रा", "कुत्ता"]
         }
     },
+    "bribery_corruption": {
+        "category_id": "C026",
+        "category": "Public Safety",
+        "problem_type": "Bribery & Corruption Concern",
+        "keywords": [
+            "bribe", "bribery", "bribary", "corruption", "coruption", "kickback",
+            "illegal gratification", "demanding bribe", "asking for bribe",
+            "rishwat", "rishvat", "riswat", "rishwatkhor", "rishwatkhori",
+            "laach", "lach", "laachkhor", "laachkhori", "lachkhori",
+            "लाच", "लाचखोरी", "भ्रष्टाचार", "रिश्वत", "रिश्वतखोरी", "घूस"
+        ],
+        "subtypes": {
+            "bribe_demand": ["bribe", "bribery", "rishwat", "rishvat", "laach", "लाच", "रिश्वत", "घूस", "corruption", "भ्रष्टाचार"]
+        }
+    },
     "administrative_issue": {
         "category_id": "C029",
         "category": "District Coordination",
         "problem_type": "Administrative Grievance",
         "keywords": [
-            "corruption", "bribe", "officer absent", "broken benches", "table", "bureaucracy",
-            "लाच", "भ्रष्टाचार", "कार्यालय", "अधिकारी", "टेबल", "खुर्च्या", "benches"
+            "officer absent", "broken benches", "table", "bureaucracy",
+            "कार्यालय", "अधिकारी", "टेबल", "खुर्च्या", "benches"
         ],
         "subtypes": {
-            "corruption": ["bribe", "corruption", "लाच", "भ्रष्टाचार"],
             "infrastructure": ["benches", "table", "खुर्ची", "बेंच"]
         }
     },
@@ -378,6 +392,12 @@ def extract_structured_incident(
             best_match_count = count
             best_prob_key = prob_key
 
+    # Sensitive bribery/corruption signals always take precedence over generic administrative_issue
+    from agents.sensitivity_guard import has_bribery_signal
+    if has_bribery_signal(text):
+        best_prob_key = "bribery_corruption"
+        best_match_count = max(1, best_match_count)
+
     # Fallback to category hint if keyword match is ambiguous
     if not best_prob_key or best_match_count == 0:
         if category_hint:
@@ -394,7 +414,9 @@ def extract_structured_incident(
                 best_prob_key = "child_safety_sensitive"
             elif "animal" in hint_str or "dog" in hint_str or category_hint == "C024":
                 best_prob_key = "animal_menace"
-            elif "admin" in hint_str or "corrupt" in hint_str or category_hint in ("C013", "C029"):
+            elif "corrupt" in hint_str or "bribe" in hint_str or category_hint == "C026":
+                best_prob_key = "bribery_corruption"
+            elif "admin" in hint_str or category_hint in ("C013", "C028", "C029"):
                 best_prob_key = "administrative_issue"
             elif "road" in hint_str or category_hint in ("C001", "C002"):
                 best_prob_key = "road_damage"

@@ -2,11 +2,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import { 
   Send, Mic, MicOff, RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck,
   User, Bot, Globe, MapPin, Building2, Calendar, FileText, Check, ArrowRight,
-  Sparkles, Camera, Eye, Upload, ThumbsUp, Users, ExternalLink, HelpCircle
+  Sparkles, Camera, Eye, Upload, ThumbsUp, Users, ExternalLink, HelpCircle, Navigation, Trash2
 } from 'lucide-react';
 import { sendChatMessage, confirmChatbotComplaint } from '../api';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
 import ComplaintTimeline from './ComplaintTimeline';
+import { resolveNearestLandmark } from '../utils/locationResolver';
 
 export default function CitizenChatbot({ 
   currentUser,
@@ -36,6 +37,9 @@ export default function CitizenChatbot({
   // Photo & location attachments
   const [photoPreview, setPhotoPreview] = useState(null);
   const [gpsCoords, setGpsCoords] = useState(null);
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [gpsAddress, setGpsAddress] = useState('');
+  const [draftError, setDraftError] = useState('');
   const fileInputRef = useRef(null);
 
   // Voice recording
@@ -50,9 +54,9 @@ export default function CitizenChatbot({
 
   const initChatWelcome = () => {
     const welcomeTexts = {
-      mr: 'नमस्कार! मी नांदेड जिल्हा नागरिक तक्रार निवारण सहाय्यक आहे. आपल्या परिसरातील रस्ता, पाणी, वीज, कचरा किंवा इतर नागरी समस्या येथे सांगा. मी आपली तक्रार महाराष्ट्र लोकसेवा हमी कायदा (RTS) २०१५ अंतर्गत तात्काळ नोंदवण्यास मदत करेन.',
-      hi: 'नमस्ते! मैं नांदेड़ जिला नागरिक शिकायत निवारण सहायक हूँ। अपने क्षेत्र की सड़क, पानी, बिजली, कचरा या अन्य नागरिक समस्या यहाँ बताएं। मैं आपकी शिकायत महाराष्ट्र लोकसेवा गारंटी अधिनियम (RTS) 2015 के तहत दर्ज करने में सहायता करूँगा।',
-      en: 'Welcome! I am the Nanded District Civic Grievance AI Assistant. Please describe your grievance regarding roads, water supply, electricity, sanitation, or public amenities. I will assist you in lodging it under the Maharashtra Right to Public Services Act (RTS), 2015.'
+      mr: 'नमस्कार! मी नांदेड जिल्हा नागरिक तक्रार निवारण सहाय्यक आहे (Demo - not an official government service). आपल्या परिसरातील रस्ता, पाणी, वीज, कचरा किंवा इतर नागरी समस्या येथे सांगा.',
+      hi: 'नमस्ते! मैं नांदेड़ जिला नागरिक शिकायत निवारण सहायक हूँ (Demo - not an official government service)। अपने क्षेत्र की सड़क, पानी, बिजली, कचरा या अन्य नागरिक समस्या यहाँ बताएं।',
+      en: 'Welcome! I am the Nanded District Civic Grievance AI Assistant (Demo - not an official government service). Please describe your grievance regarding roads, water supply, electricity, sanitation, or public amenities.'
     };
 
     setMessages([
@@ -161,14 +165,18 @@ export default function CitizenChatbot({
 
       setMessages((prev) => [...prev, aiReply]);
 
-      if (res.extracted_state) {
-        setCollectedDraft(res.extracted_state);
+      if (res.extracted_state || res.review_card) {
+        const mergedDraft = {
+          ...(res.extracted_state || {}),
+          ...(res.review_card || {}),
+          priority: res.review_card?.severity || res.extracted_state?.severity || 'MEDIUM'
+        };
+        setCollectedDraft(mergedDraft);
       }
 
-      if (res.ready_for_confirmation) {
-        setReadyForConfirmation(true);
-        setShowConfirmationCard(true);
-      }
+      const isReadyNow = Boolean(res.ready_for_confirmation || res.review_card);
+      setReadyForConfirmation(isReadyNow);
+      setShowConfirmationCard(isReadyNow);
 
       if (res.potential_duplicate) {
         setDuplicateWarning(res.potential_duplicate);
@@ -190,19 +198,57 @@ export default function CitizenChatbot({
     }
   };
 
+  // Capture GPS location for chatbot draft
+  const handleCaptureGPS = () => {
+    if (!navigator.geolocation) {
+      setDraftError('Geolocation is not supported by your browser.');
+      return;
+    }
+    setDraftError('');
+    setGpsLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGpsLoading(false);
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setGpsCoords({ lat, lng, accuracy: Math.round(pos.coords.accuracy) });
+        const resolved = resolveNearestLandmark(lat, lng, collectedDraft?.taluka || 'Nanded', 'Nanded');
+        setGpsAddress(resolved);
+      },
+      (err) => {
+        setGpsLoading(false);
+        setDraftError(`Could not capture GPS location (${err.message || 'Permission denied'}).`);
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
   // Confirm complaint registration
   const handleConfirmSubmission = async () => {
     if (!collectedDraft) return;
+    setDraftError('');
+    const descVal = (collectedDraft.description || collectedDraft.original_text || '').trim();
+    const origVal = (collectedDraft.original_text || collectedDraft.description || '').trim();
+    const talukaVal = (collectedDraft.taluka || '').trim();
+    const localityVal = (collectedDraft.locality || collectedDraft.landmark || gpsAddress || '').trim();
+    if (!descVal && !origVal) {
+      setDraftError('Complaint description is required before confirming.');
+      return;
+    }
+    if (!talukaVal || !localityVal) {
+      setDraftError('Please enter both Taluka and Locality before confirming your grievance.');
+      return;
+    }
     setLoading(true);
     try {
       const confirmPayload = {
         session_id: sessionId,
         category_id: collectedDraft.category_id || 'C001',
         problem_type: collectedDraft.problem_type || 'Civic Grievance',
-        description: collectedDraft.description || collectedDraft.original_text,
-        original_text: collectedDraft.original_text || collectedDraft.description,
-        taluka: collectedDraft.taluka || currentCitizen?.taluka || 'Mukhed',
-        locality: collectedDraft.locality || 'District Area',
+        description: descVal || origVal,
+        original_text: origVal || descVal,
+        taluka: talukaVal,
+        locality: localityVal,
         landmark: collectedDraft.landmark,
         priority: collectedDraft.priority || 'MEDIUM',
         citizen_name: activeCitizen?.name || undefined,
@@ -210,6 +256,7 @@ export default function CitizenChatbot({
         photo_url: photoPreview,
         gps_latitude: gpsCoords?.lat,
         gps_longitude: gpsCoords?.lng,
+        gps_address: gpsAddress || undefined,
         incident_group_id: selectedIncidentGroup || duplicateWarning?.incident_group_id
       };
 
@@ -228,7 +275,7 @@ export default function CitizenChatbot({
             ? `अभिनंदन! आपली तक्रार अधिकृतपणे नोंदवली गेली आहे. तक्रार क्रमांक: ${result.grievance_id} आहे. आपण खालील पोचपावती (Receipt) डाउनलोड करू शकता.`
             : language === 'hi'
             ? `बधाई हो! आपकी शिकायत आधिकारिक तौर पर दर्ज कर ली गई है। शिकायत संख्या: ${result.grievance_id} है। आप नीचे से रसीद डाउनलोड कर सकते हैं।`
-            : `Success! Your grievance has been registered with ID: ${result.grievance_id}. You can view and download your official RTS receipt below.`,
+            : `Success! Your grievance has been registered with ID: ${result.grievance_id}. You can view and download your demo receipt below.`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           isSuccess: true,
           ticketId: result.grievance_id
@@ -274,6 +321,8 @@ export default function CitizenChatbot({
     setSubmittedTicket(null);
     setPhotoPreview(null);
     setGpsCoords(null);
+    setGpsAddress('');
+    setDraftError('');
     initChatWelcome();
   };
 
@@ -292,11 +341,11 @@ export default function CitizenChatbot({
                 Multilingual AI Grievance Assistant
               </h3>
               <span className="hidden sm:inline-block px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-400 text-slate-950 uppercase">
-                RTS Act 2015
+                Demo - Not Official
               </span>
             </div>
             <p className="text-[10px] text-slate-400">
-              Interactive civic complaint registration for Nanded District
+              Demo - not an official government service · Nanded District
             </p>
           </div>
         </div>
@@ -468,22 +517,38 @@ export default function CitizenChatbot({
                 <span>Verify Complaint Details / तक्रार पडताळणी</span>
               </div>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-950">
-                Ready for RTS Submission
+                Draft Ready (Confirm Below)
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
               <div>
+                <span className="text-slate-500 font-bold block">Category / प्रवर्ग:</span>
+                <p className="font-bold text-slate-900">{collectedDraft.category || collectedDraft.category_name || collectedDraft.category_id || 'General'}</p>
+              </div>
+              <div>
                 <span className="text-slate-500 font-bold block">Issue Type / प्रकार:</span>
-                <p className="font-bold text-slate-900">{collectedDraft.problem_type || 'Civic Infrastructure'}</p>
+                <p className="font-bold text-slate-900">{collectedDraft.problem || collectedDraft.problem_type || 'Civic Infrastructure'}</p>
               </div>
               <div>
-                <span className="text-slate-500 font-bold block">Taluka / तालुका:</span>
-                <p className="font-bold text-slate-900">{collectedDraft.taluka || currentCitizen?.taluka || 'Nanded'}</p>
+                <span className="text-slate-500 font-bold block mb-0.5">Taluka / तालुका:</span>
+                <input
+                  type="text"
+                  value={collectedDraft.taluka || ''}
+                  onChange={(e) => setCollectedDraft({ ...collectedDraft, taluka: e.target.value })}
+                  placeholder="Enter Taluka (e.g. Nanded)"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-900 text-xs outline-none focus:ring-2 focus:ring-blue-600"
+                />
               </div>
               <div>
-                <span className="text-slate-500 font-bold block">Locality / परिसर:</span>
-                <p className="font-bold text-slate-900">{collectedDraft.locality || 'District Area'}</p>
+                <span className="text-slate-500 font-bold block mb-0.5">Locality / परिसर:</span>
+                <input
+                  type="text"
+                  value={collectedDraft.locality || ''}
+                  onChange={(e) => setCollectedDraft({ ...collectedDraft, locality: e.target.value })}
+                  placeholder="Enter Locality / Street / Landmark"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-900 text-xs outline-none focus:ring-2 focus:ring-blue-600"
+                />
               </div>
               <div>
                 <span className="text-slate-500 font-bold block">Priority / निकड:</span>
@@ -492,20 +557,34 @@ export default function CitizenChatbot({
                 </span>
               </div>
               <div className="sm:col-span-2">
-                <span className="text-slate-500 font-bold block">Summary Description / तपशील:</span>
+                <span className="text-slate-500 font-bold block">Summary Description (English) / तपशील:</span>
                 <p className="font-medium text-slate-800 bg-slate-50 p-2 rounded-lg border border-slate-200">
                   {collectedDraft.description || collectedDraft.original_text}
                 </p>
               </div>
+              {collectedDraft.original_text && collectedDraft.original_text !== collectedDraft.description && (
+                <div className="sm:col-span-2">
+                  <span className="text-slate-500 font-bold block">Original Statement / मूळ तक्रार:</span>
+                  <p className="italic text-slate-700 bg-slate-50 p-2 rounded-lg border border-slate-200">
+                    "{collectedDraft.original_text}"
+                  </p>
+                </div>
+              )}
               <div className="sm:col-span-2 flex items-center justify-between text-slate-600 pt-1">
                 <span>Citizen: <strong>{activeCitizen?.name || 'Registered Citizen'}</strong></span>
                 <span>Contact: <strong>{activeCitizen?.phone || 'On file'}</strong></span>
               </div>
             </div>
 
-            {/* Optional Photo Attachment */}
-            <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
+            {draftError && (
+              <div className="p-2 rounded-lg bg-rose-50 border border-rose-300 text-rose-900 text-[11px] font-semibold">
+                {draftError}
+              </div>
+            )}
+
+            {/* Optional Photo & GPS Attachments */}
+            <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="file"
                   accept="image/*"
@@ -528,8 +607,27 @@ export default function CitizenChatbot({
                   <Camera size={13} />
                   <span>{photoPreview ? 'Change Photo' : 'Attach Photo Evidence'}</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={handleCaptureGPS}
+                  disabled={gpsLoading}
+                  className="flex items-center space-x-1 px-2.5 py-1.5 border border-blue-300 bg-blue-50 hover:bg-blue-100 rounded-lg font-semibold text-[11px] text-blue-900 cursor-pointer disabled:opacity-50"
+                >
+                  {gpsLoading ? <RefreshCw size={12} className="animate-spin" /> : <Navigation size={12} />}
+                  <span>{gpsCoords ? 'Update GPS' : 'Tag Live GPS'}</span>
+                </button>
                 {photoPreview && (
-                  <span className="text-[10px] text-emerald-700 font-bold">✓ Attached</span>
+                  <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 font-bold">
+                    ✓ Photo
+                    <button type="button" onClick={() => setPhotoPreview(null)} className="text-rose-600 hover:text-rose-800 cursor-pointer" title="Remove photo">
+                      <Trash2 size={11} />
+                    </button>
+                  </span>
+                )}
+                {gpsCoords && (
+                  <span className="text-[10px] text-blue-800 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                    📍 {gpsCoords.lat.toFixed(4)}, {gpsCoords.lng.toFixed(4)}
+                  </span>
                 )}
               </div>
 

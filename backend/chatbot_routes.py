@@ -37,10 +37,10 @@ class ChatConfirmRequest(BaseModel):
     session_id: str
     category_id: Optional[str] = "C001"
     problem_type: Optional[str] = "Civic Grievance"
-    description: str
+    description: Optional[str] = ""
     original_text: Optional[str] = None
-    taluka: Optional[str] = "Nanded"
-    locality: Optional[str] = "District Area"
+    taluka: Optional[str] = None
+    locality: Optional[str] = None
     landmark: Optional[str] = None
     priority: Optional[str] = "MEDIUM"
     citizen_name: Optional[str] = None
@@ -156,9 +156,19 @@ def confirm_complaint(
     if chat_sess and auth_user and chat_sess.citizen_user_id and chat_sess.citizen_user_id != auth_user.user_id:
         raise HTTPException(status_code=403, detail="Access denied: chat session belongs to another citizen.")
 
-    complaint_body = (payload.original_text or payload.description or "").strip()
+    orig_body = (payload.original_text or "").strip()
+    desc_body = (payload.description or "").strip()
+    complaint_body = orig_body or desc_body
     if not complaint_body:
         raise HTTPException(status_code=400, detail="Complaint description is required.")
+
+    eff_taluka = (payload.taluka or "").strip()
+    eff_locality = (payload.locality or payload.landmark or payload.gps_address or "").strip()
+    placeholder_locs = {"unknown", "none", "null", "n/a", "not specified", "unspecified"}
+    if not eff_taluka or eff_taluka.lower() in placeholder_locs:
+        raise HTTPException(status_code=400, detail="Taluka is required before confirming complaint.")
+    if not eff_locality or eff_locality.lower() in placeholder_locs:
+        raise HTTPException(status_code=400, detail="Locality or landmark is required before confirming complaint.")
 
     grievance_payload = GrievanceCreate(
         complaint_text=complaint_body,
@@ -166,8 +176,8 @@ def confirm_complaint(
         citizen_contact=auth_user.phone if auth_user else payload.citizen_contact,
         category_id=payload.category_id,
         district="Nanded",
-        broad_location_taluka=payload.taluka or "Nanded",
-        broad_location_locality=payload.locality or "District Area",
+        broad_location_taluka=eff_taluka,
+        broad_location_locality=eff_locality,
         priority=payload.priority,
         photo_url=payload.photo_url,
         gps_latitude=payload.gps_latitude,
@@ -182,6 +192,8 @@ def confirm_complaint(
         data_origin="AI_CHATBOT",
         detected_lang_override=chat_sess.language if chat_sess else None,
         incident_group_override=payload.incident_group_id,
+        english_description_override=desc_body or None,
+        original_text_override=orig_body or None,
     )
 
     if isinstance(result, JSONResponse):

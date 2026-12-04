@@ -540,19 +540,37 @@ def test_premortem_cached_once_per_ticket_per_tier(db_session, predictor, office
         db_session.add(ticket)
         db_session.commit()
 
+        from models import User
+        from auth import hash_password, create_auth_session, AuthPrincipal
+        off_d3 = User(
+            user_id="USR-TEST-D3-CACHE",
+            role="officer",
+            name="D003 Cache Officer",
+            username="test_d3_cache",
+            department_id="D003",
+            password_hash=hash_password("TempPass#123"),
+            is_active=True,
+            created_by="PYTEST",
+            created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        )
+        db_session.merge(off_d3)
+        db_session.commit()
+        d3_tok = create_auth_session(db_session, AuthPrincipal(user_id=off_d3.user_id, role="officer", name=off_d3.name, username=off_d3.username, department_id="D003"))
+        d3_headers = {"Authorization": f"Bearer {d3_tok}"}
+
         # 1. Calling risk endpoint GET /api/sla/risk/{id} returns cached explanation without calling Gemini
-        res_risk = client.get("/api/sla/risk/TEST-CACHE-ONCE-01", headers=officer_headers)
+        res_risk = client.get("/api/sla/risk/TEST-CACHE-ONCE-01", headers=d3_headers)
         assert res_risk.status_code == 200
         assert res_risk.json()["premortem_explanation"] == "[ESTIMATE] Cached explanation stored in database. Recommended Action: Review with D003."
 
         # 2. Calling dashboard GET /api/grievances never calls Gemini and preserves pre-mortem
-        res_dash = client.get("/api/grievances", headers=officer_headers)
+        res_dash = client.get("/api/grievances", headers=d3_headers)
         assert res_dash.status_code == 200
         t_dash = next(t for t in res_dash.json() if t["grievance_id"] == "TEST-CACHE-ONCE-01")
         assert t_dash["sla_premortem_explanation"] == "[ESTIMATE] Cached explanation stored in database. Recommended Action: Review with D003."
 
         # 3. Calling POST /api/sla/premortem/{id} for already-evaluated ticket returns cached DB explanation
-        res_pm = client.post("/api/sla/premortem/TEST-CACHE-ONCE-01", headers=officer_headers)
+        res_pm = client.post("/api/sla/premortem/TEST-CACHE-ONCE-01", headers=d3_headers)
         assert res_pm.status_code == 200
         assert res_pm.json()["premortem_explanation"] == "[ESTIMATE] Cached explanation stored in database. Recommended Action: Review with D003."
         assert res_pm.json()["premortem_actor"] == "gemini-2.5-flash"

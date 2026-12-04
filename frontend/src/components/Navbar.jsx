@@ -16,28 +16,23 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
 
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-slate-300 shadow-xs">
-      {/* ── National Tricolor Stripe ── */}
-      <div className="h-1.5 bg-gradient-to-r from-orange-500 via-white to-emerald-600" />
+      {/* ── Demo Notice Strip ── */}
+      <div className="h-1.5 bg-gradient-to-r from-amber-500 via-blue-600 to-emerald-600" />
 
-      {/* ── Top Official Government Utility Bar ── */}
+      {/* ── Top Utility Bar ── */}
       <div className="bg-slate-900 text-slate-300 text-xs px-4 sm:px-6 lg:px-8 py-1.5 border-b border-slate-800">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-1.5 text-[11px]">
           <div className="flex items-center space-x-2 font-semibold">
-            <span className="text-white font-bold">महाराष्ट्र शासन</span>
+            <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-extrabold text-[10px] uppercase tracking-wide">
+              Demo - not an official government service
+            </span>
             <span className="text-slate-500">|</span>
-            <span className="text-slate-200">Government of Maharashtra</span>
-            <span className="text-slate-500">|</span>
-            <span className="text-slate-300">Public Grievance Redressal System</span>
+            <span className="text-slate-300">Nanded District Grievance AI Prototype</span>
           </div>
           <div className="flex items-center space-x-4">
-            <div className="flex items-center space-x-1.5 text-slate-200">
-              <Phone className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Toll-Free Helpline: <strong className="text-white">1800-120-8040</strong></span>
-            </div>
-            <span className="text-slate-600 hidden sm:inline">|</span>
-            <div className="hidden sm:flex items-center space-x-1 text-slate-300">
+            <div className="flex items-center space-x-1 text-slate-300">
               <ShieldCheck className="w-3.5 h-3.5 text-blue-400" />
-              <span>RTS Maharashtra Act 2015</span>
+              <span>Hackathon Demo Environment</span>
             </div>
           </div>
         </div>
@@ -52,14 +47,14 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
           <div className="truncate">
             <div className="flex items-center space-x-2">
               <span className="font-extrabold text-lg sm:text-xl text-slate-900 tracking-tight leading-tight truncate">
-                Public Grievance Portal
+                Civic Grievance AI Portal (Demo)
               </span>
               <span className="px-2 py-0.5 text-[10px] font-bold bg-blue-50 text-blue-900 rounded-full border border-blue-200 uppercase tracking-wider hidden md:inline-block">
                 District Nanded
               </span>
             </div>
             <p className="text-xs text-slate-600 font-semibold mt-0.5 truncate">
-              Collectorate of Nanded · नागरी तक्रार निवारण कक्ष
+              Nanded District · AI Grievance Triage Prototype (Demo only)
             </p>
           </div>
         </div>

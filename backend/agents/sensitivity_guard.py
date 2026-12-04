@@ -37,7 +37,7 @@ def _get_env_float(name: str, default: float) -> float:
 
 SENSITIVITY_GUARD_ENABLED: bool = _get_env_bool("SENSITIVITY_GUARD_ENABLED", True)
 SENSITIVITY_PRECEDENT_VOTES: int = _get_env_int("SENSITIVITY_PRECEDENT_VOTES", 2)
-SENSITIVITY_MIN_SIMILARITY: float = _get_env_float("SENSITIVITY_MIN_SIMILARITY", 0.45)
+SENSITIVITY_MIN_SIMILARITY: float = _get_env_float("SENSITIVITY_MIN_SIMILARITY", 0.60)
 
 # Multilingual sensitivity safety-net lexicon grouped by domain and language (en, mr, hi).
 # Matched using whole-word / whole-phrase token boundaries (not raw substrings).
@@ -200,6 +200,10 @@ SENSITIVITY_LEXICON: Dict[str, Dict[str, List[str]]] = {
             "dhamki",
             "dhamkee",
             "dhamaki",
+            "dhamkiyan",
+            "dhamkiya",
+            "dhamkaya",
+            "dhamka",
         ],
         "mr": [
             "जीवे मारण्याची धमकी",
@@ -241,8 +245,14 @@ SENSITIVITY_LEXICON: Dict[str, Dict[str, List[str]]] = {
             "under the table",
             "rishwat",
             "rishvat",
+            "riswat",
+            "rishwatkhor",
+            "rishwatkhori",
             "laach",
             "lach",
+            "laachkhor",
+            "laachkhori",
+            "lachkhori",
         ],
         "mr": [
             "लाच",
@@ -327,6 +337,55 @@ def _compile_lexicon_patterns() -> List[Tuple[str, str, re.Pattern]]:
 
 
 _COMPILED_LEXICON = _compile_lexicon_patterns()
+
+
+def has_bribery_signal(text: Optional[str]) -> bool:
+    """Returns True if text matches any multilingual bribery/corruption term."""
+    safe_text = str(text or "")
+    if not safe_text.strip():
+        return False
+    for domain, _term, pattern in _COMPILED_LEXICON:
+        if domain == "bribery_corruption" and pattern.search(safe_text):
+            return True
+    return False
+
+
+def resolve_corruption_category(categories: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """
+    Dynamically selects the corruption/sensitive category from the Category master
+    instead of falling back to D020 / general coordination.
+    Works across swapped CSVs by preferring explicit corruption/bribery categories first,
+    then sensitive public-safety/police categories, then any sensitive non-D020 category.
+    """
+    if not categories:
+        return None
+
+    def _is_true(val: Any) -> bool:
+        return str(val).strip().lower() in ("true", "1", "yes") or bool(val is True)
+
+    def _dept_id(c: Dict[str, Any]) -> str:
+        return str(c.get("responsible_department_id") or c.get("department_id") or "").strip().upper()
+
+    # 1. Explicit corruption / bribery / vigilance category in master CSV
+    for c in categories:
+        blob = f"{c.get('category', '')} {c.get('subcategory', '')}".lower()
+        if any(k in blob for k in ("corrupt", "bribe", "vigilance", "anti-corruption")):
+            return c
+
+    # 2. Sensitive public safety / police category (e.g. C026 / D016 in default master)
+    for c in categories:
+        if _dept_id(c) == "D020":
+            continue
+        blob = f"{c.get('category', '')} {c.get('subcategory', '')} {c.get('responsible_department', '')} {c.get('department_name', '')}".lower()
+        if _is_true(c.get("sensitive")) and any(k in blob for k in ("public safety", "police", "threat")):
+            return c
+
+    # 3. Any sensitive non-D020 category
+    for c in categories:
+        if _dept_id(c) != "D020" and _is_true(c.get("sensitive")):
+            return c
+
+    return None
 
 
 def assess_sensitivity(

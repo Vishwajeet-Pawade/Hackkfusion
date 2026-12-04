@@ -14,7 +14,13 @@ if _backend_dir not in sys.path:
 from models import Category, Department, LiveGrievance, ChatSession
 from .tracer import trace_step
 from .rag_duplicate_agent import RAGDuplicateAgent
-from .sensitivity_guard import assess_sensitivity
+from .sensitivity_guard import assess_sensitivity, has_bribery_signal, resolve_corruption_category
+from .incident_extractor import extract_structured_incident
+
+_PLACEHOLDER_VALUES = {
+    "", "null", "none", "unknown", "n/a", "na", "not specified", "unspecified",
+    "district area", "main ward area", "specified area", "central area",
+}
 
 class ExtractedGrievance(BaseModel):
     category_id: Optional[str] = None
@@ -68,7 +74,9 @@ class ChatbotAgent:
                 "department_id": c.responsible_department_id,
                 "department_name": c.responsible_department or "Designated Department",
                 "default_priority": c.default_priority,
-                "sla_days": c.sla_days
+                "sla_days": c.sla_days,
+                "sensitive": bool(c.sensitive),
+                "identity_hiding": bool(c.identity_hiding),
             }
             for c in cats
         ]
@@ -153,13 +161,13 @@ class ChatbotAgent:
             citizen_profile=citizen_profile
         )
 
-        # Merge extracted state with accumulated state
+        # Merge extracted state with accumulated state (skip null/placeholder values)
         merged_state = dict(current_state)
         for k in ["category_id", "category_name", "problem_type", "description", 
                   "taluka", "locality", "landmark", "severity", "impact"]:
             val = getattr(extracted, k, None)
-            if val and str(val).strip() and str(val).strip().lower() not in ["null", "none", "unknown"]:
-                merged_state[k] = val
+            if val and str(val).strip() and str(val).strip().lower() not in _PLACEHOLDER_VALUES:
+                merged_state[k] = str(val).strip()
 
         # Ensure original text accumulates or keeps verbatim
         if not merged_state.get("original_text"):
@@ -167,6 +175,17 @@ class ChatbotAgent:
         else:
             if user_message not in merged_state["original_text"]:
                 merged_state["original_text"] += " " + user_message
+
+        # Ensure English description is always populated
+        if not merged_state.get("description") or str(merged_state.get("description", "")).strip().lower() in _PLACEHOLDER_VALUES:
+            inc_desc = extract_structured_incident(merged_state["original_text"])
+            merged_state["description"] = inc_desc.normalized_text or merged_state["original_text"]
+
+        # Priority safety check: bribery / corruption must map to sensitive category (never D020 fallback)
+        if has_bribery_signal(merged_state.get("original_text")) or has_bribery_signal(user_message):
+            corr_cat = resolve_corruption_category(categories)
+            if corr_cat:
+                merged_state["category_id"] = corr_cat["category_id"]
 
         # Validate category_id against DB
         cid = merged_state.get("category_id")
@@ -176,43 +195,49 @@ class ChatbotAgent:
             merged_state["department_name"] = cat_map[cid]["department_name"]
             merged_state["sla_days"] = cat_map[cid]["sla_days"]
         else:
-            # Try to match by category name
+            # Try to match by category name or deterministic extractor before fallback
             cname = (merged_state.get("category_name") or "").lower()
             matched = cat_name_map.get(cname)
-            if matched:
-                merged_state["category_id"] = matched["category_id"]
-                merged_state["category_name"] = matched["category"]
-                merged_state["department_id"] = matched["department_id"]
-                merged_state["department_name"] = matched["department_name"]
-                merged_state["sla_days"] = matched["sla_days"]
-            else:
-                # Default to Roads and Infrastructure (C001) if problem looks like road/pothole
-                if "pothole" in str(merged_state.get("problem_type", "")).lower() or "खड्डा" in user_message or "road" in user_message.lower():
+            if not matched:
+                inc_cat = extract_structured_incident(merged_state["original_text"])
+                if inc_cat.category_id in cat_map and inc_cat.category_id not in ("C028", "C029"):
+                    matched = cat_map[inc_cat.category_id]
+            if not matched:
+                if "pothole" in str(merged_state.get("problem_type", "")).lower() or "खड्डा" in merged_state["original_text"] or "road" in merged_state["original_text"].lower():
                     matched = cat_map.get("C001", categories[0])
                 else:
                     matched = categories[0]
-                merged_state["category_id"] = matched["category_id"]
-                merged_state["category_name"] = matched["category"]
-                merged_state["department_id"] = matched["department_id"]
-                merged_state["department_name"] = matched["department_name"]
-                merged_state["sla_days"] = matched["sla_days"]
+            merged_state["category_id"] = matched["category_id"]
+            merged_state["category_name"] = matched["category"]
+            merged_state["department_id"] = matched["department_id"]
+            merged_state["department_name"] = matched["department_name"]
+            merged_state["sla_days"] = matched["sla_days"]
 
-        # Default taluka if missing
-        if not merged_state.get("taluka"):
-            if citizen_profile and citizen_profile.get("taluka"):
-                merged_state["taluka"] = citizen_profile["taluka"]
-            else:
-                merged_state["taluka"] = "Nanded"
+        # Clean placeholder location values strictly
+        for loc_k in ("taluka", "locality", "landmark"):
+            v = str(merged_state.get(loc_k) or "").strip()
+            if v.lower() in _PLACEHOLDER_VALUES:
+                merged_state[loc_k] = ""
 
-        # Check required fields
+        # Track whether specific location (locality or landmark) was explicitly identified vs missing
+        has_specific_loc = bool(merged_state.get("locality") or merged_state.get("landmark"))
+
+        # Check required fields strictly before confirming readiness
         missing = []
         if not merged_state.get("problem_type") and not merged_state.get("description"):
             missing.append("problem_description")
-        if not merged_state.get("locality") and not merged_state.get("landmark"):
+        if not has_specific_loc:
             missing.append("specific_location_or_landmark")
 
-        # Ready for submission when problem + location/taluka are known
-        is_ready = len(missing) == 0 and bool(merged_state.get("problem_type") or merged_state.get("description"))
+        # Only fill taluka when specific location is known or explicitly provided
+        if not merged_state.get("taluka"):
+            if has_specific_loc:
+                merged_state["taluka"] = (citizen_profile or {}).get("taluka") or "Nanded"
+            else:
+                merged_state["taluka"] = ""
+
+        # Ready for submission ONLY when problem AND specific location/landmark AND taluka are non-empty
+        is_ready = len(missing) == 0 and bool(merged_state.get("problem_type") or merged_state.get("description")) and has_specific_loc
         merged_state["ready_for_submission"] = is_ready
         merged_state["missing_fields"] = missing
 
@@ -257,13 +282,15 @@ class ChatbotAgent:
         # Build Review Card if ready (strictly grounded in citizen-stated + DB category facts)
         review_card = None
         if is_ready:
+            eff_locality = (merged_state.get("locality") or merged_state.get("landmark") or "").strip()
+            eff_taluka = (merged_state.get("taluka") or "Nanded").strip()
             review_card = {
                 "problem": merged_state.get("problem_type") or "Civic Grievance",
-                "description": merged_state.get("description") or user_message,
+                "description": merged_state.get("description") or merged_state.get("original_text") or user_message,
                 "original_text": merged_state.get("original_text") or user_message,
-                "location": f"{merged_state.get('locality') or 'Specified Area'}, {merged_state.get('taluka') or 'Nanded'}",
-                "taluka": merged_state.get("taluka") or "Nanded",
-                "locality": merged_state.get("locality") or "",
+                "location": f"{eff_locality}, {eff_taluka}" if eff_locality else eff_taluka,
+                "taluka": eff_taluka,
+                "locality": eff_locality,
                 "landmark": merged_state.get("landmark") or "",
                 "department": merged_state.get("department_name") or "Assigned Department",
                 "department_id": merged_state.get("department_id") or "D001",
@@ -274,9 +301,13 @@ class ChatbotAgent:
                 "sla_days": merged_state.get("sla_days", 7)
             }
 
-        # Format bot reply
-        bot_reply = extracted.bot_reply.strip()
-        if not bot_reply:
+        # Format bot reply: NEVER tell user to "check details below" if draft card is not ready
+        bot_reply = (extracted.bot_reply or "").strip()
+        if not is_ready:
+            premature_phrases = ("खालील तपशील", "नीचे समीक्षा", "summary below", "below", "ready")
+            if not bot_reply or any(p in bot_reply.lower() for p in premature_phrases):
+                bot_reply = self._default_reply(active_lang, False, missing, merged_state)
+        elif not bot_reply:
             bot_reply = self._default_reply(active_lang, is_ready, missing, merged_state)
 
         # If duplicate detected and not already noted in bot reply, append note
@@ -335,7 +366,7 @@ class ChatbotAgent:
         """Calls Gemini with strict schema for intelligent dialogue & extraction."""
         cat_context = "\n".join([
             f"- ID: {c['category_id']} | Category: {c['category']} | Subcategory: {c['subcategory']} | Dept: {c['department_name']} (ID: {c['department_id']})"
-            for c in categories[:25]
+            for c in categories[:40]
         ])
 
         history_str = "\n".join([
@@ -345,7 +376,7 @@ class ChatbotAgent:
 
         state_str = json.dumps(current_state, ensure_ascii=False)
 
-        prompt = f"""You are the District Public Grievance AI Assistant for Nanded District, Government of Maharashtra (Maharashtra RTS Act 2015).
+        prompt = f"""You are the District Public Grievance AI Assistant for Nanded District (Demo Prototype - not an official government service).
 Your role is to converse politely with citizens in their chosen language ({active_lang}), understand their civic complaint, and extract structured grievance details.
 
 Citizen active language preference: {active_lang} (mr = Marathi, hi = Hindi, en = English).
@@ -422,61 +453,102 @@ Extract and reply strictly in valid JSON format matching this schema:
         categories: List[Dict[str, Any]],
         active_lang: str
     ) -> ExtractedGrievance:
-        """Deterministic semantic rule-based fallback ensuring zero downtime."""
+        """Deterministic multilingual rule-based fallback supporting MR/HI Devanagari & English."""
+        inc = extract_structured_incident(user_message)
         text_lower = user_message.lower()
 
-        # Category determination
-        matched_cat = categories[0]
-        if any(w in text_lower or w in user_message for w in ["खड्डा", "रस्ता", "गड्ढा", "road", "pothole", "डांबर"]):
-            matched_cat = next((c for c in categories if c["category_id"] == "C001"), categories[0])
+        # Category determination (bribery/corruption -> sensitive master category, never D020 fallback)
+        matched_cat = None
+        if inc.category_id not in ("C028", "C029"):
+            matched_cat = next((c for c in categories if c["category_id"] == inc.category_id), None)
+
+        problem = current_state.get("problem_type") or (inc.problem_type if inc.problem_type != "General Civic Issue" else "")
+        if has_bribery_signal(user_message):
+            matched_cat = resolve_corruption_category(categories) or matched_cat
+            problem = "Bribery & Corruption Concern"
+        elif any(w in text_lower or w in user_message for w in ["खड्डा", "रस्ता", "गड्ढा", "road", "pothole", "डांबर"]):
+            matched_cat = matched_cat or next((c for c in categories if c["category_id"] == "C001"), categories[0])
             problem = "Road Pothole / Damaged Road"
         elif any(w in text_lower or w in user_message for w in ["पाणी", "पानी", "water", "गळती", "leak"]):
-            matched_cat = next((c for c in categories if "water" in c["category"].lower()), categories[0])
+            matched_cat = matched_cat or next((c for c in categories if "water" in c["category"].lower()), categories[0])
             problem = "Drinking Water Supply Issue"
         elif any(w in text_lower or w in user_message for w in ["कचरा", "garbage", "waste", "सफाई", "दुर्गंधी"]):
-            matched_cat = next((c for c in categories if "waste" in c["category"].lower() or "sanitation" in c["category"].lower()), categories[0])
+            matched_cat = matched_cat or next((c for c in categories if "waste" in c["category"].lower() or "sanitation" in c["category"].lower()), categories[0])
             problem = "Garbage Accumulation & Sanitation"
-        elif any(w in text_lower or w in user_message for w in ["लाईट", "लाइट", "light", "दिवा", "पथदिवा", "विद्युत"]):
-            matched_cat = next((c for c in categories if "light" in c["category"].lower() or "elec" in c["category"].lower()), categories[0])
-            problem = "Streetlight Outage"
-        else:
-            problem = current_state.get("problem_type") or "Civic Grievance"
+        elif any(w in text_lower or w in user_message for w in ["लाईट", "लाइट", "light", "दिवा", "पथदिवा", "विद्युत", "तार", "wire"]):
+            matched_cat = matched_cat or next((c for c in categories if "light" in c["category"].lower() or "elec" in c["category"].lower()), categories[0])
+            problem = "Streetlight / Electrical Issue"
+        if not matched_cat:
+            matched_cat = next((c for c in categories if c["category_id"] == inc.category_id), categories[0])
+        if not problem:
+            problem = inc.problem_type or "Civic Grievance"
 
-        # Taluka detection
-        talukas = ["Nanded", "Mukhed", "Degloor", "Biloli", "Kandhar", "Bhokar", "Loha", "Hadgaon", "Kinwat", "Mudkhed", "Ardhapur"]
-        detected_taluka = current_state.get("taluka")
-        for t in talukas:
-            if t.lower() in text_lower:
-                detected_taluka = t
+        # Bilingual Taluka detection (English + Devanagari)
+        taluka_aliases = {
+            "Nanded": ["nanded", "नांदेड", "नांदेड़"],
+            "Mukhed": ["mukhed", "मुखेड"],
+            "Degloor": ["degloor", "देगलूर", "देगलुर"],
+            "Biloli": ["biloli", "बिलोली"],
+            "Kandhar": ["kandhar", "kandhar", "कंधार"],
+            "Bhokar": ["bhokar", "भोकर"],
+            "Loha": ["loha", "लोहा"],
+            "Hadgaon": ["hadgaon", "हदगाव", "हदगांव"],
+            "Kinwat": ["kinwat", "किनवट"],
+            "Mudkhed": ["mudkhed", "मुदखेड"],
+            "Ardhapur": ["ardhapur", "अर्धापूर"],
+        }
+        detected_taluka = current_state.get("taluka") or ""
+        if str(detected_taluka).strip().lower() in _PLACEHOLDER_VALUES:
+            detected_taluka = ""
+        for canonical_t, aliases in taluka_aliases.items():
+            if any(a in text_lower or a in user_message for a in aliases):
+                detected_taluka = canonical_t
                 break
-        if not detected_taluka:
-            detected_taluka = "Nanded"
 
-        # Locality detection
-        localities = ["Vishnupuri", "Station Road", "Vazirabad", "Shivaji Chowk", "Main Market", "Gandhi Chowk", "Bus Stand"]
-        detected_locality = current_state.get("locality")
-        for loc in localities:
-            if loc.lower() in text_lower:
-                detected_locality = loc
+        # Bilingual Locality & Landmark detection (English + Devanagari)
+        locality_aliases = {
+            "Station Road": ["station road", "स्टेशन रोड", "स्टेशन रोडवर", "स्टेशन मार्ग"],
+            "Vishnupuri": ["vishnupuri", "विष्णुपुरी", "विष्णुपुरीवर"],
+            "Vazirabad": ["vazirabad", "वजीराबाद", "वज़ीराबाद"],
+            "Shivaji Nagar": ["shivaji nagar", "शिवाजी नगर", "शिवाजीनगर"],
+            "Shivaji Chowk": ["shivaji chowk", "शिवाजी चौक"],
+            "Main Market": ["main market", "मुख्य बाजार", "बाजारपेठ"],
+            "Gandhi Chowk": ["gandhi chowk", "गांधी चौक"],
+            "Mahatma Phule Chowk": ["mahatma phule chowk", "महात्मा फुले चौक", "फुले चौक"],
+            "Bus Stand": ["bus stand", "बस स्थानक", "बस स्टॉप", "बस स्टँड", "बस स्टैंड"],
+            "Bahadarpura": ["bahadarpura", "बहादरपुरा"],
+            "Taroda": ["taroda", "तरोडा"],
+            "CIDCO": ["cidco", "सिडको"],
+            "Government Hospital": ["government hospital", "civil hospital", "सरकारी दवाखाना", "सरकारी हॉस्पिटल", "अस्पताल"],
+            "Railway Station": ["railway station", "रेल्वे स्टेशन", "रेलवे स्टेशन"],
+        }
+        detected_locality = current_state.get("locality") or inc.locality or inc.street_road
+        detected_landmark = current_state.get("landmark") or inc.landmark
+        for canonical_loc, aliases in locality_aliases.items():
+            if any(a in text_lower or a in user_message for a in aliases):
+                detected_locality = canonical_loc
                 break
 
-        ready = bool(problem and (detected_locality or detected_taluka))
+        has_location = bool(detected_locality or detected_landmark)
+        ready = bool(problem and has_location)
 
         if active_lang == "mr":
-            bot_reply = "आपल्या तक्रारीची नोंद घेतली आहे. खालील तपशील तपासा." if ready else "कृपया समस्येचे विशिष्ट ठिकाण किंवा जवळचा लँडमार्क सांगा."
+            bot_reply = "आपल्या तक्रारीची नोंद घेतली आहे. खालील तपशील तपासा." if ready else "आपली तक्रार समजली. कृपया समस्येचे विशिष्ट ठिकाण, रस्ता किंवा जवळचा लँडमार्क सांगा."
         elif active_lang == "hi":
-            bot_reply = "आपकी शिकायत का विवरण दर्ज कर लिया गया है। कृपया नीचे समीक्षा करें।" if ready else "कृपया समस्या का विशिष्ट स्थान या नजदीकी लैंडमार्क बताएं।"
+            bot_reply = "आपकी शिकायत का विवरण दर्ज कर लिया गया है। कृपया नीचे समीक्षा करें।" if ready else "आपकी शिकायत समझ आ गई है। कृपया समस्या का विशिष्ट स्थान, सड़क या नजदीकी लैंडमार्क बताएं।"
         else:
-            bot_reply = "I have noted your complaint details. Please review the summary below." if ready else "Please mention the specific street or nearest landmark for this issue."
+            bot_reply = "I have noted your complaint details. Please review the summary below." if ready else "Please mention the specific street, locality, or nearest landmark for this issue."
 
         return ExtractedGrievance(
             category_id=matched_cat["category_id"],
             category_name=matched_cat["category"],
             problem_type=problem,
-            description=f"{problem} reported in {detected_locality or 'Central Area'}, {detected_taluka}.",
+            description=inc.normalized_text or f"{problem} reported in {detected_locality or detected_landmark or 'Central Area'}, {detected_taluka}.",
             taluka=detected_taluka,
             locality=detected_locality,
-            severity="MEDIUM",
+            landmark=detected_landmark,
+            severity=inc.severity or "MEDIUM",
+            missing_fields=[] if ready else ["specific_location_or_landmark"],
             ready_for_submission=ready,
             bot_reply=bot_reply,
             detected_language=active_lang

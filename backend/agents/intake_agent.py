@@ -12,6 +12,7 @@ if _backend_dir not in sys.path:
 
 from models import Category
 from .tracer import trace_step
+from .sensitivity_guard import has_bribery_signal, resolve_corruption_category
 
 class IntakeAgent:
     """
@@ -51,6 +52,8 @@ class IntakeAgent:
                 "category_id": c.category_id,
                 "category": c.category,
                 "subcategory": c.subcategory,
+                "responsible_department_id": c.responsible_department_id,
+                "responsible_department": c.responsible_department,
                 "sensitive": c.sensitive,
                 "identity_hiding": c.identity_hiding,
                 "sla_days": c.sla_days,
@@ -199,20 +202,49 @@ Return ONLY a valid JSON object with the following fields:
                     if json_match:
                         parsed = json.loads(json_match.group(0))
                         cid = parsed.get("category_id_suggestion")
+                        if has_bribery_signal(raw_input) or has_bribery_signal(parsed.get("original_text")) or has_bribery_signal(parsed.get("description")):
+                            corr_cat = resolve_corruption_category(categories)
+                            if corr_cat:
+                                cid = corr_cat["category_id"]
+                                parsed["category_id_suggestion"] = cid
+                                parsed["category_name_suggestion"] = f"{corr_cat['category']} - {corr_cat['subcategory']}"
+                                parsed["sensitive_flag"] = True
+                                parsed["identity_hiding_flag"] = True
                         if cid and session:
                             matched_cat = session.query(Category).filter(Category.category_id == cid).first()
                             if matched_cat:
-                                parsed["sensitive_flag"] = matched_cat.sensitive
-                                parsed["identity_hiding_flag"] = matched_cat.identity_hiding
-                        if not parsed.get("original_text") or parsed.get("original_text") == raw_input:
-                            if raw_input:
-                                parsed["original_text"] = raw_input
-                        return parsed
+                                parsed["sensitive_flag"] = bool(matched_cat.sensitive) or bool(parsed.get("sensitive_flag"))
+                                parsed["identity_hiding_flag"] = bool(matched_cat.identity_hiding) or bool(parsed.get("identity_hiding_flag"))
+                        if not parsed.get("original_text"):
+                            parsed["original_text"] = raw_input or parsed.get("description") or ""
+                        if not parsed.get("description"):
+                            parsed["description"] = parsed["original_text"]
+                        parsed["urgency"] = str(parsed.get("urgency") or "MEDIUM").upper()
+                        parsed["missing_details"] = parsed.get("missing_details") if isinstance(parsed.get("missing_details"), list) else []
+                        parsed["detected_language"] = str(parsed.get("detected_language") or language_hint or "en").lower()
+                        if parsed["detected_language"] == "auto":
+                            parsed["detected_language"] = "en"
+                        try:
+                            parsed["ai_confidence"] = float(parsed.get("ai_confidence") if parsed.get("ai_confidence") is not None else 0.90)
+                        except (TypeError, ValueError):
+                            parsed["ai_confidence"] = 0.90
+                        parsed["sensitive_flag"] = bool(parsed.get("sensitive_flag", False))
+                        parsed["identity_hiding_flag"] = bool(parsed.get("identity_hiding_flag", False))
+                        if parsed["original_text"]:
+                            return parsed
             except Exception as e:
                 print(f"[IntakeAgent] Gemini API call error: {e}. Falling back to dynamic rule & translation engine.")
 
+        # If voice audio was submitted with no usable text transcript and Gemini could not transcribe it,
+        # fail explicitly instead of returning canned sample text.
+        if has_audio and not raw_input:
+            raise ValueError("Voice could not be transcribed right now. Please check your microphone/browser speech support or type your complaint.")
+
+        if not raw_input:
+            raise ValueError("Complaint text is required for intake analysis.")
+
         # Robust Dynamic Multilingual Translator & Rule-Based Fallback
-        return self._heuristic_intake(raw_input or "Public grievance recorded in district portal", categories)
+        return self._heuristic_intake(raw_input, categories)
 
     def _heuristic_intake(self, text: str, categories: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
@@ -281,6 +313,12 @@ Return ONLY a valid JSON object with the following fields:
             'शाळा': ['school', 'education'],
             'बस': ['bus', 'transport'],
             'शेती': ['agriculture', 'irrigation'],
+            'लाच': ['bribe', 'bribery', 'corruption', 'safety'],
+            'रिश्वत': ['bribe', 'bribery', 'corruption', 'safety'],
+            'घूस': ['bribe', 'bribery', 'corruption', 'safety'],
+            'भ्रष्टाचार': ['corruption', 'bribe', 'safety'],
+            'rishwat': ['bribe', 'bribery', 'corruption', 'safety'],
+            'laach': ['bribe', 'bribery', 'corruption', 'safety'],
         }
         for mr_word, en_tokens in mr_concepts.items():
             if mr_word in (text or ""):
@@ -312,7 +350,11 @@ Return ONLY a valid JSON object with the following fields:
 
             return score
 
-        if categories:
+        if has_bribery_signal(text):
+            corr_cat = resolve_corruption_category(categories)
+            if corr_cat:
+                matched_cat = corr_cat
+        elif categories:
             scored_cats = [(c, _score_category(c)) for c in categories]
             scored_cats.sort(key=lambda x: x[1], reverse=True)
             best_scored_cat, best_score = scored_cats[0]
@@ -331,8 +373,9 @@ Return ONLY a valid JSON object with the following fields:
         if not matched_cat and categories:
             matched_cat = categories[0]
 
-        is_sensitive = matched_cat.get("sensitive", False) if matched_cat else False
-        is_identity_hiding = matched_cat.get("identity_hiding", False) if matched_cat else False
+        is_bribery = has_bribery_signal(text)
+        is_sensitive = (matched_cat.get("sensitive", False) if matched_cat else False) or is_bribery
+        is_identity_hiding = (matched_cat.get("identity_hiding", False) if matched_cat else False) or is_bribery
 
         missing_details = []
         if not inc.landmark and not inc.street_road:
@@ -340,17 +383,80 @@ Return ONLY a valid JSON object with the following fields:
 
         return {
             "original_text": text,
-            "description": inc.normalized_text,
+            "description": (
+                f"Confidential {matched_cat['category']} ({matched_cat['subcategory']}) grievance reported for immediate human review."
+                if is_bribery and matched_cat
+                else inc.normalized_text
+            ),
             "translation_note": f"Canonical extraction ({inc.language.upper()}) for district administration.",
             "category_id_suggestion": matched_cat["category_id"] if matched_cat else inc.category_id,
             "category_name_suggestion": f"{matched_cat['category']} - {matched_cat['subcategory']}" if matched_cat else inc.category,
             "broad_location_taluka": inc.taluka,
             "broad_location_locality": inc.locality or inc.street_road or "Main Ward Area",
             "district_suggestion": getattr(inc, "district", "Nanded") or "Nanded",
-            "urgency": inc.severity,
+            "urgency": "CRITICAL" if is_bribery else inc.severity,
             "missing_details": missing_details,
             "detected_language": inc.language,
             "ai_confidence": 0.94,
             "sensitive_flag": is_sensitive,
             "identity_hiding_flag": is_identity_hiding
+        }
+
+    def cleanup_voice_transcript(self, transcript: str, language: Optional[str] = "mr") -> Dict[str, Any]:
+        """
+        Asks Gemini (GEMINI_MODEL) to fix only obvious speech-recognition word errors
+        in the selected language without adding facts; on any failure returns the raw transcript.
+        Never stores audio.
+        """
+        raw = (transcript or "").strip()
+        lang = (language or "mr").strip().lower()
+        if lang not in ("mr", "hi", "en"):
+            lang = "mr"
+        if not raw or not self.client:
+            return {
+                "cleaned_text": raw,
+                "raw_transcript": raw,
+                "language": lang,
+                "used_ai": False,
+            }
+
+        lang_label = {"mr": "Marathi", "hi": "Hindi", "en": "English"}.get(lang, "Marathi")
+        prompt = (
+            f"You are cleaning a citizen voice-to-text grievance transcript in {lang_label}.\n"
+            f"Fix ONLY obvious automatic speech-recognition (ASR) spelling, spacing, or word-boundary errors in {lang_label}.\n"
+            f"STRICT RULES:\n"
+            f"- Keep the text in {lang_label} (same script/language). Do NOT translate.\n"
+            f"- Do NOT add any facts, locations, names, numbers, or assumptions that are not in the transcript.\n"
+            f"- Do NOT summarize or remove details.\n"
+            f"- Return ONLY the corrected transcript text and nothing else.\n\n"
+            f"Transcript:\n{raw}"
+        )
+
+        candidate_models = [self.model_name]
+        if "gemini-2.5-flash" not in candidate_models:
+            candidate_models.append("gemini-2.5-flash")
+
+        for candidate in candidate_models:
+            try:
+                resp = self.client.models.generate_content(
+                    model=candidate,
+                    contents=prompt,
+                )
+                cleaned = (getattr(resp, "text", None) or "").strip()
+                if cleaned and len(cleaned) >= max(2, len(raw) // 4):
+                    return {
+                        "cleaned_text": cleaned,
+                        "raw_transcript": raw,
+                        "language": lang,
+                        "used_ai": True,
+                    }
+            except Exception as e:
+                print(f"[IntakeAgent] Voice cleanup fallback ({candidate}): {e}")
+                continue
+
+        return {
+            "cleaned_text": raw,
+            "raw_transcript": raw,
+            "language": lang,
+            "used_ai": False,
         }

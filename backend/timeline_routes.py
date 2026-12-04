@@ -65,7 +65,7 @@ def ensure_baseline_timeline(db: Session, ticket: LiveGrievance):
             new_status="Submitted",
             stage_name="Complaint Registered",
             description=f"Complaint lodged for {ticket.category} in {ticket.broad_location_taluka}.",
-            remarks="Registered under Maharashtra Right to Public Services Act (RTS), 2015.",
+            remarks="Registered in Nanded District Grievance Demo Portal.",
             updated_by=ticket.citizen_name or "Citizen",
             updated_by_role="CITIZEN",
             department_id=ticket.department_id,
@@ -80,7 +80,7 @@ def ensure_baseline_timeline(db: Session, ticket: LiveGrievance):
             new_status=ticket.status,
             stage_name="Department Triage & Allocation",
             description=f"Routed to department {ticket.department_id} for redressal.",
-            remarks=f"Statutory resolution target: {ticket.sla_due_date or 'Standard SLA'}.",
+            remarks=f"Complaint lifecycle timeline target: {ticket.sla_due_date or 'Standard SLA'}.",
             updated_by="AI Governance Engine",
             updated_by_role="AI_SYSTEM",
             department_id=ticket.department_id,
@@ -115,6 +115,9 @@ def get_complaint_timeline(
             owns = (ticket.citizen_user_id == auth_user.user_id) or (ch and ticket.citizen_contact_hash == ch)
             if not owns:
                 raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
+        elif auth_user.role == "officer":
+            if not auth_user.department_id or ticket.department_id != auth_user.department_id:
+                raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
         is_officer = auth_user.role in ("officer", "admin")
         is_developer_protected = (auth_user.role == "developer") and bool(ticket.sensitive or ticket.identity_hiding)
     else:
@@ -181,6 +184,9 @@ def append_timeline_event(
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     prev_status = ticket.status
     auth_user = current_user if isinstance(current_user, AuthPrincipal) else None
+    if auth_user and auth_user.role == "officer":
+        if not auth_user.department_id or ticket.department_id != auth_user.department_id:
+            raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
     actor_name = auth_user.name if auth_user else payload.updated_by
     actor_role = auth_user.role.upper() if auth_user else payload.updated_by_role.upper()
 
@@ -236,6 +242,9 @@ def _authorize_receipt_access(db: Session, grievance_id: str, current_user: Any)
             owns = (ticket.citizen_user_id == current_user.user_id) or (ch and ticket.citizen_contact_hash == ch)
             if not owns:
                 raise HTTPException(status_code=403, detail="Access denied: receipt belongs to another citizen.")
+        elif current_user.role == "officer":
+            if not current_user.department_id or ticket.department_id != current_user.department_id:
+                raise HTTPException(status_code=403, detail="Access denied: receipt belongs to another department.")
         elif current_user.role == "developer" and (ticket.sensitive or ticket.identity_hiding):
             raise HTTPException(status_code=403, detail="Confidential/sensitive ticket receipt is masked for developers.")
 
@@ -249,7 +258,7 @@ def get_complaint_receipt(
     current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
 ):
     """
-    Returns official RTS Act 2015 receipt JSON with embedded vector QR code data URL.
+    Returns demo complaint receipt JSON with embedded vector QR code data URL.
     """
     _authorize_receipt_access(db, grievance_id, current_user)
     base_url = str(request.base_url).rstrip("/")

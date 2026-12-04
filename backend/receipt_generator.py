@@ -210,7 +210,7 @@ def generate_complaint_receipt_pdf(db: Session, grievance_id: str, base_url: str
 
     story = []
 
-    # 1. Demo Header (no national emblem / no statutory claims)
+    # 1. Demo Header (no national emblem)
     story.append(Paragraph("DISTRICT GRIEVANCE AI · DEMO PROTOTYPE", hdr_title))
     story.append(Paragraph("DEMO ACKNOWLEDGMENT RECEIPT · NANDED DISTRICT CELL", hdr_subtitle))
     story.append(Paragraph("Demo Mode — Prototype target tracking estimate", hdr_subtitle))

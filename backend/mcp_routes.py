@@ -92,12 +92,17 @@ def get_cluster_report(
         enriched = []
         for cluster in raw_clusters:
             # Fetch actual tickets in this group (both confirmed and pending review, excluding sensitive)
-            members = db.query(LiveGrievance).filter(
+            q_mem = db.query(LiveGrievance).filter(
                 (LiveGrievance.incident_group_id == cluster["incident_group_id"]) |
                 (LiveGrievance.suggested_incident_id == cluster["incident_group_id"]),
                 LiveGrievance.sensitive.isnot(True),
                 LiveGrievance.identity_hiding.isnot(True)
-            ).all()
+            )
+            if isinstance(current_user, AuthPrincipal) and current_user.role == "officer":
+                if not current_user.department_id:
+                    continue
+                q_mem = q_mem.filter(LiveGrievance.department_id == current_user.department_id)
+            members = q_mem.all()
 
             member_count = len(members)
             if member_count < min_count:
@@ -143,12 +148,17 @@ def get_cluster_members(
     Called when officer clicks on a cluster row.
     """
     try:
-        members = db.query(LiveGrievance).filter(
+        q_mem = db.query(LiveGrievance).filter(
             (LiveGrievance.incident_group_id == incident_group_id) |
             (LiveGrievance.suggested_incident_id == incident_group_id),
             LiveGrievance.sensitive.isnot(True),
             LiveGrievance.identity_hiding.isnot(True)
-        ).order_by(LiveGrievance.submission_date).all()
+        )
+        if isinstance(current_user, AuthPrincipal) and current_user.role == "officer":
+            if not current_user.department_id:
+                raise HTTPException(status_code=403, detail="Officer has no assigned department.")
+            q_mem = q_mem.filter(LiveGrievance.department_id == current_user.department_id)
+        members = q_mem.order_by(LiveGrievance.submission_date).all()
 
         result = []
         TALUKA_CENTERS = {
@@ -292,7 +302,7 @@ def get_complaint_tracking_details(grievance_id: str, db: Session = Depends(get_
 def validate_complaint_details(req: ValidateComplaintRequest):
     """
     MCP Tool: Validates whether a drafted citizen complaint possesses all mandatory details
-    required by the Maharashtra Right to Public Services Act (RTS), 2015.
+    for intake submission.
     """
     missing = []
     if not req.category_or_nature or len(req.category_or_nature.strip()) < 3:

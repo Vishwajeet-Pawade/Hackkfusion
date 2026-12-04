@@ -180,7 +180,7 @@ export default function PerformanceTracker() {
               <span>Department & Officer Performance Leaderboard</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Statutory redressal speed and resolution compliance rankings under RTS Act 2015.
+              Demo SLA redressal speed and resolution compliance rankings across departments.
             </p>
           </div>
 

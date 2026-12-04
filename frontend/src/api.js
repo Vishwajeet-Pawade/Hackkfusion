@@ -132,6 +132,15 @@ export async function analyzeIntake(data) {
   return parseJsonOrThrow(res, 'Intake analysis failed');
 }
 
+export async function cleanupVoiceTranscript(transcript, language = 'mr') {
+  const res = await fetch(`${API_BASE}/voice/cleanup`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ transcript, language }),
+  });
+  return parseJsonOrThrow(res, 'Voice cleanup failed');
+}
+
 export async function submitGrievance(payload) {
   const res = await fetch(`${API_BASE}/grievances`, {
     method: 'POST',
@@ -222,6 +231,24 @@ export async function toggleOfficerStatus(userId, isActive) {
     body: JSON.stringify({ is_active: isActive }),
   });
   return parseJsonOrThrow(res, 'Failed to update officer status');
+}
+
+export async function updateOfficerAccount(userId, payload) {
+  const res = await fetch(`${API_BASE}/admin/officers/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to update officer account');
+}
+
+export async function resetOfficerPassword(userId, newPassword) {
+  const res = await fetch(`${API_BASE}/admin/officers/${encodeURIComponent(userId)}/reset-password`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ new_password: newPassword }),
+  });
+  return parseJsonOrThrow(res, 'Failed to reset officer password');
 }
 
 // ── Developer APIs ────────────────────────────────────────────────────────────

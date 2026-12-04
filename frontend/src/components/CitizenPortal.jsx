@@ -6,7 +6,7 @@ import {
   User, Phone, Landmark, HelpCircle, ArrowRight, Volume2, VolumeX, ThumbsUp,
   Square, Play, RotateCcw, Activity, FileAudio, Upload, Bot, FileText, Calendar, QrCode
 } from 'lucide-react';
-import { analyzeIntake, submitGrievance, fetchGrievanceById, updateGrievanceStatus } from '../api';
+import { analyzeIntake, cleanupVoiceTranscript, submitGrievance, fetchGrievanceById, updateGrievanceStatus } from '../api';
 import CommunityFeed from './CommunityFeed';
 import CitizenAccountModal from './CitizenAccountModal';
 import CitizenChatbot from './CitizenChatbot';
@@ -30,8 +30,8 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
   const [speechSupported, setSpeechSupported] = useState(false);
   const [voiceError, setVoiceError] = useState(null);
   const [voiceSuccessNotice, setVoiceSuccessNotice] = useState(null);
-  const voiceSampleIndexRef = useRef(0);
-  const hasSpokenSpeechRef = useRef(false);
+  const [intakeError, setIntakeError] = useState(null);
+  const speechTranscriptRef = useRef('');
 
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -73,6 +73,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
   const [submittedTicket, setSubmittedTicket] = useState(null);
 
   const recognitionRef = useRef(null);
+  const speechCancelledRef = useRef(false);
 
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -117,148 +118,134 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
     }
   };
 
-  const spokenSamplePool = {
-    mr: [
-      { text: 'नांदेड स्टेशन रोडवर मोठा खड्डा पडला आहे, वाहनांचा अपघात होत आहे. तात्काळ डांबरीकरण करावे.', taluka: 'Nanded' },
-      { text: 'मुखेड मुख्य बाजारपेठेत पिण्याच्या पाण्याची मुख्य पाईपलाईन फुटली असून पाणी रस्त्यावर वाहत आहे.', taluka: 'Mukhed' },
-      { text: 'देगलूर मुख्य रस्त्यावर कचऱ्याचे ढीग साचले असून प्रचंड दुर्गंधी पसरली आहे, त्वरित स्वच्छता करा.', taluka: 'Degloor' },
-      { text: 'कंधार बस स्थानक परिसरातील सर्व पथदिवे बंद आहेत. रात्रीच्या वेळी अंधारामुळे अपघात होत आहेत.', taluka: 'Kandhar' }
-    ],
-    hi: [
-      { text: 'नांदेड स्टेशन रोड पर बड़ा गड्ढा है, जिससे लगातार दुर्घटनाएं हो रही हैं। तत्काल सड़क मरम्मत की जाए।', taluka: 'Nanded' },
-      { text: 'मुखेड शहर में पिछले ३ दिनों से पीने का पानी नहीं आया है। नागरिक परेशान हैं, जलापूर्ति बहाल करें।', taluka: 'Mukhed' },
-      { text: 'देगलूर मुख्य मार्ग पर कचरा जमा है और बदबू फैल रही है। स्वच्छता अभियान चलाया जाए।', taluka: 'Degloor' },
-      { text: 'कंधार बस स्टैंड के पास स्ट्रीट लाइट खराब है, रात में अंधेरा रहता है।', taluka: 'Kandhar' }
-    ],
-    en: [
-      { text: 'Dangerous large pothole on Nanded Station Road causing severe vehicle damage and accidents. Immediate repair required.', taluka: 'Nanded' },
-      { text: 'Drinking water pipeline burst near Mukhed market area, clean water getting wasted for 3 days.', taluka: 'Mukhed' },
-      { text: 'Overflowing garbage heap on Degloor Main Bazaar road spreading foul smell. Urgent sanitation needed.', taluka: 'Degloor' },
-      { text: 'Streetlights not functioning near Kandhar bus stand area, causing severe safety concerns at night.', taluka: 'Kandhar' }
-    ]
+  const applyDraftResponse = (res) => {
+    if (!res) return null;
+    const normalized = {
+      ...res,
+      description: res.description || res.original_text || inputText.trim(),
+      category_name_suggestion: res.category_name_suggestion || res.category_id_suggestion || 'General Grievance',
+      urgency: res.urgency || 'MEDIUM',
+      missing_details: Array.isArray(res.missing_details) ? res.missing_details : [],
+      detected_language: res.detected_language || language || 'en',
+      ai_confidence: typeof res.ai_confidence === 'number' ? res.ai_confidence : 0.9,
+      sensitive_flag: Boolean(res.sensitive_flag),
+      identity_hiding_flag: Boolean(res.identity_hiding_flag),
+    };
+    setExtractedDraft(normalized);
+    if (normalized.district_suggestion) setDistrict(normalized.district_suggestion);
+    if (normalized.broad_location_taluka) setTaluka(normalized.broad_location_taluka);
+    if (
+      normalized.broad_location_locality &&
+      normalized.broad_location_locality !== 'Main Ward Area' &&
+      normalized.broad_location_locality !== 'District Area'
+    ) {
+      setPlaceProblem(normalized.broad_location_locality);
+    }
+    return normalized;
   };
 
   const handleStartRecording = async () => {
     setVoiceError(null);
     setVoiceSuccessNotice(null);
+    setIntakeError(null);
+    speechTranscriptRef.current = '';
 
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setVoiceError('Audio recording is not supported by your current browser. You can type or use quick presets.');
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setVoiceError('Browser speech recognition is not available here. Please use Chrome/Edge or type your complaint below.');
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
-      audioChunksRef.current = [];
+      const rec = new SpeechRecognition();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN';
+      speechCancelledRef.current = false;
 
-      let mimeType = 'audio/webm';
-      if (typeof MediaRecorder !== 'undefined') {
-        if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
-          mimeType = 'audio/webm;codecs=opus';
-        } else if (MediaRecorder.isTypeSupported('audio/webm')) {
-          mimeType = 'audio/webm';
-        } else if (MediaRecorder.isTypeSupported('audio/mp4')) {
-          mimeType = 'audio/mp4';
+      rec.onresult = (event) => {
+        const parts = [];
+        for (let i = 0; i < event.results.length; i++) {
+          const tr = event.results[i]?.[0]?.transcript;
+          if (tr) parts.push(tr.trim());
         }
-      }
-
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) {
-          audioChunksRef.current.push(e.data);
+        const liveCombined = parts.join(' ').trim();
+        speechTranscriptRef.current = liveCombined;
+        if (liveCombined) {
+          setInputText(liveCombined);
         }
       };
 
-      recorder.onstop = async () => {
-        if (mediaStreamRef.current) {
-          mediaStreamRef.current.getTracks().forEach(t => t.stop());
-          mediaStreamRef.current = null;
+      rec.onerror = (ev) => {
+        if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
+          setVoiceError('Microphone permission denied. Please allow microphone access or type your complaint.');
+          setIsRecording(false);
+          clearInterval(recordingTimerRef.current);
         }
-        clearInterval(recordingTimerRef.current);
-        setIsRecording(false);
+      };
 
-        const chunks = audioChunksRef.current;
-        if (!chunks || chunks.length === 0) {
-          setVoiceError('No audio received. Please try speaking into your microphone.');
+      rec.onend = async () => {
+        setIsRecording(false);
+        clearInterval(recordingTimerRef.current);
+        if (speechCancelledRef.current) {
+          speechCancelledRef.current = false;
           return;
         }
-
-        const audioBlob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        const rawTranscript = (speechTranscriptRef.current || '').trim();
+        if (!rawTranscript) {
+          setVoiceError('No speech transcript detected. Please speak clearly or type your grievance.');
+          return;
+        }
+        setVoiceError(null);
         setIsGeminiProcessingVoice(true);
-
-        const reader = new FileReader();
-        reader.onloadend = async () => {
-          try {
-            const base64Audio = reader.result;
-            // Send directly to Gemini Intake Agent
-            const res = await analyzeIntake({
-              audio_base64: base64Audio,
-              language: language
-            });
-            setIsGeminiProcessingVoice(false);
-            if (res) {
-              const transcribed = res.original_text || res.description || '';
-              setInputText(transcribed);
-              setExtractedDraft(res);
-              if (res.detected_language) {
-                setLanguage(res.detected_language);
-              }
-              if (res.broad_location_taluka) {
-                setTaluka(res.broad_location_taluka);
-              }
-              if (res.broad_location_locality && res.broad_location_locality !== 'Main Ward Area' && res.broad_location_locality !== 'District Area') {
-                setPlaceProblem(res.broad_location_locality);
-              }
-              const langLabel = res.detected_language === 'mr' ? 'मराठी (Marathi)' : res.detected_language === 'hi' ? 'हिंदी (Hindi)' : 'English';
-              setVoiceSuccessNotice(`Voice speech transcribed verbatim in ${langLabel} and analyzed by Gemini! Review the structured draft below.`);
-            }
-          } catch (apiErr) {
-            setIsGeminiProcessingVoice(false);
-            console.warn('Gemini voice processing notice:', apiErr);
-            setVoiceError(`Voice intake notice: ${apiErr.message || 'Could not analyze voice with Gemini'}. You can type or select a preset below.`);
+        let finalText = rawTranscript;
+        try {
+          const res = await cleanupVoiceTranscript(rawTranscript, language);
+          if (res?.cleaned_text && res.cleaned_text.trim()) {
+            finalText = res.cleaned_text.trim();
           }
-        };
-        reader.readAsDataURL(audioBlob);
+        } catch {
+          finalText = rawTranscript;
+        } finally {
+          setInputText(finalText);
+          setVoiceError(null);
+          setVoiceSuccessNotice('Voice text - please check and correct before verifying');
+          setIsGeminiProcessingVoice(false);
+        }
       };
 
-      recorder.start(250);
+      recognitionRef.current = rec;
+      rec.start();
       setIsRecording(true);
       setRecordingDuration(0);
-      recordingTimerRef.current = setInterval(() => {
-        setRecordingDuration(prev => prev + 1);
-      }, 1000);
-
+      recordingTimerRef.current = setInterval(() => setRecordingDuration(prev => prev + 1), 1000);
     } catch (err) {
-      console.warn('Microphone error:', err);
-      setVoiceError(`Microphone access issue (${err.message || 'Permission denied'}). Please ensure microphone is connected and allowed, or select a preset below.`);
+      setVoiceError(`Microphone access issue (${err.message || 'Unavailable'}). Please allow microphone access or type below.`);
       setIsRecording(false);
     }
   };
 
   const handleStopRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch (e) {}
-    }
     clearInterval(recordingTimerRef.current);
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        setIsRecording(false);
+      }
+    } else {
+      setIsRecording(false);
+    }
   };
 
   const handleCancelRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch (e) {}
-    }
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach(t => t.stop());
-      mediaStreamRef.current = null;
-    }
+    speechCancelledRef.current = true;
     clearInterval(recordingTimerRef.current);
+    if (recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch (e) {}
+    }
     audioChunksRef.current = [];
+    speechTranscriptRef.current = '';
     setIsRecording(false);
     setIsGeminiProcessingVoice(false);
   };
@@ -402,25 +389,24 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
 
   const handleAnalyzeDraft = async () => {
     const textToAnalyze = (inputText || '').trim();
+    setIntakeError(null);
     if (!textToAnalyze) {
-      alert('Please enter your complaint description or click the microphone to speak in your language.');
+      setIntakeError('Please enter your complaint description or click the microphone to speak in your language.');
       return;
     }
 
     setAnalyzing(true);
     try {
-      const res = await analyzeIntake({ 
-        text: textToAnalyze, 
+      const res = await analyzeIntake({
+        text: textToAnalyze,
         language
       });
-      setExtractedDraft(res);
-      if (res.district_suggestion) setDistrict(res.district_suggestion);
-      if (res.broad_location_taluka) setTaluka(res.broad_location_taluka);
-      if (res.broad_location_locality && res.broad_location_locality !== 'Main Ward Area' && res.broad_location_locality !== 'District Area') {
-        setPlaceProblem(res.broad_location_locality);
+      if (!res || typeof res !== 'object') {
+        throw new Error('Empty response from intake service.');
       }
+      applyDraftResponse(res);
     } catch (err) {
-      alert(`Error processing input: ${err.message || 'Please check that backend is running on port 8000.'}`);
+      setIntakeError(`Draft analysis failed: ${err.message || 'Please check that the backend is running.'}`);
     } finally {
       setAnalyzing(false);
     }
@@ -429,6 +415,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
   const handleConfirmAndSubmit = async () => {
     if (!extractedDraft) return;
     setSubmitting(true);
+    setIntakeError(null);
     try {
       const payload = {
         complaint_text: extractedDraft.original_text || inputText.trim(),
@@ -457,47 +444,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
       speakConfirmation(created);
       if (onTicketSubmitted) onTicketSubmitted(created);
     } catch (err) {
-      alert(`Failed to submit grievance: ${err.message || 'Please check that backend is running on port 8000.'}`);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDirectSubmit = async () => {
-    const textToSubmit = (inputText || '').trim();
-    if (!textToSubmit) {
-      alert('Please enter your grievance description or speak into the microphone in your language.');
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const payload = {
-        complaint_text: textToSubmit,
-        citizen_name: citizenName,
-        citizen_contact: citizenContact,
-        district: district.trim() || 'Nanded',
-        broad_location_taluka: taluka.trim() || 'Mukhed',
-        broad_location_locality: placeProblem.trim() || 'District Area',
-        photo_url: photoPreview,
-        gps_latitude: gpsCoords?.lat || null,
-        gps_longitude: gpsCoords?.lng || null,
-        gps_address: gpsAddress || `${placeProblem || ''}, ${taluka || ''}, ${district || ''}`.replace(/^[\s,]+|[\s,]+$/g, '')
-      };
-      const created = await submitGrievance(payload);
-      setExtractedDraft(null);
-      setInputText('');
-      setPhotoPreview(null);
-      setGpsCoords(null);
-      setGpsAddress('');
-      setPlaceProblem('');
-      setTrackingId(created.grievance_id);
-      setTrackedTicket(created);
-      setSubmittedTicket(created);
-      speakConfirmation(created);
-      if (onTicketSubmitted) onTicketSubmitted(created);
-    } catch (err) {
-      alert(`Submission error: ${err.message || 'Please check that backend is running on port 8000.'}`);
+      setIntakeError(`Failed to submit grievance: ${err.message || 'Please check that the backend is running.'}`);
     } finally {
       setSubmitting(false);
     }
@@ -553,13 +500,13 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
           <div className="max-w-2xl">
             <div className="flex items-center space-x-2 text-xs font-bold uppercase tracking-wider text-amber-400 mb-2">
               <Landmark className="w-4 h-4" />
-              <span>Government of Maharashtra · Maharashtra RTS Act 2015</span>
+              <span>Demo - not an official government service · Nanded District</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white leading-tight">
-              Citizen Public Grievance Submission Portal
+              Citizen Public Grievance Demo Portal
             </h1>
             <p className="text-slate-300 text-xs sm:text-sm mt-2 leading-relaxed">
-              Submit civic complaints in <strong>Marathi</strong>, <strong>Hindi</strong>, or <strong>English</strong> by voice or text. Every submission receives an official tracking ID, a statutory SLA due date, and verified departmental routing.
+              Submit civic complaints for <strong>Nanded District</strong> in <strong>Marathi</strong>, <strong>Hindi</strong>, or <strong>English</strong> by voice or text. Every submission receives a tracking ID, target response window, and automated departmental routing.
             </p>
 
             {/* 3-Step Process Steps indicator */}
@@ -632,7 +579,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
           <Bot size={16} className="text-blue-700" />
           <span>Multilingual AI Chatbot</span>
           <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-400 text-slate-900">
-            RTS 2015
+            DEMO
           </span>
         </button>
 
@@ -748,7 +695,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
             <div>
               <h3 className="font-bold text-emerald-950 text-base">Grievance Registered Successfully</h3>
               <p className="text-emerald-800 text-xs mt-0.5 font-medium">
-                Official Case ID <strong>{submittedTicket.grievance_id}</strong> has been registered and routed to the responsible department.
+                Case ID <strong>{submittedTicket.grievance_id}</strong> has been registered and routed to the responsible department.
               </p>
             </div>
           </div>
@@ -919,14 +866,14 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-extrabold text-rose-950 text-sm">
-                            Recording Voice for Gemini
+                            Listening Live (Speech-to-Text)
                           </span>
                           <span className="font-mono bg-rose-200 text-rose-900 px-2 py-0.5 rounded font-bold text-xs">
                             00:{recordingDuration < 10 ? `0${recordingDuration}` : recordingDuration}
                           </span>
                         </div>
                         <p className="text-rose-800 text-xs mt-0.5 font-medium">
-                          Speak your grievance in {language === 'mr' ? 'मराठी (Marathi)' : language === 'hi' ? 'हिंदी (Hindi)' : 'English'}... Gemini will transcribe & structure it directly.
+                          Speak in {language === 'mr' ? 'मराठी (Marathi)' : language === 'hi' ? 'हिंदी (Hindi)' : 'English'} — live text appears in the box above (no audio stored). Click Stop when finished.
                         </p>
                       </div>
                     </div>
@@ -937,7 +884,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                         className="px-3.5 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1.5 shadow-sm"
                       >
                         <Square size={12} className="fill-current" />
-                        <span>Done / Transcribe with Gemini</span>
+                        <span>Stop &amp; Clean Transcript</span>
                       </button>
                       <button
                         type="button"
@@ -956,10 +903,10 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                     <RefreshCw size={16} className="animate-spin text-blue-700 flex-shrink-0" />
                     <div className="flex-1">
                       <span className="font-extrabold text-blue-950 block text-xs">
-                        Gemini Multimodal AI Processing Voice Input...
+                        Cleaning Voice Transcript...
                       </span>
                       <span className="text-blue-800 text-[11px]">
-                        Transcribing audio in {language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'} and extracting official grievance metadata.
+                        Fixing speech-recognition word errors in {language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'} without adding facts.
                       </span>
                     </div>
                   </div>
@@ -1023,21 +970,6 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                     ))}
                   </div>
                 </div>
-                {voiceError && (
-                  <div className="mt-2.5 p-3 rounded-lg bg-amber-50 border border-amber-300 flex items-start justify-between text-xs text-amber-950 font-medium">
-                    <div className="flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 text-amber-700 flex-shrink-0 mt-0.5" />
-                      <span>{voiceError}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setVoiceError(null)}
-                      className="text-amber-800 hover:text-amber-950 font-bold ml-2 cursor-pointer"
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                )}
               </div>
 
               {/* Citizen Details Row */}
@@ -1189,13 +1121,30 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                 )}
               </div>
 
-              {/* Action Submit Buttons */}
-              <div className="flex flex-col sm:flex-row gap-3 pt-2">
+              {/* Inline Intake / Submission Error */}
+              {intakeError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 flex items-start justify-between text-xs text-rose-900 font-semibold">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-700 flex-shrink-0 mt-0.5" />
+                    <span>{intakeError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIntakeError(null)}
+                    className="text-rose-800 hover:text-rose-950 font-bold ml-2 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {/* Preview & Confirm Gate (single entry point; confirmation required) */}
+              <div className="pt-2">
                 <button
                   type="button"
                   onClick={handleAnalyzeDraft}
                   disabled={analyzing || submitting || !inputText.trim()}
-                  className="flex-1 py-3 bg-blue-800 hover:bg-blue-900 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center space-x-2 shadow-xs cursor-pointer"
+                  className="w-full py-3 bg-blue-800 hover:bg-blue-900 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center space-x-2 shadow-xs cursor-pointer"
                 >
                   {analyzing ? (
                     <>
@@ -1206,24 +1155,6 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                     <>
                       <FileCheck className="w-4 h-4" />
                       <span>Verify & Preview Grievance Draft</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDirectSubmit}
-                  disabled={submitting || analyzing || !inputText.trim()}
-                  className="sm:w-2/5 py-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center space-x-2 shadow-xs cursor-pointer"
-                >
-                  {submitting ? (
-                    <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>Submitting...</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle className="w-4 h-4" />
-                      <span>Direct Register & Submit</span>
                     </>
                   )}
                 </button>
@@ -1317,8 +1248,24 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                     extractedDraft.urgency === 'HIGH' ? 'bg-orange-100 text-orange-900' :
                     'bg-slate-100 text-slate-800'
                   }`}>
-                    Priority: {extractedDraft.urgency}
+                    Urgency: {extractedDraft.urgency}
                   </span>
+                </div>
+
+                {/* Missing Details Checklist */}
+                <div className="bg-white p-3 rounded-xl border border-amber-200 text-xs">
+                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide block mb-1">
+                    Missing Details Check
+                  </span>
+                  {Array.isArray(extractedDraft.missing_details) && extractedDraft.missing_details.length > 0 ? (
+                    <ul className="list-disc list-inside text-amber-900 font-medium space-y-0.5">
+                      {extractedDraft.missing_details.map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <span className="text-emerald-800 font-semibold">None — key details captured for review.</span>
+                  )}
                 </div>
 
                 <div className="flex gap-3 pt-3">
@@ -1407,13 +1354,26 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                   <span className="text-slate-500 font-medium block">Category:</span>
                   <p className="font-bold text-slate-900">{trackedTicket.category} - {trackedTicket.subcategory}</p>
                 </div>
+                <div className="bg-white p-3 rounded-lg border border-slate-200">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-slate-500 font-semibold">Your Submitted Complaint:</span>
+                    {(trackedTicket.detected_language || trackedTicket.original_language) && (
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px] uppercase">
+                        {trackedTicket.detected_language || trackedTicket.original_language}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-slate-900 font-medium italic">
+                    "{trackedTicket.original_text || trackedTicket.original_complaint_text || trackedTicket.complaint_text}"
+                  </p>
+                </div>
                 <div>
                   <span className="text-slate-500 font-medium block">Location:</span>
                   <p className="font-bold text-slate-900">{trackedTicket.broad_location_taluka}, {trackedTicket.broad_location_locality}</p>
                 </div>
                 <div>
-                  <span className="text-slate-500 font-medium block">Statutory SLA Due Date:</span>
-                  <p className="font-bold text-slate-900">{trackedTicket.sla_due_date || 'Standard SLA active'}</p>
+                  <span className="text-slate-500 font-medium block">Target SLA Due Date (Demo):</span>
+                  <p className="font-bold text-slate-900">{trackedTicket.sla_due_date || 'Demo target active'}</p>
                 </div>
 
                 {/* Group notice in tracker */}
@@ -1455,7 +1415,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                   </div>
                 )}
 
-                {/* RTS Official Receipt Button */}
+                {/* Demo Receipt Button */}
                 <button
                   type="button"
                   onClick={() => {
@@ -1465,7 +1425,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                   className="w-full py-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-lg font-bold transition cursor-pointer text-xs flex items-center justify-center gap-1.5 shadow-xs"
                 >
                   <FileText size={14} />
-                  <span>Official RTS Receipt & QR Code</span>
+                  <span>View Receipt & QR Code (Demo)</span>
                 </button>
 
                 {!(trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved') && (
@@ -1500,7 +1460,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
         />
       )}
 
-      {/* ── Statutory Dispute Modal ── */}
+      {/* ── Dispute Modal ── */}
       {showDisputeModal && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-slate-300">
@@ -1509,7 +1469,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
               <h3 className="font-bold text-slate-900 text-base">Dispute Grievance Resolution</h3>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Citizens hold a statutory right under the Maharashtra Public Services Guarantee Act to dispute any unsatisfactory departmental resolution. This immediately reopens the case and transfers it to the senior officer appellate tier.
+              You can dispute any unsatisfactory resolution in this demo portal to reopen the complaint and escalate it for supervisory officer review.
             </p>
             <div>
               <label className="block text-xs font-bold text-slate-800 mb-1">Reason for Dispute / असंतोषाचे कारण:</label>

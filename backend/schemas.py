@@ -117,6 +117,8 @@ class GrievanceOut(BaseModel):
     last_reminder_at: Optional[str] = None
     original_language: Optional[str] = None
     original_complaint_text: Optional[str] = None
+    original_text: Optional[str] = None
+    detected_language: Optional[str] = None
     awaiting_confirmation_since: Optional[str] = None
 
     # Repeat detection response hints
@@ -266,6 +268,18 @@ class OfficerCreateRequest(BaseModel):
     department_id: str
     temporary_password: str
     username: Optional[str] = None
+    phone: Optional[str] = None
+
+
+class OfficerUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    department_id: Optional[str] = None
+    phone: Optional[str] = None
+    username: Optional[str] = None
+
+
+class OfficerResetPasswordRequest(BaseModel):
+    new_password: str
 
 
 class OfficerStatusToggleRequest(BaseModel):
@@ -277,6 +291,7 @@ class OfficerAccountOut(BaseModel):
     role: str
     name: str
     username: str
+    phone: Optional[str] = None
     department_id: Optional[str] = None
     is_active: bool
     created_by: Optional[str] = None
@@ -284,3 +299,15 @@ class OfficerAccountOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class VoiceCleanupRequest(BaseModel):
+    transcript: str
+    language: Optional[str] = "mr"
+
+
+class VoiceCleanupResponse(BaseModel):
+    cleaned_text: str
+    raw_transcript: str
+    language: str
+    used_ai: bool = False
