@@ -33,9 +33,9 @@ from schemas import (
 )
 from auth import (
     AuthPrincipal, hash_password, verify_password, normalize_contact,
-    hash_contact, check_login_lockout, record_login_failure, clear_login_failures,
-    authenticate_env_role, create_auth_session, revoke_token, revoke_user_sessions,
-    get_current_user, require_roles, mask_ticket_for_developer
+    contact_lookup_candidates, hash_contact, check_login_lockout, record_login_failure,
+    clear_login_failures, authenticate_env_role, create_auth_session, revoke_token,
+    revoke_user_sessions, get_current_user, require_roles, mask_ticket_for_developer
 )
 from ingestion import ingest_csv_data
 from agents import (
@@ -856,7 +856,15 @@ def create_grievance_internal(
                 or (contact_hash and cand.citizen_contact_hash == contact_hash)
             )
             if same_owner and cand.status not in ("Resolved", "Closed"):
-                repeat_orig = cand
+                if category_id in ("C028", "C029") or cand.category_id in ("C028", "C029"):
+                    raw_sim = rag_agent.pipeline.embedder.compute_similarity(
+                        english_text,
+                        cand.original_complaint_text or cand.complaint_text or "",
+                    )
+                    if raw_sim >= 0.55:
+                        repeat_orig = cand
+                else:
+                    repeat_orig = cand
 
         if not repeat_orig and (owner_user_id or contact_hash):
             if owner_user_id and contact_hash:
@@ -897,10 +905,19 @@ def create_grievance_internal(
                     _lscore, _lm, loc_conflict, _lexp = rag_agent.pipeline.validate_location(new_inc, cand_inc)
                     if loc_conflict:
                         continue
-                    sim = rag_agent.pipeline.embedder.compute_similarity(
-                        new_inc.normalized_text or english_text,
-                        cand_inc.normalized_text or cand_text,
+                    is_generic_bucket = (
+                        category_id in ("C028", "C029")
+                        or cand.category_id in ("C028", "C029")
+                        or new_inc.problem_type == "General Civic Issue"
+                        or cand_inc.problem_type == "General Civic Issue"
                     )
+                    if is_generic_bucket:
+                        sim = rag_agent.pipeline.embedder.compute_similarity(english_text, cand_text)
+                    else:
+                        sim = rag_agent.pipeline.embedder.compute_similarity(
+                            new_inc.normalized_text or english_text,
+                            cand_inc.normalized_text or cand_text,
+                        )
                     if sim >= 0.55 or (cand.incident_group_id and cand.incident_group_id == auto_group_id):
                         repeat_orig = cand
                         break
@@ -2194,8 +2211,9 @@ def citizen_signup(payload: CitizenSignupRequest, db: Session = Depends(get_db))
     if len(password) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
 
+    candidates = contact_lookup_candidates(payload.phone)
     existing = db.query(User).filter(
-        (User.phone == phone_norm) | (User.username == phone_norm)
+        (User.phone.in_(candidates)) | (User.username.in_(candidates))
     ).first()
     if existing:
         raise HTTPException(status_code=409, detail="An account with this phone number already exists.")
@@ -2268,11 +2286,9 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         return AuthSessionOut(token=token, user=AuthUserOut(**env_principal.model_dump()))
 
     # 2. Check database users (citizen / officer) by phone or username
-    norm_id = normalize_contact(identifier)
+    candidates = contact_lookup_candidates(identifier)
     user_row = db.query(User).filter(
-        (User.username == identifier.lower()) |
-        (User.username == norm_id) |
-        (User.phone == norm_id)
+        (User.username.in_(candidates)) | (User.phone.in_(candidates))
     ).first()
 
     if not user_row or not verify_password(password, user_row.password_hash):

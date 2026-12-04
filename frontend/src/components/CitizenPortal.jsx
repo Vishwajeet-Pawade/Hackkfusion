@@ -13,6 +13,7 @@ import CitizenChatbot from './CitizenChatbot';
 import ComplaintTimeline from './ComplaintTimeline';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
 import { resolveNearestLandmark } from '../utils/locationResolver';
+import { captureVoiceSelection, spliceVoiceSegment, setCaretPosition } from '../utils/voiceInsert';
 
 export default function CitizenPortal({ categories, currentUser, onTicketSubmitted }) {
   const [portalTab, setPortalTab] = useState('chatbot'); // 'chatbot' | 'submit' | 'community'
@@ -74,6 +75,8 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
 
   const recognitionRef = useRef(null);
   const speechCancelledRef = useRef(false);
+  const complaintTextareaRef = useRef(null);
+  const voiceRangeRef = useRef({ prefix: '', suffix: '', originalText: '' });
 
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -149,6 +152,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
     setVoiceSuccessNotice(null);
     setIntakeError(null);
     speechTranscriptRef.current = '';
+    voiceRangeRef.current = captureVoiceSelection(complaintTextareaRef.current, inputText);
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
@@ -169,10 +173,11 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
           const tr = event.results[i]?.[0]?.transcript;
           if (tr) parts.push(tr.trim());
         }
-        const liveCombined = parts.join(' ').trim();
-        speechTranscriptRef.current = liveCombined;
-        if (liveCombined) {
-          setInputText(liveCombined);
+        const liveSegment = parts.join(' ').trim();
+        speechTranscriptRef.current = liveSegment;
+        if (liveSegment) {
+          const spliced = spliceVoiceSegment(voiceRangeRef.current, liveSegment);
+          setInputText(spliced.text);
         }
       };
 
@@ -191,23 +196,26 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
           speechCancelledRef.current = false;
           return;
         }
-        const rawTranscript = (speechTranscriptRef.current || '').trim();
-        if (!rawTranscript) {
+        const rawSegment = (speechTranscriptRef.current || '').trim();
+        if (!rawSegment) {
+          setInputText(voiceRangeRef.current.originalText);
           setVoiceError('No speech transcript detected. Please speak clearly or type your grievance.');
           return;
         }
         setVoiceError(null);
         setIsGeminiProcessingVoice(true);
-        let finalText = rawTranscript;
+        let finalSegment = rawSegment;
         try {
-          const res = await cleanupVoiceTranscript(rawTranscript, language);
+          const res = await cleanupVoiceTranscript(rawSegment, language);
           if (res?.cleaned_text && res.cleaned_text.trim()) {
-            finalText = res.cleaned_text.trim();
+            finalSegment = res.cleaned_text.trim();
           }
         } catch {
-          finalText = rawTranscript;
+          finalSegment = rawSegment;
         } finally {
-          setInputText(finalText);
+          const spliced = spliceVoiceSegment(voiceRangeRef.current, finalSegment);
+          setInputText(spliced.text);
+          setCaretPosition(complaintTextareaRef.current, spliced.cursorPos);
           setVoiceError(null);
           setVoiceSuccessNotice('Voice text - please check and correct before verifying');
           setIsGeminiProcessingVoice(false);
@@ -246,6 +254,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
     }
     audioChunksRef.current = [];
     speechTranscriptRef.current = '';
+    setInputText(voiceRangeRef.current.originalText);
     setIsRecording(false);
     setIsGeminiProcessingVoice(false);
   };
@@ -822,6 +831,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                 </div>
                 <div className="relative">
                   <textarea
+                    ref={complaintTextareaRef}
                     rows={4}
                     value={inputText}
                     onChange={(e) => setInputText(e.target.value)}
@@ -836,6 +846,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                   />
                   <button
                     type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={handleToggleVoice}
                     title={isRecording ? 'Click to stop listening' : `Click to speak grievance in ${language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'}`}
                     className={`absolute right-3 bottom-3 rounded-full transition shadow-md cursor-pointer ${
@@ -1100,7 +1111,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                       </div>
                     )}
                     {gpsCoords && (
-                      <div className="bg-blue-100/80 border border-blue-300 text-blue-950 rounded-lg px-3 py-2 text-xs flex items-center space-x-2">
+                      <div className="bg-blue-100/80 border border-blue-300 text-blue-950 rounded-lg px-3 py-2 text-xs flex flex-wrap items-center gap-2">
                         <Navigation className="w-4 h-4 text-blue-700 flex-shrink-0" />
                         <div>
                           <span className="font-bold">GPS Tagged:</span> {gpsCoords.lat.toFixed(5)}, {gpsCoords.lng.toFixed(5)}
@@ -1115,6 +1126,18 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                             <ExternalLink className="w-3 h-3" />
                           </a>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGpsCoords(null);
+                            setGpsAddress('');
+                          }}
+                          className="ml-1 px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-md text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer shadow-xs"
+                          title="Remove location"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remove location</span>
+                        </button>
                       </div>
                     )}
                   </div>

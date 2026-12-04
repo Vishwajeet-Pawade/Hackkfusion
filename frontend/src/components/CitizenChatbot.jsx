@@ -4,10 +4,11 @@ import {
   User, Bot, Globe, MapPin, Building2, Calendar, FileText, Check, ArrowRight,
   Sparkles, Camera, Eye, Upload, ThumbsUp, Users, ExternalLink, HelpCircle, Navigation, Trash2
 } from 'lucide-react';
-import { sendChatMessage, confirmChatbotComplaint } from '../api';
+import { sendChatMessage, confirmChatbotComplaint, cleanupVoiceTranscript } from '../api';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
 import ComplaintTimeline from './ComplaintTimeline';
 import { resolveNearestLandmark } from '../utils/locationResolver';
+import { captureVoiceSelection, spliceVoiceSegment, setCaretPosition } from '../utils/voiceInsert';
 
 export default function CitizenChatbot({ 
   currentUser,
@@ -44,7 +45,11 @@ export default function CitizenChatbot({
 
   // Voice recording
   const [isRecording, setIsRecording] = useState(false);
+  const [voiceError, setVoiceError] = useState('');
   const recognitionRef = useRef(null);
+  const chatInputRef = useRef(null);
+  const speechTranscriptRef = useRef('');
+  const voiceRangeRef = useRef({ prefix: '', suffix: '', originalText: '' });
   const messagesEndRef = useRef(null);
 
   // Welcome message initialization
@@ -74,26 +79,29 @@ export default function CitizenChatbot({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
-  // Voice recognition setup
+  // Voice recognition setup (cursor/selection-aware live speech-to-text; never stores audio)
   const toggleVoiceRecording = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      alert('Speech recognition is not supported in this browser. Please use Chrome or Edge.');
+      setVoiceError('Speech recognition is not supported in this browser. Please use Chrome or Edge.');
       return;
     }
 
     if (isRecording) {
       if (recognitionRef.current) {
-        recognitionRef.current.stop();
+        try { recognitionRef.current.stop(); } catch {}
       }
-      setIsRecording(false);
       return;
     }
 
+    setVoiceError('');
+    speechTranscriptRef.current = '';
+    voiceRangeRef.current = captureVoiceSelection(chatInputRef.current, inputText);
+
     try {
       const recognition = new SpeechRecognition();
-      recognition.continuous = false;
-      recognition.interimResults = false;
+      recognition.continuous = true;
+      recognition.interimResults = true;
       recognition.lang = language === 'mr' ? 'mr-IN' : language === 'hi' ? 'hi-IN' : 'en-IN';
 
       recognition.onstart = () => {
@@ -101,19 +109,48 @@ export default function CitizenChatbot({
       };
 
       recognition.onresult = (event) => {
-        const transcript = event.results[0][0].transcript;
-        if (transcript) {
-          setInputText((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        const parts = [];
+        for (let i = 0; i < event.results.length; i++) {
+          const tr = event.results[i]?.[0]?.transcript;
+          if (tr) parts.push(tr.trim());
+        }
+        const liveSegment = parts.join(' ').trim();
+        speechTranscriptRef.current = liveSegment;
+        if (liveSegment) {
+          const spliced = spliceVoiceSegment(voiceRangeRef.current, liveSegment);
+          setInputText(spliced.text);
         }
       };
 
       recognition.onerror = (event) => {
         console.warn('Speech recognition notice:', event.error);
+        if (event?.error === 'not-allowed' || event?.error === 'service-not-allowed') {
+          setVoiceError('Microphone permission denied.');
+        }
         setIsRecording(false);
       };
 
-      recognition.onend = () => {
+      recognition.onend = async () => {
         setIsRecording(false);
+        const rawSegment = (speechTranscriptRef.current || '').trim();
+        if (!rawSegment) {
+          setInputText(voiceRangeRef.current.originalText);
+          setVoiceError('No speech transcript detected. Please speak clearly or type your message.');
+          return;
+        }
+        setVoiceError('');
+        let finalSegment = rawSegment;
+        try {
+          const res = await cleanupVoiceTranscript(rawSegment, language);
+          if (res?.cleaned_text && res.cleaned_text.trim()) {
+            finalSegment = res.cleaned_text.trim();
+          }
+        } catch {
+          finalSegment = rawSegment;
+        }
+        const spliced = spliceVoiceSegment(voiceRangeRef.current, finalSegment);
+        setInputText(spliced.text);
+        setCaretPosition(chatInputRef.current, spliced.cursorPos);
       };
 
       recognitionRef.current = recognition;
@@ -219,7 +256,7 @@ export default function CitizenChatbot({
         setGpsLoading(false);
         setDraftError(`Could not capture GPS location (${err.message || 'Permission denied'}).`);
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   };
 
@@ -625,8 +662,20 @@ export default function CitizenChatbot({
                   </span>
                 )}
                 {gpsCoords && (
-                  <span className="text-[10px] text-blue-800 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                    📍 {gpsCoords.lat.toFixed(4)}, {gpsCoords.lng.toFixed(4)}
+                  <span className="inline-flex items-center gap-1.5 text-[10px] text-blue-800 font-bold bg-blue-50 px-2 py-1 rounded border border-blue-200">
+                    <span>📍 {gpsCoords.lat.toFixed(4)}, {gpsCoords.lng.toFixed(4)}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGpsCoords(null);
+                        setGpsAddress('');
+                      }}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded text-[10px] font-bold cursor-pointer"
+                      title="Remove location"
+                    >
+                      <Trash2 size={10} />
+                      <span>Remove location</span>
+                    </button>
                   </span>
                 )}
               </div>
@@ -677,6 +726,14 @@ export default function CitizenChatbot({
 
       {/* ── Input Box Footer ── */}
       <div className="p-3 bg-white border-t border-slate-300 space-y-2">
+        {voiceError && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-medium flex items-center justify-between">
+            <span>{voiceError}</span>
+            <button type="button" onClick={() => setVoiceError('')} className="font-bold ml-2 cursor-pointer">
+              Dismiss
+            </button>
+          </div>
+        )}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -687,6 +744,7 @@ export default function CitizenChatbot({
           {/* Voice Input Button */}
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={toggleVoiceRecording}
             className={`p-2.5 rounded-xl border transition cursor-pointer flex-shrink-0 ${
               isRecording
@@ -700,6 +758,7 @@ export default function CitizenChatbot({
 
           {/* Text input */}
           <input
+            ref={chatInputRef}
             type="text"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}

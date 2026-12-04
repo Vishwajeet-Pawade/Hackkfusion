@@ -32,8 +32,29 @@ def normalize_contact(contact: Optional[str]) -> str:
     raw = (contact or "").strip()
     if not raw:
         return ""
+    if re.search(r"[A-Za-z]", raw):
+        return raw.lower()
     digits = re.sub(r"\D", "", raw)
+    if len(digits) == 12 and digits.startswith("91"):
+        return digits[2:]
+    if len(digits) == 11 and digits.startswith("0"):
+        return digits[1:]
     return digits if len(digits) >= 6 else raw.lower()
+
+
+def contact_lookup_candidates(identifier: Optional[str]) -> list:
+    raw = (identifier or "").strip()
+    if not raw:
+        return []
+    norm = normalize_contact(raw)
+    candidates = [raw.lower()]
+    if norm and norm not in candidates:
+        candidates.append(norm)
+    if norm.isdigit() and len(norm) == 10:
+        for pref in ("91" + norm, "0" + norm):
+            if pref not in candidates:
+                candidates.append(pref)
+    return candidates
 
 
 def hash_contact(contact: Optional[str]) -> Optional[str]:
@@ -163,13 +184,20 @@ def clear_login_failures(db: Session, identifier: str, request: Optional[Request
     db.commit()
 
 
+def _clean_env(name: str) -> str:
+    val = os.getenv(name, "").strip()
+    if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
+        val = val[1:-1].strip()
+    return val
+
+
 def authenticate_env_role(identifier: str, password: str) -> Optional[AuthPrincipal]:
     ident = (identifier or "").strip()
     if not ident or not password:
         return None
 
-    admin_user = os.getenv("ADMIN_USERNAME", "").strip()
-    admin_hash = os.getenv("ADMIN_PASSWORD_HASH", "").strip()
+    admin_user = _clean_env("ADMIN_USERNAME")
+    admin_hash = _clean_env("ADMIN_PASSWORD_HASH")
     if admin_user and hmac.compare_digest(ident.lower(), admin_user.lower()) and verify_password(password, admin_hash):
         return AuthPrincipal(
             user_id="ENV-ADMIN",
@@ -178,8 +206,8 @@ def authenticate_env_role(identifier: str, password: str) -> Optional[AuthPrinci
             username=admin_user,
         )
 
-    dev_user = os.getenv("DEV_USERNAME", "").strip()
-    dev_hash = os.getenv("DEV_PASSWORD_HASH", "").strip()
+    dev_user = _clean_env("DEV_USERNAME")
+    dev_hash = _clean_env("DEV_PASSWORD_HASH")
     if dev_user and hmac.compare_digest(ident.lower(), dev_user.lower()) and verify_password(password, dev_hash):
         return AuthPrincipal(
             user_id="ENV-DEV",
