@@ -1,7 +1,12 @@
-import React from 'react';
-import { Landmark, User, Phone, ShieldCheck, LogOut } from 'lucide-react';
+import React, { useState } from 'react';
+import { Landmark, User, Phone, ShieldCheck, LogOut, ChevronDown } from 'lucide-react';
+import CitizenAccountModal from './CitizenAccountModal';
+import OfficerAccountModal from './OfficerAccountModal';
 
 export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
+  const [showCitizenModal, setShowCitizenModal] = useState(false);
+  const [showOfficerModal, setShowOfficerModal] = useState(false);
+
   const roleColors = {
     citizen: 'bg-blue-100 text-blue-900 border-blue-300',
     officer: 'bg-emerald-100 text-emerald-900 border-emerald-300',
@@ -39,22 +44,22 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
       </div>
 
       {/* ── Main Navigation Bar ── */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
-        <div className="flex items-center space-x-4">
-          <div className="w-13 h-13 rounded-2xl bg-slate-900 border-2 border-slate-800 flex items-center justify-center text-amber-400 shadow-sm flex-shrink-0">
-            <Landmark className="w-7 h-7" />
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
+        <div className="flex items-center space-x-3 sm:space-x-4 min-w-0">
+          <div className="w-12 h-12 rounded-2xl bg-slate-900 border-2 border-slate-800 flex items-center justify-center text-amber-400 shadow-sm flex-shrink-0">
+            <Landmark className="w-6 h-6" />
           </div>
-          <div>
-            <div className="flex items-center space-x-2.5">
-              <span className="font-extrabold text-xl text-slate-900 tracking-tight leading-tight">
-                Public Grievance Redressal Portal
+          <div className="truncate">
+            <div className="flex items-center space-x-2">
+              <span className="font-extrabold text-lg sm:text-xl text-slate-900 tracking-tight leading-tight truncate">
+                Public Grievance Portal
               </span>
-              <span className="px-2.5 py-0.5 text-[10px] font-bold bg-blue-50 text-blue-900 rounded-full border border-blue-200 uppercase tracking-wider hidden sm:inline-block">
-                Official Portal
+              <span className="px-2 py-0.5 text-[10px] font-bold bg-blue-50 text-blue-900 rounded-full border border-blue-200 uppercase tracking-wider hidden md:inline-block">
+                District Nanded
               </span>
             </div>
-            <p className="text-xs text-slate-600 font-semibold mt-0.5">
-              District Collectorate & Administration · नागरी तक्रार निवारण कक्ष
+            <p className="text-xs text-slate-600 font-semibold mt-0.5 truncate">
+              Collectorate of Nanded · नागरी तक्रार निवारण कक्ष
             </p>
           </div>
         </div>
@@ -62,7 +67,15 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
         {/* User Session & Role Status */}
         {currentUser && (
           <div className="flex items-center space-x-3">
-            <div className="hidden sm:flex items-center space-x-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (currentUser.role === 'citizen') setShowCitizenModal(true);
+                else if (currentUser.role === 'officer') setShowOfficerModal(true);
+              }}
+              className="hidden sm:flex items-center space-x-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 transition cursor-pointer"
+              title="View Account Dossier"
+            >
               <User className="w-4 h-4 text-slate-600" />
               <span className="text-xs font-bold text-slate-900">{currentUser.name}</span>
               <span className={`px-2 py-0.5 text-[10px] font-extrabold rounded-full border uppercase ${roleColors[currentUser.role] || roleColors.citizen}`}>
@@ -73,7 +86,10 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
                   {liveCount}
                 </span>
               )}
-            </div>
+              {(currentUser.role === 'citizen' || currentUser.role === 'officer') && (
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              )}
+            </button>
             <button
               type="button"
               onClick={onLogout}
@@ -85,6 +101,23 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
           </div>
         )}
       </div>
+
+      {/* Account Modals (strictly tied to authenticated currentUser) */}
+      {currentUser?.role === 'citizen' && (
+        <CitizenAccountModal
+          isOpen={showCitizenModal}
+          onClose={() => setShowCitizenModal(false)}
+          currentUser={currentUser}
+        />
+      )}
+
+      {currentUser?.role === 'officer' && (
+        <OfficerAccountModal
+          isOpen={showOfficerModal}
+          onClose={() => setShowOfficerModal(false)}
+          currentUser={currentUser}
+        />
+      )}
     </header>
   );
 }

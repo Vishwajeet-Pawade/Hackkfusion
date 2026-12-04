@@ -11,6 +11,44 @@ import {
   fetchCurrentUser, logoutUser
 } from './api';
 
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+  componentDidCatch(error, errorInfo) {
+    console.error('App ErrorBoundary caught an error:', error, errorInfo);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="p-8 bg-white rounded-2xl border border-slate-300 shadow-md text-center max-w-xl mx-auto my-12">
+          <div className="w-12 h-12 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center mx-auto mb-4 text-xl font-bold">
+            ⚠️
+          </div>
+          <h2 className="text-lg font-bold text-slate-900 mb-2">Portal Session Notice</h2>
+          <p className="text-xs text-slate-600 mb-4 leading-relaxed">
+            The view encountered a temporary display issue ({this.state.error?.message || 'Unexpected state'}).
+          </p>
+          <button
+            onClick={() => {
+              this.setState({ hasError: false, error: null });
+              window.location.reload();
+            }}
+            className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold hover:bg-slate-800 transition cursor-pointer"
+          >
+            Reload Interface
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [categories, setCategories] = useState([]);
@@ -26,12 +64,12 @@ export default function App() {
         fetchDepartments(),
         fetchCurrentUser(),
       ]);
-      setCategories(cats || []);
-      setDepartments(depts || []);
+      setCategories(Array.isArray(cats) ? cats : []);
+      setDepartments(Array.isArray(depts) ? depts : []);
       setCurrentUser(me || null);
       if (me) {
         const live = await fetchLiveGrievances().catch(() => []);
-        setLiveTickets(live || []);
+        setLiveTickets(Array.isArray(live) ? live : []);
       }
     } catch (err) {
       console.error('Initial load failed:', err);
@@ -61,12 +99,14 @@ export default function App() {
   };
 
   const handleTicketSubmitted = (newTicket) => {
+    if (!newTicket) return;
     setLiveTickets(prev => {
-      const exists = prev.some(t => t.grievance_id === newTicket.grievance_id);
+      const list = Array.isArray(prev) ? prev : [];
+      const exists = list.some(t => t.grievance_id === newTicket.grievance_id);
       if (exists) {
-        return prev.map(t => (t.grievance_id === newTicket.grievance_id ? newTicket : t));
+        return list.map(t => (t.grievance_id === newTicket.grievance_id ? newTicket : t));
       }
-      return [newTicket, ...prev];
+      return [newTicket, ...list];
     });
   };
 
@@ -84,7 +124,7 @@ export default function App() {
       );
     }
     if (currentUser.role === 'officer') {
-      return <OfficerDashboard departments={departments} />;
+      return <OfficerDashboard departments={departments} currentUser={currentUser} />;
     }
     if (currentUser.role === 'admin') {
       return <AdminDashboard departments={departments} />;
@@ -96,24 +136,28 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100/60 flex flex-col font-sans">
-      <Navbar
-        currentUser={currentUser}
-        liveCount={liveTickets.length}
-        onLogout={handleLogout}
-      />
+    <ErrorBoundary>
+      <div className="min-h-screen bg-slate-100/60 flex flex-col font-sans">
+        <Navbar
+          currentUser={currentUser}
+          liveCount={Array.isArray(liveTickets) ? liveTickets.length : 0}
+          onLogout={handleLogout}
+        />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {loadingInitial ? (
-          <div className="flex items-center justify-center py-24 text-slate-600 text-sm font-semibold">
-            <span>Loading District Public Grievance Database...</span>
-          </div>
-        ) : (
-          renderRoleView()
-        )}
-      </main>
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          {loadingInitial ? (
+            <div className="flex items-center justify-center py-24 text-slate-600 text-sm font-semibold">
+              <span>Loading District Public Grievance Database...</span>
+            </div>
+          ) : (
+            <ErrorBoundary>
+              {renderRoleView()}
+            </ErrorBoundary>
+          )}
+        </main>
 
-      <Footer />
-    </div>
+        <Footer />
+      </div>
+    </ErrorBoundary>
   );
 }

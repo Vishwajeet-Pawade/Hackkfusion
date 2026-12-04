@@ -1,0 +1,309 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  CheckCircle2, Clock, AlertTriangle, ArrowRight, ShieldCheck, 
+  UserCheck, Building2, FileText, Plus, RefreshCw, Eye, MessageSquare, AlertCircle
+} from 'lucide-react';
+import { fetchComplaintTimeline, addTimelineMilestone } from '../api';
+
+export default function ComplaintTimeline({ grievanceId, role = 'citizen', onMilestoneAdded }) {
+  const [timeline, setTimeline] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  // Officer add-event form
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [stageName, setStageName] = useState('Field Inspection');
+  const [newStatus, setNewStatus] = useState('In Progress');
+  const [description, setDescription] = useState('');
+  const [remarks, setRemarks] = useState('');
+  const [isPublic, setIsPublic] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadTimeline = async () => {
+    if (!grievanceId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchComplaintTimeline(grievanceId, role);
+      setTimeline(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Error loading timeline:', err);
+      setError('Unable to load lifecycle timeline history.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadTimeline();
+  }, [grievanceId, role]);
+
+  const handleAddMilestone = async (e) => {
+    e.preventDefault();
+    if (!description.trim()) return;
+    setSubmitting(true);
+    try {
+      const payload = {
+        stage_name: stageName,
+        new_status: newStatus,
+        description: description.trim(),
+        remarks: remarks.trim() || undefined,
+        updated_by: role === 'officer' ? 'Duty Officer' : 'Citizen',
+        updated_by_role: role.toUpperCase(),
+        is_public: isPublic
+      };
+      await addTimelineMilestone(grievanceId, payload);
+      setDescription('');
+      setRemarks('');
+      setShowAddForm(false);
+      await loadTimeline();
+      if (onMilestoneAdded) onMilestoneAdded();
+    } catch (err) {
+      alert(`Error logging milestone: ${err.message}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const getStatusBadgeColor = (status) => {
+    const s = (status || '').toLowerCase();
+    if (s.includes('resolved') || s.includes('closed')) return 'bg-emerald-100 text-emerald-900 border-emerald-300';
+    if (s.includes('reopen') || s.includes('dispute')) return 'bg-rose-100 text-rose-900 border-rose-300';
+    if (s.includes('progress') || s.includes('investigation')) return 'bg-blue-100 text-blue-900 border-blue-300';
+    if (s.includes('assign')) return 'bg-indigo-100 text-indigo-900 border-indigo-300';
+    return 'bg-amber-100 text-amber-900 border-amber-300';
+  };
+
+  const getRoleBadge = (r) => {
+    const roleKey = (r || '').toUpperCase();
+    if (roleKey === 'AI_SYSTEM') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200">
+          <ShieldCheck size={11} className="text-amber-700" />
+          <span>AI Governance</span>
+        </span>
+      );
+    }
+    if (roleKey === 'HUMAN_OFFICER' || roleKey === 'OFFICER') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-900 border border-blue-200">
+          <Building2 size={11} className="text-blue-700" />
+          <span>Department Officer</span>
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200">
+        <UserCheck size={11} className="text-emerald-700" />
+        <span>Citizen</span>
+      </span>
+    );
+  };
+
+  if (loading) {
+    return (
+      <div className="py-8 flex items-center justify-center space-x-2 text-slate-500 text-xs">
+        <RefreshCw className="w-4 h-4 animate-spin text-blue-700" />
+        <span>Loading complaint lifecycle milestones...</span>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-center space-x-2">
+        <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+        <span>{error}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Header bar */}
+      <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+        <div className="flex items-center space-x-2">
+          <Clock className="w-4 h-4 text-blue-900" />
+          <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+            Statutory Complaint Lifecycle Timeline
+          </h4>
+          <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 font-bold font-mono">
+            {timeline.length} {timeline.length === 1 ? 'Milestone' : 'Milestones'}
+          </span>
+        </div>
+        
+        {role === 'officer' && (
+          <button
+            type="button"
+            onClick={() => setShowAddForm(!showAddForm)}
+            className="flex items-center space-x-1 px-2.5 py-1 bg-blue-900 hover:bg-blue-800 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{showAddForm ? 'Cancel Entry' : 'Log Milestone'}</span>
+          </button>
+        )}
+      </div>
+
+      {/* Officer Manual Add Milestone Form */}
+      {role === 'officer' && showAddForm && (
+        <form onSubmit={handleAddMilestone} className="p-4 bg-slate-50 rounded-xl border border-slate-300 space-y-3 text-xs">
+          <div className="font-bold text-slate-900 flex items-center gap-1.5">
+            <FileText size={14} className="text-blue-800" />
+            <span>Record Statutory Departmental Action</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Stage Title</label>
+              <select
+                value={stageName}
+                onChange={(e) => setStageName(e.target.value)}
+                className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white outline-none focus:ring-1 focus:ring-blue-600 font-semibold"
+              >
+                <option value="Field Inspection">Field Inspection / जागेची पाहणी</option>
+                <option value="Work Order Issued">Work Order Issued / कामाचा आदेश</option>
+                <option value="Repair In Progress">Repair In Progress / दुरुस्ती सुरू</option>
+                <option value="Department Inter-coordination">Inter-Departmental Referral</option>
+                <option value="Resolution Proposed">Resolution Proposed / निवारण प्रस्तावित</option>
+                <option value="Administrative Review">Administrative Review</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Update Status To</label>
+              <select
+                value={newStatus}
+                onChange={(e) => setNewStatus(e.target.value)}
+                className="w-full px-2.5 py-2 border border-slate-300 rounded-lg bg-white outline-none focus:ring-1 focus:ring-blue-600 font-semibold"
+              >
+                <option value="In Progress">In Progress</option>
+                <option value="Assigned">Assigned</option>
+                <option value="Under Review">Under Review</option>
+                <option value="Resolved">Resolved</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">Official Action Description *</label>
+            <textarea
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="e.g. Field engineer inspected site. Material dispatched for road resurfacing..."
+              className="w-full p-2.5 border border-slate-300 rounded-lg bg-white outline-none focus:ring-1 focus:ring-blue-600"
+              required
+            />
+          </div>
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">Internal / Public Remarks</label>
+            <input
+              type="text"
+              value={remarks}
+              onChange={(e) => setRemarks(e.target.value)}
+              placeholder="Optional notes or contractor references..."
+              className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white outline-none focus:ring-1 focus:ring-blue-600"
+            />
+          </div>
+          <div className="flex items-center justify-between pt-1">
+            <label className="flex items-center space-x-2 text-slate-700 font-medium cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isPublic}
+                onChange={(e) => setIsPublic(e.target.checked)}
+                className="rounded text-blue-600"
+              />
+              <span>Visible to citizen tracking portal</span>
+            </label>
+            <button
+              type="submit"
+              disabled={submitting || !description.trim()}
+              className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-lg font-bold transition disabled:bg-slate-300 cursor-pointer shadow-xs"
+            >
+              {submitting ? 'Recording...' : 'Commit Milestone'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Timeline Steps View */}
+      {timeline.length === 0 ? (
+        <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-center text-xs text-slate-500">
+          No lifecycle events recorded for this complaint yet.
+        </div>
+      ) : (
+        <div className="relative pl-6 sm:pl-8 space-y-6 before:absolute before:left-3 sm:before:left-4 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-300">
+          {timeline.map((event, idx) => {
+            const isLast = idx === timeline.length - 1;
+            const isResolved = (event.new_status || '').toLowerCase() === 'resolved';
+            const isDispute = (event.new_status || '').toLowerCase().includes('dispute') || (event.new_status || '').toLowerCase().includes('reopen');
+
+            let dotColor = 'bg-blue-700 ring-blue-100';
+            if (isResolved) dotColor = 'bg-emerald-600 ring-emerald-100';
+            else if (isDispute) dotColor = 'bg-rose-600 ring-rose-100';
+            else if (idx === 0) dotColor = 'bg-slate-800 ring-slate-100';
+
+            return (
+              <div key={event.id || idx} className="relative group">
+                {/* Connecting Dot */}
+                <div className={`absolute -left-6 sm:-left-8 top-1 w-5 h-5 rounded-full border-2 border-white ring-4 flex items-center justify-center text-white ${dotColor} shadow-xs`}>
+                  {isResolved ? (
+                    <CheckCircle2 size={12} className="stroke-[3]" />
+                  ) : isDispute ? (
+                    <AlertCircle size={12} className="stroke-[3]" />
+                  ) : (
+                    <div className="w-1.5 h-1.5 rounded-full bg-white" />
+                  )}
+                </div>
+
+                {/* Event Card */}
+                <div className={`p-3.5 rounded-xl border transition-all ${
+                  isLast 
+                    ? 'bg-white border-blue-300 shadow-md ring-1 ring-blue-100' 
+                    : 'bg-white/80 border-slate-200 hover:border-slate-300'
+                }`}>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-900 text-xs sm:text-sm">
+                        {event.stage_name}
+                      </span>
+                      {getRoleBadge(event.updated_by_role)}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getStatusBadgeColor(event.new_status)}`}>
+                        {event.new_status}
+                      </span>
+                      <span className="text-[10px] text-slate-500 font-mono">
+                        {event.timestamp}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Description */}
+                  {event.description && (
+                    <p className="text-xs text-slate-700 leading-relaxed font-medium mb-1.5">
+                      {event.description}
+                    </p>
+                  )}
+
+                  {/* Remarks / Notes */}
+                  {event.remarks && (
+                    <div className="mt-2 text-[11px] bg-slate-50 p-2 rounded-lg border border-slate-200 text-slate-600 flex items-start gap-1.5">
+                      <MessageSquare size={13} className="text-slate-400 mt-0.5 flex-shrink-0" />
+                      <span className="italic">{event.remarks}</span>
+                    </div>
+                  )}
+
+                  {/* Officer meta info */}
+                  <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-500">
+                    <span>Recorded by: <strong className="text-slate-700">{event.updated_by || 'System'}</strong></span>
+                    {event.department_id && (
+                      <span>Dept: <strong className="text-slate-700">{event.department_id}</strong></span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

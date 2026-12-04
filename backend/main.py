@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from contextlib import asynccontextmanager
 from typing import List, Optional
 
-from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request, BackgroundTasks, status
+from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request, BackgroundTasks, status, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -17,7 +17,7 @@ from sqlalchemy import desc
 from database import engine, Base, get_db, SessionLocal
 from models import (
     Category, Department, GrievanceHistory, LiveGrievance,
-    AuditLog, Reminder, User, AuthSession
+    AuditLog, Reminder, User, AuthSession, ComplaintStatusHistory
 )
 from action_models import ActionWebhookLog, ActionNotificationLog
 from schemas import (
@@ -132,6 +132,24 @@ async def lifespan(app: FastAPI):
     # Startup: create tables, ingest CSV data dynamically, index RAG
     print("[Startup] Initializing SQLite database tables...")
     Base.metadata.create_all(bind=engine)
+    # Feature 06: ActionAgent tables (action_webhook_logs, action_notification_logs)
+    from action_models import Base as ActionBase
+    ActionBase.metadata.create_all(bind=engine)
+    print("[Startup] Action tables created.")
+
+    # Ensure additive columns exist on pre-existing SQLite databases
+    with engine.connect() as conn:
+        from sqlalchemy import text
+        for ddl in (
+            "ALTER TABLE live_grievances ADD COLUMN vote_count INTEGER DEFAULT 0",
+            "ALTER TABLE complaint_status_history ADD COLUMN supporting_photo_url TEXT",
+            "ALTER TABLE chat_sessions ADD COLUMN citizen_user_id VARCHAR",
+        ):
+            try:
+                conn.execute(text(ddl))
+                conn.commit()
+            except Exception:
+                pass
     
     db = SessionLocal()
     try:
@@ -253,6 +271,33 @@ def get_live_grievances(
         return [mask_ticket_for_developer(GrievanceOut.model_validate(r).model_dump()) for r in records]
     return records
 
+@app.get("/api/grievances/community-feed", response_model=List[GrievanceOut])
+def get_community_feed(
+    taluka: Optional[str] = None,
+    limit: int = Query(10, ge=1, le=50),
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
+):
+    """Feature D: Returns top most-voted non-sensitive open grievances in the citizen's area/taluka."""
+    query = db.query(LiveGrievance).filter(
+        LiveGrievance.status.notin_(["Resolved", "Closed"]),
+        LiveGrievance.sensitive.isnot(True),
+        LiveGrievance.identity_hiding.isnot(True),
+        LiveGrievance.policy_gate_status != "HUMAN_REVIEW_REQUIRED"
+    )
+    if taluka and taluka.lower() != "all":
+        query = query.filter(LiveGrievance.broad_location_taluka.ilike(f"%{taluka}%"))
+
+    rows = query.order_by(desc(LiveGrievance.vote_count), desc(LiveGrievance.submission_date)).limit(limit).all()
+    if current_user.role in ("citizen", "developer"):
+        sanitized = []
+        for r in rows:
+            item = GrievanceOut.model_validate(r).model_dump()
+            item["citizen_contact"] = None
+            sanitized.append(item)
+        return sanitized
+    return rows
+
 @app.get("/api/grievances/{grievance_id}", response_model=GrievanceOut)
 def get_grievance_by_id(
     grievance_id: str,
@@ -363,6 +408,28 @@ def get_grievance_evidence(
         }
     }
 
+@app.post("/api/grievances/{grievance_id}/vote")
+def upvote_grievance(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin"))
+):
+    """Feature D: Citizens upvote non-sensitive public complaints they also face."""
+    record = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="Grievance not found")
+    if record.sensitive or record.identity_hiding or record.policy_gate_status == "HUMAN_REVIEW_REQUIRED":
+        raise HTTPException(status_code=403, detail="Protected/sensitive grievances cannot be upvoted publicly.")
+    record.vote_count = (record.vote_count or 0) + 1
+    db.commit()
+    db.refresh(record)
+    return {
+        "status": "VOTED",
+        "grievance_id": record.grievance_id,
+        "vote_count": record.vote_count,
+        "message": "Vote recorded successfully."
+    }
+
 @app.post("/api/intake", response_model=IntakeResponse)
 def analyze_intake(
     request: IntakeRequest,
@@ -389,18 +456,35 @@ def create_grievance(
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles("citizen"))
 ):
+    """Full Agent Pipeline Execution (authenticated citizen)."""
+    return create_grievance_internal(
+        payload=payload,
+        db=db,
+        current_user=current_user,
+        data_origin="LIVE_PORTAL"
+    )
+
+
+def create_grievance_internal(
+    payload: GrievanceCreate,
+    db: Session,
+    current_user: Optional[AuthPrincipal] = None,
+    data_origin: str = "LIVE_PORTAL",
+    detected_lang_override: Optional[str] = None,
+    incident_group_override: Optional[str] = None,
+):
     """
-    Full Agent Pipeline Execution:
+    Shared Full Agent Pipeline Execution:
     1. Validate photo size limit (max ~6 MB decoded)
     2. Intake structured normalization
-    3. Category master lookup & extraction of sensitive / identity_hiding flags
+    3. Category master lookup & sensitivity/identity_hiding extraction
     4. RAG retrieval of top-3 historical cases as evidence
-    5. Incident matching & duplicate clustering (multi-stage multilingual pipeline; skipped if sensitive)
-    6. Policy Gate enforcement
-    7. SLA Predictor calculates sla_due_date and breach risk
-    8. Initial status determination & LiveGrievance persistence (photo/GPS stripped if sensitive)
-    9. Complete audit trail logged with AI_SYSTEM
-    10. Work order webhook dispatch if routine auto-routed
+    5. Sensitivity safety net + multi-factor PriorityScorer
+    6. Incident matching & duplicate clustering (skipped if sensitive)
+    7. Repeat-complaint stars check (same citizen + unresolved match)
+    8. Policy Gate enforcement + SLA prediction + initial status
+    9. LiveGrievance persistence (photo/GPS masked if sensitive)
+    10. Audit logs + Autonomous ActionAgent + ComplaintStatusHistory
     """
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -426,17 +510,23 @@ def create_grievance(
     new_id = f"GRV-LIVE-{count:04d}"
 
     complaint_raw = payload.complaint_text.strip()
-    eff_citizen_name = (payload.citizen_name or current_user.name or "").strip() or None
-    eff_citizen_contact = (payload.citizen_contact or current_user.phone or "").strip() or None
+    owner_user_id = current_user.user_id if isinstance(current_user, AuthPrincipal) else None
+    eff_citizen_name = (
+        payload.citizen_name or (current_user.name if isinstance(current_user, AuthPrincipal) else "") or ""
+    ).strip() or None
+    eff_citizen_contact = (
+        payload.citizen_contact or (current_user.phone if isinstance(current_user, AuthPrincipal) else "") or ""
+    ).strip() or None
     contact_hash = hash_contact(eff_citizen_contact)
 
     # Step 1: Intake Agent Analysis
     intake_data = intake_agent.process_intake(
         text=complaint_raw,
         audio_base64=payload.audio_base64,
+        language_hint=detected_lang_override,
         db=db
     )
-    detected_lang = (intake_data.get("detected_language") or "en").strip().lower()
+    detected_lang = (detected_lang_override or intake_data.get("detected_language") or "en").strip().lower()
     confidence = intake_data.get("ai_confidence", 0.90)
     category_id = payload.category_id or intake_data.get("category_id_suggestion") or "C001"
 
@@ -508,10 +598,12 @@ def create_grievance(
             normalized_text=intake_data.get("description")
         )
         if match_res.get("decision") == "MATCH":
-            auto_group_id = match_res.get("incident_group_id")
-            suggested_group_id = match_res.get("incident_group_id")
+            auto_group_id = match_res.get("incident_group_id") or incident_group_override
+            suggested_group_id = match_res.get("incident_group_id") or incident_group_override
         elif match_res.get("decision") == "REVIEW":
-            suggested_group_id = match_res.get("suggested_incident_id")
+            suggested_group_id = match_res.get("suggested_incident_id") or incident_group_override
+        elif incident_group_override:
+            suggested_group_id = incident_group_override
 
     # Task 1: Repeat-complaint detection (Same citizen account/contact hash + duplicate match + original unresolved)
     # Sensitive tickets stay ungrouped, but the same citizen may still remind on their own ticket.
@@ -520,22 +612,27 @@ def create_grievance(
     if matched_gid and not (pre_sensitive or pre_identity_hiding):
         cand = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == matched_gid).first()
         same_owner = cand and (
-            cand.citizen_user_id == current_user.user_id
+            (owner_user_id and cand.citizen_user_id == owner_user_id)
             or (contact_hash and cand.citizen_contact_hash == contact_hash)
         )
         if same_owner and cand.status not in ("Resolved", "Closed"):
             repeat_orig = cand
 
-    if not repeat_orig:
-        if contact_hash:
+    if not repeat_orig and (owner_user_id or contact_hash):
+        if owner_user_id and contact_hash:
             own_query = db.query(LiveGrievance).filter(
-                (LiveGrievance.citizen_user_id == current_user.user_id) |
+                (LiveGrievance.citizen_user_id == owner_user_id) |
                 (LiveGrievance.citizen_contact_hash == contact_hash),
+                LiveGrievance.status.notin_(["Resolved", "Closed"]),
+            )
+        elif owner_user_id:
+            own_query = db.query(LiveGrievance).filter(
+                LiveGrievance.citizen_user_id == owner_user_id,
                 LiveGrievance.status.notin_(["Resolved", "Closed"]),
             )
         else:
             own_query = db.query(LiveGrievance).filter(
-                LiveGrievance.citizen_user_id == current_user.user_id,
+                LiveGrievance.citizen_contact_hash == contact_hash,
                 LiveGrievance.status.notin_(["Resolved", "Closed"]),
             )
         own_open = own_query.order_by(desc(LiveGrievance.submission_date)).all()
@@ -754,6 +851,7 @@ def create_grievance(
         gps_latitude=final_gps_lat,
         gps_longitude=final_gps_lon,
         gps_address=final_gps_addr,
+        vote_count=0,
         submission_date=now_str,
         resolution_date=now_str if initial_status == "Resolved" else None,
         status=initial_status,
@@ -765,10 +863,10 @@ def create_grievance(
         identity_hiding=identity_hiding,
         resolution_actor=resolution_actor,
         ai_auto_closed=ai_auto_closed,
-        data_origin="LIVE_PORTAL",
+        data_origin=data_origin,
         citizen_name=policy_res["masked_name"],
         citizen_contact=policy_res["masked_contact"],
-        citizen_user_id=current_user.user_id,
+        citizen_user_id=owner_user_id,
         citizen_contact_hash=contact_hash,
         repeat_count=0,
         stars=1,
@@ -889,6 +987,47 @@ def create_grievance(
     except Exception as e:
         print(f"[ActionAgent] Execution note for {new_id}: {e}")
 
+    # Initial Complaint Lifecycle History (refresh status/dept after ActionAgent executes)
+    db.refresh(live_ticket)
+    try:
+        is_protected = bool(sensitive or identity_hiding)
+        t1 = ComplaintStatusHistory(
+            grievance_id=new_id,
+            previous_status=None,
+            new_status="Submitted",
+            stage_name="Complaint Registered",
+            description=(
+                f"Confidential {category_name} grievance registered."
+                if is_protected
+                else f"Grievance lodged for {category_name} in {taluka}."
+            ),
+            remarks=f"Lodged under Maharashtra Right to Public Services Act 2015. Priority: {live_ticket.priority}.",
+            updated_by="[ANONYMOUS_CITIZEN]" if is_protected else (live_ticket.citizen_name or "Citizen"),
+            updated_by_role="CITIZEN",
+            department_id=live_ticket.department_id,
+            timestamp=now_str,
+            is_public=True
+        )
+        db.add(t1)
+
+        t2 = ComplaintStatusHistory(
+            grievance_id=new_id,
+            previous_status="Submitted",
+            new_status=live_ticket.status,
+            stage_name="Department Triage & Allocation" if live_ticket.status == "Assigned" else "Triage & Review",
+            description=f"Assigned to Department {live_ticket.department_id} for field redressal.",
+            remarks=f"Policy gate decision: {policy_status}. Statutory SLA: {sla_calc['sla_due_date']}.",
+            updated_by="AI Governance Engine",
+            updated_by_role="AI_SYSTEM",
+            department_id=live_ticket.department_id,
+            timestamp=now_str,
+            is_public=True
+        )
+        db.add(t2)
+        db.commit()
+    except Exception as e:
+        print(f"[Main] Lifecycle history creation notice: {e}")
+
     return live_ticket
 
 @app.patch("/api/grievances/{grievance_id}/assign", response_model=GrievanceOut)
@@ -904,12 +1043,34 @@ def assign_grievance(
         raise HTTPException(status_code=404, detail="Live grievance not found")
 
     old_dept = ticket.department_id
+    prev_st = ticket.status
     if payload.department_id:
         ticket.department_id = payload.department_id
     ticket.status = "Assigned"
 
     db.commit()
     db.refresh(ticket)
+
+    # Record in Timeline Lifecycle History
+    try:
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        ev = ComplaintStatusHistory(
+            grievance_id=grievance_id,
+            previous_status=prev_st,
+            new_status="Assigned",
+            stage_name="Department Reassigned",
+            description=f"Reassigned from Department {old_dept} to {ticket.department_id}.",
+            remarks=payload.officer_notes or "Reassigned by duty officer during administrative review.",
+            updated_by=current_user.name,
+            updated_by_role="OFFICER",
+            department_id=ticket.department_id,
+            timestamp=now_str,
+            is_public=True
+        )
+        db.add(ev)
+        db.commit()
+    except Exception as e:
+        print(f"[Main] Reassign timeline notice: {e}")
 
     AuditLogger.log(
         db=db,
@@ -950,6 +1111,7 @@ def update_status(
         actor = "HUMAN_OFFICER"
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    prev_st = ticket.status
 
     if payload.status.lower() in ["reopened", "disputed", "not fixed", "not_fixed"] or payload.dispute_reason:
         # Reopen on citizen dispute / Not fixed (+1 star and a new SLA)
@@ -973,6 +1135,25 @@ def update_status(
 
         db.commit()
         db.refresh(ticket)
+
+        try:
+            ev = ComplaintStatusHistory(
+                grievance_id=grievance_id,
+                previous_status=prev_st,
+                new_status="Reopened - Dispute Under Review",
+                stage_name="Dispute Raised / Case Reopened",
+                description="Citizen disputed resolution quality under Maharashtra Right to Public Services Act (RTS), 2015.",
+                remarks=f"Citizen dispute: {ticket.dispute_reason}",
+                updated_by=ticket.citizen_name or "Citizen",
+                updated_by_role="CITIZEN",
+                department_id=ticket.department_id,
+                timestamp=now_str,
+                is_public=True
+            )
+            db.add(ev)
+            db.commit()
+        except Exception as e:
+            print(f"[Main] Dispute timeline notice: {e}")
 
         AuditLogger.log(
             db=db,
@@ -1024,6 +1205,25 @@ def update_status(
         db.commit()
         db.refresh(ticket)
 
+        try:
+            ev = ComplaintStatusHistory(
+                grievance_id=grievance_id,
+                previous_status=prev_st,
+                new_status="Proposed Resolved",
+                stage_name="Proposed Resolution Submitted",
+                description="Officer marked grievance as Proposed Resolved awaiting citizen confirmation (72h auto-close).",
+                remarks=ticket.resolution_text,
+                updated_by=current_user.name,
+                updated_by_role="OFFICER",
+                department_id=ticket.department_id,
+                timestamp=now_str,
+                is_public=True
+            )
+            db.add(ev)
+            db.commit()
+        except Exception as e:
+            print(f"[Main] Proposed resolution timeline notice: {e}")
+
         AuditLogger.log(
             db=db,
             actor=actor,
@@ -1042,6 +1242,26 @@ def update_status(
 
     db.commit()
     db.refresh(ticket)
+
+    try:
+        stage = "Case Resolved" if payload.status.lower() == "resolved" else "Investigation & Status Progress"
+        ev = ComplaintStatusHistory(
+            grievance_id=grievance_id,
+            previous_status=prev_st,
+            new_status=payload.status,
+            stage_name=stage,
+            description=f"Status transitioned from {prev_st} to {payload.status}.",
+            remarks=payload.resolution_text or payload.citizen_feedback or "Official departmental progress updated.",
+            updated_by="Duty Officer",
+            updated_by_role=actor,
+            department_id=ticket.department_id,
+            timestamp=now_str,
+            is_public=True
+        )
+        db.add(ev)
+        db.commit()
+    except Exception as e:
+        print(f"[Main] Status timeline notice: {e}")
 
     AuditLogger.log(
         db=db,
@@ -1106,6 +1326,26 @@ def confirm_incident_group(
 
     db.commit()
     db.refresh(ticket)
+
+    try:
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        ev = ComplaintStatusHistory(
+            grievance_id=grievance_id,
+            previous_status=ticket.status,
+            new_status=ticket.status,
+            stage_name="Incident Cluster Linked",
+            description=f"Complaint linked with Incident Group {target_group} without merging or removing citizen record.",
+            remarks="Clustered under multilingual duplicate detection monitoring.",
+            updated_by="Duty Officer",
+            updated_by_role="OFFICER",
+            department_id=ticket.department_id,
+            timestamp=now_str,
+            is_public=True
+        )
+        db.add(ev)
+        db.commit()
+    except Exception as e:
+        print(f"[Main] Cluster timeline notice: {e}")
 
     AuditLogger.log(
         db=db,
@@ -1503,13 +1743,48 @@ def health_check():
         "timestamp": datetime.now().isoformat()
     }
 
-# Feature 06 - Autonomous Action Agent Routes
-from actions_router import router as actions_router
-app.include_router(actions_router)
+@app.get("/api/reports/weekly")
+def download_weekly_pdf_report(
+    district: str = "Nanded District",
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin"))
+):
+    """Feature E: Generates and returns weekly AI PDF report for district officers."""
+    from report_generator import generate_weekly_pdf_report
+    pdf_bytes = generate_weekly_pdf_report(db, district_name=district)
+    filename = f"weekly_grievance_report_{datetime.now().strftime('%Y%m%d')}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"attachment; filename={filename}",
+            "Access-Control-Expose-Headers": "Content-Disposition"
+        }
+    )
 
 # MCP Routes (called by TypeScript MCP server)
 from mcp_routes import router as mcp_router
 app.include_router(mcp_router)
+
+# Feature 06: Autonomous Action Agent Router
+from actions_router import router as actions_router
+app.include_router(actions_router)
+print("[Startup] Actions router registered.")
+
+# Feature B: Officer Performance Tracker Router
+from performance_router import router as performance_router
+app.include_router(performance_router)
+print("[Startup] Performance router registered.")
+
+# Multilingual AI Citizen Chatbot Router
+from chatbot_routes import router as chatbot_router
+app.include_router(chatbot_router)
+print("[Startup] AI Citizen Chatbot router registered.")
+
+# Complaint Lifecycle Timeline & Receipt Router
+from timeline_routes import router as timeline_router
+app.include_router(timeline_router)
+print("[Startup] Complaint Timeline & Receipt router registered.")
 
 # Mount static frontend build if present
 from pathlib import Path

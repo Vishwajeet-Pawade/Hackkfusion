@@ -306,6 +306,39 @@ def require_roles(*allowed_roles: str):
     return _checker
 
 
+def require_roles_or_mcp_service(*allowed_roles: str):
+    """
+    Accepts either a valid user session whose role is in allowed_roles OR
+    'Authorization: Bearer <MCP_SERVICE_TOKEN>' via constant-time compare.
+    Disabled when MCP_SERVICE_TOKEN is empty.
+    """
+    allowed = set(allowed_roles)
+
+    def _checker(
+        authorization: Optional[str] = Header(None),
+        db: Session = Depends(get_db),
+    ) -> AuthPrincipal:
+        mcp_token = os.getenv("MCP_SERVICE_TOKEN", "").strip()
+        if mcp_token and authorization and authorization.lower().startswith("bearer "):
+            raw_token = authorization.split(" ", 1)[1].strip()
+            if raw_token and hmac.compare_digest(raw_token, mcp_token):
+                return AuthPrincipal(
+                    user_id="MCP-SERVICE",
+                    role="mcp_service",
+                    name="MCP Service",
+                    username="mcp-service",
+                )
+        principal = get_current_user(authorization=authorization, db=db)
+        if principal.role not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Role '{principal.role}' is not authorized for this resource.",
+            )
+        return principal
+
+    return _checker
+
+
 def mask_ticket_for_developer(ticket_dict: Dict[str, Any]) -> Dict[str, Any]:
     """Masks protected citizen details when tickets are inspected by developer role."""
     if ticket_dict.get("sensitive") or ticket_dict.get("identity_hiding"):

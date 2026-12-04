@@ -84,13 +84,27 @@ export async function fetchCurrentUser() {
 
 // ── Public Master APIs ────────────────────────────────────────────────────────
 export async function fetchCategories() {
-  const res = await fetch(`${API_BASE}/categories`);
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/categories`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch (e) {
+    console.warn('fetchCategories failed:', e);
+    return [];
+  }
 }
 
 export async function fetchDepartments() {
-  const res = await fetch(`${API_BASE}/departments`);
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/departments`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch (e) {
+    console.warn('fetchDepartments failed:', e);
+    return [];
+  }
 }
 
 // ── Grievance APIs ────────────────────────────────────────────────────────────
@@ -232,4 +246,164 @@ export async function expireTicketSla(id) {
     headers: authHeaders(),
   });
   return parseJsonOrThrow(res, 'Failed to expire SLA');
+}
+
+// ── Feature 06 Autonomous Action APIs ─────────────────────────────────────────
+export async function executeActions(grievanceId, payload = { language: 'mr', force_webhook: true }) {
+  const res = await fetch(`${API_BASE}/actions/execute/${encodeURIComponent(grievanceId)}`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Action execution failed');
+}
+
+export async function escalateSLA() {
+  const res = await fetch(`${API_BASE}/actions/escalate-sla`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'SLA escalation failed');
+}
+
+export async function fetchWebhookLogs(grievanceId = null) {
+  const url = grievanceId
+    ? `${API_BASE}/actions/webhooks?grievance_id=${encodeURIComponent(grievanceId)}`
+    : `${API_BASE}/actions/webhooks`;
+  const res = await fetch(url, { headers: authHeaders() });
+  return parseJsonOrThrow(res, 'Failed to fetch webhook logs');
+}
+
+export async function fetchNotificationLogs(grievanceId = null, channel = null) {
+  const params = new URLSearchParams();
+  if (grievanceId) params.append('grievance_id', grievanceId);
+  if (channel) params.append('channel', channel);
+  const q = params.toString();
+  const res = await fetch(`${API_BASE}/actions/notifications${q ? `?${q}` : ''}`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch notification logs');
+}
+
+// ── Officer Performance APIs ──────────────────────────────────────────────────
+export async function fetchOfficerPerformance() {
+  const res = await fetch(`${API_BASE}/performance/officers`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch officer performance');
+}
+
+export async function fetchPerformanceLeaderboard() {
+  const res = await fetch(`${API_BASE}/performance/leaderboard`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch performance leaderboard');
+}
+
+// ── Community Voting APIs ─────────────────────────────────────────────────────
+export async function fetchCommunityFeed(taluka = null) {
+  const url = taluka && taluka !== 'ALL'
+    ? `${API_BASE}/grievances/community-feed?taluka=${encodeURIComponent(taluka)}`
+    : `${API_BASE}/grievances/community-feed`;
+  const res = await fetch(url, { headers: authHeaders() });
+  return parseJsonOrThrow(res, 'Failed to fetch community feed');
+}
+
+export async function upvoteGrievance(id) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(id)}/vote`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to record vote');
+}
+
+// ── Multilingual AI Chatbot & Timeline APIs ───────────────────────────────────
+export async function sendChatMessage(payload) {
+  const res = await fetch(`${API_BASE}/chatbot/message`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Chatbot request failed');
+}
+
+export async function fetchChatSession(sessionId) {
+  const res = await fetch(`${API_BASE}/chatbot/session/${encodeURIComponent(sessionId)}`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to retrieve chat session');
+}
+
+export async function confirmChatbotComplaint(payload) {
+  const res = await fetch(`${API_BASE}/chatbot/confirm`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Confirmation failed');
+}
+
+export async function fetchComplaintTimeline(grievanceId, role = 'citizen') {
+  const res = await fetch(
+    `${API_BASE}/complaints/${encodeURIComponent(grievanceId)}/timeline?role=${encodeURIComponent(role)}`,
+    { headers: authHeaders() }
+  );
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
+}
+
+export async function addTimelineMilestone(grievanceId, payload) {
+  const res = await fetch(`${API_BASE}/complaints/${encodeURIComponent(grievanceId)}/timeline`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to append timeline event');
+}
+
+export async function fetchComplaintReceipt(grievanceId) {
+  const res = await fetch(`${API_BASE}/complaints/${encodeURIComponent(grievanceId)}/receipt`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to generate receipt');
+}
+
+export async function downloadComplaintReceiptPdf(grievanceId) {
+  const url = `${API_BASE}/complaints/${encodeURIComponent(grievanceId)}/receipt/pdf`;
+  const res = await fetch(url, { headers: authHeaders() });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to download receipt PDF');
+  }
+  const blob = await res.blob();
+  const downloadUrl = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = downloadUrl;
+  a.download = `Demo_Receipt_${grievanceId}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.URL.revokeObjectURL(downloadUrl);
+  return true;
+}
+
+// ── Weekly Report Download API ────────────────────────────────────────────────
+export async function downloadWeeklyReport(district = 'Nanded District') {
+  const url = `${API_BASE}/reports/weekly?district=${encodeURIComponent(district)}`;
+  const res = await fetch(url, { headers: authHeaders() });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to generate weekly report');
+  }
+  const blob = await res.blob();
+  const downloadUrl = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = downloadUrl;
+  a.download = `weekly_grievance_report_${new Date().toISOString().slice(0, 10)}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.URL.revokeObjectURL(downloadUrl);
+  return true;
 }

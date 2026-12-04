@@ -67,10 +67,10 @@ class IncidentMatchingPipeline:
     """
 
     # Configurable Thresholds
-    HIGH_CONFIDENCE_THRESHOLD   = 0.82   # Automatic cluster merge
-    MEDIUM_CONFIDENCE_THRESHOLD = 0.60   # Flag for human officer review
-    TEMPORAL_WINDOW_HOURS       = 72.0   # Active incident matching window (3 days)
-    MAX_CANDIDATE_TICKETS       = 30     # Max candidate pool size
+    HIGH_CONFIDENCE_THRESHOLD   = 0.78   # Automatic cluster merge
+    MEDIUM_CONFIDENCE_THRESHOLD = 0.55   # Flag for human officer review
+    TEMPORAL_WINDOW_HOURS       = 72.0   # Active incident matching window (72 hours)
+    MAX_CANDIDATE_TICKETS       = 50     # Max candidate pool size
 
     def __init__(self, embedder: Optional[MultilingualEmbedder] = None):
         self.embedder = embedder or MultilingualEmbedder()

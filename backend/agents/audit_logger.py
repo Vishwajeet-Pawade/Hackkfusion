@@ -1,3 +1,4 @@
+import os
 from datetime import datetime
 from typing import Optional
 from sqlalchemy.orm import Session
@@ -18,13 +19,14 @@ class AuditLogger:
         policy_rule: str,
         reasoning: str,
         confidence: Optional[float] = None,
-        model: str = "gemini-2.5-flash"
+        model: Optional[str] = None
     ) -> AuditLog:
+        resolved_model = model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = AuditLog(
             grievance_id=grievance_id,
             actor=actor,
-            model=model,
+            model=resolved_model,
             confidence=confidence,
             tool_action=tool_action,
             policy_rule=policy_rule,
