@@ -9,6 +9,7 @@ from collections import defaultdict
 from sqlalchemy.orm import Session
 from dotenv import load_dotenv
 from .tracer import trace_step
+from .gemini_config import get_gemini_model, get_gemini_candidate_models
 
 # Ensure environment variables are loaded
 load_dotenv()
@@ -114,7 +115,7 @@ class SLAPredictor:
 
         # Phase 4: LLM Client for Pre-Mortem Explanations
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        self.gemini_model = get_gemini_model()
         self.client = None
         self._init_llm_client()
 
@@ -1080,15 +1081,9 @@ COMPUTED EMPIRICAL FACTS:
 - Computed Delay Risk: {pct_str} (Tier: {tier})
 - Evidence Level: {evidence_phrase} ({breach_count} breaches out of {sample_size} cases, {hist_pct_str} historical breach rate)
 """
-            models_to_try = [self.gemini_model]
-            candidate_models = []
-            seen_m = set()
-            for m in models_to_try:
-                if m and m not in seen_m:
-                    candidate_models.append(m)
-                    seen_m.add(m)
+            candidate_models = get_gemini_candidate_models(self.gemini_model)
 
-            used_model = self.gemini_model
+            used_model = candidate_models[0] if candidate_models else get_gemini_model()
             for m in candidate_models:
                 try:
                     response = self.client.models.generate_content(

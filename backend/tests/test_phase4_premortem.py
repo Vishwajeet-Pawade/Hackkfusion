@@ -428,7 +428,7 @@ def test_scheduler_generates_premortem_for_escalated_ticket(predictor, db_sessio
     assert evaluated.sla_premortem_explanation is not None
     assert evaluated.sla_premortem_explanation.startswith("[ESTIMATE]")
     assert count_sentences(evaluated.sla_premortem_explanation) == 2
-    assert evaluated.sla_premortem_actor in ("Template Fallback", "gemini-3.5-flash", "gemini-3.8-flash", "gemini-2.5-flash")
+    assert evaluated.sla_premortem_actor in ("Template Fallback", "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash", "gemini-2.5-flash", predictor.gemini_model)
     assert "responsible department" in evaluated.sla_premortem_explanation.lower()
     assert "assigned owner" in evaluated.sla_premortem_explanation.lower()
 

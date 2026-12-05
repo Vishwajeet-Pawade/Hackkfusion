@@ -13,6 +13,7 @@ if _backend_dir not in sys.path:
 from models import Category
 from .tracer import trace_step
 from .sensitivity_guard import has_bribery_signal, resolve_corruption_category
+from .gemini_config import get_gemini_model, get_gemini_candidate_models
 
 class IntakeAgent:
     """
@@ -31,7 +32,7 @@ class IntakeAgent:
     def __init__(self, db: Optional[Session] = None):
         self.db = db
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        self.model_name = get_gemini_model()
         self._network_offline = False
         self._init_client()
 
@@ -177,11 +178,8 @@ Return ONLY a valid JSON object with the following fields:
 """
                 contents.append(prompt)
 
-                # Try preferred model (configured in .env e.g. gemini-2.5-flash), with fallback to active flash model
-                candidate_models = [self.model_name]
-                for fallback_m in ["gemini-2.5-flash-lite"]:
-                    if fallback_m not in candidate_models:
-                        candidate_models.append(fallback_m)
+                # Try GEMINI_MODEL first, then optional GEMINI_FALLBACK_MODEL / default
+                candidate_models = get_gemini_candidate_models(self.model_name)
 
                 response = None
                 for candidate_model in candidate_models:
@@ -432,9 +430,7 @@ Return ONLY a valid JSON object with the following fields:
             f"Transcript:\n{raw}"
         )
 
-        candidate_models = [self.model_name]
-        if "gemini-2.5-flash" not in candidate_models:
-            candidate_models.append("gemini-2.5-flash")
+        candidate_models = get_gemini_candidate_models(self.model_name)
 
         for candidate in candidate_models:
             try:

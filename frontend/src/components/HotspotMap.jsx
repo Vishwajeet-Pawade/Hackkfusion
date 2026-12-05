@@ -110,6 +110,11 @@ export default function HotspotMap({ onViewDetails }) {
   const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const onViewDetailsRef = useRef(onViewDetails);
+  const ticketsByIdRef = useRef({});
+  useEffect(() => {
+    onViewDetailsRef.current = onViewDetails;
+  }, [onViewDetails]);
 
   // Load live complaints
   const loadGrievances = async () => {
@@ -149,7 +154,20 @@ export default function HotspotMap({ onViewDetails }) {
     layerGroupRef.current = layerGroup;
     mapInstanceRef.current = map;
 
+    const handlePopupClick = (e) => {
+      const btn = e.target?.closest?.('[data-view-ticket]');
+      if (!btn) return;
+      const gid = btn.getAttribute('data-view-ticket');
+      const ticketObj = ticketsByIdRef.current[gid];
+      if (ticketObj && onViewDetailsRef.current) {
+        onViewDetailsRef.current(ticketObj);
+      }
+    };
+    const containerEl = mapContainerRef.current;
+    containerEl?.addEventListener('click', handlePopupClick);
+
     return () => {
+      containerEl?.removeEventListener('click', handlePopupClick);
       map.remove();
       mapInstanceRef.current = null;
     };
@@ -263,7 +281,9 @@ export default function HotspotMap({ onViewDetails }) {
     });
 
     // 2. Draw Individual Complaint Pins
+    const nextById = {};
     filteredTickets.forEach((ticket, idx) => {
+      if (ticket.grievance_id) nextById[ticket.grievance_id] = ticket;
       const coords = getCoordinatesForTicket(ticket, idx);
       const icon = createPinIcon(ticket.priority);
       const marker = L.marker(coords, { icon });
@@ -322,12 +342,27 @@ export default function HotspotMap({ onViewDetails }) {
           <div style="margin-top: 6px; padding-top: 6px; border-top: 1px solid #f1f5f9; font-size: 11px; color: #475569;">
             📍 ${ticket.broad_location_taluka || 'Nanded'} · ${ticket.broad_location_locality || 'District Area'}
           </div>
+          ${onViewDetailsRef.current ? `
+            <button type="button" data-view-ticket="${ticket.grievance_id}" style="
+              margin-top: 8px;
+              width: 100%;
+              padding: 6px 10px;
+              background-color: #0f172a;
+              color: #ffffff;
+              border: none;
+              border-radius: 6px;
+              font-size: 11px;
+              font-weight: 700;
+              cursor: pointer;
+            ">View in detail</button>
+          ` : ''}
         </div>
       `;
 
       marker.bindPopup(popupContent);
       marker.addTo(layerGroup);
     });
+    ticketsByIdRef.current = nextById;
 
   }, [filteredTickets, hotspots]);
 

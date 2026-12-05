@@ -471,3 +471,107 @@ def test_part3_8_officer_department_isolation(db_session, citizen_session, offic
         headers=officer_headers,
         json={"stage_name": "Check", "description": "Unauthorized update"},
     ).status_code == 403
+
+
+def test_officer_detail_held_normal_and_cross_dept_403(db_session, citizen_session, officer_headers):
+    client = TestClient(main.app)
+
+    # Normal routine ticket in D001
+    r_norm = client.post(
+        "/api/grievances",
+        headers=citizen_session["headers"],
+        json={
+            "complaint_text": "माझ्या रस्त्यावर मोठा खड्डा आहे, कृपया दुरुस्त करा.",
+            "category_id": "C001",
+            "broad_location_taluka": "Nanded",
+            "broad_location_locality": "Station Road",
+        },
+    )
+    assert r_norm.status_code == 201, r_norm.text
+    norm_id = r_norm.json()["grievance_id"]
+    assert r_norm.json()["department_id"] == "D001"
+
+    # Held/protected ticket routed to another department (C024/C026/C017 -> check actual dept & create matching officer)
+    r_held = client.post(
+        "/api/grievances",
+        headers=citizen_session["headers"],
+        json={
+            "complaint_text": "तहसील अधिकारी रिश्वत मांग रहा है, मेरा फोन 9876543210 है।",
+            "citizen_name": "Ramesh Sharma",
+            "broad_location_taluka": "Mukhed",
+            "broad_location_locality": "Tehsil Market",
+            "gps_latitude": 18.7042,
+            "gps_longitude": 77.3692,
+        },
+    )
+    assert r_held.status_code == 201, r_held.text
+    held_data = r_held.json()
+    held_id = held_data["grievance_id"]
+    held_dept = held_data["department_id"]
+    assert held_data["policy_gate_status"] == "HUMAN_REVIEW_REQUIRED"
+    assert held_data["sensitive"] is True
+    assert held_dept != "D001"
+
+    # Create an officer in held_dept
+    other_off = User(
+        user_id=f"USR-OFF-{uuid.uuid4().hex[:8].upper()}",
+        role="officer",
+        name="Dept Held Officer",
+        username=f"off_held_{uuid.uuid4().hex[:6]}",
+        department_id=held_dept,
+        password_hash=hash_password("HeldPass#123"),
+        is_active=True,
+        created_by="PYTEST",
+        created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    )
+    db_session.add(other_off)
+    db_session.commit()
+    held_off_tok = create_auth_session(
+        db_session,
+        AuthPrincipal(
+            user_id=other_off.user_id,
+            role="officer",
+            name=other_off.name,
+            username=other_off.username,
+            department_id=held_dept,
+        ),
+    )
+    held_off_headers = {"Authorization": f"Bearer {held_off_tok}"}
+
+    # 1. Officer opens normal ticket of their own department (D001)
+    d_norm = client.get(f"/api/grievances/{norm_id}", headers=officer_headers)
+    assert d_norm.status_code == 200, d_norm.text
+    norm_detail = d_norm.json()
+    assert norm_detail["grievance_id"] == norm_id
+    assert norm_detail["policy_gate_reason"] is not None
+    assert norm_detail["ai_confidence"] is not None
+    assert norm_detail["original_text"] is not None
+    assert client.get(f"/api/grievances/{norm_id}/evidence", headers=officer_headers).status_code == 200
+    assert client.get(f"/api/complaints/{norm_id}/timeline", headers=officer_headers).status_code == 200
+
+    # 2. Officer opens held/protected ticket of their own department (held_dept)
+    d_held = client.get(f"/api/grievances/{held_id}", headers=held_off_headers)
+    assert d_held.status_code == 200, d_held.text
+    held_detail = d_held.json()
+    assert held_detail["grievance_id"] == held_id
+    assert held_detail["policy_gate_status"] == "HUMAN_REVIEW_REQUIRED"
+    assert held_detail["citizen_name"] == "[ANONYMOUS_CITIZEN]"
+    assert "9876543210" not in (held_detail["complaint_text"] or "")
+    assert "9876543210" not in (held_detail["original_text"] or "")
+    assert held_detail["photo_url"] is None
+    assert held_detail["gps_latitude"] is None
+    assert held_detail["gps_longitude"] is None
+    assert client.get(f"/api/grievances/{held_id}/evidence", headers=held_off_headers).status_code == 200
+    assert client.get(f"/api/complaints/{held_id}/timeline", headers=held_off_headers).status_code == 200
+
+    # 3. Officer (D001) gets 403 for another department's held ticket, and held_dept officer gets 403 for D001
+    assert client.get(f"/api/grievances/{held_id}", headers=officer_headers).status_code == 403
+    assert client.get(f"/api/grievances/{held_id}/evidence", headers=officer_headers).status_code == 403
+    assert client.get(f"/api/grievances/{norm_id}", headers=held_off_headers).status_code == 403
+    assert client.get(f"/api/grievances/{norm_id}/evidence", headers=held_off_headers).status_code == 403
+
+    # 4. Admin opens detail for BOTH held and normal tickets across departments
+    adm_tok = create_auth_session(db_session, AuthPrincipal(user_id="ENV-ADMIN", role="admin", name="Admin", username="adm_detail"))
+    adm_headers = {"Authorization": f"Bearer {adm_tok}"}
+    assert client.get(f"/api/grievances/{held_id}", headers=adm_headers).status_code == 200
+    assert client.get(f"/api/grievances/{norm_id}", headers=adm_headers).status_code == 200

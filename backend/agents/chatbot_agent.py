@@ -16,6 +16,7 @@ from .tracer import trace_step
 from .rag_duplicate_agent import RAGDuplicateAgent
 from .sensitivity_guard import assess_sensitivity, has_bribery_signal, resolve_corruption_category
 from .incident_extractor import extract_structured_incident
+from .gemini_config import get_gemini_model, get_gemini_candidate_models
 
 _PLACEHOLDER_VALUES = {
     "", "null", "none", "unknown", "n/a", "na", "not specified", "unspecified",
@@ -51,7 +52,7 @@ class ChatbotAgent:
     def __init__(self, db: Optional[Session] = None):
         self.db = db
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        self.model_name = get_gemini_model()
         self.rag_agent = RAGDuplicateAgent()
         self._init_client()
 
@@ -423,10 +424,7 @@ Extract and reply strictly in valid JSON format matching this schema:
 """
         # Call Gemini client with resilient candidate fallback
         if self.client:
-            candidate_models = [self.model_name]
-            for m in ["gemini-2.5-flash", "gemini-2.5-flash-lite"]:
-                if m not in candidate_models:
-                    candidate_models.append(m)
+            candidate_models = get_gemini_candidate_models(self.model_name)
 
             for candidate in candidate_models:
                 try:

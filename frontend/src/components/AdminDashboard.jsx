@@ -4,9 +4,12 @@ import {
   CheckCircle2, Ban, AlertTriangle, Building2, Edit3, KeyRound, X
 } from 'lucide-react';
 import {
-  fetchLiveGrievances, fetchAuditLogs, fetchAdminOfficers,
-  createOfficerAccount, toggleOfficerStatus, updateOfficerAccount, resetOfficerPassword
+  fetchLiveGrievances, fetchGrievanceById, fetchAuditLogs, fetchAdminOfficers,
+  createOfficerAccount, toggleOfficerStatus, updateOfficerAccount, resetOfficerPassword,
+  assignGrievance, updateGrievanceStatus, confirmIncidentGroup
 } from '../api';
+import { TicketReportCard } from './OfficerDashboard';
+import LocationDetailsModal from './LocationDetailsModal';
 
 export default function AdminDashboard({ departments = [] }) {
   const [tab, setTab] = useState('tickets'); // 'tickets' | 'officers' | 'audit'
@@ -28,6 +31,114 @@ export default function AdminDashboard({ departments = [] }) {
   const [editForm, setEditForm] = useState({ name: '', department_id: '', phone: '', username: '' });
   const [resetPwOfficer, setResetPwOfficer] = useState(null);
   const [newPasswordInput, setNewPasswordInput] = useState('');
+
+  // Admin ticket detail & actions
+  const [selectedTicketDetail, setSelectedTicketDetail] = useState(null);
+  const [detailTargetId, setDetailTargetId] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState(null);
+  const [selectedLocationTicket, setSelectedLocationTicket] = useState(null);
+  const [reassignModal, setReassignModal] = useState(null);
+  const [targetDept, setTargetDept] = useState('');
+  const [officerNotes, setOfficerNotes] = useState('');
+  const [resolveModal, setResolveModal] = useState(null);
+  const [resolutionText, setResolutionText] = useState('');
+
+  const openTicketDetail = async (ticketOrId) => {
+    const gid = typeof ticketOrId === 'string' ? ticketOrId : ticketOrId?.grievance_id;
+    if (!gid) {
+      setDetailError('Missing grievance ID for detail view.');
+      setSelectedTicketDetail(null);
+      setDetailTargetId('__error__');
+      return;
+    }
+    setDetailTargetId(gid);
+    setDetailError(null);
+    setDetailLoading(true);
+    setSelectedTicketDetail(typeof ticketOrId === 'object' ? ticketOrId : null);
+    try {
+      const fresh = await fetchGrievanceById(gid);
+      setSelectedTicketDetail(fresh);
+    } catch (err) {
+      setDetailError(err?.message || `Failed to load details for ${gid}.`);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const closeTicketDetail = () => {
+    setSelectedTicketDetail(null);
+    setDetailTargetId(null);
+    setDetailError(null);
+    setDetailLoading(false);
+  };
+
+  const handleAdminAssignSubmit = async () => {
+    if (!reassignModal || !targetDept) return;
+    try {
+      const updated = await assignGrievance(reassignModal.grievance_id, {
+        department_id: targetDept,
+        officer_notes: officerNotes,
+      });
+      if (selectedTicketDetail?.grievance_id === reassignModal.grievance_id) {
+        setSelectedTicketDetail(updated);
+      }
+      setReassignModal(null);
+      setTargetDept('');
+      setOfficerNotes('');
+      await loadAll();
+    } catch (err) {
+      setMsg(err?.message || 'Failed to reassign ticket.');
+    }
+  };
+
+  const handleAdminResolveSubmit = async () => {
+    if (!resolveModal || !resolutionText.trim()) return;
+    try {
+      const updated = await updateGrievanceStatus(resolveModal.grievance_id, {
+        status: 'Resolved',
+        actor: 'HUMAN_OFFICER',
+        resolution_text: resolutionText,
+      });
+      if (selectedTicketDetail?.grievance_id === resolveModal.grievance_id) {
+        setSelectedTicketDetail(updated);
+      }
+      setResolveModal(null);
+      setResolutionText('');
+      await loadAll();
+    } catch (err) {
+      setMsg(err?.message || 'Failed to update status.');
+    }
+  };
+
+  const handleAdminStatusChange = async (ticket, newStatus) => {
+    try {
+      const updated = await updateGrievanceStatus(ticket.grievance_id, {
+        status: newStatus,
+        actor: 'HUMAN_OFFICER',
+      });
+      if (selectedTicketDetail?.grievance_id === ticket.grievance_id) {
+        setSelectedTicketDetail(updated);
+      }
+      await loadAll();
+    } catch (err) {
+      setMsg(err?.message || 'Failed to update status.');
+    }
+  };
+
+  const handleAdminConfirmGroup = async (ticket) => {
+    try {
+      const target = ticket.suggested_incident_id || `INC-${ticket.grievance_id}`;
+      const updated = await confirmIncidentGroup(ticket.grievance_id, { incident_group_id: target });
+      if (selectedTicketDetail?.grievance_id === ticket.grievance_id) {
+        setSelectedTicketDetail(updated);
+      }
+      setMsg(`Incident group ${target} confirmed.`);
+      await loadAll();
+    } catch (err) {
+      setMsg(err?.message || 'Failed to confirm incident group.');
+    }
+  };
 
   useEffect(() => {
     if (!offDept && departments.length > 0) {
@@ -201,6 +312,30 @@ export default function AdminDashboard({ departments = [] }) {
         <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-xs text-slate-500">
           Loading admin console...
         </div>
+      ) : (selectedTicketDetail || detailTargetId || detailError || detailLoading) ? (
+        <TicketReportCard
+          ticket={selectedTicketDetail}
+          departments={departments}
+          detailLoading={detailLoading}
+          detailError={detailError}
+          onRetry={() => detailTargetId && detailTargetId !== '__error__' && openTicketDetail(selectedTicketDetail || detailTargetId)}
+          onBack={() => { closeTicketDetail(); loadAll(); }}
+          onViewLocation={setSelectedLocationTicket}
+          onResolve={setResolveModal}
+          onReassign={setReassignModal}
+          onAudit={async (gid) => {
+            closeTicketDetail();
+            setTab('audit');
+            try {
+              const logs = await fetchAuditLogs({ grievance_id: gid, limit: 150 });
+              setAuditLogs(logs || []);
+            } catch {
+              // ignore
+            }
+          }}
+          onConfirmGroup={handleAdminConfirmGroup}
+          onStatusChange={handleAdminStatusChange}
+        />
       ) : tab === 'tickets' ? (
         <div className="bg-white rounded-xl border border-slate-300 overflow-x-auto shadow-xs">
           <table className="w-full text-xs text-left">
@@ -213,6 +348,7 @@ export default function AdminDashboard({ departments = [] }) {
                 <th className="px-4 py-3">Stars</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">SLA Due / Risk</th>
+                <th className="px-4 py-3 text-right">Details</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -249,11 +385,20 @@ export default function AdminDashboard({ departments = [] }) {
                       </span>
                     )}
                   </td>
+                  <td className="px-4 py-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => openTicketDetail(t)}
+                      className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <FileText size={12} /> View in detail
+                    </button>
+                  </td>
                 </tr>
               ))}
               {tickets.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">No live tickets yet.</td>
+                  <td colSpan={8} className="px-4 py-8 text-center text-slate-500">No live tickets yet.</td>
                 </tr>
               )}
             </tbody>
@@ -535,6 +680,60 @@ export default function AdminDashboard({ departments = [] }) {
             </div>
           </form>
         </div>
+      )}
+
+      {/* Reassign Modal */}
+      {reassignModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setReassignModal(null)} />
+          <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-sm p-6 border border-slate-300">
+            <h2 className="font-bold text-slate-900 text-base mb-1">Assign / Reassign Department</h2>
+            <p className="text-xs text-slate-500 mb-4">Case ID: <strong>{reassignModal.grievance_id}</strong></p>
+            <select value={targetDept} onChange={e => setTargetDept(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 mb-3 outline-none focus:ring-2 focus:ring-blue-600">
+              <option value="">Select Target Department</option>
+              {departments.map(d => (
+                <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
+              ))}
+            </select>
+            <textarea value={officerNotes} onChange={e => setOfficerNotes(e.target.value)}
+              placeholder="Officer instruction / transfer notes..." rows={3}
+              className="w-full border border-slate-300 rounded-lg p-2.5 text-xs text-slate-800 mb-4 outline-none focus:ring-2 focus:ring-blue-600 resize-none" />
+            <div className="flex gap-2 justify-end">
+              <button type="button" onClick={() => setReassignModal(null)}
+                className="px-4 py-2 text-xs font-bold border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer">Cancel</button>
+              <button type="button" onClick={handleAdminAssignSubmit}
+                className="px-4 py-2 text-xs bg-blue-800 hover:bg-blue-900 text-white rounded-lg font-bold cursor-pointer shadow-xs">Confirm Transfer</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Resolve Modal */}
+      {resolveModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setResolveModal(null)} />
+          <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-sm p-6 border border-slate-300">
+            <h2 className="font-bold text-slate-900 text-base mb-1">Complete Grievance Resolution</h2>
+            <p className="text-xs text-slate-500 mb-4">Case ID: <strong>{resolveModal.grievance_id}</strong></p>
+            <textarea value={resolutionText} onChange={e => setResolutionText(e.target.value)}
+              placeholder="Record official department action taken for redressal..." rows={4}
+              className="w-full border border-slate-300 rounded-lg p-2.5 text-xs text-slate-800 mb-4 outline-none focus:ring-2 focus:ring-emerald-600 resize-none font-medium" />
+            <div className="flex gap-2 justify-end">
+              <button type="button" onClick={() => setResolveModal(null)}
+                className="px-4 py-2 text-xs font-bold border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer">Cancel</button>
+              <button type="button" onClick={handleAdminResolveSubmit}
+                className="px-4 py-2 text-xs bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold cursor-pointer shadow-xs">Confirm Resolution</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedLocationTicket && (
+        <LocationDetailsModal
+          ticket={selectedLocationTicket}
+          onClose={() => setSelectedLocationTicket(null)}
+        />
       )}
     </div>
   );

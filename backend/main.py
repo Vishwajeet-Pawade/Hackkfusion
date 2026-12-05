@@ -46,6 +46,7 @@ from agents.priority_scorer import PriorityScorer, compute_priority
 from agents.sensitivity_guard import assess_sensitivity, has_bribery_signal, resolve_corruption_category
 from agents.incident_extractor import extract_structured_incident
 from agents.tracer import get_tracer
+from agents.gemini_config import get_gemini_model
 
 # Initialize AI Agents
 intake_agent = IntakeAgent()
@@ -445,6 +446,8 @@ def get_grievance_by_id(
         # Check history table as fallback for officer/admin/developer
         hist = db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id == grievance_id).first()
         if hist:
+            if current_user.role == "officer" and (not current_user.department_id or hist.department_id != current_user.department_id):
+                raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
             return hist
         raise HTTPException(status_code=404, detail="Grievance not found")
 
@@ -703,7 +706,7 @@ def create_grievance_internal(
                     "broad_location_taluka": payload.broad_location_taluka,
                 },
                 metadata={
-                    "model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                    "model": get_gemini_model(),
                 },
                 name_hint=eff_citizen_name,
                 locality_hint=payload.broad_location_locality,
@@ -731,7 +734,7 @@ def create_grievance_internal(
             english_text = complaint_raw
         confidence = intake_data.get("ai_confidence", 0.90)
         category_id = payload.category_id or intake_data.get("category_id_suggestion") or "C001"
-        pipeline_trace.add_metadata({"model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"), "confidence": confidence})
+        pipeline_trace.add_metadata({"model": get_gemini_model(), "confidence": confidence})
 
         district = (payload.district or intake_data.get("district_suggestion") or "Nanded").strip()
         taluka = (payload.broad_location_taluka or intake_data.get("broad_location_taluka") or district or "Nanded").strip()
@@ -1385,7 +1388,7 @@ def create_grievance_internal(
                 "status": live_ticket.status,
             },
             metadata={
-                "model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                "model": get_gemini_model(),
                 "confidence": confidence,
                 "policy_rule": policy_status,
             },
@@ -1831,7 +1834,7 @@ def dispatch_work_order(
     work_order_id = f"WO-{uuid.uuid4().hex[:8].upper()}"
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    model_name = "gemini-2.5-flash"
+    model_name = get_gemini_model()
     conf = 0.95
     sla_risk = None
     sla_sample = None

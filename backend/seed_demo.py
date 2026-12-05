@@ -104,6 +104,7 @@ def seed_demo(db_path: Optional[str] = None) -> dict:
         "officers_skipped": [],
         "complaints_created": [],
         "complaints_skipped": [],
+        "accounts": [],
     }
 
     with TestClient(main.app) as client:
@@ -140,11 +141,13 @@ def seed_demo(db_path: Optional[str] = None) -> dict:
                     )
                 citizen_token = signup_res.json()["token"]
                 summary["citizen_created"] = True
+                summary["accounts"].append(("citizen", citizen_phone, "-", "created"))
                 if citizen_pw_random:
                     print(f"[seed_demo] Created citizen '{citizen_phone}' with one-time password: {citizen_pw}")
                 else:
                     print(f"[seed_demo] Created citizen '{citizen_phone}' (using DEMO_CITIZEN_PASSWORD).")
             else:
+                summary["accounts"].append(("citizen", citizen_phone, "-", "existing"))
                 citizen_token = create_auth_session(
                     db,
                     AuthPrincipal(
@@ -164,6 +167,7 @@ def seed_demo(db_path: Optional[str] = None) -> dict:
                 existing_off = db.query(User).filter(User.username == norm_u).first()
                 if existing_off is not None:
                     summary["officers_skipped"].append(uname)
+                    summary["accounts"].append(("officer", uname, dept_id, "existing"))
                     print(f"[seed_demo] Officer '{uname}' ({dept_id}) already exists; skipping.")
                     continue
                 off_res = client.post(
@@ -181,6 +185,7 @@ def seed_demo(db_path: Optional[str] = None) -> dict:
                         f"Officer creation failed for {uname} ({off_res.status_code}): {off_res.text}"
                     )
                 summary["officers_created"].append(uname)
+                summary["accounts"].append(("officer", uname, dept_id, "created"))
                 if officer_pw_random:
                     print(f"[seed_demo] Created officer '{uname}' ({dept_id}) with one-time password: {officer_pw}")
                 else:
@@ -334,6 +339,12 @@ def seed_demo(db_path: Optional[str] = None) -> dict:
                     raise RuntimeError(f"Complaint 4 failed ({r4.status_code}): {r4.text}")
                 c4_id = r4.json()["grievance_id"]
                 summary["complaints_created"].append(("streetlight_bhokar", c4_id))
+
+    print("\n[seed_demo] Demo Accounts Summary (passwords in backend/.env):")
+    print(f"{'Role':<10} | {'Username':<20} | {'Department':<12} | {'Status'}")
+    print("-" * 60)
+    for role_name, uname, dept, st in summary["accounts"]:
+        print(f"{role_name:<10} | {uname:<20} | {dept:<12} | {st}")
 
     return summary
 

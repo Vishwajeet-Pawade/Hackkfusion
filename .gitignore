@@ -15,6 +15,7 @@ backend/models_cache/
 # Environment files
 .env
 backend/.env
+backend/DEMO_ACCOUNTS.local.md
 frontend/.env.local
 *.env
 

@@ -58,3 +58,34 @@ Run the comprehensive test suite verifying all 8+ REST endpoints, CSV ingestion,
 ```powershell
 backend\.venv\Scripts\python.exe backend\verify_backend.py
 ```
+
+---
+
+## 11. Demo Accounts
+
+| Role | Username | Department | Where the password comes from |
+|---|---|---|---|
+| Citizen | `9823001122` | - | `DEMO_CITIZEN_PASSWORD` in `backend/.env` |
+| Officer | `demo_officer_d001` | `D001` Roads | `DEMO_OFFICER_PASSWORD` in `backend/.env` |
+| Officer | `demo_officer_d016` | `D016` Public Safety | `DEMO_OFFICER_PASSWORD` in `backend/.env` |
+| Officer | `demo_officer_d020` | `D020` District Coordination | `DEMO_OFFICER_PASSWORD` in `backend/.env` |
+| Admin | From `ADMIN_USERNAME` in `backend/.env` | All Departments | Password hash generated with the `getpass` command below (`ADMIN_PASSWORD_HASH`); choose **Other** on the login screen |
+| Developer | From `DEV_USERNAME` in `backend/.env` | System Console | Password hash generated with the `getpass` command below (`DEV_PASSWORD_HASH`); choose **Other** on the login screen |
+
+Generate password hashes for `ADMIN_PASSWORD_HASH` and `DEV_PASSWORD_HASH` (run from `hackfusion/`):
+```powershell
+backend\.venv\Scripts\python.exe -c "import getpass, sys; sys.path.insert(0, 'backend'); from auth import hash_password; print(hash_password(getpass.getpass('Password: ')))"
+```
+
+### Step-by-Step Setup
+1. Set `DEMO_CITIZEN_PASSWORD` and `DEMO_OFFICER_PASSWORD` (plus `ADMIN_USERNAME` / `ADMIN_PASSWORD_HASH` and `DEV_USERNAME` / `DEV_PASSWORD_HASH`) in `backend/.env`.
+2. Run the idempotent seeder once:
+   ```powershell
+   backend\.venv\Scripts\python.exe backend\seed_demo.py
+   ```
+3. Start the backend server:
+   ```powershell
+   cd backend
+   .venv\Scripts\uvicorn main:app --host 0.0.0.0 --port 8000
+   ```
+4. Open the portal and sign in using **Citizen**, **Officer**, or **Other** (for Admin/Developer).

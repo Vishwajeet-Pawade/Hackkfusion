@@ -12,6 +12,7 @@ from models import Category, Department, LiveGrievance
 from action_models import ActionWebhookLog, ActionNotificationLog
 from .audit_logger import AuditLogger
 from .tracer import trace_step
+from .gemini_config import get_gemini_model, get_gemini_candidate_models
 
 
 class ActionAgent:
@@ -21,13 +22,13 @@ class ActionAgent:
     - Resolves designated default_assignee & mock_webhook_id dynamically from CSV-ingested DB.
     - Dispatches webhooks (live EXTERNAL_WEBHOOK_URL if configured in .env, else internal mock).
     - Delivers real-time simulated Email & WhatsApp status updates (multilingual + PII-masked).
-    - Uses Gemini 2.5 Flash function-calling when GEMINI_API_KEY is available, with deterministic
+    - Uses Gemini function-calling when GEMINI_API_KEY is available, with deterministic
       safety-enforced fallback.
     """
 
     def __init__(self):
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        self.model_name = get_gemini_model()
         self.external_webhook_url = os.getenv("EXTERNAL_WEBHOOK_URL", "").strip()
         self.client = None
         if self.api_key and not self.api_key.startswith("your_"):
@@ -81,21 +82,23 @@ class ActionAgent:
 
         if self.client:
             lang_name = "Marathi" if lang == "mr" else "Hindi"
-            try:
-                resp = self.client.models.generate_content(
-                    model=self.model_name,
-                    contents=(
-                        f"Translate this official district grievance status/resolution notice accurately into {lang_name}. "
-                        f"Preserve any grievance IDs, department codes, numbers, and dates verbatim. Return ONLY the translated text.\n\n"
-                        f"{text}"
-                    ),
-                )
-                if resp and getattr(resp, "text", None):
-                    out = resp.text.strip()
-                    if out:
-                        return out
-            except Exception as e:
-                print(f"[ActionAgent] Notification translation fallback to English: {e}")
+            for candidate_model in get_gemini_candidate_models(self.model_name):
+                try:
+                    resp = self.client.models.generate_content(
+                        model=candidate_model,
+                        contents=(
+                            f"Translate this official district grievance status/resolution notice accurately into {lang_name}. "
+                            f"Preserve any grievance IDs, department codes, numbers, and dates verbatim. Return ONLY the translated text.\n\n"
+                            f"{text}"
+                        ),
+                    )
+                    if resp and getattr(resp, "text", None):
+                        out = resp.text.strip()
+                        if out:
+                            return out
+                except Exception as e:
+                    print(f"[ActionAgent] Notification translation fallback to English ({candidate_model}): {e}")
+                    continue
 
         return text
 
@@ -407,7 +410,7 @@ class ActionAgent:
         return created
 
     def _select_tools_with_gemini(self, ticket: LiveGrievance) -> Dict[str, Any]:
-        """Uses Gemini 2.5 Flash function-calling to decide which action tools to run."""
+        """Uses Gemini (GEMINI_MODEL) function-calling to decide which action tools to run."""
         if not self.client:
             return {"used_llm": False, "selected_tools": ["assign", "webhook", "notify"]}
 
@@ -427,26 +430,28 @@ class ActionAgent:
                 "rationale": rationale,
             }
 
-        try:
-            prompt = (
-                f"You are the Autonomous Action Executor for District Grievance AI.\n"
-                f"Ticket {ticket.grievance_id}: policy_gate_status={ticket.policy_gate_status}, "
-                f"sensitive={ticket.sensitive}, priority={ticket.priority}, "
-                f"sla_breach_risk={ticket.sla_breach_risk}.\n"
-                f"Call `plan_backend_actions` to choose which tools to run. "
-                f"Always send status notifications; dispatch webhook if AUTO_ROUTED or SLA risk; "
-                f"never auto-close sensitive cases."
-            )
-            response = self.client.models.generate_content(
-                model=self.model_name,
-                contents=prompt,
-                config={"tools": [plan_backend_actions]},
-            )
-            if response.function_calls:
-                args = dict(response.function_calls[0].args)
-                return {"used_llm": True, "plan": args}
-        except Exception as e:
-            print(f"[ActionAgent] Gemini tool-calling fallback: {e}")
+        prompt = (
+            f"You are the Autonomous Action Executor for District Grievance AI.\n"
+            f"Ticket {ticket.grievance_id}: policy_gate_status={ticket.policy_gate_status}, "
+            f"sensitive={ticket.sensitive}, priority={ticket.priority}, "
+            f"sla_breach_risk={ticket.sla_breach_risk}.\n"
+            f"Call `plan_backend_actions` to choose which tools to run. "
+            f"Always send status notifications; dispatch webhook if AUTO_ROUTED or SLA risk; "
+            f"never auto-close sensitive cases."
+        )
+        for candidate_model in get_gemini_candidate_models(self.model_name):
+            try:
+                response = self.client.models.generate_content(
+                    model=candidate_model,
+                    contents=prompt,
+                    config={"tools": [plan_backend_actions]},
+                )
+                if response.function_calls:
+                    args = dict(response.function_calls[0].args)
+                    return {"used_llm": True, "plan": args}
+            except Exception as e:
+                print(f"[ActionAgent] Gemini tool-calling fallback ({candidate_model}): {e}")
+                continue
 
         return {"used_llm": False, "selected_tools": ["assign", "webhook", "notify"]}
 

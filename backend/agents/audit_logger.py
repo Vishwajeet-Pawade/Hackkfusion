@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Optional
 from sqlalchemy.orm import Session
 from models import AuditLog
+from .gemini_config import get_gemini_model
 
 class AuditLogger:
     """
@@ -23,7 +24,7 @@ class AuditLogger:
         sample_size: Optional[int] = None,
         model: Optional[str] = None
     ) -> AuditLog:
-        resolved_model = model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        resolved_model = model or get_gemini_model()
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = AuditLog(
             grievance_id=grievance_id,

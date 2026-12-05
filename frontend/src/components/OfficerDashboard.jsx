@@ -14,7 +14,7 @@ import ComplaintTimeline from './ComplaintTimeline';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
 import { resolveLocationName } from '../utils/locationResolver';
 import {
-  fetchLiveGrievances, confirmIncidentGroup, assignGrievance,
+  fetchLiveGrievances, fetchGrievanceById, confirmIncidentGroup, assignGrievance,
   updateGrievanceStatus, fetchAuditLogs, fetchClusterReport, fetchClusterMembers,
   downloadWeeklyReport
 } from '../api';
@@ -87,14 +87,75 @@ function StarsBadge({ stars = 1 }) {
 }
 
 // ── Full Report Card (Level 3: Individual Grievance View) ─────────────────────
-function TicketReportCard({ ticket, onBack, onViewLocation, onResolve, onReassign, onAudit, onConfirmGroup, onStatusChange }) {
+export function TicketReportCard({
+  ticket,
+  departments = [],
+  detailLoading = false,
+  detailError = null,
+  onRetry,
+  onBack,
+  onViewLocation,
+  onResolve,
+  onReassign,
+  onAudit,
+  onConfirmGroup,
+  onStatusChange,
+}) {
   const [showReceiptModal, setShowReceiptModal] = useState(false);
+
+  if (detailError && !ticket) {
+    return (
+      <div className="bg-white rounded-xl border border-rose-300 shadow-sm p-6 space-y-4">
+        <div className="flex items-center gap-3 text-rose-900">
+          <AlertTriangle size={20} className="text-rose-600 flex-shrink-0" />
+          <div>
+            <h2 className="text-base font-bold">Unable to Open Grievance Details</h2>
+            <p className="text-xs text-rose-800 mt-0.5">{detailError}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            className="px-4 py-2 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer inline-flex items-center gap-1.5"
+          >
+            <ArrowLeft size={14} /> Back to Queue
+          </button>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="px-4 py-2 text-xs font-bold bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-lg cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <RefreshCw size={14} /> Retry
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!ticket) {
+    return (
+      <div className="bg-white rounded-xl border border-slate-300 shadow-sm p-10 flex items-center justify-center text-xs text-slate-600">
+        <RefreshCw size={18} className="animate-spin mr-2 text-blue-700" /> Loading full complaint dossier...
+      </div>
+    );
+  }
+
   const isSensitive  = Boolean(ticket.sensitive || ticket.identity_hiding || ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED');
   const isProtected  = Boolean(ticket.sensitive || ticket.identity_hiding);
   const lang         = ticket.detected_language || ticket.original_language || ticket.language || detectLang(ticket.original_text || ticket.original_complaint_text || ticket.complaint_text || '');
   const cfg          = LANG_CONFIG[lang] || LANG_CONFIG.en;
   const origText     = ticket.original_text || ticket.original_complaint_text;
   const isTranslated = String(lang).toLowerCase() !== 'en' || Boolean(origText && origText !== ticket.complaint_text);
+  const deptObj      = departments.find(d => d.department_id === ticket.department_id);
+  const deptDisplay  = deptObj
+    ? `${deptObj.department_name} (${ticket.department_id})`
+    : (ticket.department_id || 'Public Works / Municipal Service');
+  const confidencePct = ticket.ai_confidence !== null && ticket.ai_confidence !== undefined
+    ? `${Math.round(Number(ticket.ai_confidence) * 100)}%`
+    : 'N/A';
 
   const locationDisplay = isProtected
     ? [ticket.district ? `${ticket.district} District` : '', ticket.broad_location_taluka ? `${ticket.broad_location_taluka} Taluka` : '', '[REDACTED_LOCALITY]'].filter(Boolean).join(' · ')
@@ -106,6 +167,28 @@ function TicketReportCard({ ticket, onBack, onViewLocation, onResolve, onReassig
 
   return (
     <div className="bg-white rounded-xl border border-slate-300 shadow-sm overflow-hidden">
+      {detailError && (
+        <div className="px-6 py-2.5 bg-rose-50 border-b border-rose-200 text-rose-900 text-xs flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 font-semibold">
+            <AlertTriangle size={14} className="text-rose-600 flex-shrink-0" />
+            Live detail refresh warning: {detailError}
+          </span>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="px-2.5 py-1 bg-white border border-rose-300 rounded font-bold text-[11px] hover:bg-rose-100 cursor-pointer"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+      {detailLoading && (
+        <div className="px-6 py-1.5 bg-blue-50 border-b border-blue-200 text-blue-900 text-[11px] flex items-center gap-1.5 font-semibold">
+          <RefreshCw size={12} className="animate-spin" /> Syncing latest ticket record from backend...
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-wrap items-center gap-3 px-6 py-4 bg-slate-900 text-white">
         <button
@@ -182,7 +265,7 @@ function TicketReportCard({ ticket, onBack, onViewLocation, onResolve, onReassig
                 onClick={() => onReassign(ticket)}
                 className="px-3 py-1.5 text-xs bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-lg font-bold flex items-center gap-1 cursor-pointer"
               >
-                <UserCheck size={13} /> Reassign Department
+                <UserCheck size={13} /> Assign / Reassign Department
               </button>
             )}
             {onConfirmGroup && ticket.suggested_incident_id && !ticket.incident_group_id && (
@@ -248,9 +331,35 @@ function TicketReportCard({ ticket, onBack, onViewLocation, onResolve, onReassig
                 </button>
               </div>
             )}
-            {ticket.sla_breach_risk && (
-              <div className="p-2 rounded bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-1.5">
-                <AlertTriangle size={13} /> SLA Breach Warning: Immediate administrative intervention required.
+            {(ticket.sla_breach_risk || ticket.is_overdue || ticket.sla_alert_tier || ticket.sla_premortem_explanation) && (
+              <div className={`p-2.5 rounded border text-xs space-y-1 ${
+                ticket.sla_breach_risk || ticket.is_overdue || ticket.sla_alert_tier === 'RED'
+                  ? 'bg-rose-50 border-rose-200 text-rose-900'
+                  : ticket.sla_alert_tier === 'ORANGE'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-slate-100 border-slate-200 text-slate-800'
+              }`}>
+                <div className="font-bold flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1.5">
+                    <AlertTriangle size={13} />
+                    <span>
+                      SLA Risk: {ticket.is_overdue ? 'OVERDUE' : (ticket.sla_alert_tier || (ticket.sla_breach_risk ? 'ELEVATED' : 'NORMAL'))}
+                      {ticket.sla_risk_score !== null && ticket.sla_risk_score !== undefined
+                        ? ` (${(Number(ticket.sla_risk_score) * 100).toFixed(1)}%)`
+                        : ''}
+                    </span>
+                  </span>
+                  {ticket.sla_sample_size !== null && ticket.sla_sample_size !== undefined && (
+                    <span className="font-mono text-[11px] opacity-80">
+                      Sample: {ticket.sla_sample_size} · {ticket.sla_fallback_level || 'L3_category'}
+                    </span>
+                  )}
+                </div>
+                {ticket.sla_premortem_explanation && (
+                  <p className="text-[11px] leading-relaxed font-medium">
+                    {ticket.sla_premortem_explanation}
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -264,27 +373,46 @@ function TicketReportCard({ ticket, onBack, onViewLocation, onResolve, onReassig
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2.5 text-sm">
             <div>
               <span className="text-slate-500 block text-xs">Assigned Category:</span>
-              <span className="font-bold text-slate-900">{ticket.category} → {ticket.subcategory}</span>
-            </div>
-            <div>
-              <span className="text-slate-500 block text-xs">Department ID:</span>
-              <span className="font-semibold text-slate-800">{ticket.department_id || 'Public Works / Municipal Service'}</span>
-            </div>
-            <div>
-              <span className="text-slate-500 block text-xs">Governance Gate:</span>
-              <span className={`inline-block mt-0.5 px-2 py-0.5 rounded text-xs font-bold border ${
-                ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED'
-                  ? 'bg-amber-50 text-amber-900 border-amber-300'
-                  : 'bg-slate-100 text-slate-800 border-slate-300'
-              }`}>
-                {ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' ? 'Officer Review Mandated' : (ticket.policy_gate_status || 'Automated Route')}
+              <span className="font-bold text-slate-900">
+                {ticket.category} → {ticket.subcategory}
+                {ticket.category_id ? ` (${ticket.category_id})` : ''}
               </span>
             </div>
-            {ticket.incident_group_id && (
+            <div>
+              <span className="text-slate-500 block text-xs">Department:</span>
+              <span className="font-semibold text-slate-800">{deptDisplay}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
               <div>
-                <span className="text-slate-500 block text-xs">Consolidated Incident Group:</span>
-                <span className="font-mono font-bold text-blue-900 text-xs bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                  {ticket.incident_group_id}
+                <span className="text-slate-500 block text-xs">Governance Gate:</span>
+                <span className={`inline-block mt-0.5 px-2 py-0.5 rounded text-xs font-bold border ${
+                  ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED'
+                    ? 'bg-amber-50 text-amber-900 border-amber-300'
+                    : 'bg-slate-100 text-slate-800 border-slate-300'
+                }`}>
+                  {ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' ? 'Officer Review Mandated' : (ticket.policy_gate_status || 'Automated Route')}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 block text-xs">AI Confidence:</span>
+                <span className="inline-block mt-0.5 px-2 py-0.5 rounded text-xs font-bold bg-blue-50 text-blue-900 border border-blue-200">
+                  {confidencePct}
+                </span>
+              </div>
+            </div>
+            {ticket.policy_gate_reason && (
+              <div>
+                <span className="text-slate-500 block text-xs">Policy Gate Reason:</span>
+                <p className="text-xs text-slate-800 font-medium mt-0.5 leading-relaxed bg-white border border-slate-200 rounded p-2">
+                  {ticket.policy_gate_reason}
+                </p>
+              </div>
+            )}
+            {(ticket.incident_group_id || ticket.suggested_incident_id) && (
+              <div>
+                <span className="text-slate-500 block text-xs">Duplicate / Incident Group:</span>
+                <span className="inline-block mt-0.5 font-mono font-bold text-blue-900 text-xs bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                  {ticket.incident_group_id || `Suggested: ${ticket.suggested_incident_id}`}
                 </span>
               </div>
             )}
@@ -381,11 +509,10 @@ function TicketReportCard({ ticket, onBack, onViewLocation, onResolve, onReassig
 }
 
 // ── Cluster Members Panel (Level 2: Group of Complainants) ────────────────────
-function ClusterMembersPanel({ cluster, onBack, onViewPhoto, onViewLocation }) {
+function ClusterMembersPanel({ cluster, onBack, onViewPhoto, onViewLocation, onSelectTicket }) {
   const [members, setMembers]               = useState([]);
   const [clusterInfo, setClusterInfo]       = useState(null);
   const [loading, setLoading]               = useState(true);
-  const [selectedMember, setSelectedMember] = useState(null);
 
   useEffect(() => {
     setLoading(true);
@@ -397,16 +524,6 @@ function ClusterMembersPanel({ cluster, onBack, onViewPhoto, onViewLocation }) {
       .catch(console.error)
       .finally(() => setLoading(false));
   }, [cluster.incident_group_id]);
-
-  if (selectedMember) {
-    return (
-      <TicketReportCard
-        ticket={selectedMember}
-        onBack={() => setSelectedMember(null)}
-        onViewLocation={onViewLocation}
-      />
-    );
-  }
 
   const memberCount = members.length || cluster.complaint_count || cluster.count || cluster.member_count || 0;
   const sharedCategory = clusterInfo?.category || cluster.category;
@@ -561,10 +678,11 @@ function ClusterMembersPanel({ cluster, onBack, onViewPhoto, onViewLocation }) {
 
                     <div className="flex-shrink-0 self-center">
                       <button
-                        onClick={() => setSelectedMember(m)}
+                        type="button"
+                        onClick={() => onSelectTicket && onSelectTicket(m)}
                         className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer"
                       >
-                        <span>Full Dossier</span>
+                        <span>View in detail</span>
                         <ChevronRight size={14} />
                       </button>
                     </div>
@@ -580,7 +698,7 @@ function ClusterMembersPanel({ cluster, onBack, onViewPhoto, onViewLocation }) {
 }
 
 // ── Cluster Panel (Level 1: List of Consolidated Groups) ─────────────────────
-function ClusterPanel({ onConfirmGroup, onViewPhoto, onViewLocation }) {
+function ClusterPanel({ onConfirmGroup, onViewPhoto, onViewLocation, onSelectTicket }) {
   const [clusters, setClusters]               = useState([]);
   const [loading, setLoading]                 = useState(true);
   const [selectedCluster, setSelectedCluster] = useState(null);
@@ -639,6 +757,7 @@ function ClusterPanel({ onConfirmGroup, onViewPhoto, onViewLocation }) {
           onBack={() => { setSelectedCluster(null); load(); }}
           onViewPhoto={onViewPhoto}
           onViewLocation={onViewLocation}
+          onSelectTicket={onSelectTicket}
         />
       </div>
     );
@@ -1020,8 +1139,8 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
           </div>
         )}
 
-        {/* Photo Evidence & GPS Coordinates */}
-        {(ticket.photo_url || (ticket.gps_latitude && ticket.gps_longitude)) && (
+        {/* Photo Evidence & GPS Coordinates (hidden for protected tickets) */}
+        {!isProtected && (ticket.photo_url || (ticket.gps_latitude && ticket.gps_longitude)) && (
           <div className="mt-3 flex items-center gap-3 flex-wrap">
             {ticket.photo_url && (
               <button
@@ -1078,9 +1197,9 @@ function TicketCard({ ticket, departments, onConfirmGroup, onAudit, onReassign, 
         {/* Actions Toolbar */}
         <div className="mt-3.5 flex flex-wrap gap-2 pt-2.5 border-t border-slate-200" onClick={(e) => e.stopPropagation()}>
           {onSelectTicket && (
-            <button onClick={() => onSelectTicket(ticket)}
+            <button type="button" onClick={() => onSelectTicket(ticket)}
               className="px-3 py-1.5 text-xs bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold flex items-center gap-1 transition-colors cursor-pointer">
-              <FileText size={12} /> Full Case Dossier
+              <FileText size={12} /> View in detail
             </button>
           )}
           <button onClick={() => onAudit(ticket.grievance_id)}
@@ -1112,6 +1231,42 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
   const [viewTab, setViewTab]                 = useState('all'); // 'all' (All Complaints) or 'similar' (Similar Complaints)
   const [photoModalUrl, setPhotoModalUrl]     = useState(null);
   const [selectedTicketDetail, setSelectedTicketDetail] = useState(null);
+  const [detailTargetId, setDetailTargetId] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState(null);
+
+  const openTicketDetail = async (ticketOrId) => {
+    const gid = typeof ticketOrId === 'string' ? ticketOrId : ticketOrId?.grievance_id;
+    if (!gid) {
+      setDetailError('Missing grievance ID for detail view.');
+      setSelectedTicketDetail(null);
+      setDetailTargetId('__error__');
+      return;
+    }
+    setDetailTargetId(gid);
+    setDetailError(null);
+    setDetailLoading(true);
+    if (typeof ticketOrId === 'object' && ticketOrId !== null) {
+      setSelectedTicketDetail(ticketOrId);
+    } else {
+      setSelectedTicketDetail(null);
+    }
+    try {
+      const fresh = await fetchGrievanceById(gid);
+      setSelectedTicketDetail(fresh);
+    } catch (err) {
+      setDetailError(err?.message || `Failed to load details for ${gid}.`);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const closeTicketDetail = () => {
+    setSelectedTicketDetail(null);
+    setDetailTargetId(null);
+    setDetailError(null);
+    setDetailLoading(false);
+  };
 
   // Audit Drawer
   const [showAuditDrawer, setShowAuditDrawer] = useState(false);
@@ -1290,10 +1445,14 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
   return (
     <div className="min-h-screen bg-slate-50">
       <div className="max-w-6xl mx-auto px-4 py-6">
-        {selectedTicketDetail ? (
+        {(selectedTicketDetail || detailTargetId || detailError || detailLoading) ? (
           <TicketReportCard
             ticket={selectedTicketDetail}
-            onBack={() => { setSelectedTicketDetail(null); loadTickets(); }}
+            departments={departments}
+            detailLoading={detailLoading}
+            detailError={detailError}
+            onRetry={() => detailTargetId && detailTargetId !== '__error__' && openTicketDetail(selectedTicketDetail || detailTargetId)}
+            onBack={() => { closeTicketDetail(); loadTickets(); }}
             onViewLocation={setSelectedLocationTicket}
             onResolve={setResolveModal}
             onReassign={setReassignModal}
@@ -1514,7 +1673,7 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
         ) : viewTab === 'performance' ? (
           <PerformanceTracker />
         ) : viewTab === 'map' ? (
-          <HotspotMap onViewDetails={setSelectedTicketDetail} />
+          <HotspotMap onViewDetails={openTicketDetail} />
         ) : viewTab === 'actions' ? (
           <div className="space-y-4">
             <div className="flex items-center justify-between pb-1">
@@ -1550,6 +1709,7 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
               onConfirmGroup={handleConfirmGroup}
               onViewPhoto={setPhotoModalUrl}
               onViewLocation={setSelectedLocationTicket}
+              onSelectTicket={openTicketDetail}
             />
           </div>
         ) : (
@@ -1688,7 +1848,7 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
                     onReassign={setReassignModal}
                     onResolve={setResolveModal}
                     onViewPhoto={setPhotoModalUrl}
-                    onSelectTicket={setSelectedTicketDetail}
+                    onSelectTicket={openTicketDetail}
                     onViewLocation={setSelectedLocationTicket}
                   />
                 ))}
