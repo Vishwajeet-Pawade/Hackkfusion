@@ -6,7 +6,10 @@ import {
   User, Phone, Landmark, HelpCircle, ArrowRight, Volume2, VolumeX, ThumbsUp,
   Square, Play, RotateCcw, Activity, FileAudio, Upload, Bot, FileText, Calendar, QrCode
 } from 'lucide-react';
-import { analyzeIntake, cleanupVoiceTranscript, submitGrievance, fetchGrievanceById, updateGrievanceStatus } from '../api';
+import {
+  analyzeIntake, cleanupVoiceTranscript, submitGrievance, fetchGrievanceById,
+  updateGrievanceStatus, fetchInfoRequests, respondToInfoRequest
+} from '../api';
 import CommunityFeed from './CommunityFeed';
 import CitizenAccountModal from './CitizenAccountModal';
 import CitizenChatbot from './CitizenChatbot';
@@ -72,6 +75,150 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
   const [disputeReason, setDisputeReason] = useState('');
   const [showDisputeModal, setShowDisputeModal] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState(null);
+  const [infoRequests, setInfoRequests] = useState([]);
+  const [infoTextAnswers, setInfoTextAnswers] = useState({});
+  const [infoPhotoAnswers, setInfoPhotoAnswers] = useState({});
+  const [infoGpsAnswers, setInfoGpsAnswers] = useState({});
+  const [infoGpsLoadingId, setInfoGpsLoadingId] = useState(null);
+  const [infoSubmittingId, setInfoSubmittingId] = useState(null);
+  const [infoActionMsg, setInfoActionMsg] = useState('');
+
+  const loadTrackedInfoRequests = async (gid) => {
+    if (!gid) {
+      setInfoRequests([]);
+      return;
+    }
+    try {
+      const list = await fetchInfoRequests(gid);
+      setInfoRequests(Array.isArray(list) ? list : []);
+    } catch {
+      setInfoRequests([]);
+    }
+  };
+
+  useEffect(() => {
+    if (trackedTicket?.grievance_id) {
+      loadTrackedInfoRequests(trackedTicket.grievance_id);
+    } else {
+      setInfoRequests([]);
+    }
+  }, [trackedTicket?.grievance_id]);
+
+  const handleInfoPhotoSelect = (reqId, e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) {
+      alert('Photo size must be less than 6MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      setInfoPhotoAnswers(prev => ({ ...prev, [reqId]: ev.target?.result || null }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleInfoGpsTag = (reqId) => {
+    if (!navigator.geolocation) {
+      alert('Geolocation is not supported by your browser.');
+      return;
+    }
+    setInfoGpsLoadingId(reqId);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setInfoGpsAnswers(prev => ({
+          ...prev,
+          [reqId]: {
+            lat,
+            lng,
+            accuracy: Math.round(pos.coords.accuracy),
+            address: resolveNearestLandmark(lat, lng) || '',
+          },
+        }));
+        setInfoGpsLoadingId(null);
+      },
+      (err) => {
+        setInfoGpsLoadingId(null);
+        alert(`Could not capture live GPS (${err.message}).`);
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  };
+
+  const handleAnswerInfoRequest = async (req) => {
+    if (!trackedTicket) return;
+    setInfoActionMsg('');
+    const payload = { action: 'ANSWER' };
+    if (req.type === 'PHOTO') {
+      const p = infoPhotoAnswers[req.id];
+      if (!p) {
+        alert('Please upload a photo (max 6 MB) first.');
+        return;
+      }
+      payload.photo_url = p;
+    } else if (req.type === 'GPS') {
+      const g = infoGpsAnswers[req.id];
+      if (!g) {
+        alert('Please tag your live GPS location first.');
+        return;
+      }
+      payload.gps_latitude = g.lat;
+      payload.gps_longitude = g.lng;
+      payload.gps_address = g.address || undefined;
+    } else if (req.type === 'LOCATION_TEXT') {
+      const txt = (infoTextAnswers[req.id] || '').trim();
+      if (!txt) {
+        alert('Please enter the location details.');
+        return;
+      }
+      payload.location_text = txt;
+    } else {
+      const txt = (infoTextAnswers[req.id] || '').trim();
+      if (!txt) {
+        alert('Please enter the requested details.');
+        return;
+      }
+      payload.details_text = txt;
+    }
+
+    setInfoSubmittingId(req.id);
+    try {
+      const res = await respondToInfoRequest(trackedTicket.grievance_id, req.id, payload);
+      if (res?.ticket) {
+        setTrackedTicket(res.ticket);
+        if (onTicketSubmitted) onTicketSubmitted(res.ticket);
+      }
+      setInfoTextAnswers(prev => { const n = { ...prev }; delete n[req.id]; return n; });
+      setInfoPhotoAnswers(prev => { const n = { ...prev }; delete n[req.id]; return n; });
+      setInfoGpsAnswers(prev => { const n = { ...prev }; delete n[req.id]; return n; });
+      setInfoActionMsg('Response submitted and attached to your grievance.');
+      await loadTrackedInfoRequests(trackedTicket.grievance_id);
+    } catch (err) {
+      alert(err?.message || 'Failed to submit response.');
+    } finally {
+      setInfoSubmittingId(null);
+    }
+  };
+
+  const handleDeclineInfoRequest = async (req) => {
+    if (!trackedTicket) return;
+    setInfoActionMsg('');
+    setInfoSubmittingId(req.id);
+    try {
+      const res = await respondToInfoRequest(trackedTicket.grievance_id, req.id, { action: 'DECLINE' });
+      if (res?.ticket) {
+        setTrackedTicket(res.ticket);
+      }
+      setInfoActionMsg('Marked as unable to provide. Your ticket remains active.');
+      await loadTrackedInfoRequests(trackedTicket.grievance_id);
+    } catch (err) {
+      alert(err?.message || 'Failed to update request.');
+    } finally {
+      setInfoSubmittingId(null);
+    }
+  };
 
   const recognitionRef = useRef(null);
   const speechCancelledRef = useRef(false);
@@ -1418,6 +1565,128 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                     <p className="text-slate-800 font-medium">{trackedTicket.resolution_text}</p>
                   </div>
                 )}
+
+                {/* Open Information Requests on Same Ticket */}
+                {infoActionMsg && (
+                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
+                    {infoActionMsg}
+                  </div>
+                )}
+                {infoRequests.filter(r => r.status === 'OPEN').length > 0 && (() => {
+                  const tLang = (trackedTicket.detected_language || trackedTicket.original_language || language || 'en').toLowerCase();
+                  const openTitle = tLang === 'mr'
+                    ? 'अतिरिक्त माहिती विनंती'
+                    : tLang === 'hi'
+                      ? 'अतिरिक्त जानकारी अनुरोध'
+                      : 'Additional Information Requested';
+                  const cantProvideLabel = tLang === 'mr'
+                    ? 'मी ही माहिती देऊ शकत नाही'
+                    : tLang === 'hi'
+                      ? 'मैं यह जानकारी नहीं दे सकता'
+                      : "I can't provide this";
+                  const submitLabel = tLang === 'mr' ? 'उत्तर पाठवा' : tLang === 'hi' ? 'जवाब भेजें' : 'Submit Answer';
+                  return (
+                    <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-3">
+                      <div className="font-bold text-amber-950 text-xs flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-amber-700" />
+                        <span>{openTitle} ({infoRequests.filter(r => r.status === 'OPEN').length})</span>
+                      </div>
+                      {infoRequests.filter(r => r.status === 'OPEN').map(req => {
+                        const ansPhoto = infoPhotoAnswers[req.id];
+                        const ansGps = infoGpsAnswers[req.id];
+                        return (
+                          <div key={req.id} className="bg-white border border-amber-200 rounded-lg p-3 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold text-[10px] border border-amber-300">
+                                {req.type}
+                              </span>
+                              <span className="text-[10px] text-slate-500">{req.created_at}</span>
+                            </div>
+                            <p className="text-slate-900 font-medium text-xs leading-relaxed">{req.note}</p>
+
+                            {req.type === 'PHOTO' ? (
+                              <div className="space-y-2">
+                                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg text-xs font-bold text-slate-800 cursor-pointer">
+                                  <Camera className="w-3.5 h-3.5 text-emerald-700" />
+                                  <span>{ansPhoto ? 'Change Photo' : 'Upload Photo (max 6 MB)'}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={(e) => handleInfoPhotoSelect(req.id, e)}
+                                  />
+                                </label>
+                                {ansPhoto && (
+                                  <div className="relative inline-block ml-2 align-middle">
+                                    <img src={ansPhoto} alt="Response preview" className="w-12 h-12 object-cover rounded border border-slate-300" />
+                                    <button
+                                      type="button"
+                                      onClick={() => setInfoPhotoAnswers(prev => { const n = { ...prev }; delete n[req.id]; return n; })}
+                                      className="ml-1.5 text-[11px] text-rose-700 font-bold underline cursor-pointer"
+                                    >
+                                      Remove photo
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            ) : req.type === 'GPS' ? (
+                              <div className="space-y-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleInfoGpsTag(req.id)}
+                                  disabled={infoGpsLoadingId === req.id}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg text-xs font-bold text-blue-900 cursor-pointer"
+                                >
+                                  <Navigation className="w-3.5 h-3.5 text-rose-600" />
+                                  <span>{infoGpsLoadingId === req.id ? 'Tagging GPS...' : (ansGps ? 'Update GPS Location' : 'Tag Live GPS Location')}</span>
+                                </button>
+                                {ansGps && (
+                                  <div className="flex flex-wrap items-center gap-2 text-[11px] bg-blue-50 border border-blue-200 rounded px-2.5 py-1.5 text-blue-950">
+                                    <span className="font-bold">GPS: {ansGps.lat.toFixed(5)}, {ansGps.lng.toFixed(5)}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setInfoGpsAnswers(prev => { const n = { ...prev }; delete n[req.id]; return n; })}
+                                      className="inline-flex items-center gap-1 text-rose-700 font-bold hover:underline cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" /> Remove location
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <input
+                                type="text"
+                                value={infoTextAnswers[req.id] || ''}
+                                onChange={(e) => setInfoTextAnswers(prev => ({ ...prev, [req.id]: e.target.value }))}
+                                placeholder={req.type === 'LOCATION_TEXT' ? 'Enter street, landmark, or broad area...' : 'Enter additional details...'}
+                                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs outline-none focus:ring-2 focus:ring-blue-600"
+                              />
+                            )}
+
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              <button
+                                type="button"
+                                disabled={infoSubmittingId === req.id}
+                                onClick={() => handleAnswerInfoRequest(req)}
+                                className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-400 text-white rounded-lg text-xs font-bold cursor-pointer"
+                              >
+                                {infoSubmittingId === req.id ? 'Saving...' : submitLabel}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={infoSubmittingId === req.id}
+                                onClick={() => handleDeclineInfoRequest(req)}
+                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 rounded-lg text-xs font-bold cursor-pointer"
+                              >
+                                {cantProvideLabel}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
 
                 {(trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved') && (
                   <div className="grid grid-cols-2 gap-2">

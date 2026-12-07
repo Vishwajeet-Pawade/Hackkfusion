@@ -75,19 +75,17 @@ def get_receipt_data(db: Session, grievance_id: str, base_url: str = "") -> Dict
     b64_svg = base64.b64encode(svg_str.encode("utf-8")).decode("ascii")
     qr_data_url = f"data:image/svg+xml;base64,{b64_svg}"
 
-    # Handle confidentiality / masked citizen info
+    # Receipts never expose citizen GPS coordinates or photo attachments
     c_name = ticket.citizen_name or "Registered Citizen"
     c_contact = ticket.citizen_contact or "On file"
-    gps_lat = ticket.gps_latitude
-    gps_lon = ticket.gps_longitude
-    gps_addr = ticket.gps_address or f"{ticket.broad_location_locality}, {ticket.broad_location_taluka}, Nanded"
+    gps_lat = None
+    gps_lon = None
+    gps_addr = None
     desc_text = ticket.complaint_text
     ai_sum = ticket.ai_summary or (ticket.complaint_text[:200] if ticket.complaint_text else "")
     if ticket.identity_hiding or ticket.sensitive:
         c_name = "[ANONYMOUS_CITIZEN]"
         c_contact = "[CONFIDENTIAL_PROTECTED]"
-        gps_lat = None
-        gps_lon = None
         gps_addr = "[CONFIDENTIAL - LOCATION PROTECTED]"
         desc_text = "[CONFIDENTIAL GRIEVANCE DETAILS MASKED]"
         ai_sum = f"Confidential {cat_name} ({subcat_name}) grievance held for mandatory human review."
@@ -269,7 +267,7 @@ def generate_complaint_receipt_pdf(db: Session, grievance_id: str, base_url: str
         ],
         [
             Paragraph("GPS Address / Location", cell_label),
-            Paragraph(receipt["gps_address"], cell_val),
+            Paragraph(receipt["gps_address"] or "Withheld for privacy", cell_val),
             Paragraph("Incident Group ID", cell_label),
             Paragraph(receipt["incident_group_id"] or "Individual Case", cell_val)
         ]

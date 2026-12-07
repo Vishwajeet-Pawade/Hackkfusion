@@ -126,6 +126,36 @@ class GrievanceOut(BaseModel):
     new_ticket_created: bool = True
     reminder_added: bool = False
     message: Optional[str] = None
+    open_info_requests_count: int = 0
+
+    class Config:
+        from_attributes = True
+
+
+class InfoRequestCreate(BaseModel):
+    type: str
+    note: Optional[str] = None
+
+
+class InfoRequestRespond(BaseModel):
+    action: str = "ANSWER"  # ANSWER | DECLINE
+    location_text: Optional[str] = None
+    details_text: Optional[str] = None
+    gps_latitude: Optional[float] = None
+    gps_longitude: Optional[float] = None
+    gps_address: Optional[str] = None
+    photo_url: Optional[str] = None
+
+
+class InfoRequestOut(BaseModel):
+    id: int
+    grievance_id: str
+    requested_by: str
+    type: str
+    note: Optional[str] = None
+    status: str
+    created_at: str
+    answered_at: Optional[str] = None
 
     class Config:
         from_attributes = True

@@ -141,6 +141,19 @@ class Reminder(Base):
     created_at = Column(String, nullable=False)
 
 
+class InfoRequest(Base):
+    __tablename__ = "info_requests"
+
+    id = Column(Integer, primary_key=True, autoincrement=True, index=True)
+    grievance_id = Column(String, nullable=False, index=True)
+    requested_by = Column(String, nullable=False)
+    type = Column(String, nullable=False)
+    note = Column(Text, nullable=True)
+    status = Column(String, nullable=False, default="OPEN")
+    created_at = Column(String, nullable=False)
+    answered_at = Column(String, nullable=True)
+
+
 class User(Base):
     __tablename__ = "users"
 
