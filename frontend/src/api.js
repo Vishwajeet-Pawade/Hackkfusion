@@ -177,6 +177,23 @@ export async function confirmIncidentGroup(id, payload = {}) {
   return parseJsonOrThrow(res, 'Confirm group failed');
 }
 
+export async function resubmitFlaggedGrievance(id, payload) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(id)}/resubmit`, {
+    method: 'PATCH',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Resubmit failed');
+}
+
+export async function releaseFlaggedGrievance(id) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(id)}/release-spam`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Release spam failed');
+}
+
 // ── MCP Cluster & Audit APIs ──────────────────────────────────────────────────
 export async function fetchClusterReport(minCount = 2) {
   const res = await fetch(`${API_BASE}/mcp/cluster-report?min_count=${minCount}`, {

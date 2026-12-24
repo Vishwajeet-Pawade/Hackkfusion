@@ -127,6 +127,12 @@ class GrievanceOut(BaseModel):
     reminder_added: bool = False
     message: Optional[str] = None
 
+    # Spam & Abuse Detection (Phase 3)
+    spam_flagged: bool = False
+    spam_reason: Optional[str] = None
+    spam_rules: Optional[str] = None
+    abusive_language_flag: bool = False
+
     class Config:
         from_attributes = True
 
@@ -185,6 +191,12 @@ class StatusUpdateRequest(BaseModel):
 
 class ConfirmGroupRequest(BaseModel):
     incident_group_id: Optional[str] = None
+
+class SpamResubmitRequest(BaseModel):
+    complaint_text: str
+    broad_location_taluka: Optional[str] = None
+    broad_location_locality: Optional[str] = None
+    category_id: Optional[str] = None
 
 class WorkOrderRequest(BaseModel):
     grievance_id: str

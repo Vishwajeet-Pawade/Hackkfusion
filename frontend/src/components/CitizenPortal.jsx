@@ -6,7 +6,7 @@ import {
   User, Phone, Landmark, HelpCircle, ArrowRight, Volume2, VolumeX, ThumbsUp,
   Square, Play, RotateCcw, Activity, FileAudio, Upload, Bot, FileText, Calendar, QrCode
 } from 'lucide-react';
-import { analyzeIntake, cleanupVoiceTranscript, submitGrievance, fetchGrievanceById, updateGrievanceStatus } from '../api';
+import { analyzeIntake, cleanupVoiceTranscript, submitGrievance, fetchGrievanceById, updateGrievanceStatus, resubmitFlaggedGrievance } from '../api';
 import CommunityFeed from './CommunityFeed';
 import CitizenAccountModal from './CitizenAccountModal';
 import CitizenChatbot from './CitizenChatbot';
@@ -72,6 +72,9 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
   const [disputeReason, setDisputeReason] = useState('');
   const [showDisputeModal, setShowDisputeModal] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState(null);
+  const [resubmitText, setResubmitText] = useState('');
+  const [resubmitting, setResubmitting] = useState(false);
+  const [resubmitNotice, setResubmitNotice] = useState(null);
 
   const recognitionRef = useRef(null);
   const speechCancelledRef = useRef(false);
@@ -450,6 +453,9 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
       setTrackingId(created.grievance_id);
       setTrackedTicket(created);
       setSubmittedTicket(created);
+      if (created.status === 'Flagged - Spam Review') {
+        setResubmitText(created.original_text || created.complaint_text || '');
+      }
       speakConfirmation(created);
       if (onTicketSubmitted) onTicketSubmitted(created);
     } catch (err) {
@@ -462,11 +468,40 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
   const handleTrackTicket = async (idToTrack = trackingId) => {
     if (!idToTrack.trim()) return;
     setTrackingLoading(true);
+    setResubmitNotice(null);
     try {
       const res = await fetchGrievanceById(idToTrack.trim());
       setTrackedTicket(res);
+      if (res?.status === 'Flagged - Spam Review') {
+        setResubmitText(res.original_text || res.complaint_text || '');
+      }
     } catch (err) { alert('Grievance ticket not found. Please verify the ID.'); }
     finally { setTrackingLoading(false); }
+  };
+
+  const handleResubmitFlagged = async () => {
+    if (!trackedTicket || !resubmitText.trim()) return;
+    setResubmitting(true);
+    setResubmitNotice(null);
+    try {
+      const updated = await resubmitFlaggedGrievance(trackedTicket.grievance_id, {
+        complaint_text: resubmitText.trim(),
+        broad_location_taluka: trackedTicket.broad_location_taluka,
+        broad_location_locality: trackedTicket.broad_location_locality,
+      });
+      setTrackedTicket(updated);
+      setSubmittedTicket(updated);
+      if (updated.status === 'Flagged - Spam Review') {
+        setResubmitNotice(updated.spam_reason || updated.message || 'Still flagged for review.');
+      } else {
+        setResubmitNotice('Your edited complaint passed review and has been routed.');
+      }
+      if (onTicketSubmitted) onTicketSubmitted(updated);
+    } catch (err) {
+      setResubmitNotice(err?.message || 'Failed to resubmit complaint.');
+    } finally {
+      setResubmitting(false);
+    }
   };
 
   const handleDisputeResolution = async () => {
@@ -1407,6 +1442,32 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                       <span>Consolidated with similar reports:</span>
                     </span>
                     <p className="text-blue-900 font-mono font-bold text-xs">{trackedTicket.incident_group_id || trackedTicket.suggested_incident_id}</p>
+                  </div>
+                )}
+
+                {trackedTicket.status === 'Flagged - Spam Review' && (
+                  <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 space-y-2">
+                    <span className="text-amber-950 font-bold block">
+                      Flagged for Spam Review: {trackedTicket.spam_reason || 'Please clarify your civic issue and location.'}
+                    </span>
+                    <textarea
+                      rows={3}
+                      value={resubmitText}
+                      onChange={(e) => setResubmitText(e.target.value)}
+                      placeholder="Edit your complaint with clear civic issue and location details..."
+                      className="w-full p-2 border border-amber-300 rounded bg-white text-xs text-slate-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleResubmitFlagged}
+                      disabled={resubmitting || !resubmitText.trim()}
+                      className="w-full py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-lg font-bold text-xs cursor-pointer disabled:bg-slate-300"
+                    >
+                      {resubmitting ? 'Resubmitting...' : 'Edit & Resubmit Complaint'}
+                    </button>
+                    {resubmitNotice && (
+                      <p className="text-[11px] font-semibold text-amber-900">{resubmitNotice}</p>
+                    )}
                   </div>
                 )}
 

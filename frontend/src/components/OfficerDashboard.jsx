@@ -16,7 +16,7 @@ import { resolveLocationName } from '../utils/locationResolver';
 import {
   fetchLiveGrievances, fetchGrievanceById, confirmIncidentGroup, assignGrievance,
   updateGrievanceStatus, fetchAuditLogs, fetchClusterReport, fetchClusterMembers,
-  downloadWeeklyReport
+  downloadWeeklyReport, releaseFlaggedGrievance
 } from '../api';
 import EvidenceCard from './EvidenceCard';
 import SLABacktestProof from './SLABacktestProof';
@@ -100,6 +100,7 @@ export function TicketReportCard({
   onAudit,
   onConfirmGroup,
   onStatusChange,
+  onReleaseSpam,
 }) {
   const [showReceiptModal, setShowReceiptModal] = useState(false);
 
@@ -275,6 +276,15 @@ export function TicketReportCard({
                 className="px-3 py-1.5 text-xs bg-indigo-700 hover:bg-indigo-800 text-white rounded-lg font-bold cursor-pointer"
               >
                 Confirm Group ({ticket.suggested_incident_id})
+              </button>
+            )}
+            {onReleaseSpam && (ticket.status === 'Flagged - Spam Review' || ticket.spam_flagged) && (
+              <button
+                type="button"
+                onClick={() => onReleaseSpam(ticket)}
+                className="px-3 py-1.5 text-xs bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold cursor-pointer"
+              >
+                Release from Spam Review
               </button>
             )}
             {onAudit && (
@@ -1392,6 +1402,18 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
     }
   };
 
+  const handleReleaseSpam = async (ticket) => {
+    try {
+      const updated = await releaseFlaggedGrievance(ticket.grievance_id);
+      if (selectedTicketDetail && selectedTicketDetail.grievance_id === ticket.grievance_id) {
+        setSelectedTicketDetail(updated);
+      }
+      loadTickets();
+    } catch (err) {
+      alert(err.message || 'Failed to release ticket from spam review.');
+    }
+  };
+
   const rawTickets = Array.isArray(tickets) ? tickets : [];
   const safeTickets = useMemo(() => {
     if (currentUser?.role === 'officer' && currentUser?.department_id) {
@@ -1459,6 +1481,7 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
             onAudit={(gid) => { setAuditGrievanceId(gid); loadAuditLogs(gid); setShowAuditDrawer(true); }}
             onConfirmGroup={handleConfirmGroup}
             onStatusChange={handleQuickStatusChange}
+            onReleaseSpam={handleReleaseSpam}
           />
         ) : (
         <>
@@ -1778,6 +1801,7 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
                     <option value="In Progress">In Progress</option>
                     <option value="Resolved">Resolved</option>
                     <option value="Reopened - Dispute Under Review">Reopened Under Dispute</option>
+                    <option value="Flagged - Spam Review">Flagged - Spam Review</option>
                   </select>
                 </div>
 

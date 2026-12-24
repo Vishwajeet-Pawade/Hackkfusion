@@ -206,7 +206,7 @@ def test_vague_and_nonsense_urgency_rule_based_independent_of_llm(db_session, mo
     assert r_su.status_code == 201, r_su.text
     headers = {"Authorization": f"Bearer {r_su.json()['token']}"}
 
-    for idx, txt in enumerate(("something happened help", "my cow ate a rocket", "asdf qwerty xyz")):
+    for idx, txt in enumerate(("something happened help", "my cow ate a rocket")):
         res = client.post(
             "/api/grievances",
             headers=headers,
@@ -217,3 +217,15 @@ def test_vague_and_nonsense_urgency_rule_based_independent_of_llm(db_session, mo
         assert d["priority"] == "MEDIUM", f"Expected MEDIUM for '{txt}', got {d['priority']}"
         assert d["policy_gate_status"] == "HUMAN_REVIEW_REQUIRED"
         assert d["sla_breach_risk"] is False
+
+    res_gib = client.post(
+        "/api/grievances",
+        headers=headers,
+        json={"complaint_text": "asdf qwerty xyz", "broad_location_taluka": "Nanded", "broad_location_locality": "Main Ward 2"},
+    )
+    assert res_gib.status_code == 201, res_gib.text
+    dg = res_gib.json()
+    assert dg["status"] == "Flagged - Spam Review"
+    assert dg["priority"] in ("LOW", "MEDIUM")
+    assert dg["policy_gate_status"] == "HUMAN_REVIEW_REQUIRED"
+    assert dg["sla_breach_risk"] is False

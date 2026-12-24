@@ -6,7 +6,7 @@ import {
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchAuditLogs, fetchAdminOfficers,
   createOfficerAccount, toggleOfficerStatus, updateOfficerAccount, resetOfficerPassword,
-  assignGrievance, updateGrievanceStatus, confirmIncidentGroup
+  assignGrievance, updateGrievanceStatus, confirmIncidentGroup, releaseFlaggedGrievance
 } from '../api';
 import { TicketReportCard } from './OfficerDashboard';
 import LocationDetailsModal from './LocationDetailsModal';
@@ -137,6 +137,19 @@ export default function AdminDashboard({ departments = [] }) {
       await loadAll();
     } catch (err) {
       setMsg(err?.message || 'Failed to confirm incident group.');
+    }
+  };
+
+  const handleAdminReleaseSpam = async (ticket) => {
+    try {
+      const updated = await releaseFlaggedGrievance(ticket.grievance_id);
+      if (selectedTicketDetail?.grievance_id === ticket.grievance_id) {
+        setSelectedTicketDetail(updated);
+      }
+      setMsg(`Released ${ticket.grievance_id} from spam review.`);
+      await loadAll();
+    } catch (err) {
+      setMsg(err?.message || 'Failed to release spam ticket.');
     }
   };
 
@@ -335,6 +348,7 @@ export default function AdminDashboard({ departments = [] }) {
           }}
           onConfirmGroup={handleAdminConfirmGroup}
           onStatusChange={handleAdminStatusChange}
+          onReleaseSpam={handleAdminReleaseSpam}
         />
       ) : tab === 'tickets' ? (
         <div className="bg-white rounded-xl border border-slate-300 overflow-x-auto shadow-xs">
@@ -371,6 +385,11 @@ export default function AdminDashboard({ departments = [] }) {
                   </td>
                   <td className="px-4 py-3">
                     <div className="font-semibold text-slate-900">{t.status}</div>
+                    {t.spam_flagged && t.spam_reason && (
+                      <div className="text-[10px] text-amber-800 font-medium max-w-[200px] truncate" title={t.spam_reason}>
+                        {t.spam_reason}
+                      </div>
+                    )}
                     {t.ai_auto_closed && (
                       <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-900 border border-teal-200">
                         AI-closed
