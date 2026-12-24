@@ -17,6 +17,7 @@ from .rag_duplicate_agent import get_shared_rag_agent
 from .sensitivity_guard import assess_sensitivity, has_bribery_signal, resolve_corruption_category
 from .incident_extractor import extract_structured_incident
 from .gemini_config import get_gemini_model, get_gemini_candidate_models
+from llm_gateway import get_llm_gateway
 
 _DEFAULT_FALLBACK_CATEGORY: Dict[str, Any] = {
     "category_id": "C029",
@@ -69,13 +70,7 @@ class ChatbotAgent:
         self._init_client()
 
     def _init_client(self):
-        self.client = None
-        if self.api_key and not self.api_key.startswith("your_"):
-            try:
-                from google import genai
-                self.client = genai.Client(api_key=self.api_key)
-            except Exception as e:
-                print(f"[ChatbotAgent] Client initialization error: {e}")
+        self.client = get_llm_gateway().get_client()
 
     def get_categories(self, db: Session) -> List[Dict[str, Any]]:
         cats = db.query(Category).all()
@@ -436,26 +431,24 @@ Extract and reply strictly in valid JSON format matching this schema:
   "detected_language": "mr" | "hi" | "en"
 }}
 """
-        # Call Gemini client with resilient candidate fallback
+        # Call Gemini client through centralized LLM Gateway
         if self.client:
-            candidate_models = get_gemini_candidate_models(self.model_name)
-
-            for candidate in candidate_models:
+            gw_res = get_llm_gateway().generate_text(
+                contents=prompt,
+                purpose="chatbot_turn",
+                primary_model=self.model_name,
+                client_override=self.client,
+                expect_json=True,
+                use_cache=False,
+                audit_action="CHATBOT_LLM_FALLBACK",
+            )
+            if gw_res.ok and gw_res.parsed_json:
                 try:
-                    response = self.client.models.generate_content(
-                        model=candidate,
-                        contents=prompt
-                    )
-                    if response and response.text:
-                        text_out = response.text.strip()
-                        m = re.search(r"\{.*\}", text_out, re.DOTALL)
-                        if m:
-                            data = json.loads(m.group(0))
-                            return ExtractedGrievance(**data)
-                except Exception as e:
-                    print(f"[ChatbotAgent] Model {candidate} error: {e}, attempting next...")
+                    return ExtractedGrievance(**gw_res.parsed_json)
+                except Exception as parse_err:
+                    print(f"[ChatbotAgent] Schema validation fallback: {parse_err}")
 
-        # Deterministic fallback when Gemini is unreachable
+        # Deterministic fallback when Gemini is unreachable or invalid
         return self._heuristic_fallback(user_message, current_state, categories, active_lang)
 
     def _heuristic_fallback(

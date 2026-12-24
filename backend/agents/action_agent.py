@@ -13,6 +13,7 @@ from action_models import ActionWebhookLog, ActionNotificationLog
 from .audit_logger import AuditLogger
 from .tracer import trace_step
 from .gemini_config import get_gemini_model, get_gemini_candidate_models
+from llm_gateway import get_llm_gateway
 
 
 class ActionAgent:
@@ -30,14 +31,7 @@ class ActionAgent:
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
         self.model_name = get_gemini_model()
         self.external_webhook_url = os.getenv("EXTERNAL_WEBHOOK_URL", "").strip()
-        self.client = None
-        if self.api_key and not self.api_key.startswith("your_"):
-            try:
-                from google import genai
-                self.client = genai.Client(api_key=self.api_key)
-            except Exception as e:
-                print(f"[ActionAgent] GenAI client init note: {e}")
-                self.client = None
+        self.client = get_llm_gateway().get_client()
 
     _ensured_db_paths = set()
 
@@ -60,11 +54,16 @@ class ActionAgent:
             return "Citizen (Identity Protected)"
         return ticket.citizen_name or "Citizen"
 
-    def localize_message(self, text: Optional[str], target_language: Optional[str] = "en") -> Optional[str]:
+    def localize_message(
+        self,
+        text: Optional[str],
+        target_language: Optional[str] = "en",
+        allow_llm: bool = True,
+    ) -> Optional[str]:
         """
         Translates status or resolution text into the citizen's detected language
-        ('mr' or 'hi') via Gemini with deterministic phrase fallback and strict
-        English fallback on failure.
+        ('mr' or 'hi') via LLM Gateway with deterministic phrase fallback and strict
+        English/template fallback when circuit is open or allow_llm=False.
         """
         if not text:
             return text
@@ -87,25 +86,21 @@ class ActionAgent:
         if lower_t in known_phrases:
             return known_phrases[lower_t][lang]
 
-        if self.client:
+        if allow_llm and self.client:
             lang_name = "Marathi" if lang == "mr" else "Hindi"
-            for candidate_model in get_gemini_candidate_models(self.model_name):
-                try:
-                    resp = self.client.models.generate_content(
-                        model=candidate_model,
-                        contents=(
-                            f"Translate this official district grievance status/resolution notice accurately into {lang_name}. "
-                            f"Preserve any grievance IDs, department codes, numbers, and dates verbatim. Return ONLY the translated text.\n\n"
-                            f"{text}"
-                        ),
-                    )
-                    if resp and getattr(resp, "text", None):
-                        out = resp.text.strip()
-                        if out:
-                            return out
-                except Exception as e:
-                    print(f"[ActionAgent] Notification translation fallback to English ({candidate_model}): {e}")
-                    continue
+            gw_res = get_llm_gateway().generate_text(
+                contents=(
+                    f"Translate this official district grievance status/resolution notice accurately into {lang_name}. "
+                    f"Preserve any grievance IDs, department codes, numbers, and dates verbatim. Return ONLY the translated text.\n\n"
+                    f"{text}"
+                ),
+                purpose="notification_translate",
+                primary_model=self.model_name,
+                client_override=self.client,
+                audit_action="TRANSLATION_LLM_FALLBACK",
+            )
+            if gw_res.ok and gw_res.text:
+                return gw_res.text.strip()
 
         return text
 
@@ -115,13 +110,14 @@ class ActionAgent:
         event_type: str,
         assignee: str,
         language: str = "en",
+        allow_llm: bool = True,
     ) -> str:
         name = self._safe_citizen_name(ticket)
         gid = ticket.grievance_id
         status = ticket.status
         due = ticket.sla_due_date or f"within {ticket.sla_days} days"
         eff_lang = (language or getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en").strip().lower()
-        res_note = self.localize_message(ticket.resolution_text, eff_lang) if ticket.resolution_text else None
+        res_note = self.localize_message(ticket.resolution_text, eff_lang, allow_llm=allow_llm) if ticket.resolution_text else None
 
         if eff_lang == "mr":
             msg = (
@@ -305,6 +301,7 @@ class ActionAgent:
         assignee: str,
         event_type: str = "STATUS_UPDATE",
         language: Optional[str] = None,
+        allow_llm: bool = True,
     ) -> List[ActionNotificationLog]:
         """Tool 3: Delivers simulated WhatsApp (citizen) and Email notifications in citizen's detected language with English fallback."""
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -317,7 +314,7 @@ class ActionAgent:
         ).strip().lower()
 
         # 1. WhatsApp to Citizen (respects PII hiding & citizen's language)
-        wa_body = self._format_whatsapp_message(ticket, event_type, assignee, language=eff_lang)
+        wa_body = self._format_whatsapp_message(ticket, event_type, assignee, language=eff_lang, allow_llm=allow_llm)
         wa_subject = (
             f"तक्रार {ticket.grievance_id} स्थिती अद्यतन" if eff_lang == "mr"
             else f"शिकायत {ticket.grievance_id} स्थिति अपडेट" if eff_lang == "hi"
@@ -364,7 +361,7 @@ class ActionAgent:
         )
         if eff_lang == "mr":
             email_subject = f"[{ticket.priority}] तक्रार {ticket.grievance_id} अद्यतन ({ticket.status})"
-            localized_note = self.localize_message(ticket.resolution_text or email_summary, "mr")
+            localized_note = self.localize_message(ticket.resolution_text or email_summary, "mr", allow_llm=allow_llm)
             email_body = (
                 f"नमस्कार {self._safe_citizen_name(ticket)},\n"
                 f"तक्रार क्रमांक: {ticket.grievance_id} | स्थिती: {ticket.status}\n"
@@ -374,7 +371,7 @@ class ActionAgent:
             )
         elif eff_lang == "hi":
             email_subject = f"[{ticket.priority}] शिकायत {ticket.grievance_id} अपडेट ({ticket.status})"
-            localized_note = self.localize_message(ticket.resolution_text or email_summary, "hi")
+            localized_note = self.localize_message(ticket.resolution_text or email_summary, "hi", allow_llm=allow_llm)
             email_body = (
                 f"नमस्ते {self._safe_citizen_name(ticket)},\n"
                 f"शिकायत क्रमांक: {ticket.grievance_id} | स्थिति: {ticket.status}\n"
@@ -416,9 +413,9 @@ class ActionAgent:
         )
         return created
 
-    def _select_tools_with_gemini(self, ticket: LiveGrievance) -> Dict[str, Any]:
-        """Uses Gemini (GEMINI_MODEL) function-calling to decide which action tools to run."""
-        if not self.client:
+    def _select_tools_with_gemini(self, ticket: LiveGrievance, allow_llm: bool = False) -> Dict[str, Any]:
+        """Selects action tools deterministically during intake or via LLM Gateway when explicitly requested."""
+        if not allow_llm or not self.client:
             return {"used_llm": False, "selected_tools": ["assign", "webhook", "notify"]}
 
         def plan_backend_actions(
@@ -446,19 +443,18 @@ class ActionAgent:
             f"Always send status notifications; dispatch webhook if AUTO_ROUTED or SLA risk; "
             f"never auto-close sensitive cases."
         )
-        for candidate_model in get_gemini_candidate_models(self.model_name):
-            try:
-                response = self.client.models.generate_content(
-                    model=candidate_model,
-                    contents=prompt,
-                    config={"tools": [plan_backend_actions]},
-                )
-                if response.function_calls:
-                    args = dict(response.function_calls[0].args)
-                    return {"used_llm": True, "plan": args}
-            except Exception as e:
-                print(f"[ActionAgent] Gemini tool-calling fallback ({candidate_model}): {e}")
-                continue
+        gw_res = get_llm_gateway().generate_text(
+            contents=prompt,
+            purpose="action_tool_plan",
+            primary_model=self.model_name,
+            client_override=self.client,
+            config={"tools": [plan_backend_actions]},
+            use_cache=False,
+            audit_action="ACTION_TOOL_LLM_FALLBACK",
+        )
+        if gw_res.ok and gw_res.raw_response and getattr(gw_res.raw_response, "function_calls", None):
+            args = dict(gw_res.raw_response.function_calls[0].args)
+            return {"used_llm": True, "plan": args}
 
         return {"used_llm": False, "selected_tools": ["assign", "webhook", "notify"]}
 
@@ -469,6 +465,7 @@ class ActionAgent:
         grievance_id: str,
         language: str = "en",
         force_webhook: bool = False,
+        allow_llm: bool = False,
     ) -> Dict[str, Any]:
         """Runs the complete Feature 06 tool execution pipeline for a grievance."""
         self.ensure_tables()
@@ -480,8 +477,8 @@ class ActionAgent:
         dept_id = (cat_obj.responsible_department_id if cat_obj else None) or ticket.department_id
         dept_obj = db.query(Department).filter(Department.department_id == dept_id).first()
 
-        # Ask Gemini tool-caller (with deterministic safety fallback)
-        llm_decision = self._select_tools_with_gemini(ticket)
+        # Policy-enforced tool selection (non-blocking during intake)
+        llm_decision = self._select_tools_with_gemini(ticket, allow_llm=allow_llm)
 
         # 1. Autonomous DB & Assignee update (always obeys Policy Gate)
         assign_res = self.assign_department_and_assignee(db, ticket, cat_obj, dept_obj)
@@ -507,10 +504,10 @@ class ActionAgent:
                 )
         webhook_row = webhook_rows[-1] if webhook_rows else None
 
-        # 3. Simulated WhatsApp & Email Notifications
+        # 3. Simulated WhatsApp & Email Notifications (uses templates when allow_llm=False or circuit open)
         event_type = "SLA_ESCALATION" if ticket.sla_breach_risk else assign_res["mode"]
         notif_rows = self.send_status_notifications(
-            db, ticket, dept_obj, assignee=assign_res["assignee"], event_type=event_type, language=language
+            db, ticket, dept_obj, assignee=assign_res["assignee"], event_type=event_type, language=language, allow_llm=allow_llm
         )
 
         return {

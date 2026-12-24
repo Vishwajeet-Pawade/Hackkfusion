@@ -14,6 +14,7 @@ from models import Category
 from .tracer import trace_step
 from .sensitivity_guard import has_bribery_signal, resolve_corruption_category
 from .gemini_config import get_gemini_model, get_gemini_candidate_models
+from llm_gateway import get_llm_gateway, FALLBACK_MODEL_TAG
 
 class IntakeAgent:
     """
@@ -37,14 +38,7 @@ class IntakeAgent:
         self._init_client()
 
     def _init_client(self):
-        self.client = None
-        if self.api_key and not self.api_key.startswith("your_"):
-            try:
-                from google import genai
-                self.client = genai.Client(api_key=self.api_key)
-            except Exception as e:
-                print(f"[IntakeAgent] Warning: Google GenAI client initialization failed: {e}")
-                self.client = None
+        self.client = get_llm_gateway().get_client()
 
     def get_dynamic_categories(self, db: Session) -> List[Dict[str, Any]]:
         cats = db.query(Category).all()
@@ -76,8 +70,9 @@ class IntakeAgent:
 
         raw_input = (text or "").strip()
         has_audio = bool(audio_base64 and len(str(audio_base64).strip()) > 50)
+        fallback_reason: Optional[str] = None
 
-        # If Gemini client is configured, call Gemini (with audio if provided)
+        # If Gemini client is configured, route through centralized LLM Gateway
         if self.client and (raw_input or has_audio):
             try:
                 from google.genai import types
@@ -177,67 +172,66 @@ Return ONLY a valid JSON object with the following fields:
 }}
 """
                 contents.append(prompt)
+                gw = get_llm_gateway()
+                gw_res = gw.generate_text(
+                    contents=contents if audio_detected else prompt,
+                    purpose="intake_audio" if audio_detected else "intake_text",
+                    primary_model=self.model_name,
+                    client_override=self.client,
+                    expect_json=True,
+                    use_cache=not audio_detected,
+                    audit_action="INTAKE_LLM_FALLBACK",
+                )
 
-                # Try GEMINI_MODEL first, then optional GEMINI_FALLBACK_MODEL / default
-                candidate_models = get_gemini_candidate_models(self.model_name)
-
-                response = None
-                for candidate_model in candidate_models:
+                if gw_res.ok and gw_res.parsed_json:
+                    parsed = dict(gw_res.parsed_json)
+                    cid = parsed.get("category_id_suggestion")
+                    if has_bribery_signal(raw_input) or has_bribery_signal(parsed.get("original_text")) or has_bribery_signal(parsed.get("description")):
+                        corr_cat = resolve_corruption_category(categories)
+                        if corr_cat:
+                            cid = corr_cat["category_id"]
+                            parsed["category_id_suggestion"] = cid
+                            parsed["category_name_suggestion"] = f"{corr_cat['category']} - {corr_cat['subcategory']}"
+                            parsed["sensitive_flag"] = True
+                            parsed["identity_hiding_flag"] = True
+                    if cid and session:
+                        matched_cat = session.query(Category).filter(Category.category_id == cid).first()
+                        if matched_cat:
+                            parsed["sensitive_flag"] = bool(matched_cat.sensitive) or bool(parsed.get("sensitive_flag"))
+                            parsed["identity_hiding_flag"] = bool(matched_cat.identity_hiding) or bool(parsed.get("identity_hiding_flag"))
+                    if not parsed.get("original_text"):
+                        parsed["original_text"] = raw_input or parsed.get("description") or ""
+                    if not parsed.get("description"):
+                        parsed["description"] = parsed["original_text"]
+                    from agents.priority_scorer import resolve_rule_based_urgency
+                    parsed["urgency"] = resolve_rule_based_urgency(
+                        complaint_text=raw_input or parsed.get("original_text"),
+                        model_urgency=parsed.get("urgency"),
+                        category_id=parsed.get("category_id_suggestion"),
+                        sensitive=bool(parsed.get("sensitive_flag", False)),
+                    )
+                    parsed["missing_details"] = parsed.get("missing_details") if isinstance(parsed.get("missing_details"), list) else []
+                    parsed["detected_language"] = str(parsed.get("detected_language") or language_hint or "en").lower()
+                    if parsed["detected_language"] == "auto":
+                        parsed["detected_language"] = "en"
                     try:
-                        response = self.client.models.generate_content(
-                            model=candidate_model,
-                            contents=contents
-                        )
-                        if response and response.text:
-                            break
-                    except Exception as model_err:
-                        print(f"[IntakeAgent] Model {candidate_model} failed ({model_err}), trying next candidate...")
-                        continue
-
-                if response and response.text:
-                    text_out = response.text.strip()
-                    json_match = re.search(r"\{.*\}", text_out, re.DOTALL)
-                    if json_match:
-                        parsed = json.loads(json_match.group(0))
-                        cid = parsed.get("category_id_suggestion")
-                        if has_bribery_signal(raw_input) or has_bribery_signal(parsed.get("original_text")) or has_bribery_signal(parsed.get("description")):
-                            corr_cat = resolve_corruption_category(categories)
-                            if corr_cat:
-                                cid = corr_cat["category_id"]
-                                parsed["category_id_suggestion"] = cid
-                                parsed["category_name_suggestion"] = f"{corr_cat['category']} - {corr_cat['subcategory']}"
-                                parsed["sensitive_flag"] = True
-                                parsed["identity_hiding_flag"] = True
-                        if cid and session:
-                            matched_cat = session.query(Category).filter(Category.category_id == cid).first()
-                            if matched_cat:
-                                parsed["sensitive_flag"] = bool(matched_cat.sensitive) or bool(parsed.get("sensitive_flag"))
-                                parsed["identity_hiding_flag"] = bool(matched_cat.identity_hiding) or bool(parsed.get("identity_hiding_flag"))
-                        if not parsed.get("original_text"):
-                            parsed["original_text"] = raw_input or parsed.get("description") or ""
-                        if not parsed.get("description"):
-                            parsed["description"] = parsed["original_text"]
-                        from agents.priority_scorer import resolve_rule_based_urgency
-                        parsed["urgency"] = resolve_rule_based_urgency(
-                            complaint_text=raw_input or parsed.get("original_text"),
-                            model_urgency=parsed.get("urgency"),
-                            category_id=parsed.get("category_id_suggestion"),
-                            sensitive=bool(parsed.get("sensitive_flag", False)),
-                        )
-                        parsed["missing_details"] = parsed.get("missing_details") if isinstance(parsed.get("missing_details"), list) else []
-                        parsed["detected_language"] = str(parsed.get("detected_language") or language_hint or "en").lower()
-                        if parsed["detected_language"] == "auto":
-                            parsed["detected_language"] = "en"
-                        try:
-                            parsed["ai_confidence"] = float(parsed.get("ai_confidence") if parsed.get("ai_confidence") is not None else 0.90)
-                        except (TypeError, ValueError):
-                            parsed["ai_confidence"] = 0.90
-                        parsed["sensitive_flag"] = bool(parsed.get("sensitive_flag", False))
-                        parsed["identity_hiding_flag"] = bool(parsed.get("identity_hiding_flag", False))
-                        if parsed["original_text"]:
-                            return parsed
+                        parsed["ai_confidence"] = float(parsed.get("ai_confidence") if parsed.get("ai_confidence") is not None else 0.90)
+                    except (TypeError, ValueError):
+                        parsed["ai_confidence"] = 0.90
+                    parsed["sensitive_flag"] = bool(parsed.get("sensitive_flag", False))
+                    parsed["identity_hiding_flag"] = bool(parsed.get("identity_hiding_flag", False))
+                    parsed["_model_used"] = gw_res.model_used
+                    parsed["_fallback_reason"] = None
+                    if parsed["original_text"]:
+                        return parsed
+                    fallback_reason = "empty_original_text_from_llm"
+                else:
+                    fallback_reason = gw_res.fallback_reason or "llm_gateway_fallback"
             except Exception as e:
+                fallback_reason = f"intake_exception:{type(e).__name__}"
                 print(f"[IntakeAgent] Gemini API call error: {e}. Falling back to dynamic rule & translation engine.")
+        elif not self.client and (raw_input or has_audio):
+            fallback_reason = "gemini_client_unconfigured"
 
         # If voice audio was submitted with no usable text transcript and Gemini could not transcribe it,
         # fail explicitly instead of returning canned sample text.
@@ -248,7 +242,10 @@ Return ONLY a valid JSON object with the following fields:
             raise ValueError("Complaint text is required for intake analysis.")
 
         # Robust Dynamic Multilingual Translator & Rule-Based Fallback
-        return self._heuristic_intake(raw_input, categories)
+        res = self._heuristic_intake(raw_input, categories)
+        res["_model_used"] = FALLBACK_MODEL_TAG
+        res["_fallback_reason"] = fallback_reason or "rule_based_intake"
+        return res
 
     def _heuristic_intake(self, text: str, categories: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
@@ -436,25 +433,22 @@ Return ONLY a valid JSON object with the following fields:
             f"Transcript:\n{raw}"
         )
 
-        candidate_models = get_gemini_candidate_models(self.model_name)
-
-        for candidate in candidate_models:
-            try:
-                resp = self.client.models.generate_content(
-                    model=candidate,
-                    contents=prompt,
-                )
-                cleaned = (getattr(resp, "text", None) or "").strip()
-                if cleaned and len(cleaned) >= max(2, len(raw) // 4):
-                    return {
-                        "cleaned_text": cleaned,
-                        "raw_transcript": raw,
-                        "language": lang,
-                        "used_ai": True,
-                    }
-            except Exception as e:
-                print(f"[IntakeAgent] Voice cleanup fallback ({candidate}): {e}")
-                continue
+        gw_res = get_llm_gateway().generate_text(
+            contents=prompt,
+            purpose="voice_cleanup",
+            primary_model=self.model_name,
+            client_override=self.client,
+            audit_action="VOICE_CLEANUP_FALLBACK",
+        )
+        if gw_res.ok and gw_res.text:
+            cleaned = gw_res.text.strip()
+            if cleaned and len(cleaned) >= max(2, len(raw) // 4):
+                return {
+                    "cleaned_text": cleaned,
+                    "raw_transcript": raw,
+                    "language": lang,
+                    "used_ai": True,
+                }
 
         return {
             "cleaned_text": raw,

@@ -53,6 +53,7 @@ from agents.sensitivity_guard import assess_sensitivity, has_bribery_signal, res
 from agents.incident_extractor import extract_structured_incident
 from agents.tracer import get_tracer
 from agents.gemini_config import get_gemini_model
+from llm_gateway import get_llm_gateway, FALLBACK_MODEL_TAG
 
 # Initialize AI Agents (using single shared RAG/embedder instance across routers)
 intake_agent = IntakeAgent()
@@ -258,6 +259,10 @@ async def lifespan(app: FastAPI):
         rag_agent.index_history_if_needed(db, max_records=800)
     finally:
         db.close()
+
+    # Verify configured Gemini primary/fallback models on startup (non-fatal if offline)
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        get_llm_gateway().verify_models_on_startup(timeout_seconds=5.0)
 
     # Launch 15-minute background SLA scheduler (singleton protected)
     if _scheduler_task is None or _scheduler_task.done():
@@ -627,6 +632,13 @@ def analyze_intake(
             language_hint=request.language,
             db=db
         )
+        if res.get("_fallback_reason"):
+            get_llm_gateway().record_fallback_audit(
+                db=db,
+                grievance_id=None,
+                tool_action="INTAKE_LLM_FALLBACK",
+                reason=res["_fallback_reason"],
+            )
         return IntakeResponse(**res)
     except ValueError as ve:
         raise HTTPException(status_code=422, detail=str(ve))
@@ -1209,7 +1221,8 @@ def create_grievance_internal(
                 department_id=dept_id,
                 grievance_id=new_id,
                 db=db,
-                sensitive=is_protected_ticket
+                sensitive=is_protected_ticket,
+                allow_llm=False,
             )
             pm_explanation = pm_res.get("premortem_explanation")
             pm_actor = pm_res.get("premortem_actor")
@@ -1360,6 +1373,14 @@ def create_grievance_internal(
             raise HTTPException(status_code=503, detail="Database busy allocating grievance ID. Please retry.")
 
         # Step 7: Audit Logs (Every agent step logged with AI_SYSTEM)
+        intake_model = intake_data.get("_model_used") or get_gemini_model()
+        if intake_data.get("_fallback_reason"):
+            get_llm_gateway().record_fallback_audit(
+                db=db,
+                grievance_id=new_id,
+                tool_action="INTAKE_LLM_FALLBACK",
+                reason=str(intake_data["_fallback_reason"]),
+            )
         AuditLogger.log(
             db=db,
             actor="AI_SYSTEM",
@@ -1367,7 +1388,8 @@ def create_grievance_internal(
             tool_action="INTAKE_CLASSIFICATION",
             policy_rule="DYNAMIC_CATEGORY_MAPPING",
             reasoning=f"Classified into category {category_id} ({category_name}). Confidence: {confidence}.",
-            confidence=confidence
+            confidence=confidence,
+            model=intake_model,
         )
 
         AuditLogger.log(
@@ -1443,12 +1465,15 @@ def create_grievance_internal(
             from agents.action_agent import ActionAgent
             action_agent = ActionAgent()
             if live_ticket.resolution_text and detected_lang in ("mr", "hi"):
-                live_ticket.resolution_text = action_agent.localize_message(live_ticket.resolution_text, detected_lang)
+                live_ticket.resolution_text = action_agent.localize_message(
+                    live_ticket.resolution_text, detected_lang, allow_llm=False
+                )
                 db.commit()
             action_agent.execute_for_grievance(
                 db=db,
                 grievance_id=new_id,
-                language=detected_lang
+                language=detected_lang,
+                allow_llm=False,
             )
         except Exception as e:
             print(f"[ActionAgent] Execution note for {new_id}: {e}")
@@ -2760,9 +2785,12 @@ def developer_reset_database(
 
 @app.get("/api/health")
 def health_check():
+    llm_health = get_llm_gateway().get_health_status()
     return {
         "status": "healthy",
         "service": "District Grievance AI",
+        "llm_state": llm_health["state"],
+        "llm_details": llm_health,
         "timestamp": datetime.now().isoformat()
     }
 
