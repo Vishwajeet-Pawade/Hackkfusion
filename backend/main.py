@@ -285,6 +285,30 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+logger = logging.getLogger("samadhanai")
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """Global exception handler so no endpoint returns a raw 500 HTML/text page."""
+    request_id = uuid.uuid4().hex[:10]
+    logger.exception(
+        "Unhandled server exception [%s] on %s %s",
+        request_id,
+        request.method,
+        request.url.path,
+        exc_info=exc,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": "internal_server_error",
+            "detail": "Something went wrong while processing your request. Please try again in a moment.",
+            "retry_message": "Our system hit a temporary issue. Please retry your request shortly.",
+            "request_id": request_id,
+        },
+    )
+
 # Enable CORS
 app.add_middleware(
     CORSMiddleware,

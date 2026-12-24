@@ -82,3 +82,29 @@ def test_20_concurrent_grievance_submissions_all_201_unique_ids(db_session, monk
     assert all(s == 201 for s in statuses), f"Expected all 201, got statuses={statuses}, sample={[o for o in outcomes if o[0] != 201][:3]}"
     ids = [o[1]["grievance_id"] for o in outcomes]
     assert len(set(ids)) == 20, f"Expected 20 unique IDs, got {len(set(ids))}: {ids}"
+
+
+def test_global_exception_handler_returns_json_with_retry_message(db_session, citizen_session, monkeypatch, caplog):
+    """
+    Phase 1 Task 2:
+    Unhandled exceptions must never return a raw 500 text/HTML page.
+    They must return JSON with a clear retry message and log the traceback.
+    """
+    def _boom(*args, **kwargs):
+        raise RuntimeError("Simulated unexpected storage crash")
+
+    monkeypatch.setattr(main.intake_agent, "process_intake", _boom)
+    client = TestClient(main.app, raise_server_exceptions=False)
+    with caplog.at_level("ERROR"):
+        res = client.post(
+            "/api/intake",
+            headers=citizen_session["headers"],
+            json={"text": "Water pipe leaked near station road", "language": "en"},
+        )
+    assert res.status_code == 500
+    assert res.headers.get("content-type", "").startswith("application/json")
+    body = res.json()
+    assert body["error"] == "internal_server_error"
+    assert "retry" in body["retry_message"].lower() or "try again" in body["detail"].lower()
+    assert body.get("request_id")
+    assert "Simulated unexpected storage crash" in caplog.text

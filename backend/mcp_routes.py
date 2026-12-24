@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from typing import Optional
 import json
 import uuid
+import logging
 
 from database import get_db
 from models import LiveGrievance
@@ -43,8 +44,14 @@ def search_similar_cases(req: SearchSimilarRequest, db: Session = Depends(get_db
     try:
         cases = rag_agent.retrieve_similar_cases(req.complaint_text, n_results=req.n_results)
         return {"similar_cases": cases, "count": len(cases)}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logging.getLogger("samadhanai.mcp").exception("Error in /api/mcp/search-similar")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to search similar cases right now. Please retry shortly."
+        )
 
 
 @router.post("/check-duplicate")
@@ -71,8 +78,14 @@ def check_duplicate(req: CheckDuplicateRequest, db: Session = Depends(get_db)):
             "evidence": match_res.get("evidence", {}),
             "reason": match_res.get("reason", "")
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logging.getLogger("samadhanai.mcp").exception("Error in /api/mcp/check-duplicate")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to check duplicate grievances right now. Please retry shortly."
+        )
 
 
 @router.get("/cluster-report")
@@ -133,8 +146,14 @@ def get_cluster_report(
             enriched.append(cluster)
 
         return {"clusters": enriched, "total": len(enriched)}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logging.getLogger("samadhanai.mcp").exception("Error in /api/mcp/cluster-report")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate cluster report right now. Please retry shortly."
+        )
 
 
 @router.get("/cluster-members/{incident_group_id}")
@@ -229,8 +248,14 @@ def get_cluster_members(
             "summary": cluster_summary,
             "members": result
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logging.getLogger("samadhanai.mcp").exception("Error in /api/mcp/cluster-members")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to load cluster members right now. Please retry shortly."
+        )
 
 
 # ─── New MCP Grievance Tracking & Verification Tools ─────────────────────────
