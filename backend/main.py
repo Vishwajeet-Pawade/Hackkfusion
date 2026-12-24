@@ -319,13 +319,22 @@ async def global_exception_handler(request: Request, exc: Exception):
         },
     )
 
-# Enable CORS
+# Restrict CORS to configured frontend origin(s) from .env (no wildcard '*')
+def get_allowed_cors_origins() -> List[str]:
+    raw = (os.getenv("CORS_ORIGINS") or os.getenv("FRONTEND_ORIGIN") or "").strip()
+    if raw:
+        origins = [o.strip().rstrip("/") for o in raw.split(",") if o.strip() and o.strip() != "*"]
+        if origins:
+            return origins
+    return ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=get_allowed_cors_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-MCP-Service-Token"],
 )
 
 # -------------------------------------------------------------
@@ -468,14 +477,13 @@ def get_community_feed(
         query = query.filter(LiveGrievance.broad_location_taluka.ilike(f"%{taluka}%"))
 
     rows = query.order_by(desc(LiveGrievance.vote_count), desc(LiveGrievance.submission_date)).limit(limit).all()
-    if current_user.role in ("citizen", "developer"):
-        sanitized = []
-        for r in rows:
-            item = GrievanceOut.model_validate(r).model_dump()
-            item["citizen_contact"] = None
-            sanitized.append(item)
-        return sanitized
-    return rows
+    sanitized = []
+    for r in rows:
+        item = GrievanceOut.model_validate(r).model_dump()
+        item["citizen_name"] = None
+        item["citizen_contact"] = None
+        sanitized.append(item)
+    return sanitized
 
 @app.get("/api/grievances/{grievance_id}", response_model=GrievanceOut)
 def get_grievance_by_id(

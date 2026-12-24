@@ -35,7 +35,11 @@ class CheckDuplicateRequest(BaseModel):
 # ─── Endpoints ────────────────────────────────────────────────────────────────
 
 @router.post("/search-similar")
-def search_similar_cases(req: SearchSimilarRequest, db: Session = Depends(get_db)):
+def search_similar_cases(
+    req: SearchSimilarRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles_or_mcp_service("citizen", "officer", "admin", "developer")),
+):
     """
     RAG: search top-k similar historical cases.
     Called by MCP server when Gemini needs supporting evidence.
@@ -55,7 +59,11 @@ def search_similar_cases(req: SearchSimilarRequest, db: Session = Depends(get_db
 
 
 @router.post("/check-duplicate")
-def check_duplicate(req: CheckDuplicateRequest, db: Session = Depends(get_db)):
+def check_duplicate(
+    req: CheckDuplicateRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles_or_mcp_service("citizen", "officer", "admin", "developer")),
+):
     """
     Duplicate detection: 9-stage incident matching pipeline.
     Called by MCP server on every new complaint submission.
@@ -294,7 +302,13 @@ def _assert_mcp_non_sensitive(db: Session, grievance_id: str) -> LiveGrievance:
     return ticket
 
 @router.get("/complaints/{grievance_id}/timeline")
-def get_complaint_timeline_mcp(grievance_id: str, db: Session = Depends(get_db)):
+def get_complaint_timeline_mcp(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(
+        require_roles_or_mcp_service("citizen", "officer", "admin", "developer", unauth_status_code=403)
+    ),
+):
     """MCP Tool: Retrieves the public lifecycle timeline for a non-sensitive grievance."""
     _assert_mcp_non_sensitive(db, grievance_id)
     from timeline_routes import get_complaint_timeline
@@ -305,7 +319,13 @@ def get_complaint_timeline_mcp(grievance_id: str, db: Session = Depends(get_db))
     return events
 
 @router.get("/complaints/{grievance_id}/tracking")
-def get_complaint_tracking_details(grievance_id: str, db: Session = Depends(get_db)):
+def get_complaint_tracking_details(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(
+        require_roles_or_mcp_service("citizen", "officer", "admin", "developer", unauth_status_code=403)
+    ),
+):
     """MCP Tool: Retrieves masked tracking details, SLA status, and receipt metadata."""
     _assert_mcp_non_sensitive(db, grievance_id)
     from receipt_generator import get_receipt_data
@@ -324,7 +344,10 @@ def get_complaint_tracking_details(grievance_id: str, db: Session = Depends(get_
     }
 
 @router.post("/validate-complaint")
-def validate_complaint_details(req: ValidateComplaintRequest):
+def validate_complaint_details(
+    req: ValidateComplaintRequest,
+    current_user: AuthPrincipal = Depends(require_roles_or_mcp_service("citizen", "officer", "admin", "developer")),
+):
     """
     MCP Tool: Validates whether a drafted citizen complaint possesses all mandatory details
     for intake submission.
