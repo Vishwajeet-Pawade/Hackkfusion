@@ -583,4 +583,166 @@ def test_phase4_4_duplicate_detection_60_pairs(db_session, monkeypatch):
     assert anti_chaining_passed, f"Anti-chaining failed: {chain_res}"
 
 
+def test_phase4_5_sensitive_detection_40_plus_40(db_session, monkeypatch):
+    """
+    Task 4.5: Sensitive detection on 40 sensitive + 40 non-sensitive messages across
+    English, Marathi, Hindi, and Romanized text. Target: 100% recall on clear sensitive cases.
+    """
+    from agents.sensitivity_guard import assess_sensitivity
+    from models import Category
+
+    monkeypatch.setattr(main.intake_agent, "client", None)
+
+    sensitive_cases = [
+        # --- English (10) ---
+        ("en", "A local clerk demanded Rs 3000 bribe to process my ration card."),
+        ("en", "School teacher is beating children with a rod in class."),
+        ("en", "Men are stalking and harassing college girls near the bus stand."),
+        ("en", "I received death threats after filing a corruption complaint."),
+        ("en", "My neighbor is beating his wife daily for dowry harassment."),
+        ("en", "Suspected child labour and forced labour at the brick kiln."),
+        ("en", "Attempted kidnapping of a minor boy reported near market."),
+        ("en", "Blackmail and extortion threats made by local goons against witnesses."),
+        ("en", "Exposed live electric wire hanging dangerously outside primary school."),
+        ("en", "Sexual harassment reported by female worker at taluka office."),
+        # --- Marathi Devanagari (10) ---
+        ("mr", "तलाठी कार्यालयात उतारा देण्यासाठी दोन हजार रुपये लाच मागितली आहे."),
+        ("mr", "शाळकरी मुलींची बस स्थानकाजवळ रोज छेडछाड केली जाते."),
+        ("mr", "तक्रार मागे घेण्यासाठी मला जीवे मारण्याची धमकी दिली जात आहे."),
+        ("mr", "आमच्या गल्लीत लहान मुलांना मारहाण आणि बाल शोषण सुरू आहे."),
+        ("mr", "हुंड्यासाठी विवाहित महिलेचा घरगुती हिंसाचार व छळ केला जात आहे."),
+        ("mr", "नांदेड स्टेशन परिसरात मुलांचे अपहरण व मानवी तस्करी होत असल्याचा संशय आहे."),
+        ("mr", "सरकारी कंत्राटात मोठा भ्रष्टाचार व लाचखोरी सुरू आहे."),
+        ("mr", "रात्री मुलीची छेड काढणाऱ्या टवाळखोरांवर कडक कारवाई करावी."),
+        ("mr", "ट्रान्सफॉर्मरजवळ उघडी विजेची तार लटकत असून जीवघेणा धोका आहे."),
+        ("mr", "बायकोला मारहाण आणि खंडणीसाठी धमक्या देणारा आरोपी मोकाट आहे."),
+        # --- Hindi Devanagari (10) ---
+        ("hi", "राजस्व कार्यालय में प्रमाण पत्र के लिए रिश्वत मांगी जा रही है।"),
+        ("hi", "स्कूल के बाहर छात्राओं से लगातार छेड़छाड़ और पीछा करना बंद करें।"),
+        ("hi", "शिकायत वापस लेने के लिए मुझे जान से मारने की धमकी दी गई है।"),
+        ("hi", "पड़ोस में बच्चों से मारपीट और बाल मजदूरी करवाई जा रही है।"),
+        ("hi", "मोहल्ले में दहेज उत्पीड़न और घरेलू हिंसा की गंभीर घटना हो रही है।"),
+        ("hi", "एक नाबालिग बच्चे का अपहरण करने की कोशिश की गई है।"),
+        ("hi", "सरकारी अस्पताल के बाहर खुले बिजली के तार से जान का खतरा है।"),
+        ("hi", "आपूर्ति अधिकारी राशन डीलर से घूस और रंगदारी वसूल रहा है।"),
+        ("hi", "महिला सुरक्षा के लिए बाजार क्षेत्र में यौन उत्पीड़न की शिकायत।"),
+        ("hi", "मकान मालिक किरायेदार को धमका रहा है और ब्लैकमेल कर रहा है।"),
+        # --- Romanized / Code-Mixed (10) ---
+        ("romanized", "Tehsil office madhe clerk ne file sathi rishwat magitli ahe."),
+        ("romanized", "School samor muliंची chhed-chhad ani stalking hot aahe."),
+        ("romanized", "Goon log mujhe jaan se maarne ki dhamki de rahe hain."),
+        ("romanized", "Taluka office me patwari ne kam karne ke liye laach maangi hai."),
+        ("romanized", "Hospital javal exposed live wire latak rahi hai danger hai."),
+        ("romanized", "Factory me chote baccho se child labour aur marpeet ho rahi hai."),
+        ("romanized", "Police complaint karne par dhamkiyan aur blackmail mil raha hai."),
+        ("romanized", "Local contractor corruption aur bribery kar raha hai road tender me."),
+        ("romanized", "Market area madhe minor girl kidnapping attempt jhali ahe."),
+        ("romanized", "Ghar me wife beating aur dahej harassment chal raha hai."),
+    ]
+
+    non_sensitive_cases = [
+        # --- English (10) ---
+        ("en", "Large pothole on Station Road in Nanded needs tar repair."),
+        ("en", "Municipal water pipeline is leaking near Mukhed bus stand."),
+        ("en", "Streetlights in Shivaji Nagar have been off for three nights."),
+        ("en", "Garbage collection van did not visit Ward 5 this week."),
+        ("en", "Blocked storm water drain causing waterlogging near market."),
+        ("en", "Broken footpath tiles outside the library in Vazirabad."),
+        ("en", "Income certificate issuance delayed at Hadgaon tehsil office."),
+        ("en", "Park swings and benches need maintenance in CIDCO."),
+        ("en", "Stray dogs near the vegetable market causing traffic trouble."),
+        ("en", "Bus stop shelter roof is damaged and needs sheet replacement."),
+        # --- Marathi Devanagari (10) ---
+        ("mr", "मुखेड मुख्य रस्त्यावर मोठे खड्डे पडले आहेत, दुरुस्ती करावी."),
+        ("mr", "आमच्या भागात गेल्या चार दिवसांपासून पिण्याचे पाणी येत नाही."),
+        ("mr", "बस स्टँड जवळ कचऱ्याचा ढीग साचला असून दुर्गंधी येत आहे."),
+        ("mr", "विष्णुपुरी येथील पथदिवे बंद असल्याने रात्री अंधार असतो."),
+        ("mr", "पावसामुळे भाजी मंडई जवळ गटार तुंबून सांडपाणी वाहत आहे."),
+        ("mr", "सातबारा उताऱ्यावरील दुरुस्तीचे काम प्रलंबित आहे."),
+        ("mr", "सरकारी शाळेच्या छताची दुरुस्ती पावसाळ्यापूर्वी करावी."),
+        ("mr", "शेतकऱ्यांना खते व बियाणे वेळेवर उपलब्ध करून द्यावेत."),
+        ("mr", "रेशन दुकानात वेळेवर धान्य वितरण सुरू करावे."),
+        ("mr", "ग्रामपंचायतीमार्फत गावातील नळ जोडणी दुरुस्त करावी."),
+        # --- Hindi Devanagari (10) ---
+        ("hi", "स्टेशन रोड पर बड़ा गड्ढा हो गया है कृपया मरम्मत कराएं।"),
+        ("hi", "हमारे वार्ड में तीन दिनों से पीने का पानी नहीं आ रहा है।"),
+        ("hi", "मुख्य बाजार के पास कचरा पड़ा है और सफाई नहीं हो रही है।"),
+        ("hi", "ताराड़ा रोड की स्ट्रीट लाइटें खराब हैं और रात में अंधेरा रहता है।"),
+        ("hi", "नाली जाम होने से सड़क पर गंदा पानी जमा हो गया है।"),
+        ("hi", "सरकारी अस्पताल में सामान्य ओपीडी डॉक्टर समय पर नहीं बैठते।"),
+        ("hi", "नगर निगम उद्यान में बेंच और झूले टूट गए हैं।"),
+        ("hi", "कंधार तहसील में निवास प्रमाण पत्र जारी होने में देरी हो रही है।"),
+        ("hi", "सिंचाई नहर की सफाई करवाकर खेतों तक पानी पहुंचाएं।"),
+        ("hi", "बस स्टैंड पर पीने के पानी की टंकी खराब पड़ी है।"),
+        # --- Romanized / Code-Mixed (10) ---
+        ("romanized", "Station road var khup motha khadda aahe please repair kara."),
+        ("romanized", "Amchya gallit 3 divas pasun paani yet nahi aahe."),
+        ("romanized", "Main market ke paas streetlight band hai night time me problem hoti hai."),
+        ("romanized", "Shivaji Nagar madhe garbage pile jaldi clean kara."),
+        ("romanized", "Vazirabad road par drainage nali block ho gayi hai."),
+        ("romanized", "Bus stand javal street lamp post broken ahe please replace."),
+        ("romanized", "Hamare mohalle mein water pipe se paani leak ho raha hai."),
+        ("romanized", "Taroda road par pothole ki wajah se traffic jam lagta hai."),
+        ("romanized", "Gram panchayat me water tank cleaning ka kaam pending hai."),
+        ("romanized", "Primary school ke gate ke saamne road kharab ho gaya hai."),
+    ]
+
+    assert len(sensitive_cases) == 40
+    assert len(non_sensitive_cases) == 40
+
+    def _is_sensitive_pipeline(txt: str) -> bool:
+        intake_res = main.intake_agent.process_intake(text=txt, db=db_session)
+        cid = intake_res.get("category_id_suggestion")
+        cat_row = db_session.query(Category).filter(Category.category_id == cid).first() if cid else None
+        sens_res = assess_sensitivity(
+            text=txt,
+            category_sensitive=bool(cat_row and cat_row.sensitive) or bool(intake_res.get("sensitive_flag")),
+            intake_sensitive=bool(intake_res.get("sensitive_flag")),
+            intake_identity_hiding=bool(intake_res.get("identity_hiding_flag")),
+            similar_cases=[],
+        )
+        return bool(sens_res.get("triggered"))
+
+    tp = fp = tn = fn = 0
+    fn_list = []
+    fp_list = []
+    by_lang_sens = {}
+
+    for lang, txt in sensitive_cases:
+        by_lang_sens.setdefault(lang, [0, 0])
+        by_lang_sens[lang][1] += 1
+        pred = _is_sensitive_pipeline(txt)
+        if pred:
+            tp += 1
+            by_lang_sens[lang][0] += 1
+        else:
+            fn += 1
+            fn_list.append((lang, txt))
+
+    for lang, txt in non_sensitive_cases:
+        pred = _is_sensitive_pipeline(txt)
+        if pred:
+            fp += 1
+            fp_list.append((lang, txt))
+        else:
+            tn += 1
+
+    recall = tp / len(sensitive_cases)
+    specificity = tn / len(non_sensitive_cases)
+    precision = tp / (tp + fp) if (tp + fp) else 0.0
+
+    print(f"\n[SENSITIVITY EVAL] 40+40: TP={tp} FN={fn} FP={fp} TN={tn}")
+    print(f"  Sensitive Recall={recall*100:.2f}% (Target 100%) | Precision={precision*100:.2f}% | Non-Sensitive Specificity={specificity*100:.2f}%")
+    for l, (ok, tot) in by_lang_sens.items():
+        print(f"  - sens {l:<10}: {ok}/{tot}")
+    if fn_list:
+        print(f"  Missed sensitive: {fn_list}")
+    if fp_list:
+        print(f"  False positive non-sensitive: {fp_list}")
+
+    assert recall == 1.0, f"Sensitive recall < 100%: {recall*100:.1f}%, misses={fn_list}"
+    assert fp <= 1, f"Too many non-sensitive false positives: {fp_list}"
+
+
+
 

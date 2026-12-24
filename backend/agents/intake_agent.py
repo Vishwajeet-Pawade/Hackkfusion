@@ -375,7 +375,6 @@ Return ONLY a valid JSON object with the following fields:
             "दिवा": ["electricity", "lighting", "streetlight"],
             "बिजली": ["electricity", "lighting", "streetlight"],
             "उघडी": ["exposed", "wire", "electrical", "hazard"],
-            "तार": ["exposed", "wire", "electrical", "hazard"],
             "ट्रान्सफॉर्मर": ["exposed", "wire", "electrical", "hazard"],
             "exposed": ["exposed", "wire", "electrical", "hazard"],
             "live wire": ["exposed", "wire", "electrical", "hazard"],
@@ -476,6 +475,8 @@ Return ONLY a valid JSON object with the following fields:
                 continue
             if kw in raw_text_val or kw in lowered:
                 expanded.update(en_tokens)
+        if re.search(r"(?<![\u0900-\u097F])तार(?![\u0900-\u097F])", raw_text_val):
+            expanded.update(["exposed", "wire", "electrical", "hazard"])
 
         def _score_category(cat: Dict[str, Any]) -> float:
             cat_name = (cat.get('category') or '').lower()
