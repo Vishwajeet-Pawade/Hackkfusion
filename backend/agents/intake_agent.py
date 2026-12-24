@@ -223,6 +223,10 @@ Return ONLY a valid JSON object with the following fields:
                     parsed["detected_language"] = str(parsed.get("detected_language") or language_hint or "en").lower()
                     if parsed["detected_language"] == "auto":
                         parsed["detected_language"] = "en"
+                    from agents.incident_extractor import detect_language
+                    det_lang_rule = detect_language(raw_input or parsed.get("original_text") or "")
+                    if parsed["detected_language"] == "en" and det_lang_rule in ("mr", "hi"):
+                        parsed["detected_language"] = det_lang_rule
                     try:
                         parsed["ai_confidence"] = float(parsed.get("ai_confidence") if parsed.get("ai_confidence") is not None else 0.90)
                     except (TypeError, ValueError):

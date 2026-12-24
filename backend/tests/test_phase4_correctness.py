@@ -123,3 +123,96 @@ def test_phase4_1_locality_only_complaint_asks_for_taluka_no_nanded_default(db_s
     assert srv["policy_gate_status"] == "HUMAN_REVIEW_REQUIRED"
     assert srv["status"] == "Pending Review"
     assert "taluka" in (srv["policy_gate_reason"] or "").lower()
+
+
+def test_phase4_2_language_detection_40_messages(db_session, citizen_session, monkeypatch):
+    """
+    Task 4.2: Romanized Marathi & Hindi language detection (CM-04 case) and
+    40-message evaluation across Devanagari, Romanized, English, and Code-Mixed.
+    """
+    from agents.incident_extractor import detect_language
+
+    eval_dataset = [
+        # --- 10 Devanagari (5 mr, 5 hi) ---
+        ("devanagari", "नांदेड स्टेशन रोडवर मोठा खड्डा पडला आहे.", "mr"),
+        ("devanagari", "आमच्या भागात गेल्या तीन दिवसांपासून पाणी येत नाही.", "mr"),
+        ("devanagari", "मुखेड बाजारपेठेत कचरा साचला असून दुर्गंधी येत आहे.", "mr"),
+        ("devanagari", "सरकारी दवाखान्यासमोर पथदिवे बंद आहेत.", "mr"),
+        ("devanagari", "तलाठी कार्यालयात कामासाठी लाच मागितली आहे.", "mr"),
+        ("devanagari", "नांदेड़ स्टेशन रोड पर बड़ा गड्ढा हो गया है।", "hi"),
+        ("devanagari", "हमारे मोहल्ले में तीन दिनों से पानी नहीं आ रहा है।", "hi"),
+        ("devanagari", "सरकारी अस्पताल के सामने बिजली का खंभा टूट गया है।", "hi"),
+        ("devanagari", "बस स्टैंड के पास कचरा पड़ा है और बदबू आ रही है।", "hi"),
+        ("devanagari", "कार्यालय में प्रमाण पत्र के लिए रिश्वत मांगी गई।", "hi"),
+
+        # --- 10 Romanized (5 mr, 5 hi) ---
+        ("romanized", "Amchya gallit 4 divas pasun paani yet nahi aahe.", "mr"),
+        ("romanized", "Rastyavar khup motha khadda padla ahe krupaya lavkar durusti kara.", "mr"),
+        ("romanized", "Mukhed davakhanajaval kachra sachla ahe ani durgandhi yetey.", "mr"),
+        ("romanized", "Ratriche pathdive band aahet mhanun apghat hotoy.", "mr"),
+        ("romanized", "Talathi office madhe kamasathi laach magitli ahe.", "mr"),
+        ("romanized", "Hamare mohalle mein teen din se paani nahi aa raha hai.", "hi"),
+        ("romanized", "Sadak par bahut bada gaddha ho gaya hai kripaya theek karo.", "hi"),
+        ("romanized", "Bijli ka khamba toot gaya hai aur taar neeche gir gaya hai.", "hi"),
+        ("romanized", "Bas stand ke paas kachra pada hai aur bahut badbu aa rahi hai.", "hi"),
+        ("romanized", "Ration shop wala anaj dene ke liye rishwat maang raha hai.", "hi"),
+
+        # --- 10 English ---
+        ("english", "Large pothole on Station Road in Nanded causing traffic jam.", "en"),
+        ("english", "Water supply pipeline has been leaking near Main Market in Mukhed.", "en"),
+        ("english", "Streetlights are not working in Shivaji Nagar for five nights.", "en"),
+        ("english", "Garbage collection van did not arrive in Taroda this week.", "en"),
+        ("english", "Exposed live electrical wire hanging near the primary school gate.", "en"),
+        ("english", "Overflowing sewage drain beside Degloor Bus Stand needs cleaning.", "en"),
+        ("english", "Delay in issuing income certificate at the Tehsil office in Bhokar.", "en"),
+        ("english", "Stray dogs near the government hospital entrance pose safety risk.", "en"),
+        ("english", "Canal water supply is blocked near Kandhar agriculture farms.", "en"),
+        ("english", "Bridge railing is broken on the main highway after heavy rain.", "en"),
+
+        # --- 10 Code-Mixed (CM-04 style: 5 mr-en, 5 hi-en) ---
+        ("mixed", "CM-04: Station Road var khup motha khadda aahe please repair kara.", "mr"),
+        ("mixed", "Amchya area madhe garbage collection regular hot nahi aahe.", "mr"),
+        ("mixed", "Hospital javal water pipeline futli ahe urgent action ghya.", "mr"),
+        ("mixed", "School samor streetlight band ahe night time safety issue hotoy.", "mr"),
+        ("mixed", "Municipal office madhe officer ne file clear karayla paise magitli ahe.", "mr"),
+        ("mixed", "Main market ke paas streetlight band hai, please fix it urgently.", "hi"),
+        ("mixed", "Railway station road par heavy pothole hai accident ho raha hai.", "hi"),
+        ("mixed", "Hamare ward mein drinking water problem bahut serious hai.", "hi"),
+        ("mixed", "Govt hospital gate ke saamne drainage block ho gaya hai clean karo.", "hi"),
+        ("mixed", "Local office mein clerk ne certificate ke liye bribe maangi hai.", "hi"),
+    ]
+
+    assert len(eval_dataset) == 40
+    by_bucket = {}
+    misses = []
+    correct = 0
+
+    for bucket, text, expected in eval_dataset:
+        pred = detect_language(text)
+        by_bucket.setdefault(bucket, [0, 0])
+        by_bucket[bucket][1] += 1
+        if pred == expected:
+            correct += 1
+            by_bucket[bucket][0] += 1
+        else:
+            misses.append((bucket, expected, pred, text))
+
+    print(f"\n[LANG EVAL] Overall: {correct}/{len(eval_dataset)} ({100.0 * correct / len(eval_dataset):.1f}%)")
+    for b, (ok, tot) in by_bucket.items():
+        print(f"  - {b:<11}: {ok}/{tot} ({100.0 * ok / tot:.1f}%)")
+    if misses:
+        print(f"  - Misses: {misses}")
+
+    assert correct >= 38, f"Language accuracy too low: {correct}/40, misses={misses}"
+
+    # Verify Romanized CM-04 flow through /api/intake (with Gemini offline)
+    monkeypatch.setattr(main.intake_agent, "client", None)
+    client = TestClient(main.app)
+    r_cm04 = client.post(
+        "/api/intake",
+        headers=citizen_session["headers"],
+        json={"text": "Station Road var Nanded madhe khup motha khadda aahe please repair kara", "language": "auto"},
+    )
+    assert r_cm04.status_code == 200, r_cm04.text
+    assert r_cm04.json()["detected_language"] == "mr"
+

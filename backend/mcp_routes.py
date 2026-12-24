@@ -384,19 +384,6 @@ def register_confirmed_complaint_mcp(
 # ─── Helper ───────────────────────────────────────────────────────────────────
 
 def _detect_language(text: str) -> str:
-    """Accurate language detection for Marathi, Hindi, and English."""
-    if not text:
-        return "en"
-    has_devanagari = any("\u0900" <= c <= "\u097F" for c in text)
-    if not has_devanagari:
-        return "en"
-
-    marathi_markers = ["आहे", "आहेत", "पडला", "झाला", "झाली", "झाले", "करा", "होत", "नाही", "रस्त्यावर", "खड्डा", "रुग्णालय", "दवाखाना", "ळ", "पाणी", "तुटले"]
-    hindi_markers = ["है", "हैं", "में", "का", "की", "के", "पर", "से", "नहीं", "गया", "गई", "बड़ा", "गड्ढा", "सड़क", "बहुत", "कृपया", "अस्पताल", "पानी"]
-
-    mr_score = sum(1 for w in marathi_markers if w in text)
-    hi_score = sum(1 for w in hindi_markers if w in text)
-
-    if hi_score > mr_score:
-        return "hi"
-    return "mr"
+    """Accurate language detection delegating to incident_extractor.detect_language."""
+    from agents.incident_extractor import detect_language
+    return detect_language(text)
