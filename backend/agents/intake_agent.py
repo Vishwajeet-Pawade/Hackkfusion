@@ -117,8 +117,8 @@ Perform the following:
 1. Listen carefully to the voice recording and TRANSCRIBE the spoken speech VERBATIM in its original language (Devanagari Marathi/Hindi, or English) into "original_text".
 2. Accurately detect if the spoken language is Marathi ('mr'), Hindi ('hi'), or English ('en').
 3. ALWAYS translate and normalize the spoken complaint into a clear, professional ENGLISH description ("description") for government administrative officers, while preserving all facts, locations, and urgency.
-4. Identify the Taluka and locality mentioned (e.g. Nanded, Mukhed, Degloor, Biloli, Kandhar, Bhokar, Loha, Hadgaon, Kinwat, Mudkhed, Ardhapur, etc.).
-5. Check if key details are missing (e.g. landmark, exact pole/house number, road name).
+4. Identify the Taluka and locality if explicitly mentioned (e.g. Nanded, Mukhed, Degloor, Biloli, Kandhar, Bhokar, Loha, Hadgaon, Kinwat, Mudkhed, Ardhapur, etc.). DO NOT default or guess "broad_location_taluka" to "Nanded" if no taluka was stated — set "broad_location_taluka": null and include "Taluka name" in "missing_details".
+5. Check if key details are missing (e.g. taluka, landmark, exact pole/house number, road name).
 6. Pick the best matching category_id from the official choices.
 
 Return ONLY a valid JSON object:
@@ -150,8 +150,8 @@ Perform the following:
 1. Detect if the language is Marathi ('mr'), Hindi ('hi'), or English ('en').
 2. ALWAYS translate and normalize the complaint into a clear, professional ENGLISH description for government administrative officers, while preserving all facts.
 3. Keep the verbatim original text as "original_text".
-4. Identify Taluka and locality (e.g. Nanded, Bhokar, Kandhar, Degloor, Mudkhed, Biloli, Kinwat, Mukhed, Loha, Ardhapur, etc.).
-5. Check if key details are missing (e.g. landmark, exact house/pole number, contact).
+4. Identify Taluka and locality if explicitly mentioned (e.g. Nanded, Bhokar, Kandhar, Degloor, Mudkhed, Biloli, Kinwat, Mukhed, Loha, Ardhapur, etc.). DO NOT default or guess "broad_location_taluka" to "Nanded" if no taluka is stated — set "broad_location_taluka": null and include "Taluka name" in "missing_details".
+5. Check if key details are missing (e.g. taluka, landmark, exact house/pole number, contact).
 6. Pick the best matching category_id from the choices provided.
 
 Return ONLY a valid JSON object with the following fields:
@@ -203,6 +203,16 @@ Return ONLY a valid JSON object with the following fields:
                         parsed["original_text"] = raw_input or parsed.get("description") or ""
                     if not parsed.get("description"):
                         parsed["description"] = parsed["original_text"]
+                    parsed["missing_details"] = parsed.get("missing_details") if isinstance(parsed.get("missing_details"), list) else []
+                    combined_evidence_text = f"{raw_input or ''} {parsed.get('original_text') or ''}".lower()
+                    raw_llm_taluka = parsed.get("broad_location_taluka")
+                    if raw_llm_taluka and str(raw_llm_taluka).strip().lower() == "nanded":
+                        if not any(m in combined_evidence_text for m in ("nanded", "नांदेड", "नांदेड़")):
+                            parsed["broad_location_taluka"] = None
+                    if not parsed.get("broad_location_taluka"):
+                        parsed["broad_location_taluka"] = None
+                        if not any("taluka" in str(m).lower() for m in parsed["missing_details"]):
+                            parsed["missing_details"].append("Taluka name (e.g., Nanded, Mukhed, Degloor)")
                     from agents.priority_scorer import resolve_rule_based_urgency
                     parsed["urgency"] = resolve_rule_based_urgency(
                         complaint_text=raw_input or parsed.get("original_text"),
@@ -210,7 +220,6 @@ Return ONLY a valid JSON object with the following fields:
                         category_id=parsed.get("category_id_suggestion"),
                         sensitive=bool(parsed.get("sensitive_flag", False)),
                     )
-                    parsed["missing_details"] = parsed.get("missing_details") if isinstance(parsed.get("missing_details"), list) else []
                     parsed["detected_language"] = str(parsed.get("detected_language") or language_hint or "en").lower()
                     if parsed["detected_language"] == "auto":
                         parsed["detected_language"] = "en"
@@ -379,6 +388,8 @@ Return ONLY a valid JSON object with the following fields:
         is_identity_hiding = (matched_cat.get("identity_hiding", False) if matched_cat else False) or is_bribery
 
         missing_details = []
+        if not inc.taluka:
+            missing_details.append("Taluka name (e.g., Nanded, Mukhed, Degloor)")
         if not inc.landmark and not inc.street_road:
             missing_details.append("Specific street, road, or prominent landmark")
 

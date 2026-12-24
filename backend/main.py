@@ -954,7 +954,9 @@ def create_grievance_internal(
         pipeline_trace.add_metadata({"model": get_gemini_model(), "confidence": confidence})
 
         district = (payload.district or intake_data.get("district_suggestion") or "Nanded").strip()
-        taluka = (payload.broad_location_taluka or intake_data.get("broad_location_taluka") or district or "Nanded").strip()
+        raw_taluka = (payload.broad_location_taluka or intake_data.get("broad_location_taluka") or "").strip()
+        taluka_missing = raw_taluka.lower() in ("", "unknown", "none", "null", "n/a", "not specified", "unspecified")
+        taluka = "Unspecified" if taluka_missing else raw_taluka
         locality = (payload.broad_location_locality or intake_data.get("broad_location_locality") or "District Area").strip()
 
         # Child Step: Category lookup (enforce bribery/corruption mapping to sensitive master category, never D020)
@@ -1045,7 +1047,7 @@ def create_grievance_internal(
             duplicate_count=0
         )
 
-        # Step 3: Incident Matching & Duplicate Clustering (stays in English; skipped if sensitive)
+        # Step 3: Incident Matching & Duplicate Clustering (stays in English; skipped if sensitive or taluka unspecified)
         auto_group_id = None
         suggested_group_id = None
         if pre_sensitive or pre_identity_hiding:
@@ -1056,6 +1058,15 @@ def create_grievance_internal(
                 "suggested_incident_id": None,
                 "confidence": 0.0,
                 "reason": "sensitive: never clustered"
+            }
+        elif taluka_missing:
+            match_res = {
+                "decision": "NEW",
+                "decision_type": "NEW_INCIDENT",
+                "incident_group_id": None,
+                "suggested_incident_id": None,
+                "confidence": 0.0,
+                "reason": "taluka_missing: skipped clustering until taluka is specified"
             }
         else:
             match_res = rag_agent.match_grievance(
@@ -1263,6 +1274,10 @@ def create_grievance_internal(
 
         policy_status = policy_res["policy_gate_status"]
         policy_reason = policy_res["policy_gate_reason"]
+        if taluka_missing:
+            policy_status = "HUMAN_REVIEW_REQUIRED"
+            taluka_prompt = "Taluka was not specified; please ask the citizen which taluka this complaint belongs to instead of defaulting to Nanded."
+            policy_reason = f"{policy_reason} | {taluka_prompt}" if policy_reason else taluka_prompt
         sensitive = policy_res["sensitive"] or pre_sensitive
         identity_hiding = policy_res["identity_hiding"] or pre_identity_hiding
         sla_days = policy_res["sla_days"]

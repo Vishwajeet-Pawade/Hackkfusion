@@ -299,7 +299,7 @@ class StructuredIncident(BaseModel):
     problem_type: str = "General Grievance"
     problem_subtype: Optional[str] = None
     district: str = "Nanded"
-    taluka: str = "Nanded"
+    taluka: Optional[str] = None
     locality: Optional[str] = None
     landmark: Optional[str] = None
     street_road: Optional[str] = None
@@ -347,12 +347,17 @@ def extract_structured_incident(
     lowered = text.lower()
     lang = language_hint or detect_language(text)
 
-    # 1. Detect Taluka
-    detected_taluka = "Nanded"
+    # 1. Detect Taluka (strictly no silent "Nanded" default when omitted)
+    detected_taluka: Optional[str] = None
     for taluka_key, canonical_taluka in TALUKA_MAPPINGS.items():
-        if taluka_key in lowered:
-            detected_taluka = canonical_taluka
-            break
+        if any("\u0900" <= ch <= "\u097F" for ch in taluka_key):
+            if taluka_key in lowered:
+                detected_taluka = canonical_taluka
+                break
+        else:
+            if re.search(rf"\b{re.escape(taluka_key)}\b", lowered):
+                detected_taluka = canonical_taluka
+                break
 
     # 2. Detect Locality
     detected_locality = None
@@ -456,8 +461,9 @@ def extract_structured_incident(
         loc_part.append(f"on {detected_road}")
     if detected_locality:
         loc_part.append(f"in {detected_locality}")
-    loc_part.append(f"{detected_taluka} Taluka")
-    loc_str = " ".join(loc_part)
+    if detected_taluka:
+        loc_part.append(f"{detected_taluka} Taluka")
+    loc_str = " ".join(loc_part) if loc_part else "location unspecified"
 
     attrs_str = ", ".join(attributes).replace("_", " ") if attributes else "incident reported"
     normalized_desc = f"{category_name}: {problem_type} ({problem_subtype or 'reported issue'}) located {loc_str}. Attributes: {attrs_str}."

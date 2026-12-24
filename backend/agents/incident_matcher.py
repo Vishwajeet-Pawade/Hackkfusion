@@ -101,6 +101,9 @@ class IncidentMatchingPipeline:
         Retrieves candidate active grievances within the same Taluka and temporal window.
         Filters out already closed/resolved records older than cutoff window.
         """
+        if not incident.taluka or str(incident.taluka).strip().lower() in ("unspecified", "unknown", "none", "null"):
+            return []
+
         hours = cutoff_hours or self.TEMPORAL_WINDOW_HOURS
         cutoff_str = (datetime.now() - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -170,9 +173,11 @@ class IncidentMatchingPipeline:
           3. Taluka-only without any street/landmark/locality -> Cannot auto-merge entire taluka!
         Returns: (location_score, landmark_match, is_conflict, explanation)
         """
-        # Taluka must match
-        if new_inc.taluka.lower() != cand_inc.taluka.lower():
-            return 0.0, False, True, "Different talukas"
+        # Taluka must be known and must match
+        t_a = (new_inc.taluka or "").strip().lower()
+        t_b = (cand_inc.taluka or "").strip().lower()
+        if not t_a or not t_b or t_a == "unspecified" or t_b == "unspecified" or t_a != t_b:
+            return 0.0, False, True, "Different or missing talukas"
 
         lm_a = new_inc.landmark
         lm_b = cand_inc.landmark
@@ -337,8 +342,12 @@ class IncidentMatchingPipeline:
             normalized_hint=normalized_hint,
             category_hint=category_id
         )
-        if taluka and new_inc.taluka == "Nanded" and taluka != "Nanded":
-            new_inc.taluka = taluka
+        if (
+            taluka
+            and str(taluka).strip().lower() not in ("", "unspecified", "unknown", "none", "null")
+            and not new_inc.taluka
+        ):
+            new_inc.taluka = str(taluka).strip()
 
         # Phase C.1: If the NEW ticket's category is sensitive or identity_hiding, skip matching
         target_cat_id = category_id or getattr(new_inc, "category_id", None)
@@ -399,6 +408,8 @@ class IncidentMatchingPipeline:
                 normalized_hint=cand.ai_summary,
                 category_hint=cand.category_id
             )
+            if not cand_inc.taluka and getattr(cand, "broad_location_taluka", None):
+                cand_inc.taluka = cand.broad_location_taluka
 
             # Step 3: Category & Problem Type Validation
             cat_ok, prob_ok, cat_prob_score = self.validate_category_and_problem(new_inc, cand_inc)

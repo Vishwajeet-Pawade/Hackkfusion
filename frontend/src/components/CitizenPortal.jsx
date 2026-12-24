@@ -47,7 +47,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
   
   // Location details
   const [district, setDistrict] = useState('Nanded');
-  const [taluka, setTaluka] = useState('Mukhed');
+  const [taluka, setTaluka] = useState('');
   const [placeProblem, setPlaceProblem] = useState('');
 
   // Sync state if authenticated user changes
@@ -435,7 +435,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
         citizen_contact: citizenContact,
         category_id: extractedDraft.category_id_suggestion,
         district: district.trim() || extractedDraft.district_suggestion || 'Nanded',
-        broad_location_taluka: taluka.trim() || extractedDraft.broad_location_taluka || 'Mukhed',
+        broad_location_taluka: taluka.trim() || extractedDraft.broad_location_taluka || 'Unspecified',
         broad_location_locality: placeProblem.trim() || extractedDraft.broad_location_locality || 'District Area',
         priority: extractedDraft.urgency,
         photo_url: photoPreview,

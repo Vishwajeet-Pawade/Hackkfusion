@@ -184,7 +184,7 @@ export default function CitizenChatbot({
         language: language,
         citizen_name: activeCitizen?.name || undefined,
         citizen_contact: activeCitizen?.phone || undefined,
-        citizen_taluka: currentCitizen?.taluka || 'Mukhed',
+        citizen_taluka: currentCitizen?.taluka || undefined,
         citizen_district: currentCitizen?.district || 'Nanded'
       };
 
