@@ -165,7 +165,7 @@ PROBLEM_DEFINITIONS = {
             "garbage dump", "waste accumulation", "trash", "uncollected waste", "dustbin overflow",
             "garbage pile", "trash pile", "uncollected trash", "waste", "rubbish", "litter",
             "garbage mound", "dump", "garbage accumulated", "waste accumulated", "कचरा साचला",
-            "कचरा जमा झाला", "कचरा जमा", "कूड़ा जमा", "garbage", "कचऱ्याची"
+            "कचरा जमा झाला", "कचरा जमा", "कूड़ा जमा", "garbage", "कचऱ्याची", "कचऱ्या", "ढीग", "साचला"
         ],
         "subtypes": {
             "garbage_dump": ["कचरा", "कूड़ा", "कचरा ढीग", "garbage", "trash", "pile", "mound"],

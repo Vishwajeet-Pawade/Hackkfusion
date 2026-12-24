@@ -250,13 +250,17 @@ _CIVIC_DEVANAGARI_TERMS: Tuple[str, ...] = (
     "जिल्हा", "जिला", "तालुका", "तहसील", "वार्ड", "प्रभाग", "कॉलनी", "नगर", "गाव", "गाँव", "बाजार", "चौक",
     "नांदेड", "नांदेड़", "मुखेड", "देगलूर", "बिलोली", "कंधार", "भोकर", "लोहा", "हदगाव", "किनवट",
     "मुदखेड", "अर्धापूर", "धर्माबाद", "हिमायतनगर", "नायगाव", "उमरी", "माहूर", "विष्णुपुरी", "वजीराबाद", "बहादरपुरा",
+    "निवृत्तीवेतन", "योजना", "योजने", "अर्ज", "शेतकरी", "शेतकऱ्या", "कृषी", "बियाणे", "खते", "सिंचन", "कालवा",
+    "सातबारा", "उताऱ्या", "तलाठी", "फेरफार", "उद्यान", "खेळणी", "वर्गखोली", "स्वच्छतागृह", "शौचालय",
+    "अस्वच्छता", "उपचार", "वैद्यकीय", "गोपनीय", "छेडछाड", "मारहाण", "शोषण", "अपहरण", "लाच", "रिश्वत",
+    "धमकी", "भ्रष्टाचार", "महिला", "सुरक्षा", "गस्त", "वादळ", "आपत्ती", "नुकसान", "दुरुस्ती", "विलंब",
 )
 
 # ── Layer 6: Abusive Language Aimed at Officers (Flag Only, Do Not Block) ─────
 OFFICER_ABUSE_PATTERNS = [
     re.compile(r"\b(idiot|idiots|moron|morons|stupid|fool|fools|bastard|bastards|asshole|shithead|bullshit|fuck(?:ing|ers?)?|bitch(?:es)?|bloody\s+(?:fools?|officers?|idiots?|scoundrels?)|useless\s+(?:officers?|staff|department|idiots?)|incompetent\s+(?:fools?|idiots?|officers?)|scoundrel|rascal|crooks?|thieves|dogs\s+sitting\s+in\s+office)\b", re.I),
-    re.compile(r"\b(harami|haramkhor|kamine|kamina|kameene|bewakoof|bewkoof|gadha|gadhe|ullu|chutiya|madarchod|bhenchod|bhosdike|ghatiya|nalayak|kamchor|chor\s+officers?|lutera|lutere|badmash|saale)\b", re.I),
-    re.compile(r"(हरामखोर|हरामी|नालायक|मूर्ख|बेवकूफ|गधा|गधे|कमीने|कमीना|घटिया|कामचोर|बदमाश|चोर\s*अधिकारी|लुटारू|लुटेरे|भिकारचोट)"),
+    re.compile(r"\b(harami|haramkhor|kamine|kamina|kameene|bewakoof|bewkoof|gadha|gadhe|ullu|chutiya|madarchod|bhenchod|bhosdike|ghatiya|nalayak|nikamme|besharam|kamchor|chor\s+officers?|lutera|lutere|badmash|saale)\b", re.I),
+    re.compile(r"(हरामखोर|हरामी|नालायक|निकम्मे|निकम्मा|निकम्मी|बेशरम|बेशर्म|मूर्ख|बेवकूफ|गधा|गधे|कमीने|कमीना|घटिया|कामचोर|बदमाश|चोर\s*अधिकारी|लुटारू|लुटेरे|भिकारचोट)"),
 ]
 
 
