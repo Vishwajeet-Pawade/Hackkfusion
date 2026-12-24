@@ -61,6 +61,67 @@ WHOLE_AREA_PATTERN = re.compile(
     re.IGNORECASE
 )
 
+MULTILINGUAL_DANGER_PATTERN = re.compile(
+    r'(अपघात|दुर्घटना|हादसा|आग|धोका|धोकादायक|खतरा|खतरनाक|शॉक|करंट|जीव|मारहाण|धमकी)',
+    re.IGNORECASE
+)
+
+
+def is_vague_or_nonsense_text(
+    complaint_text: Optional[str],
+    category_id: Optional[str] = None,
+    sensitive: bool = False,
+) -> bool:
+    """
+    Deterministic check for vague, generic, or nonsense text that lacks a recognized
+    civic problem entity and danger/sensitivity signals.
+    """
+    if sensitive:
+        return False
+    raw = str(complaint_text or "").strip()
+    if not raw:
+        return True
+    if DANGER_WORDS_PATTERN.search(raw) or MULTILINGUAL_DANGER_PATTERN.search(raw):
+        return False
+
+    try:
+        from agents.sensitivity_guard import has_bribery_signal
+        if has_bribery_signal(raw):
+            return False
+    except Exception:
+        pass
+
+    try:
+        from agents.incident_extractor import extract_structured_incident
+        inc = extract_structured_incident(raw)
+        if inc.problem_type != "General Civic Issue" and inc.category_id not in ("C028", "C029"):
+            return False
+    except Exception:
+        pass
+
+    return True
+
+
+def resolve_rule_based_urgency(
+    complaint_text: Optional[str],
+    model_urgency: Optional[str] = None,
+    category_id: Optional[str] = None,
+    sensitive: bool = False,
+) -> str:
+    """
+    Determines urgency deterministically for vague/nonsense text so priority never
+    depends on LLM variance, while preserving danger/sensitive escalations.
+    """
+    raw = str(complaint_text or "").strip()
+    if sensitive:
+        return "CRITICAL" if (DANGER_WORDS_PATTERN.search(raw) or MULTILINGUAL_DANGER_PATTERN.search(raw)) else "HIGH"
+    if DANGER_WORDS_PATTERN.search(raw) or MULTILINGUAL_DANGER_PATTERN.search(raw):
+        return "HIGH"
+    if is_vague_or_nonsense_text(raw, category_id=category_id, sensitive=sensitive):
+        return "MEDIUM"
+    norm = str(model_urgency or "MEDIUM").strip().upper()
+    return norm if norm in ("LOW", "MEDIUM", "HIGH", "CRITICAL") else "MEDIUM"
+
 def compute_priority(
     category_default_priority: Optional[str],
     urgency: Optional[str],

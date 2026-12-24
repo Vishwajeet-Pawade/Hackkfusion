@@ -48,7 +48,7 @@ from agents import (
     IntakeAgent, RAGDuplicateAgent, get_shared_rag_agent, PolicyGateAgent,
     SLAPredictor, AuditLogger
 )
-from agents.priority_scorer import PriorityScorer, compute_priority
+from agents.priority_scorer import PriorityScorer, compute_priority, resolve_rule_based_urgency, is_vague_or_nonsense_text
 from agents.sensitivity_guard import assess_sensitivity, has_bribery_signal, resolve_corruption_category
 from agents.incident_extractor import extract_structured_incident
 from agents.tracer import get_tracer
@@ -887,18 +887,26 @@ def create_grievance_internal(
                 "signals": guard_res.get("signals"),
             })
 
-        # Priority Scoring: explainable multi-factor priority
+        # Priority Scoring: explainable multi-factor priority (rule-based urgency for vague/nonsense text)
         cat_default_priority = cat_obj.default_priority if cat_obj else "MEDIUM"
         if evidence_data.get("verdict") in ("WEAK", "NO_PRECEDENT"):
             start_severity = "MEDIUM"
         else:
             start_severity = cat_default_priority or "MEDIUM"
 
-        priority_res = priority_scorer.score(
-            category_default_priority=start_severity,
-            urgency=intake_data.get("urgency", "MEDIUM"),
+        is_vague_text = is_vague_or_nonsense_text(complaint_raw, category_id=category_id, sensitive=pre_sensitive)
+        effective_urgency = resolve_rule_based_urgency(
+            complaint_text=complaint_raw,
+            model_urgency=intake_data.get("urgency", "MEDIUM"),
+            category_id=category_id,
             sensitive=pre_sensitive,
-            complaint_text=english_text,
+        )
+
+        priority_res = priority_scorer.score(
+            category_default_priority="MEDIUM" if is_vague_text else start_severity,
+            urgency=effective_urgency,
+            sensitive=pre_sensitive,
+            complaint_text=complaint_raw if is_vague_text else english_text,
             duplicate_count=0
         )
 
@@ -936,14 +944,24 @@ def create_grievance_internal(
         matched_gid = match_res.get("matched_grievance_id") if match_res.get("decision") in ("MATCH", "REVIEW") else None
         if matched_gid and not (pre_sensitive or pre_identity_hiding):
             cand = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == matched_gid).first()
-            same_owner = cand and (
-                (owner_user_id and cand.citizen_user_id == owner_user_id)
-                or (contact_hash and cand.citizen_contact_hash == contact_hash)
-            )
+            if cand:
+                if owner_user_id and cand.citizen_user_id:
+                    same_owner = (cand.citizen_user_id == owner_user_id)
+                else:
+                    same_owner = bool(
+                        (owner_user_id and cand.citizen_user_id == owner_user_id)
+                        or (contact_hash and cand.citizen_contact_hash == contact_hash)
+                    )
+            else:
+                same_owner = False
             if same_owner and cand.status not in ("Resolved", "Closed"):
-                if category_id in ("C028", "C029") or cand.category_id in ("C028", "C029"):
+                if (
+                    category_id in ("C028", "C029")
+                    or cand.category_id in ("C028", "C029")
+                    or is_vague_or_nonsense_text(complaint_raw, category_id=category_id, sensitive=pre_sensitive)
+                ):
                     raw_sim = rag_agent.pipeline.embedder.compute_similarity(
-                        english_text,
+                        complaint_raw,
                         cand.original_complaint_text or cand.complaint_text or "",
                     )
                     if raw_sim >= 0.55:
@@ -952,13 +970,7 @@ def create_grievance_internal(
                     repeat_orig = cand
 
         if not repeat_orig and (owner_user_id or contact_hash):
-            if owner_user_id and contact_hash:
-                own_query = db.query(LiveGrievance).filter(
-                    (LiveGrievance.citizen_user_id == owner_user_id) |
-                    (LiveGrievance.citizen_contact_hash == contact_hash),
-                    LiveGrievance.status.notin_(["Resolved", "Closed"]),
-                )
-            elif owner_user_id:
+            if owner_user_id:
                 own_query = db.query(LiveGrievance).filter(
                     LiveGrievance.citizen_user_id == owner_user_id,
                     LiveGrievance.status.notin_(["Resolved", "Closed"]),
@@ -990,14 +1002,26 @@ def create_grievance_internal(
                     _lscore, _lm, loc_conflict, _lexp = rag_agent.pipeline.validate_location(new_inc, cand_inc)
                     if loc_conflict:
                         continue
+                    if cand.sensitive or cand.identity_hiding or pre_sensitive or pre_identity_hiding:
+                        # For sensitive tickets, only treat as a repeat if the actual complaint texts match closely,
+                        # never via generic category boilerplate templates.
+                        sim = rag_agent.pipeline.embedder.compute_similarity(
+                            complaint_raw,
+                            cand_text,
+                        )
+                        if sim >= 0.75:
+                            repeat_orig = cand
+                            break
+                        continue
                     is_generic_bucket = (
                         category_id in ("C028", "C029")
                         or cand.category_id in ("C028", "C029")
                         or new_inc.problem_type == "General Civic Issue"
                         or cand_inc.problem_type == "General Civic Issue"
+                        or is_vague_or_nonsense_text(complaint_raw, category_id=category_id, sensitive=pre_sensitive)
                     )
                     if is_generic_bucket:
-                        sim = rag_agent.pipeline.embedder.compute_similarity(english_text, cand_text)
+                        sim = rag_agent.pipeline.embedder.compute_similarity(complaint_raw, cand_text)
                     else:
                         sim = rag_agent.pipeline.embedder.compute_similarity(
                             new_inc.normalized_text or english_text,
@@ -1132,9 +1156,15 @@ def create_grievance_internal(
             auto_group_id = None
             suggested_group_id = None
             if not pre_sensitive:
+                effective_urgency_sens = resolve_rule_based_urgency(
+                    complaint_text=complaint_raw,
+                    model_urgency=intake_data.get("urgency", "MEDIUM"),
+                    category_id=category_id,
+                    sensitive=True,
+                )
                 priority_res = priority_scorer.score(
                     category_default_priority=start_severity,
-                    urgency=intake_data.get("urgency", "MEDIUM"),
+                    urgency=effective_urgency_sens,
                     sensitive=True,
                     complaint_text=english_text,
                     duplicate_count=0

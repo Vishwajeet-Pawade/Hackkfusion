@@ -172,3 +172,48 @@ def test_shared_rag_instance_across_routers_and_empty_guards(db_session, citizen
             ingest_csv_data(db_session, force_reload=True)
     finally:
         main.rag_agent.collection = orig_collection
+
+
+def test_vague_and_nonsense_urgency_rule_based_independent_of_llm(db_session, monkeypatch):
+    """
+    Phase 1 Task 4:
+    Even if an LLM model returns CRITICAL urgency and a non-fallback category for vague or nonsense text,
+    urgency & priority scoring must remain rule-based MEDIUM and hold for human review.
+    """
+    monkeypatch.setenv("DEMO_ALLOW_PAST_SLA", "false")
+
+    def _mock_llm_intake(*args, **kwargs):
+        text = kwargs.get("text") or (args[0] if args else "")
+        return {
+            "original_text": text,
+            "description": f"Emergency critical situation: {text}",
+            "category_id_suggestion": "C024",
+            "category_name_suggestion": "Animal Husbandry",
+            "broad_location_taluka": "Nanded",
+            "broad_location_locality": "Main Ward",
+            "urgency": "CRITICAL",
+            "missing_details": [],
+            "detected_language": "en",
+            "ai_confidence": 0.95,
+            "sensitive_flag": False,
+            "identity_hiding_flag": False,
+        }
+
+    monkeypatch.setattr(main.intake_agent, "process_intake", _mock_llm_intake)
+    client = TestClient(main.app)
+    phone = f"97{int(uuid.uuid4().hex[:8], 16) % 100000000:08d}"
+    r_su = client.post("/api/auth/signup", json={"name": "Vague Test Citizen", "phone": phone, "password": "StrongPass#1"})
+    assert r_su.status_code == 201, r_su.text
+    headers = {"Authorization": f"Bearer {r_su.json()['token']}"}
+
+    for idx, txt in enumerate(("something happened help", "my cow ate a rocket", "asdf qwerty xyz")):
+        res = client.post(
+            "/api/grievances",
+            headers=headers,
+            json={"complaint_text": txt, "broad_location_taluka": "Nanded", "broad_location_locality": f"Main Ward {idx}"},
+        )
+        assert res.status_code == 201, res.text
+        d = res.json()
+        assert d["priority"] == "MEDIUM", f"Expected MEDIUM for '{txt}', got {d['priority']}"
+        assert d["policy_gate_status"] == "HUMAN_REVIEW_REQUIRED"
+        assert d["sla_breach_risk"] is False

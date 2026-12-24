@@ -217,7 +217,13 @@ Return ONLY a valid JSON object with the following fields:
                             parsed["original_text"] = raw_input or parsed.get("description") or ""
                         if not parsed.get("description"):
                             parsed["description"] = parsed["original_text"]
-                        parsed["urgency"] = str(parsed.get("urgency") or "MEDIUM").upper()
+                        from agents.priority_scorer import resolve_rule_based_urgency
+                        parsed["urgency"] = resolve_rule_based_urgency(
+                            complaint_text=raw_input or parsed.get("original_text"),
+                            model_urgency=parsed.get("urgency"),
+                            category_id=parsed.get("category_id_suggestion"),
+                            sensitive=bool(parsed.get("sensitive_flag", False)),
+                        )
                         parsed["missing_details"] = parsed.get("missing_details") if isinstance(parsed.get("missing_details"), list) else []
                         parsed["detected_language"] = str(parsed.get("detected_language") or language_hint or "en").lower()
                         if parsed["detected_language"] == "auto":
