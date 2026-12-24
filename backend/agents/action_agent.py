@@ -39,9 +39,16 @@ class ActionAgent:
                 print(f"[ActionAgent] GenAI client init note: {e}")
                 self.client = None
 
+    _ensured_db_paths = set()
+
     @staticmethod
     def ensure_tables():
-        Base.metadata.create_all(bind=engine)
+        import database
+        db_key = str(getattr(database, "DB_PATH", ""))
+        if db_key in ActionAgent._ensured_db_paths:
+            return
+        Base.metadata.create_all(bind=database.engine)
+        ActionAgent._ensured_db_paths.add(db_key)
 
     def _safe_recipient_contact(self, ticket: LiveGrievance) -> str:
         if ticket.identity_hiding:

@@ -2,6 +2,10 @@ import os
 import re
 import json
 import uuid
+import time
+import random
+import sqlite3
+import logging
 import base64
 import hashlib
 import asyncio
@@ -14,11 +18,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
+from sqlalchemy.exc import IntegrityError
 
+import database
 from database import engine, Base, get_db, SessionLocal
 from models import (
     Category, Department, GrievanceHistory, LiveGrievance,
-    AuditLog, Reminder, User, AuthSession, ComplaintStatusHistory
+    AuditLog, Reminder, User, AuthSession, ComplaintStatusHistory, IdCounter
 )
 from action_models import ActionWebhookLog, ActionNotificationLog
 from schemas import (
@@ -188,6 +194,11 @@ def ensure_schema_migrations():
             tbl_cols = [row[1] for row in cursor.fetchall()]
             if col_name not in tbl_cols:
                 cursor.execute(f"ALTER TABLE {tbl_name} ADD COLUMN {col_name} {col_type};")
+
+        # 4. Concurrency-safe ID counter table
+        cursor.execute(
+            "CREATE TABLE IF NOT EXISTS id_counters (counter_name TEXT PRIMARY KEY, next_val INTEGER NOT NULL);"
+        )
 
         conn.commit()
         conn.close()
@@ -628,6 +639,63 @@ def create_grievance(
     )
 
 
+def allocate_next_grievance_id() -> str:
+    """
+    Concurrency-safe grievance ID allocator using SQLite BEGIN IMMEDIATE + id_counters table
+    with retry on transient lock contention. Guarantees unique GRV-LIVE-XXXX across threads.
+    """
+    db_file = database.DB_PATH
+    for attempt in range(10):
+        conn = None
+        try:
+            conn = sqlite3.connect(db_file, timeout=30.0, isolation_level=None)
+            cur = conn.cursor()
+            cur.execute("PRAGMA busy_timeout=15000;")
+            cur.execute("BEGIN IMMEDIATE;")
+            cur.execute(
+                "CREATE TABLE IF NOT EXISTS id_counters (counter_name TEXT PRIMARY KEY, next_val INTEGER NOT NULL);"
+            )
+            cur.execute("SELECT next_val FROM id_counters WHERE counter_name = 'live_grievance';")
+            row = cur.fetchone()
+            counter_next = int(row[0]) if row else 1
+
+            cur.execute("SELECT grievance_id FROM live_grievances WHERE grievance_id LIKE 'GRV-LIVE-%';")
+            max_existing = 0
+            for (gid,) in cur.fetchall():
+                try:
+                    num = int(str(gid).split("-")[-1])
+                    if num > max_existing:
+                        max_existing = num
+                except (ValueError, IndexError):
+                    pass
+
+            allocated = max(counter_next, max_existing + 1)
+            cur.execute(
+                "INSERT INTO id_counters (counter_name, next_val) VALUES ('live_grievance', ?) "
+                "ON CONFLICT(counter_name) DO UPDATE SET next_val = excluded.next_val;",
+                (allocated + 1,),
+            )
+            cur.execute("COMMIT;")
+            return f"GRV-LIVE-{allocated:04d}"
+        except sqlite3.OperationalError as err:
+            if conn is not None:
+                try:
+                    conn.execute("ROLLBACK;")
+                except Exception:
+                    pass
+            if "locked" in str(err).lower() or "busy" in str(err).lower():
+                time.sleep(0.01 * (attempt + 1) + random.uniform(0.0, 0.01))
+                continue
+            raise
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    raise RuntimeError("Failed to allocate unique grievance ID after retries.")
+
+
 def create_grievance_internal(
     payload: GrievanceCreate,
     db: Session,
@@ -669,17 +737,7 @@ def create_grievance_internal(
             if len(photo_str.encode('utf-8')) > 6 * 1024 * 1024:
                 raise HTTPException(status_code=400, detail="Photo size exceeds maximum limit of 6 MB")
 
-    # Generate strictly unique Grievance ID
-    existing_ids = [row[0] for row in db.query(LiveGrievance.grievance_id).filter(LiveGrievance.grievance_id.like("GRV-LIVE-%")).all()]
-    max_num = 0
-    for gid in existing_ids:
-        try:
-            num = int(gid.split("-")[-1])
-            if num > max_num:
-                max_num = num
-        except (ValueError, IndexError):
-            pass
-    new_id = f"GRV-LIVE-{max_num + 1:04d}"
+    new_id = allocate_next_grievance_id()
 
     complaint_raw = (payload.complaint_text or "").strip()
     if not complaint_raw:
@@ -1233,9 +1291,19 @@ def create_grievance_internal(
             dispute_reason=None
         )
 
-        db.add(live_ticket)
-        db.commit()
-        db.refresh(live_ticket)
+        for _ins_attempt in range(3):
+            try:
+                live_ticket.grievance_id = new_id
+                db.add(live_ticket)
+                db.commit()
+                db.refresh(live_ticket)
+                new_id = live_ticket.grievance_id
+                break
+            except IntegrityError:
+                db.rollback()
+                new_id = allocate_next_grievance_id()
+        else:
+            raise HTTPException(status_code=503, detail="Database busy allocating grievance ID. Please retry.")
 
         # Step 7: Audit Logs (Every agent step logged with AI_SYSTEM)
         AuditLogger.log(

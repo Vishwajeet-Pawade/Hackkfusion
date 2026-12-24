@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
 from dotenv import load_dotenv
 
@@ -14,10 +14,31 @@ if not os.path.isabs(DB_PATH):
 
 SQLALCHEMY_DATABASE_URL = f"sqlite:///{DB_PATH}"
 
+
+def _attach_sqlite_pragmas(target_engine):
+    """Enable SQLite WAL mode, busy_timeout, and safe concurrency pragmas on every connection."""
+    @event.listens_for(target_engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL;")
+            cursor.execute("PRAGMA busy_timeout=15000;")
+            cursor.execute("PRAGMA synchronous=NORMAL;")
+            cursor.execute("PRAGMA foreign_keys=ON;")
+        except Exception:
+            pass
+        finally:
+            cursor.close()
+
+
 engine = create_engine(
     SQLALCHEMY_DATABASE_URL,
-    connect_args={"check_same_thread": False}
+    connect_args={"check_same_thread": False, "timeout": 30.0},
+    pool_size=50,
+    max_overflow=50,
+    pool_timeout=30,
 )
+_attach_sqlite_pragmas(engine)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -37,8 +58,12 @@ def configure_db(db_path: str):
             pass
     engine = create_engine(
         SQLALCHEMY_DATABASE_URL,
-        connect_args={"check_same_thread": False}
+        connect_args={"check_same_thread": False, "timeout": 30.0},
+        pool_size=50,
+        max_overflow=50,
+        pool_timeout=30,
     )
+    _attach_sqlite_pragmas(engine)
     SessionLocal.configure(bind=engine)
 
 def get_db():

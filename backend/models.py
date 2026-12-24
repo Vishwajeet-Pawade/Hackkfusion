@@ -225,3 +225,11 @@ class ChatSession(Base):
     grievance_id = Column(String, nullable=True, index=True)
     created_at = Column(String, nullable=False)
     updated_at = Column(String, nullable=False)
+
+
+class IdCounter(Base):
+    """Atomic sequence counter table for concurrency-safe ID allocation."""
+    __tablename__ = "id_counters"
+
+    counter_name = Column(String, primary_key=True)
+    next_val = Column(Integer, nullable=False, default=1)
