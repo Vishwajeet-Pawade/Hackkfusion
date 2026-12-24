@@ -24,7 +24,7 @@ if _backend_dir not in sys.path:
 
 from models import LiveGrievance
 from agents.incident_extractor import extract_structured_incident, StructuredIncident
-from agents.multilingual_embedder import MultilingualEmbedder
+from agents.multilingual_embedder import MultilingualEmbedder, get_shared_embedder
 
 # Landmarks known to be in distinct geographic areas
 DISTINCT_LOCALITY_LANDMARKS = {
@@ -73,7 +73,7 @@ class IncidentMatchingPipeline:
     MAX_CANDIDATE_TICKETS       = 50     # Max candidate pool size
 
     def __init__(self, embedder: Optional[MultilingualEmbedder] = None):
-        self.embedder = embedder or MultilingualEmbedder()
+        self.embedder = embedder or get_shared_embedder()
 
     # ── Stage 1: Extraction & Normalization ───────────────────────────────────
     def extract_incident(

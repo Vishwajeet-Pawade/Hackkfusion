@@ -1436,10 +1436,21 @@ COMPUTED EMPIRICAL FACTS:
         if not self.is_initialized:
             self.load_and_precompute(data_dir=data_dir)
 
-        # 1. Extract all 496 resolved cases
+        # 1. Extract all resolved cases
         resolved_list = list(self.resolved_records.values())
         if not resolved_list:
-            raise ValueError("No resolved cases found for backtest.")
+            return {
+                "status": "EMPTY_HISTORY",
+                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "disclaimer": "No resolved historical cases available yet for backtesting.",
+                "data_summary": {
+                    "total_resolved_cases": 0,
+                    "train_cases_count": 0,
+                    "test_cases_count": 0,
+                },
+                "predictive_model_performance": {},
+                "baseline_comparisons": {},
+            }
 
         # Sort strictly chronologically by submission_date
         resolved_list.sort(key=lambda x: self._parse_date(x["submission_date"]) or datetime.min)

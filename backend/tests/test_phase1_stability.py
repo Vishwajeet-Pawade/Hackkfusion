@@ -108,3 +108,67 @@ def test_global_exception_handler_returns_json_with_retry_message(db_session, ci
     assert "retry" in body["retry_message"].lower() or "try again" in body["detail"].lower()
     assert body.get("request_id")
     assert "Simulated unexpected storage crash" in caplog.text
+
+
+def test_shared_rag_instance_across_routers_and_empty_guards(db_session, citizen_session, monkeypatch):
+    """
+    Phase 1 Task 3:
+    - main, mcp_routes, and chatbot_routes share one RAGDuplicateAgent & MultilingualEmbedder instance.
+    - Empty categories, history, and empty ChromaDB collection never crash chatbot, intake, RAG, or grievance creation.
+    """
+    import mcp_routes
+    import chatbot_routes
+    from models import Category, GrievanceHistory
+
+    assert main.rag_agent is mcp_routes.rag_agent
+    assert main.rag_agent is chatbot_routes.chatbot_agent.rag_agent
+    assert main.rag_agent.pipeline.embedder is mcp_routes.rag_agent.pipeline.embedder
+
+    # Empty ChromaDB collection guard
+    orig_collection = main.rag_agent.collection
+    class _EmptyCollection:
+        def count(self):
+            return 0
+        def query(self, *args, **kwargs):
+            raise AssertionError("query() should not be called on an empty ChromaDB collection")
+
+    main.rag_agent.collection = _EmptyCollection()
+    try:
+        assert main.rag_agent.retrieve_similar_cases("pothole on road", n_results=3, db=db_session) == []
+
+        # Empty categories & history tables guard in isolated check
+        orig_cats = db_session.query(Category).all()
+        orig_hist = db_session.query(GrievanceHistory).all()
+        try:
+            db_session.query(Category).delete()
+            db_session.query(GrievanceHistory).delete()
+            db_session.commit()
+
+            monkeypatch.setattr(main.intake_agent, "client", None)
+            monkeypatch.setattr(chatbot_routes.chatbot_agent, "client", None)
+
+            client = TestClient(main.app)
+            r_chat = client.post(
+                "/api/chatbot/message",
+                headers=citizen_session["headers"],
+                json={"message": "Station road pothole in Nanded", "language": "en"},
+            )
+            assert r_chat.status_code == 200, r_chat.text
+
+            r_create = client.post(
+                "/api/grievances",
+                headers=citizen_session["headers"],
+                json={
+                    "complaint_text": "Broken water pipe in Mukhed Market",
+                    "broad_location_taluka": "Mukhed",
+                    "broad_location_locality": "Main Market",
+                },
+            )
+            assert r_create.status_code == 201, r_create.text
+            assert r_create.json()["policy_gate_status"] == "HUMAN_REVIEW_REQUIRED"
+        finally:
+            # Restore categories & history rows in temp DB
+            from ingestion import ingest_csv_data
+            ingest_csv_data(db_session, force_reload=True)
+    finally:
+        main.rag_agent.collection = orig_collection

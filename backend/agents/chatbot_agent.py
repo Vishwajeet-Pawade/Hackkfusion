@@ -13,10 +13,22 @@ if _backend_dir not in sys.path:
 
 from models import Category, Department, LiveGrievance, ChatSession
 from .tracer import trace_step
-from .rag_duplicate_agent import RAGDuplicateAgent
+from .rag_duplicate_agent import get_shared_rag_agent
 from .sensitivity_guard import assess_sensitivity, has_bribery_signal, resolve_corruption_category
 from .incident_extractor import extract_structured_incident
 from .gemini_config import get_gemini_model, get_gemini_candidate_models
+
+_DEFAULT_FALLBACK_CATEGORY: Dict[str, Any] = {
+    "category_id": "C029",
+    "category": "District Coordination",
+    "subcategory": "General Civic Issue",
+    "department_id": "D020",
+    "department_name": "General Administration",
+    "default_priority": "MEDIUM",
+    "sla_days": 7,
+    "sensitive": False,
+    "identity_hiding": False,
+}
 
 _PLACEHOLDER_VALUES = {
     "", "null", "none", "unknown", "n/a", "na", "not specified", "unspecified",
@@ -53,7 +65,7 @@ class ChatbotAgent:
         self.db = db
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
         self.model_name = get_gemini_model()
-        self.rag_agent = RAGDuplicateAgent()
+        self.rag_agent = get_shared_rag_agent()
         self._init_client()
 
     def _init_client(self):
@@ -204,7 +216,9 @@ class ChatbotAgent:
                 if inc_cat.category_id in cat_map and inc_cat.category_id not in ("C028", "C029"):
                     matched = cat_map[inc_cat.category_id]
             if not matched:
-                if "pothole" in str(merged_state.get("problem_type", "")).lower() or "खड्डा" in merged_state["original_text"] or "road" in merged_state["original_text"].lower():
+                if not categories:
+                    matched = dict(_DEFAULT_FALLBACK_CATEGORY)
+                elif "pothole" in str(merged_state.get("problem_type", "")).lower() or "खड्डा" in merged_state["original_text"] or "road" in merged_state["original_text"].lower():
                     matched = cat_map.get("C001", categories[0])
                 else:
                     matched = categories[0]
@@ -461,23 +475,24 @@ Extract and reply strictly in valid JSON format matching this schema:
             matched_cat = next((c for c in categories if c["category_id"] == inc.category_id), None)
 
         problem = current_state.get("problem_type") or (inc.problem_type if inc.problem_type != "General Civic Issue" else "")
+        fallback_cat = categories[0] if categories else dict(_DEFAULT_FALLBACK_CATEGORY)
         if has_bribery_signal(user_message):
             matched_cat = resolve_corruption_category(categories) or matched_cat
             problem = "Bribery & Corruption Concern"
         elif any(w in text_lower or w in user_message for w in ["खड्डा", "रस्ता", "गड्ढा", "road", "pothole", "डांबर"]):
-            matched_cat = matched_cat or next((c for c in categories if c["category_id"] == "C001"), categories[0])
+            matched_cat = matched_cat or next((c for c in categories if c["category_id"] == "C001"), fallback_cat)
             problem = "Road Pothole / Damaged Road"
         elif any(w in text_lower or w in user_message for w in ["पाणी", "पानी", "water", "गळती", "leak"]):
-            matched_cat = matched_cat or next((c for c in categories if "water" in c["category"].lower()), categories[0])
+            matched_cat = matched_cat or next((c for c in categories if "water" in c["category"].lower()), fallback_cat)
             problem = "Drinking Water Supply Issue"
         elif any(w in text_lower or w in user_message for w in ["कचरा", "garbage", "waste", "सफाई", "दुर्गंधी"]):
-            matched_cat = matched_cat or next((c for c in categories if "waste" in c["category"].lower() or "sanitation" in c["category"].lower()), categories[0])
+            matched_cat = matched_cat or next((c for c in categories if "waste" in c["category"].lower() or "sanitation" in c["category"].lower()), fallback_cat)
             problem = "Garbage Accumulation & Sanitation"
         elif any(w in text_lower or w in user_message for w in ["लाईट", "लाइट", "light", "दिवा", "पथदिवा", "विद्युत", "तार", "wire"]):
-            matched_cat = matched_cat or next((c for c in categories if "light" in c["category"].lower() or "elec" in c["category"].lower()), categories[0])
+            matched_cat = matched_cat or next((c for c in categories if "light" in c["category"].lower() or "elec" in c["category"].lower()), fallback_cat)
             problem = "Streetlight / Electrical Issue"
         if not matched_cat:
-            matched_cat = next((c for c in categories if c["category_id"] == inc.category_id), categories[0])
+            matched_cat = next((c for c in categories if c["category_id"] == inc.category_id), fallback_cat)
         if not problem:
             problem = inc.problem_type or "Civic Grievance"
 

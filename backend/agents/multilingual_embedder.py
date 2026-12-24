@@ -98,3 +98,14 @@ class MultilingualEmbedder:
             return round(float(max(0.0, min(1.0, np.dot(v1, v2)))), 4)
         except Exception:
             return 0.0
+
+
+_SHARED_EMBEDDER: Optional[MultilingualEmbedder] = None
+
+
+def get_shared_embedder() -> MultilingualEmbedder:
+    """Return the process-wide shared MultilingualEmbedder instance."""
+    global _SHARED_EMBEDDER
+    if _SHARED_EMBEDDER is None:
+        _SHARED_EMBEDDER = MultilingualEmbedder()
+    return _SHARED_EMBEDDER

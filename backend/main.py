@@ -45,7 +45,7 @@ from auth import (
 )
 from ingestion import ingest_csv_data
 from agents import (
-    IntakeAgent, RAGDuplicateAgent, PolicyGateAgent,
+    IntakeAgent, RAGDuplicateAgent, get_shared_rag_agent, PolicyGateAgent,
     SLAPredictor, AuditLogger
 )
 from agents.priority_scorer import PriorityScorer, compute_priority
@@ -54,9 +54,9 @@ from agents.incident_extractor import extract_structured_incident
 from agents.tracer import get_tracer
 from agents.gemini_config import get_gemini_model
 
-# Initialize AI Agents
+# Initialize AI Agents (using single shared RAG/embedder instance across routers)
 intake_agent = IntakeAgent()
-rag_agent = RAGDuplicateAgent()
+rag_agent = get_shared_rag_agent()
 policy_agent = PolicyGateAgent()
 sla_predictor = SLAPredictor()
 priority_scorer = PriorityScorer()

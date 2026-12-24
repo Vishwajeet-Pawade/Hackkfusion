@@ -14,11 +14,11 @@ import logging
 
 from database import get_db
 from models import LiveGrievance
-from agents import RAGDuplicateAgent
+from agents import get_shared_rag_agent
 from auth import AuthPrincipal, require_roles, require_roles_or_mcp_service
 
 router = APIRouter(prefix="/api/mcp", tags=["MCP"])
-rag_agent = RAGDuplicateAgent()
+rag_agent = get_shared_rag_agent()
 
 # ─── Request Schemas ──────────────────────────────────────────────────────────
 
