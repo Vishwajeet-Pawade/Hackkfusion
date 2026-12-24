@@ -344,6 +344,13 @@ export async function fetchPerformanceLeaderboard() {
   return parseJsonOrThrow(res, 'Failed to fetch performance leaderboard');
 }
 
+export async function fetchSupervisorBottlenecks(limit = 30) {
+  const res = await fetch(`${API_BASE}/performance/bottlenecks?limit=${limit}`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch supervisor bottlenecks');
+}
+
 // ── Community Voting APIs ─────────────────────────────────────────────────────
 export async function fetchCommunityFeed(taluka = null) {
   const url = taluka && taluka !== 'ALL'

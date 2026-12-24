@@ -317,3 +317,20 @@ def test_phase5_3_reassignment_autoclose_and_scheduler_notifications(db_session,
     assert len(notif_logs) >= 2, "Scheduler did not write ActionNotificationLog via ActionAgent"
 
 
+def test_phase5_5_supervisor_taluka_category_bottlenecks(db_session, citizen_session, officer_headers):
+    """Task 5.5: Supervisor taluka x category bottleneck endpoint enforces roles and aggregates counts."""
+    client = TestClient(main.app)
+    assert client.get("/api/performance/bottlenecks").status_code == 401
+    assert client.get("/api/performance/bottlenecks", headers=citizen_session["headers"]).status_code == 403
+
+    r_ok = client.get("/api/performance/bottlenecks", headers=officer_headers)
+    assert r_ok.status_code == 200, r_ok.text
+    body = r_ok.json()
+    assert "rows" in body and isinstance(body["rows"], list)
+    assert len(body["rows"]) > 0
+    top = body["rows"][0]
+    for field in ("taluka", "category_id", "category", "total", "open_count", "breach_count", "breach_rate", "avg_resolution_days"):
+        assert field in top
+
+
+

@@ -3,10 +3,11 @@ import {
   Trophy, Award, TrendingUp, AlertTriangle, CheckCircle2,
   Clock, RefreshCw, Search, Building2, ShieldCheck, ChevronUp, ChevronDown
 } from 'lucide-react';
-import { fetchPerformanceLeaderboard, fetchOfficerPerformance } from '../api';
+import { fetchPerformanceLeaderboard, fetchSupervisorBottlenecks } from '../api';
 
 export default function PerformanceTracker() {
   const [data, setData] = useState([]);
+  const [bottlenecks, setBottlenecks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [sortField, setSortField] = useState('rank');
@@ -15,8 +16,12 @@ export default function PerformanceTracker() {
   const loadPerformanceData = async () => {
     setLoading(true);
     try {
-      const leaderboard = await fetchPerformanceLeaderboard();
+      const [leaderboard, bnRes] = await Promise.all([
+        fetchPerformanceLeaderboard(),
+        fetchSupervisorBottlenecks().catch(() => ({ rows: [] })),
+      ]);
       setData(Array.isArray(leaderboard) ? leaderboard : []);
+      setBottlenecks(Array.isArray(bnRes?.rows) ? bnRes.rows : []);
     } catch (err) {
       console.error('Failed to load performance leaderboard:', err);
     } finally {
@@ -305,6 +310,55 @@ export default function PerformanceTracker() {
           </div>
         )}
       </div>
+
+      {/* ── Taluka x Category Supervisor Bottleneck Table ── */}
+      {bottlenecks.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden">
+          <div className="p-4 border-b border-slate-200 bg-slate-50/70">
+            <h3 className="text-sm font-bold text-slate-900">Supervisor Bottleneck Matrix (Taluka x Category)</h3>
+            <p className="text-xs text-slate-600 mt-0.5">
+              High-friction taluka and grievance category combinations ranked by SLA breach risk and open backlog.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-100/80 border-b border-slate-300 text-[11px] font-extrabold text-slate-700 uppercase tracking-wider">
+                  <th className="py-3 px-4">Taluka</th>
+                  <th className="py-3 px-4">Category</th>
+                  <th className="py-3 px-4 text-center">Total</th>
+                  <th className="py-3 px-4 text-center">Open</th>
+                  <th className="py-3 px-4 text-center">SLA Breached / Risk</th>
+                  <th className="py-3 px-4 text-center">Breach Rate</th>
+                  <th className="py-3 px-4 text-center">Avg Days</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 text-xs">
+                {bottlenecks.slice(0, 20).map((b) => (
+                  <tr key={`${b.taluka}-${b.category_id}`} className="hover:bg-slate-50 transition-colors">
+                    <td className="py-3 px-4 font-bold text-slate-900">{b.taluka}</td>
+                    <td className="py-3 px-4">
+                      <span className="font-semibold text-slate-800">{b.category}</span>
+                      <span className="ml-1.5 text-[10px] font-mono text-slate-500">({b.category_id})</span>
+                    </td>
+                    <td className="py-3 px-4 text-center font-bold text-slate-800">{b.total}</td>
+                    <td className="py-3 px-4 text-center font-bold text-amber-800">{b.open_count}</td>
+                    <td className="py-3 px-4 text-center font-bold">
+                      {b.breach_count > 0 ? (
+                        <span className="text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">{b.breach_count}</span>
+                      ) : (
+                        <span className="text-slate-400">0</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-center font-semibold text-slate-700">{b.breach_rate}%</td>
+                    <td className="py-3 px-4 text-center text-slate-600">{b.avg_resolution_days} d</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
