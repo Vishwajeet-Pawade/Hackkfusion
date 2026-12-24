@@ -216,3 +216,129 @@ def test_phase4_2_language_detection_40_messages(db_session, citizen_session, mo
     assert r_cm04.status_code == 200, r_cm04.text
     assert r_cm04.json()["detected_language"] == "mr"
 
+
+def test_phase4_3_category_accuracy_60_complaints(db_session, monkeypatch):
+    """
+    Task 4.3: Measure category accuracy on 60 fresh multilingual complaints across categories.
+    Reports overall accuracy, per-category accuracy, and every wrong prediction.
+    """
+    from collections import defaultdict
+    monkeypatch.setattr(main.intake_agent, "client", None)
+
+    cases = [
+        # C001 (3)
+        ("Deep potholes on Station Road in Nanded damaging vehicles.", "C001"),
+        ("मुखेड मुख्य रस्त्यावर मोठे खड्डे पडले आहेत.", "C001"),
+        ("Bhokar highway par sadak toot gayi hai aur bade gaddhe hain.", "C001"),
+        # C002 (2)
+        ("Broken footpath tiles near Market Road in Nanded making walking unsafe.", "C002"),
+        ("Sidewalk near civil hospital is damaged and encroached.", "C002"),
+        # C003 (3)
+        ("Main water supply pipeline is leaking heavily in Mukhed.", "C003"),
+        ("वजीराबाद येथे पिण्याच्या पाण्याची पाईपलाईन फुटली आहे.", "C003"),
+        ("Degloor mein pani ki pipeline se lagatar leakage ho raha hai.", "C003"),
+        # C004 (2)
+        ("Irregular water supply in Shivaji Nagar Nanded, no tap water for 4 days.", "C004"),
+        ("आमच्या भागात आठवड्यातून फक्त दोन दिवस अनियमित पाणीपुरवठा होत आहे.", "C004"),
+        # C005 (2)
+        ("Foul-smelling muddy drinking water coming from taps in Biloli.", "C005"),
+        ("Water quality concern: contaminated yellow water supplied in Loha.", "C005"),
+        # C006 (2)
+        ("Garbage collection van missed our ward for five consecutive days in Nanded.", "C006"),
+        ("घरोघरचा कचरा गाडी सहा दिवसांपासून कचरा उचलायला आली नाही.", "C006"),
+        # C007 (2)
+        ("Huge open garbage dump piled up near Degloor Bus Stand.", "C007"),
+        ("कंधार बाजारपेठेत उघड्यावर कचऱ्याचा ढीग साचला आहे.", "C007"),
+        # C008 (3)
+        ("Blocked drainage line causing dirty sewage overflow in Taroda Nanded.", "C008"),
+        ("पावसाचे सांडपाणी तुंबलेल्या गटारीतून रस्त्यावर वाहत आहे.", "C008"),
+        ("Naali jaam hone se sadak par ganda paani bhar gaya hai.", "C008"),
+        # C009 (3)
+        ("Streetlights have not been working in Vishnupuri Nanded for two weeks.", "C009"),
+        ("मुखेड रस्त्यावरील पथदिवे बंद असल्याने रात्री अंधार असतो.", "C009"),
+        ("Ward 4 mein street light kharab hai aur raat ko andhera rehta hai.", "C009"),
+        # C010 (2)
+        ("Exposed live electric wire hanging dangerously near Bhokar chowk.", "C010"),
+        ("ट्रान्सफॉर्मरजवळ उघडी विजेची तार लटकत असून धोका आहे.", "C010"),
+        # C011 (2)
+        ("Doctor absent and medicine stock empty at Primary Health Centre Kinwat.", "C011"),
+        ("सरकारी आरोग्य केंद्रात उपचार व औषधे वेळेवर मिळत नाहीत.", "C011"),
+        # C012 (2)
+        ("Unsafe public sanitation condition and dirty public toilet at Nanded depot.", "C012"),
+        ("सार्वजनिक स्वच्छतागृहात प्रचंड अस्वच्छता व संसर्गाचा धोका आहे.", "C012"),
+        # C013 (2)
+        ("Caste and income certificate application delayed for 3 weeks at Hadgaon tehsil.", "C013"),
+        ("तहसील कार्यालयात उत्पन्नाचा दाखला मिळण्यास अनावश्यक विलंब होत आहे.", "C013"),
+        # C014 (2)
+        ("7/12 land record mutation entry correction pending at Kandhar talathi office.", "C014"),
+        ("सातबारा उताऱ्यावर जमीन नोंदणी दुरुस्ती प्रलंबित आहे.", "C014"),
+        # C015 (2)
+        ("Gram panchayat office in Mudkhed village not providing birth certificate.", "C015"),
+        ("ग्रामपंचायतीकडून गावातील नियमित नागरी सेवा मिळत नाहीत.", "C015"),
+        # C016 (2)
+        ("Broken benches and overgrown weeds in the Nanded municipal public park.", "C016"),
+        ("सार्वजनिक उद्यानाची देखभाल नसल्याने खेळणी तुटली आहेत.", "C016"),
+        # C017 (2)
+        ("Evening harassment and stalking near women hostel in Nanded.", "C017"),
+        ("महिलांच्या सुरक्षिततेसाठी बस स्थानकाजवळ त्वरित गस्त वाढवावी.", "C017"),
+        # C018 (2)
+        ("Harassment and safety threat to school children near Biloli primary school.", "C018"),
+        ("शाळकरी मुलांच्या सुरक्षेबाबत गंभीर तक्रार आहे, त्वरित बाल संरक्षण मदत हवी.", "C018"),
+        # C019 (2)
+        ("Old-age pension and social welfare scheme benefit delayed for four months.", "C019"),
+        ("वृद्धापकाळ निवृत्तीवेतन योजनेचा अर्ज अद्याप मंजूर झालेला नाही.", "C019"),
+        # C020 (2)
+        ("Government school roof leaking and benches broken in Ardhapur.", "C020"),
+        ("सरकारी जिल्हा परिषद शाळेची इमारत व वर्गखोली दुरुस्तीची गरज आहे.", "C020"),
+        # C021 (2)
+        ("Bus stop shelter damaged and public bus service irregular at Naigaon.", "C021"),
+        ("बस थांब्याचे छत तुटले असून प्रवाशांना उन्हात उभे राहावे लागते.", "C021"),
+        # C022 (2)
+        ("Crop advisory and subsidized seeds distribution delayed at Umri krishi kendra.", "C022"),
+        ("शेतकऱ्यांना खते व बियाणे कृषी सेवा केंद्रात वेळेवर मिळत नाहीत.", "C022"),
+        # C023 (2)
+        ("Irrigation canal gate jammed blocking water to Dharmabad farms.", "C023"),
+        ("शेती सिंचनासाठी कालवा दुरुस्त करून पाणी सोडण्यात यावे.", "C023"),
+        # C024 (2)
+        ("Stray dogs menacing pedestrians and veterinary clinic closed in Mahur.", "C024"),
+        ("पशुवैद्यकीय दवाखान्यात डॉक्टरांची अनुपस्थिती व भटक्या कुत्र्यांचा त्रास.", "C024"),
+        # C025 (2)
+        ("Ration shop dealer refusing grain quota and overcharging in Himayatnagar.", "C025"),
+        ("स्वस्त धान्य रेशन दुकानात धान्य कमी दिले जाते व जादा पैसे घेतात.", "C025"),
+        # C026 (2)
+        ("Local clerk demanding Rs 2000 bribe to clear file in Nanded office.", "C026"),
+        ("कर्मचाऱ्याने कामासाठी लाच मागितली आणि तक्रार मागे घेण्याची धमकी दिली.", "C026"),
+        # C027 (2)
+        ("Severe storm uprooted trees and flooded houses in Kinwat taluka.", "C027"),
+        ("वादळी वाऱ्यामुळे घरे व पिकांचे नुकसान झाले असून आपत्ती मदत हवी आहे.", "C027"),
+        # C030 (2)
+        ("Confidential medical service access denied at Nanded hospital maternity ward.", "C030"),
+        ("रुग्णालयातील गोपनीय वैद्यकीय उपचार सेवेत अडथळा आणला जात आहे.", "C030"),
+    ]
+    assert len(cases) == 60
+
+    per_cat = defaultdict(lambda: [0, 0])
+    wrong = []
+    correct = 0
+
+    for text, expected in cases:
+        res = main.intake_agent.process_intake(text=text, db=db_session)
+        pred = res["category_id_suggestion"]
+        per_cat[expected][1] += 1
+        if pred == expected:
+            correct += 1
+            per_cat[expected][0] += 1
+        else:
+            wrong.append((expected, pred, text))
+
+    print(f"\n[CATEGORY EVAL] Overall: {correct}/{len(cases)} ({100.0 * correct / len(cases):.1f}%)")
+    for cid in sorted(per_cat.keys()):
+        ok, tot = per_cat[cid]
+        print(f"  - {cid}: {ok}/{tot} ({100.0 * ok / tot:.1f}%)")
+    print(f"[CATEGORY EVAL] Wrong predictions ({len(wrong)}):")
+    for exp, prd, txt in wrong:
+        print(f"  * exp={exp} pred={prd} | {txt}")
+
+    assert correct >= 50, f"Category accuracy too low: {correct}/60"
+
+

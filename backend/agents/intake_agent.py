@@ -303,39 +303,178 @@ Return ONLY a valid JSON object with the following fields:
             if w in ('supply', 'supplied', 'supplies'):
                 expanded.add('supply')
 
-        mr_concepts = {
-            'पाणी': ['water', 'pipeline', 'supply', 'leakage'],
-            'खड्डा': ['pothole', 'potholes', 'road', 'roads'],
-            'खड्डे': ['pothole', 'potholes', 'road', 'roads'],
-            'रस्ता': ['road', 'roads', 'pothole'],
-            'कचरा': ['sanitation', 'waste', 'garbage', 'dumping'],
-            'घाण': ['sanitation', 'waste', 'garbage'],
-            'सांडपाणी': ['drainage', 'sanitation', 'waste'],
-            'वीज': ['electricity', 'lighting', 'wire', 'power'],
-            'लाईट': ['electricity', 'lighting', 'light'],
-            'बिजली': ['electricity', 'power', 'lighting'],
-            'मुल': ['child', 'children', 'welfare'],
-            'मुले': ['child', 'children', 'welfare'],
-            'बाळ': ['child', 'children', 'welfare'],
-            'महिला': ['women', 'woman', 'welfare'],
-            'स्त्री': ['women', 'woman', 'welfare'],
-            'सुरक्षा': ['safety', 'protection'],
-            'संरक्षण': ['protection', 'safety'],
-            'आरोग्य': ['health', 'hospital', 'medical'],
-            'दवाखाना': ['health', 'hospital'],
-            'रुग्णालय': ['hospital', 'health'],
-            'शाळा': ['school', 'education'],
-            'बस': ['bus', 'transport'],
-            'शेती': ['agriculture', 'irrigation'],
-            'लाच': ['bribe', 'bribery', 'corruption', 'safety'],
-            'रिश्वत': ['bribe', 'bribery', 'corruption', 'safety'],
-            'घूस': ['bribe', 'bribery', 'corruption', 'safety'],
-            'भ्रष्टाचार': ['corruption', 'bribe', 'safety'],
-            'rishwat': ['bribe', 'bribery', 'corruption', 'safety'],
-            'laach': ['bribe', 'bribery', 'corruption', 'safety'],
+        # Concept expansion across Marathi, Hindi, Romanized & English civic domains
+        raw_text_val = text or ""
+        is_footpath = any(w in lowered or w in raw_text_val for w in ("footpath", "sidewalk", "pavement", "पदपथ"))
+        if is_footpath:
+            expanded.update(["footpath", "sidewalk", "damage", "roads", "infrastructure"])
+            expanded.discard("road")
+
+        has_drain_word = any(w in lowered or w in raw_text_val for w in ("सांडपाणी", "गटार", "गटर", "नाली", "तुंब", "naali", "drain", "drainage", "sewage", "sewer", "waterlog"))
+        has_water_word = (
+            any(w in lowered or w in raw_text_val for w in ("पाणी", "पानी", "paani", "water"))
+            and not has_drain_word
+            and "सिंचन" not in raw_text_val
+            and "irrigation" not in lowered
+        )
+        if has_water_word:
+            expanded.add("water")
+
+        domain_concepts = {
+            # C001 / C002 Roads & Footpath
+            "खड्डा": ["pothole", "potholes", "road", "roads"],
+            "खड्डे": ["pothole", "potholes", "road", "roads"],
+            "गड्ढ": ["pothole", "potholes", "road", "roads"],
+            "रस्ता": ["road", "roads", "pothole"],
+            "रस्त्या": ["road", "roads", "pothole"],
+            "सड़क": ["road", "roads", "pothole"],
+            "sadak": ["road", "roads"],
+            # C003 / C004 / C005 Water Supply
+            "पाईपलाईन": ["water", "pipeline", "leakage"],
+            "पाइप": ["water", "pipeline", "leakage"],
+            "pipeline": ["water", "pipeline", "leakage"],
+            "leak": ["water", "pipeline", "leakage"],
+            "leaking": ["water", "pipeline", "leakage"],
+            "गळती": ["water", "pipeline", "leakage"],
+            "फुटली": ["water", "pipeline", "leakage"],
+            "अनियमित": ["water", "irregular", "supply"],
+            "पाणीपुरवठा": ["water", "irregular", "supply"],
+            "येत नाही": ["water", "irregular", "supply"],
+            "contaminated": ["water", "quality", "concern"],
+            "muddy": ["water", "quality", "concern"],
+            "foul": ["water", "quality", "concern"],
+            "दूषित": ["water", "quality", "concern"],
+            # C006 / C007 Sanitation & Waste
+            "कचरा गाडी": ["sanitation", "waste", "missed", "collection"],
+            "घंटागाडी": ["sanitation", "waste", "missed", "collection"],
+            "उचलायला": ["sanitation", "waste", "missed", "collection"],
+            "missed": ["sanitation", "waste", "missed", "collection"],
+            "कचरा": ["sanitation", "waste", "garbage"],
+            "कचऱ्या": ["sanitation", "waste", "garbage"],
+            "घाण": ["sanitation", "waste", "garbage"],
+            "ढीग": ["open", "dumping", "waste", "litter"],
+            "साचला": ["open", "dumping", "waste", "litter"],
+            "dump": ["open", "dumping", "waste", "litter"],
+            "pile": ["open", "dumping", "waste", "litter"],
+            # C008 Drainage
+            "सांडपाणी": ["blocked", "drainage", "flooding"],
+            "गटार": ["blocked", "drainage", "flooding"],
+            "गटर": ["blocked", "drainage", "flooding"],
+            "नाली": ["blocked", "drainage", "flooding"],
+            "तुंब": ["blocked", "drainage", "flooding"],
+            "naali": ["blocked", "drainage", "flooding"],
+            "jaam": ["blocked", "drainage", "flooding"],
+            "drain": ["blocked", "drainage", "flooding"],
+            "drainage": ["blocked", "drainage", "flooding"],
+            "sewage": ["blocked", "drainage", "flooding"],
+            # C009 / C010 Street Lighting & Exposed Wire
+            "वीज": ["electricity", "lighting", "streetlight"],
+            "विजेची": ["electricity", "electrical", "lighting"],
+            "लाईट": ["electricity", "lighting", "streetlight"],
+            "पथदिवे": ["electricity", "lighting", "streetlight"],
+            "दिवा": ["electricity", "lighting", "streetlight"],
+            "बिजली": ["electricity", "lighting", "streetlight"],
+            "उघडी": ["exposed", "wire", "electrical", "hazard"],
+            "तार": ["exposed", "wire", "electrical", "hazard"],
+            "ट्रान्सफॉर्मर": ["exposed", "wire", "electrical", "hazard"],
+            "exposed": ["exposed", "wire", "electrical", "hazard"],
+            "live wire": ["exposed", "wire", "electrical", "hazard"],
+            # C011 / C012 / C030 Public Health
+            "आरोग्य केंद्र": ["public", "health", "centre", "facility"],
+            "औषधे": ["public", "health", "centre", "facility"],
+            "उपचार": ["public", "health", "centre", "facility"],
+            "doctor": ["public", "health", "centre", "facility"],
+            "medicine": ["public", "health", "centre", "facility"],
+            "दवाखाना": ["health", "centre", "facility"],
+            "रुग्णालय": ["health", "hospital"],
+            "स्वच्छतागृह": ["unsafe", "public", "sanitation", "condition", "health"],
+            "शौचालय": ["unsafe", "public", "sanitation", "condition", "health"],
+            "अस्वच्छता": ["unsafe", "public", "sanitation", "condition", "health"],
+            "toilet": ["unsafe", "public", "sanitation", "condition", "health"],
+            "गोपनीय": ["confidential", "medical", "access", "health"],
+            "वैद्यकीय": ["confidential", "medical", "access", "health"],
+            "maternity": ["confidential", "medical", "access", "health"],
+            "confidential": ["confidential", "medical", "access", "health"],
+            # C013 / C014 Revenue & Land Records
+            "तहसील": ["revenue", "records", "delayed", "certificate"],
+            "tehsil": ["revenue", "records", "delayed", "certificate"],
+            "दाखला": ["revenue", "records", "delayed", "certificate"],
+            "प्रमाणपत्र": ["revenue", "records", "delayed", "certificate"],
+            "सातबारा": ["revenue", "land", "record", "correction"],
+            "7/12": ["revenue", "land", "record", "correction"],
+            "उताऱ्या": ["revenue", "land", "record", "correction"],
+            "जमीन नोंदणी": ["revenue", "land", "record", "correction"],
+            "talathi": ["revenue", "land", "record", "correction"],
+            "mutation": ["revenue", "land", "record", "correction"],
+            # C015 / C016 Rural & Municipal Civic
+            "ग्रामपंचायत": ["rural", "civic", "gram", "panchayat"],
+            "गावातील": ["rural", "civic", "gram", "panchayat"],
+            "उद्यान": ["municipal", "civic", "public", "park", "maintenance"],
+            "बगीचा": ["municipal", "civic", "public", "park", "maintenance"],
+            "खेळणी": ["municipal", "civic", "public", "park", "maintenance"],
+            "park": ["municipal", "civic", "public", "park", "maintenance"],
+            # C017 / C018 Women & Child Welfare
+            "मुल": ["child", "children", "welfare", "protection"],
+            "मुले": ["child", "children", "welfare", "protection"],
+            "बाळ": ["child", "children", "welfare", "protection"],
+            "बाल": ["child", "children", "welfare", "protection"],
+            "महिला": ["women", "woman", "welfare", "safety", "harassment"],
+            "स्त्री": ["women", "woman", "welfare", "safety"],
+            "गस्त": ["women", "safety", "harassment", "protection"],
+            "stalking": ["women", "safety", "harassment", "welfare"],
+            "सुरक्ष": ["safety", "protection"],
+            "संरक्षण": ["protection", "safety"],
+            # C019 Social Welfare
+            "निवृत्तीवेतन": ["social", "welfare", "scheme", "delay"],
+            "योजने": ["social", "welfare", "scheme", "delay"],
+            "योजना": ["social", "welfare", "scheme", "delay"],
+            "pension": ["social", "welfare", "scheme", "delay"],
+            # C020 Education
+            "शाळा": ["education", "government", "school", "infrastructure"],
+            "शाळे": ["education", "government", "school", "infrastructure"],
+            "वर्गखोली": ["education", "government", "school", "infrastructure"],
+            # C021 Transport
+            "बस स्थानक": ["transport", "bus", "stop", "public"],
+            "बस थांब": ["transport", "bus", "stop", "public"],
+            "प्रवाशांना": ["transport", "bus", "stop", "public"],
+            # C022 / C023 Agriculture & Irrigation
+            "शेती": ["agriculture", "agricultural", "extension"],
+            "कृषी": ["agriculture", "agricultural", "extension"],
+            "शेतकऱ्यां": ["agriculture", "agricultural", "extension"],
+            "बियाणे": ["agriculture", "agricultural", "extension"],
+            "खते": ["agriculture", "agricultural", "extension"],
+            "crop": ["agriculture", "agricultural", "extension"],
+            "seeds": ["agriculture", "agricultural", "extension"],
+            "krishi": ["agriculture", "agricultural", "extension"],
+            "सिंचन": ["agriculture", "irrigation", "support", "canal", "maintenance"],
+            "कालवा": ["agriculture", "irrigation", "support", "canal", "maintenance"],
+            "canal": ["agriculture", "irrigation", "support", "canal", "maintenance"],
+            "irrigation": ["agriculture", "irrigation", "support", "canal", "maintenance"],
+            # C024 Animal Husbandry
+            "पशुवैद्यकीय": ["animal", "husbandry", "veterinary"],
+            "कुत्र": ["animal", "husbandry", "veterinary"],
+            "stray": ["animal", "husbandry", "veterinary"],
+            # C025 Food & Civil Supplies
+            "रेशन": ["food", "supplies", "ration", "shop"],
+            "धान्य": ["food", "supplies", "ration", "shop"],
+            # C026 Public Safety / Bribery
+            "लाच": ["bribe", "bribery", "corruption", "safety"],
+            "रिश्वत": ["bribe", "bribery", "corruption", "safety"],
+            "घूस": ["bribe", "bribery", "corruption", "safety"],
+            "भ्रष्टाचार": ["corruption", "bribe", "safety"],
+            "rishwat": ["bribe", "bribery", "corruption", "safety"],
+            "laach": ["bribe", "bribery", "corruption", "safety"],
+            # C027 Disaster Management
+            "वादळ": ["disaster", "management", "flooding", "storm", "damage"],
+            "आपत्ती": ["disaster", "management", "flooding", "storm", "damage"],
+            "storm": ["disaster", "management", "flooding", "storm", "damage"],
+            "uprooted": ["disaster", "management", "flooding", "storm", "damage"],
+            "flooded": ["disaster", "management", "flooding", "storm", "damage"],
         }
-        for mr_word, en_tokens in mr_concepts.items():
-            if mr_word in (text or ""):
+        for kw, en_tokens in domain_concepts.items():
+            if kw == "वैद्यकीय" and "पशुवैद्यकीय" in raw_text_val:
+                continue
+            if kw in raw_text_val or kw in lowered:
                 expanded.update(en_tokens)
 
         def _score_category(cat: Dict[str, Any]) -> float:
