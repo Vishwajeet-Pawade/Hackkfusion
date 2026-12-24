@@ -137,7 +137,8 @@ def _auto_close_expired_confirmations(db: Session) -> None:
                 tool_action="AUTO_CLOSE_72H_TIMEOUT",
                 policy_rule="CITIZEN_CONFIRMATION_72H_EXPIRY",
                 reasoning="Ticket automatically closed after 72 hours awaiting citizen confirmation with no dispute.",
-                confidence=1.0
+                confidence=None,
+                model="sla-72h-auto-close-v1",
             )
     if changed:
         db.commit()
@@ -1522,8 +1523,9 @@ def create_grievance_internal(
         else:
             raise HTTPException(status_code=503, detail="Database busy allocating grievance ID. Please retry.")
 
-        # Step 7: Audit Logs (Every agent step logged with AI_SYSTEM)
-        intake_model = intake_data.get("_model_used") or get_gemini_model()
+        # Step 7: Audit Logs (Every agent step logged honestly: rule-based steps get engine tags; LLM only when Gemini succeeded)
+        from llm_gateway import FALLBACK_MODEL_TAG
+        intake_model = intake_data.get("_model_used") or FALLBACK_MODEL_TAG
         if intake_data.get("_fallback_reason"):
             get_llm_gateway().record_fallback_audit(
                 db=db,
@@ -1538,7 +1540,8 @@ def create_grievance_internal(
             tool_action="INTAKE_CLASSIFICATION",
             policy_rule="DYNAMIC_CATEGORY_MAPPING",
             reasoning=f"Classified into category {category_id} ({category_name}). Confidence: {confidence}.",
-            confidence=confidence,
+            confidence=round(float(confidence), 4) if confidence is not None else None,
+            risk_score=round(float(confidence), 4) if confidence is not None else None,
             model=intake_model,
         )
 
@@ -1566,7 +1569,10 @@ def create_grievance_internal(
                 f"agree: {evidence_data['agree_count']}/{len(similar_cases)}, failed: {evidence_data['failed_count']}, "
                 f"median_days: {evidence_data['median_days']}). Reasons: {'; '.join(evidence_data['reasons'])}"
             ),
-            confidence=confidence
+            confidence=round(float(evidence_data["score"]), 4),
+            risk_score=round(float(evidence_data["score"]), 4),
+            sample_size=len(retrieved_case_ids),
+            model="evidence-scorer-v1",
         )
 
         AuditLogger.log(
@@ -1576,10 +1582,11 @@ def create_grievance_internal(
             tool_action="POLICY_GATE_CHECK",
             policy_rule="SENSITIVE_IDENTITY_SAFETY_GATE",
             reasoning=f"Policy decision: {policy_status}. Reason: {policy_reason}. Sensitive: {sensitive}, Identity Hiding: {identity_hiding}.",
-            confidence=confidence
+            confidence=round(float(confidence), 4) if confidence is not None else None,
+            model="policy-gate-v1",
         )
 
-        if guard_res.get("by_precedent") or guard_res.get("by_keywords"):
+        if guard_res.get("by_precedent") or guard_res.get("by_keywords") or guard_res.get("triggered"):
             AuditLogger.log(
                 db=db,
                 actor="AI_SYSTEM",
@@ -1587,7 +1594,9 @@ def create_grievance_internal(
                 tool_action="SENSITIVITY_GUARD",
                 policy_rule="SENSITIVITY_SAFETY_NET",
                 reasoning=f"Sensitivity safety net triggered. Signals: {guard_res.get('signals', [])}. Matched terms: {guard_res.get('matched_terms', [])}.",
-                confidence=None
+                confidence=None,
+                risk_score=1.0 if guard_res.get("triggered") else 0.0,
+                model="sensitivity-guard-v1",
             )
 
         AuditLogger.log(
@@ -1597,7 +1606,10 @@ def create_grievance_internal(
             tool_action="SLA_PREDICTION",
             policy_rule="HISTORICAL_SLA_BREACH_PREDICTION",
             reasoning=f"SLA Due: {sla_calc['sla_due_date']} ({sla_days} days). Breach Risk: {sla_calc['sla_breach_risk']}. {delay_pred['reason']}",
-            confidence=None
+            confidence=None,
+            risk_score=round(float(sla_calc["risk"]), 4),
+            sample_size=sla_calc.get("sample_size"),
+            model="sla-empirical-v1",
         )
 
         AuditLogger.log(
@@ -1607,11 +1619,14 @@ def create_grievance_internal(
             tool_action="PRIORITY_SCORE",
             policy_rule="EXPLAINABLE_MULTI_FACTOR_PRIORITY",
             reasoning=f"Priority {priority_res['label']} (score: {priority_res['score']}). Parts: {priority_res['parts']}. Reasons: {'; '.join(priority_res['reasons'])}",
-            confidence=None
+            confidence=round(float(priority_res["score"]), 4),
+            risk_score=round(float(priority_res["score"]), 4),
+            model="priority-scorer-v1",
         )
 
         if not (sensitive or identity_hiding) and match_res.get("decision") in ("MATCH", "REVIEW"):
             target_group = auto_group_id or suggested_group_id
+            m_conf = round(float(match_res["confidence"]), 4)
             AuditLogger.log(
                 db=db,
                 actor="AI_SYSTEM",
@@ -1619,7 +1634,9 @@ def create_grievance_internal(
                 tool_action="INCIDENT_CLUSTER_EVALUATION",
                 policy_rule="MULTILINGUAL_MULTI_STAGE_INCIDENT_MATCH",
                 reasoning=f"Incident decision: {match_res['decision_type']} for group {target_group} (confidence: {match_res['confidence']}). {match_res.get('reason', '')}",
-                confidence=match_res["confidence"]
+                confidence=m_conf,
+                risk_score=m_conf,
+                model="incident-matcher-v1",
             )
 
         # Step 8: Autonomous Action Execution (Feature 06: Assignment, Webhook Dispatch & Notifications)
@@ -2395,8 +2412,8 @@ def dispatch_work_order(
     work_order_id = f"WO-{uuid.uuid4().hex[:8].upper()}"
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    model_name = get_gemini_model()
-    conf = 0.95
+    model_name = "action-webhook-v1"
+    conf = None
     sla_risk = None
     sla_sample = None
     if request.payload and isinstance(request.payload, dict):

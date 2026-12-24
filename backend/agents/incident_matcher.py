@@ -533,7 +533,9 @@ class IncidentMatchingPipeline:
                                 tool_action="INCIDENT_CLUSTER_EVALUATION",
                                 policy_rule="MULTILINGUAL_MULTI_STAGE_INCIDENT_MATCH",
                                 reasoning=f"Automatic merge assigned incident cluster group {target_group} (linked to duplicate complaint).",
-                                confidence=best_confidence
+                                confidence=round(float(best_confidence), 4),
+                                risk_score=round(float(best_confidence), 4),
+                                model="incident-matcher-v1",
                             )
                     except Exception as ae:
                         print(f"[IncidentMatcher] Audit logging note for parent ticket: {ae}")

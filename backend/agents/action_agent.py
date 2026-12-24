@@ -200,8 +200,8 @@ class ActionAgent:
             tool_action="TOOL_ASSIGN_DEPARTMENT",
             policy_rule="DYNAMIC_ASSIGNEE_EXECUTION",
             reasoning=f"Mode={mode}. Assigned dept={dept_id}, assignee='{assignee}', status='{ticket.status}'.",
-            confidence=ticket.ai_confidence,
-            model=self.model_name,
+            confidence=None,
+            model="action-agent-v1",
         )
         return {"mode": mode, "department_id": dept_id, "assignee": assignee, "status": ticket.status}
 
@@ -288,8 +288,8 @@ class ActionAgent:
             tool_action="TOOL_DISPATCH_WEBHOOK",
             policy_rule="EXTERNAL_WORKFLOW_TRIGGER",
             reasoning=f"Dispatched {action_type} ({exec_mode}, HTTP {http_status}) to {mock_webhook_id}. WorkOrder={work_order_id}.{dup_text}",
-            confidence=ticket.ai_confidence,
-            model=self.model_name,
+            confidence=None,
+            model="action-agent-v1",
         )
         return log_row
 
@@ -408,8 +408,8 @@ class ActionAgent:
             tool_action="TOOL_SEND_NOTIFICATIONS",
             policy_rule="MULTICHANNEL_STATUS_UPDATE",
             reasoning=f"Sent simulated WhatsApp ({eff_lang}) and Email ({eff_lang}) to {dept_email} for {event_type}.",
-            confidence=ticket.ai_confidence,
-            model=self.model_name,
+            confidence=None,
+            model="action-agent-v1",
         )
         return created
 
