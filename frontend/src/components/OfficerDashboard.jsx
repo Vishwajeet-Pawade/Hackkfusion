@@ -1449,7 +1449,7 @@ export default function OfficerDashboard({ departments = [], currentUser }) {
   // Unique locations for filter dropdown
   const availableLocations = useMemo(() => {
     const fromTickets = safeTickets.flatMap(t => [t?.district, t?.broad_location_taluka]).filter(Boolean);
-    const defaults = ['Nashik', 'Nanded', 'Pune', 'Thane', 'Mumbai', 'Nagpur', 'Mukhed', 'Bhokar'];
+    const defaults = ['Nanded', 'Mukhed', 'Degloor', 'Kandhar', 'Biloli', 'Bhokar', 'Loha', 'Kinwat', 'Mudkhed', 'Hadgaon', 'Ardhapur'];
     return Array.from(new Set([...defaults, ...fromTickets]));
   }, [safeTickets]);
 
