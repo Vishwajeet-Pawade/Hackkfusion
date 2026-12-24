@@ -224,3 +224,96 @@ def test_phase5_2_audit_log_model_honesty(db_session, citizen_session, officer_h
     assert gem_intake is not None
     assert "gemini" in (gem_intake.model or "").lower()
 
+
+def test_phase5_3_reassignment_autoclose_and_scheduler_notifications(db_session, citizen_session, officer_headers, monkeypatch):
+    """
+    Task 5.3:
+    - Officer reassignment writes notification logs via ActionAgent.
+    - 72h auto-closure writes timeline & notification logs via ActionAgent.
+    - 15-minute SLA scheduler routes escalations through ActionAgent writing webhook + notification logs.
+    """
+    from datetime import datetime, timedelta
+    from models import LiveGrievance
+    from action_models import ActionWebhookLog, ActionNotificationLog
+    from auth import hash_password
+
+    monkeypatch.setattr(main.intake_agent, "client", None)
+    client = TestClient(main.app)
+
+    # Admin token for full scheduler run + reassignment across departments
+    monkeypatch.setenv("ADMIN_USERNAME", "adm_p5_3")
+    monkeypatch.setenv("ADMIN_PASSWORD_HASH", hash_password("AdmPass#53"))
+    r_adm = client.post("/api/auth/login", json={"identifier": "adm_p5_3", "password": "AdmPass#53"})
+    assert r_adm.status_code == 200
+    adm_headers = {"Authorization": f"Bearer {r_adm.json()['token']}"}
+
+    # 1. Create ticket & reassign -> verify DEPARTMENT_REASSIGNED notification log added
+    r_c = client.post(
+        "/api/grievances",
+        headers=citizen_session["headers"],
+        json={
+            "complaint_text": "Pothole on Station Road Nanded.",
+            "category_id": "C001",
+            "broad_location_taluka": "Nanded",
+            "broad_location_locality": "Station Road",
+        },
+    )
+    assert r_c.status_code == 201
+    gid = r_c.json()["grievance_id"]
+    before_notifs = db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == gid).count()
+
+    r_reassign = client.patch(
+        f"/api/grievances/{gid}/assign",
+        headers=officer_headers,
+        json={"department_id": "D002", "officer_notes": "Routing to water/drain team"},
+    )
+    assert r_reassign.status_code == 200, r_reassign.text
+    after_notifs = db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == gid).count()
+    assert after_notifs >= before_notifs + 2
+
+    # 2. 72h auto-close expired Proposed Resolved ticket -> verify notifications logged
+    expired_time = (datetime.now() - timedelta(hours=75)).strftime("%Y-%m-%d %H:%M:%S")
+    t_obj = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == gid).first()
+    t_obj.status = "Proposed Resolved"
+    t_obj.awaiting_confirmation_since = expired_time
+    db_session.commit()
+
+    before_ac = db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == gid).count()
+    main._auto_close_expired_confirmations(db_session)
+    db_session.refresh(t_obj)
+    assert t_obj.status == "Resolved"
+    after_ac = db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == gid).count()
+    assert after_ac >= before_ac + 2
+
+    # 3. 15-min SLA scheduler routes escalation through ActionAgent -> ActionWebhookLog + ActionNotificationLog
+    sla_gid = "GRV-SCHED-P53"
+    db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == sla_gid).delete()
+    db_session.add(
+        LiveGrievance(
+            grievance_id=sla_gid,
+            complaint_text="Water pipeline broken at Kandhar main road",
+            category_id="C003",
+            category="Water Supply",
+            department_id="D002",
+            broad_location_taluka="Kandhar",
+            broad_location_locality="Main Road",
+            submission_date=(datetime.now() - timedelta(days=4)).strftime("%Y-%m-%d %H:%M:%S"),
+            status="In Progress",
+            sla_days=3,
+            priority="HIGH",
+            sensitive=False,
+            identity_hiding=False,
+            data_origin="LIVE_PORTAL",
+        )
+    )
+    db_session.commit()
+
+    r_sched = client.post("/api/sla/run-scheduler", headers=adm_headers)
+    assert r_sched.status_code == 200, r_sched.text
+
+    wh_logs = db_session.query(ActionWebhookLog).filter(ActionWebhookLog.grievance_id == sla_gid).all()
+    notif_logs = db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == sla_gid).all()
+    assert len(wh_logs) >= 1, "Scheduler did not write ActionWebhookLog via ActionAgent"
+    assert len(notif_logs) >= 2, "Scheduler did not write ActionNotificationLog via ActionAgent"
+
+

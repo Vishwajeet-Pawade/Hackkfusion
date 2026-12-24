@@ -11,7 +11,7 @@ import hashlib
 import asyncio
 from datetime import datetime, timedelta
 from contextlib import asynccontextmanager, ExitStack
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 
 from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request, BackgroundTasks, status, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -120,16 +120,33 @@ def _auto_close_expired_confirmations(db: Session) -> None:
     )
     now = datetime.now()
     now_str = now.strftime("%Y-%m-%d %H:%M:%S")
-    changed = False
+    closed_tickets: List[LiveGrievance] = []
     for t in pending:
         awaiting_dt = _parse_dt(t.awaiting_confirmation_since)
         if awaiting_dt and (now - awaiting_dt).total_seconds() >= 72 * 3600:
+            prev_status = t.status
             t.status = "Resolved"
             t.resolution_date = now_str
             t.awaiting_confirmation_since = None
             if not t.citizen_feedback or t.citizen_feedback == "Not yet provided":
                 t.citizen_feedback = "Auto-closed after 72h with no citizen objection"
-            changed = True
+            closed_tickets.append(t)
+            try:
+                db.add(ComplaintStatusHistory(
+                    grievance_id=t.grievance_id,
+                    previous_status=prev_status,
+                    new_status="Resolved",
+                    stage_name="Auto-Closed (72h Window)",
+                    description="Ticket automatically closed after 72 hours awaiting citizen confirmation with no dispute.",
+                    remarks=t.citizen_feedback,
+                    updated_by="AI Governance Engine",
+                    updated_by_role="AI_SYSTEM",
+                    department_id=t.department_id,
+                    timestamp=now_str,
+                    is_public=True,
+                ))
+            except Exception as hist_err:
+                print(f"[AutoClose] Timeline notice for {t.grievance_id}: {hist_err}")
             AuditLogger.log(
                 db=db,
                 actor="AI_SYSTEM",
@@ -140,8 +157,32 @@ def _auto_close_expired_confirmations(db: Session) -> None:
                 confidence=None,
                 model="sla-72h-auto-close-v1",
             )
-    if changed:
+    if closed_tickets:
         db.commit()
+        try:
+            from agents.action_agent import ActionAgent
+            act_agent = ActionAgent()
+            act_agent.ensure_tables()
+            for t in closed_tickets:
+                db.refresh(t)
+                dept_obj = db.query(Department).filter(Department.department_id == t.department_id).first()
+                cat_obj = db.query(Category).filter(Category.category_id == t.category_id).first()
+                assignee_name = (
+                    (cat_obj.default_assignee if cat_obj and cat_obj.default_assignee else None)
+                    or (f"{dept_obj.department_name} - Duty Officer" if dept_obj else "Department Duty Officer")
+                )
+                eff_lang = (getattr(t, "detected_language", None) or getattr(t, "original_language", None) or "en").strip().lower()
+                act_agent.send_status_notifications(
+                    db=db,
+                    ticket=t,
+                    dept_obj=dept_obj,
+                    assignee=assignee_name,
+                    event_type="AUTO_CLOSED_72H",
+                    language=eff_lang,
+                    allow_llm=False,
+                )
+        except Exception as notif_err:
+            print(f"[AutoClose] Notification note: {notif_err}")
 
 def ensure_schema_migrations():
     """Safely adds Phase 2/3 SLA tracking columns to live_grievances and audit_logs if not already present."""
@@ -215,6 +256,46 @@ def ensure_schema_migrations():
 _scheduler_task: Optional[asyncio.Task] = None
 _is_scheduler_loop_active = False
 
+def dispatch_sla_escalation_via_action_agent(request: WorkOrderRequest, db: Session) -> Dict[str, Any]:
+    """Routes 15-minute SLA scheduler escalations through ActionAgent so webhook and notification logs are written."""
+    from agents.action_agent import ActionAgent
+    act_agent = ActionAgent()
+    act_agent.ensure_tables()
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == request.grievance_id).first()
+    if not ticket:
+        return dispatch_work_order(request, db=db)
+
+    dept_obj = db.query(Department).filter(Department.department_id == (request.department_id or ticket.department_id)).first()
+    cat_obj = db.query(Category).filter(Category.category_id == ticket.category_id).first()
+    assignee_name = (
+        (cat_obj.default_assignee if cat_obj and cat_obj.default_assignee else None)
+        or (f"{dept_obj.department_name} - Duty Officer" if dept_obj else "Department Supervisor")
+    )
+    eff_lang = (getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en").strip().lower()
+
+    wh_row = act_agent.dispatch_department_webhook(
+        db=db,
+        ticket=ticket,
+        dept_obj=dept_obj,
+        action_type=request.action_type or "SLA_ESCALATION_DISPATCH",
+        assignee=assignee_name,
+    )
+    notif_rows = act_agent.send_status_notifications(
+        db=db,
+        ticket=ticket,
+        dept_obj=dept_obj,
+        assignee=assignee_name,
+        event_type="SLA_ESCALATION",
+        language=eff_lang,
+        allow_llm=False,
+    )
+    return {
+        "status": "DISPATCHED",
+        "webhook_log_id": wh_row.webhook_log_id if wh_row else None,
+        "notifications_sent": len(notif_rows),
+    }
+
+
 async def periodic_sla_scheduler():
     """
     Background task: re-evaluates all open live tickets every 15 minutes.
@@ -233,9 +314,10 @@ async def periodic_sla_scheduler():
             try:
                 await asyncio.sleep(900) # 15 minutes
                 with SessionLocal() as db:
+                    _auto_close_expired_confirmations(db)
                     sla_predictor.evaluate_and_escalate_live_tickets(
                         db=db,
-                        webhook_dispatcher=dispatch_work_order
+                        webhook_dispatcher=dispatch_sla_escalation_via_action_agent
                     )
             except asyncio.CancelledError:
                 print("[SLAScheduler] Background SLA scheduler received cancellation signal.")
@@ -1814,6 +1896,29 @@ def assign_grievance(
         confidence=1.0
     )
 
+    try:
+        from agents.action_agent import ActionAgent
+        act_agent = ActionAgent()
+        act_agent.ensure_tables()
+        dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()
+        cat_obj = db.query(Category).filter(Category.category_id == ticket.category_id).first()
+        assignee_name = (
+            (cat_obj.default_assignee if cat_obj and cat_obj.default_assignee else None)
+            or (f"{dept_obj.department_name} - Duty Officer" if dept_obj else "Department Duty Officer")
+        )
+        eff_lang = (getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en").strip().lower()
+        act_agent.send_status_notifications(
+            db=db,
+            ticket=ticket,
+            dept_obj=dept_obj,
+            assignee=assignee_name,
+            event_type="DEPARTMENT_REASSIGNED",
+            language=eff_lang,
+            allow_llm=False,
+        )
+    except Exception as notif_err:
+        print(f"[Main] Reassignment notification note: {notif_err}")
+
     return ticket
 
 @app.patch("/api/grievances/{grievance_id}/status", response_model=GrievanceOut)
@@ -2714,9 +2819,10 @@ def run_sla_scheduler(
     De-duplicates alerts (only fires when tier gets worse).
     Fires mock webhooks via /api/work-orders and logs AI_SYSTEM audit events.
     """
+    _auto_close_expired_confirmations(db)
     result = sla_predictor.evaluate_and_escalate_live_tickets(
         db=db,
-        webhook_dispatcher=dispatch_work_order
+        webhook_dispatcher=dispatch_sla_escalation_via_action_agent
     )
     return result
 
