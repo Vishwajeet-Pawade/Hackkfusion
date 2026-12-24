@@ -342,3 +342,245 @@ def test_phase4_3_category_accuracy_60_complaints(db_session, monkeypatch):
     assert correct >= 50, f"Category accuracy too low: {correct}/60"
 
 
+def test_phase4_4_duplicate_detection_60_pairs(db_session, monkeypatch):
+    """
+    Task 4.4: 60-pair labelled duplicate benchmark across cross-language true duplicates,
+    hard negatives, near-duplicates, different talukas, cluster purity, and anti-chaining.
+    Supports both Gemini OFF (default pytest) and real Gemini ON via SAMADHAN_RUN_GEMINI_DUP_EVAL=1.
+    """
+    import os
+    from datetime import datetime, timedelta
+    from agents.multilingual_embedder import MultilingualEmbedder
+    from agents.incident_matcher import IncidentMatchingPipeline
+    from tests.test_incident_matching_evaluation import MockTicket, MockSession
+    from models import LiveGrievance
+
+    use_gemini = os.getenv("SAMADHAN_RUN_GEMINI_DUP_EVAL", "").strip() == "1"
+    if not use_gemini:
+        monkeypatch.setattr(main.intake_agent, "client", None)
+
+    embedder = MultilingualEmbedder()
+    pipeline = IncidentMatchingPipeline(embedder=embedder)
+
+    now = datetime.now()
+    h18 = (now - timedelta(hours=18)).strftime("%Y-%m-%d %H:%M:%S")
+    h96 = (now - timedelta(hours=96)).strftime("%Y-%m-%d %H:%M:%S")
+
+    # 60 labelled pairs: (new_text, candidate_MockTicket, new_taluka, is_positive, bucket)
+    pairs = [
+        # --- True cross-language & same-incident duplicates (24 pairs) ---
+        ("There is a huge pothole outside the government hospital gate in Nanded.", MockTicket("D-01", "सरकारी दवाखान्यासमोर रस्त्यावर मोठा खड्डा पडला आहे.", taluka="Nanded", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("सरकारी अस्पताल के पास सड़क में गहरा गड्ढा है, बाइक गिर रही है।", MockTicket("D-02", "Deep dangerous pothole near government hospital entrance in Nanded.", taluka="Nanded", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("Government hospital samor rastyavar motha khadda padla aahe.", MockTicket("D-03", "Large pothole on road near civil hospital in Nanded.", taluka="Nanded", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("Two-wheelers are slipping due to deep road pothole near Nanded civil hospital.", MockTicket("D-04", "सरकारी दवाखान्याजवळ रस्त्यावर खड्डा पडल्याने दुचाकी घसरत आहेत.", taluka="Nanded", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("Main water drinking pipeline ruptured near railway station Nanded.", MockTicket("D-05", "रेल्वे स्टेशनजवळ पिण्याच्या पाण्याची पाईपलाईन फुटली आहे.", taluka="Nanded", category="Water Supply", category_id="C003", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("रेलवे स्टेशन के सामने पानी की पाइपलाइन से भारी रिसाव हो रहा है।", MockTicket("D-06", "Water pipeline leaking continuously outside Nanded railway station.", taluka="Nanded", category="Water Supply", category_id="C003", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("रेल्वे स्टेशनवर पाण्याचा पाईप फुटून पाणी वाया जात आहे.", MockTicket("D-07", "रेलवे स्टेशन के पास पानी की पाइपलाइन फट गई है।", taluka="Nanded", category="Water Supply", category_id="C003", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("Drainage overflow in Shivaji Nagar Nanded near market creating foul smell.", MockTicket("D-08", "शिवाजी नगर भाजी मंडई जवळ गटार तुंबले असून सांडपाणी वाहत आहे.", taluka="Nanded", category="Drainage and Flooding", category_id="C008", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("शिवाजी नगर मार्केट के पास नाली जाम हो गई है और गंदा पानी बह रहा है।", MockTicket("D-09", "Sewage drain blocked near Shivaji Nagar market in Nanded.", taluka="Nanded", category="Drainage and Flooding", category_id="C008", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("Huge garbage pile accumulated near Nanded bus stand depot.", MockTicket("D-10", "बस स्टँड जवळ कचऱ्याचा मोठा ढीग साचला आहे, दुर्गंधी येत आहे.", taluka="Nanded", category="Sanitation and Waste", category_id="C007", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("बस स्टैंड के पास कूड़े का ढेर पड़ा है, सफाई नहीं हुई।", MockTicket("D-11", "Massive uncollected garbage mound outside central bus stand Nanded.", taluka="Nanded", category="Sanitation and Waste", category_id="C007", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("Streetlights are completely off in Vishnupuri Nanded.", MockTicket("D-12", "विष्णुपुरी भागात पथदिवे बंद असल्याने रात्री अंधार आहे.", taluka="Nanded", category="Street Lighting and Electricity", category_id="C009", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("विष्णुपुरी में स्ट्रीट लाइटें बंद हैं और सड़क पर अंधेरा है।", MockTicket("D-13", "Streetlights not working on Vishnupuri road Nanded.", taluka="Nanded", category="Street Lighting and Electricity", category_id="C009", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("Pothole outside school gate in Nanded dangerous for children.", MockTicket("D-14", "शाळेच्या गेटसमोर रस्त्यावर मोठा खड्डा पडला आहे.", taluka="Nanded", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("स्कूल के सामने सड़क पर बड़ा गड्ढा है।", MockTicket("D-15", "Big pothole right in front of primary school gate Nanded.", taluka="Nanded", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("Heavy waterlogging in Vazirabad market Nanded.", MockTicket("D-16", "वजीराबाद मार्केटमध्ये पावसामुळे रस्त्यावर पाणी साचले आहे.", taluka="Nanded", category="Drainage and Flooding", category_id="C008", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("Big pothole on Station Road Nanded near market.", MockTicket("D-17", "स्टेशन रोडवर मार्केटजवळ मोठा खड्डा पडला आहे.", taluka="Nanded", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("Water pipeline leaking near Mukhed bus stand.", MockTicket("D-18", "मुखेड बस स्टँडजवळ पिण्याच्या पाण्याची पाईपलाईन फुटली आहे.", taluka="Mukhed", category="Water Supply", category_id="C003", submission_date=h18), "Mukhed", True, "cross_lang_dup"),
+        ("Garbage dump piled up at Degloor market road.", MockTicket("D-19", "देगलूर बाजारपेठ रस्त्यावर कचऱ्याचा ढीग साचला आहे.", taluka="Degloor", category="Sanitation and Waste", category_id="C007", submission_date=h18), "Degloor", True, "cross_lang_dup"),
+        ("Stray dog menace outside Bhokar civil hospital.", MockTicket("D-20", "भोकर सरकारी दवाखान्यासमोर भटक्या कुत्र्यांचा मोठा त्रास आहे.", taluka="Bhokar", category="Animal Husbandry", category_id="C024", submission_date=h18), "Bhokar", True, "cross_lang_dup"),
+        ("Streetlight not working near Kandhar school road.", MockTicket("D-21", "कंधार शाळेजवळ रस्त्यावरील दिवा बंद आहे.", taluka="Kandhar", category="Street Lighting and Electricity", category_id="C009", submission_date=h18), "Kandhar", True, "cross_lang_dup"),
+        ("Sewage drain overflowing in CIDCO Nanded.", MockTicket("D-22", "सिडको भागात गटार तुंबून सांडपाणी रस्त्यावर येत आहे.", taluka="Nanded", category="Drainage and Flooding", category_id="C008", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+        ("Large crater in Main Road near Loha market.", MockTicket("D-23", "लोहा मुख्य रस्त्यावर बाजारपेठेजवळ मोठा खड्डा पडला आहे.", taluka="Loha", submission_date=h18), "Loha", True, "cross_lang_dup"),
+        ("Taroda road streetlights are out since yesterday night.", MockTicket("D-24", "तरोडा भागात पथदिवे बंद असून पूर्ण अंधार आहे.", taluka="Nanded", category="Street Lighting and Electricity", category_id="C009", submission_date=h18), "Nanded", True, "cross_lang_dup"),
+
+        # --- Hard negatives: different landmark / different issue / different locality / vague / expired (18 pairs) ---
+        ("Large pothole near Nanded railway station.", MockTicket("N-01", "Large pothole near Nanded government hospital.", taluka="Nanded", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("दवाखान्यासमोर रस्त्यावर खड्डा पडला आहे.", MockTicket("N-02", "बस स्टँड समोर रस्त्यावर खड्डा पडला आहे.", taluka="Nanded", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("Pothole outside police station gate in Nanded.", MockTicket("N-03", "Pothole outside school gate in Nanded.", taluka="Nanded", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("Water pipeline leaking near government hospital Nanded.", MockTicket("N-04", "Streetlights not working near government hospital Nanded.", taluka="Nanded", category="Street Lighting and Electricity", category_id="C009", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("Garbage dump piled near Nanded railway station.", MockTicket("N-05", "Large pothole near Nanded railway station.", taluka="Nanded", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("Drainage overflow outside central bus stand Nanded.", MockTicket("N-06", "Water supply pipeline burst outside central bus stand Nanded.", taluka="Nanded", category="Water Supply", category_id="C003", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("Garbage pile in CIDCO Nanded.", MockTicket("N-07", "Garbage pile in Shivaji Nagar Nanded.", taluka="Nanded", category="Sanitation and Waste", category_id="C007", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("विष्णुपुरी भागात सांडपाणी वाहत आहे.", MockTicket("N-08", "वजीराबाद भागात सांडपाणी वाहत आहे.", taluka="Nanded", category="Drainage and Flooding", category_id="C008", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("Water pipeline leaking in Bahadarpura Nanded.", MockTicket("N-09", "Water pipeline leaking in Taroda Nanded.", taluka="Nanded", category="Water Supply", category_id="C003", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("Pothole on road in Nanded.", MockTicket("N-10", "Another pothole on road in Nanded.", taluka="Nanded", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("नांदेडमध्ये पाणी समस्या आहे.", MockTicket("N-11", "नांदेड शहरात पाणीपुरवठा होत नाही.", taluka="Nanded", category="Water Supply", category_id="C004", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("Pothole near Nanded government hospital gate.", MockTicket("N-12", "Pothole near Nanded government hospital gate.", taluka="Nanded", submission_date=h96), "Nanded", False, "hard_negative"),
+        ("Water pipeline leak near Nanded railway station.", MockTicket("N-13", "Water pipeline leak near Nanded railway station.", taluka="Nanded", category="Water Supply", category_id="C003", submission_date=h96), "Nanded", False, "hard_negative"),
+        ("Stray dogs menacing near Nanded school.", MockTicket("N-14", "Pothole in front of Nanded school.", taluka="Nanded", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("Bribe demanded at Nanded tehsil office.", MockTicket("N-15", "Broken tables at Nanded tehsil office.", taluka="Nanded", category="District Coordination", category_id="C029", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("Child harassment reported near Nanded bus stand.", MockTicket("N-16", "Streetlights off near Nanded bus stand.", taluka="Nanded", category="Street Lighting and Electricity", category_id="C009", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("Pothole on Bypass Road Nanded.", MockTicket("N-17", "Pothole on College Road Nanded.", taluka="Nanded", submission_date=h18), "Nanded", False, "hard_negative"),
+        ("Water pipeline leak on Station Road Nanded.", MockTicket("N-18", "Water pipeline leak on Main Road Nanded.", taluka="Nanded", category="Water Supply", category_id="C003", submission_date=h18), "Nanded", False, "hard_negative"),
+
+        # --- Near-duplicates (subtle differences / distinct issues or roads, 8 pairs) ---
+        ("Broken footpath tiles near Market Road Nanded.", MockTicket("ND-01", "Large pothole on Station Road Nanded.", taluka="Nanded", category="Roads and Infrastructure", category_id="C001", submission_date=h18), "Nanded", False, "near_duplicate"),
+        ("Water pipeline leaking in Vishnupuri Nanded.", MockTicket("ND-02", "Sewage drain blocked in Vishnupuri Nanded.", taluka="Nanded", category="Drainage and Flooding", category_id="C008", submission_date=h18), "Nanded", False, "near_duplicate"),
+        ("Low water pressure in Shivaji Nagar Nanded.", MockTicket("ND-03", "Garbage pile uncollected in Shivaji Nagar Nanded.", taluka="Nanded", category="Sanitation and Waste", category_id="C007", submission_date=h18), "Nanded", False, "near_duplicate"),
+        ("Damaged streetlight pole outside Nanded bridge.", MockTicket("ND-04", "Road pothole outside Nanded bridge.", taluka="Nanded", category="Roads and Infrastructure", category_id="C001", submission_date=h18), "Nanded", False, "near_duplicate"),
+        ("Pothole on College Road in Shivaji Nagar Nanded.", MockTicket("ND-05", "Pothole on Bypass Road in Shivaji Nagar Nanded.", taluka="Nanded", submission_date=h18), "Nanded", False, "near_duplicate"),
+        ("Drinking water pipe leakage in Taroda Nanded.", MockTicket("ND-06", "Streetlight wire sparking in Taroda Nanded.", taluka="Nanded", category="Street Lighting and Electricity", category_id="C009", submission_date=h18), "Nanded", False, "near_duplicate"),
+        ("सरकारी दवाखान्यात औषधांचा तुटवडा आहे.", MockTicket("ND-07", "सरकारी दवाखान्यासमोर रस्त्यावर मोठा खड्डा पडला आहे.", taluka="Nanded", submission_date=h18), "Nanded", False, "near_duplicate"),
+        ("Public park gate damaged in Vazirabad Nanded.", MockTicket("ND-08", "Water pipeline leak in Vazirabad Nanded.", taluka="Nanded", category="Water Supply", category_id="C003", submission_date=h18), "Nanded", False, "near_duplicate"),
+
+        # --- Different Talukas (same complaint text / issue, must NEVER merge across talukas, 10 pairs) ---
+        ("Large pothole near government hospital gate causing accidents.", MockTicket("DT-01", "Large pothole near government hospital gate causing accidents.", taluka="Mukhed", submission_date=h18), "Nanded", False, "diff_taluka"),
+        ("Water pipeline leaking heavily near railway station.", MockTicket("DT-02", "Water pipeline leaking heavily near railway station.", taluka="Degloor", category="Water Supply", category_id="C003", submission_date=h18), "Nanded", False, "diff_taluka"),
+        ("Huge garbage pile near main market.", MockTicket("DT-03", "Huge garbage pile near main market.", taluka="Kandhar", category="Sanitation and Waste", category_id="C007", submission_date=h18), "Bhokar", False, "diff_taluka"),
+        ("सरकारी दवाखान्यासमोर रस्त्यावर मोठा खड्डा पडला आहे.", MockTicket("DT-04", "सरकारी दवाखान्यासमोर रस्त्यावर मोठा खड्डा पडला आहे.", taluka="Loha", submission_date=h18), "Mukhed", False, "diff_taluka"),
+        ("Streetlights not working near bus stand.", MockTicket("DT-05", "Streetlights not working near bus stand.", taluka="Kinwat", category="Street Lighting and Electricity", category_id="C009", submission_date=h18), "Hadgaon", False, "diff_taluka"),
+        ("Sewage drain overflowing in Main Road.", MockTicket("DT-06", "Sewage drain overflowing in Main Road.", taluka="Mudkhed", category="Drainage and Flooding", category_id="C008", submission_date=h18), "Ardhapur", False, "diff_taluka"),
+        ("पीण्याच्या पाण्याची पाईपलाईन फुटली आहे मुखेड बस स्टँड जवळ.", MockTicket("DT-07", "पीण्याच्या पाण्याची पाईपलाईन फुटली आहे देगलूर बस स्टँड जवळ.", taluka="Degloor", category="Water Supply", category_id="C003", submission_date=h18), "Mukhed", False, "diff_taluka"),
+        ("Stray dogs menacing near primary school.", MockTicket("DT-08", "Stray dogs menacing near primary school.", taluka="Biloli", category="Animal Husbandry", category_id="C024", submission_date=h18), "Naigaon", False, "diff_taluka"),
+        ("Pothole on Station Road.", MockTicket("DT-09", "Pothole on Station Road.", taluka="Dharmabad", submission_date=h18), "Umri", False, "diff_taluka"),
+        ("Streetlights completely off near school gate.", MockTicket("DT-10", "Streetlights completely off near school gate.", taluka="Mahur", category="Street Lighting and Electricity", category_id="C009", submission_date=h18), "Himayatnagar", False, "diff_taluka"),
+    ]
+    assert len(pairs) == 60
+
+    tp = fp = tn = fn = 0
+    bucket_stats = {}
+    misses = []
+    llm_ok_count = 0
+    llm_fallback_count = 0
+
+    for new_text, cand_ticket, new_taluka, gt_pos, bucket in pairs:
+        norm_hint = None
+        if use_gemini:
+            import time as _t
+            _t.sleep(float(os.getenv("SAMADHAN_GEMINI_EVAL_PACE_S", "3.1")))
+            intake_res = main.intake_agent.process_intake(text=new_text, db=db_session)
+            norm_hint = intake_res.get("description")
+            if intake_res.get("_model_used") and intake_res.get("_model_used") != "rule-based-fallback":
+                llm_ok_count += 1
+            else:
+                llm_fallback_count += 1
+        match_res = pipeline.match_grievance(
+            complaint_text=new_text,
+            taluka=new_taluka,
+            db=MockSession([cand_ticket]),
+            normalized_hint=norm_hint,
+        )
+        pred_match = match_res["decision"] == "MATCH"
+        pred_pos = match_res["decision"] in ("MATCH", "REVIEW")
+
+        b = bucket_stats.setdefault(bucket, [0, 0])
+        b[1] += 1
+        if gt_pos:
+            if pred_pos:
+                tp += 1
+                b[0] += 1
+            else:
+                fn += 1
+                misses.append((bucket, "FN", match_res["decision"], match_res["confidence"], new_text, cand_ticket.complaint_text))
+        else:
+            if pred_match:
+                fp += 1
+                misses.append((bucket, "FP", match_res["decision"], match_res["confidence"], new_text, cand_ticket.complaint_text))
+            else:
+                tn += 1
+                b[0] += 1
+
+    precision = tp / (tp + fp) if (tp + fp) else 0.0
+    recall = tp / (tp + fn) if (tp + fn) else 0.0
+    f1 = (2 * precision * recall) / (precision + recall) if (precision + recall) else 0.0
+
+    # --- Cluster Purity Check (3 seed clusters, 9 incoming items) ---
+    db_session.query(LiveGrievance).delete()
+    db_session.commit()
+    seeds = [
+        ("GRV-SEED-HOSP", "Deep pothole outside government hospital gate Nanded.", "C001", "Roads and Infrastructure", "Nanded", "Main Road", "GRP-HOSP"),
+        ("GRV-SEED-WTR", "Main water pipeline ruptured near Nanded railway station.", "C003", "Water Supply", "Nanded", "Station Road", "GRP-WTR"),
+        ("GRV-SEED-GARB", "Huge garbage pile accumulated at Degloor bus stand.", "C007", "Sanitation and Waste", "Degloor", "Bus Stand", "GRP-GARB"),
+    ]
+    for gid, txt, cid, cname, tal, loc, grp in seeds:
+        db_session.add(
+            LiveGrievance(
+                grievance_id=gid,
+                complaint_text=txt,
+                category_id=cid,
+                category=cname,
+                department_id="D001",
+                broad_location_taluka=tal,
+                broad_location_locality=loc,
+                submission_date=h18,
+                status="In Progress",
+                incident_group_id=grp,
+                sensitive=False,
+                identity_hiding=False,
+            )
+        )
+    db_session.commit()
+
+    cluster_probes = [
+        ("सरकारी दवाखान्यासमोर रस्त्यावर मोठा खड्डा पडला आहे.", "Nanded", "GRP-HOSP"),
+        ("Two wheelers slipping due to pothole near civil hospital Nanded.", "Nanded", "GRP-HOSP"),
+        ("रेल्वे स्टेशनजवळ पिण्याच्या पाण्याची पाईपलाईन फुटली आहे.", "Nanded", "GRP-WTR"),
+        ("Water pipeline leaking outside railway station Nanded.", "Nanded", "GRP-WTR"),
+        ("देगलूर बस स्टँड जवळ कचऱ्याचा ढीग साचला आहे.", "Degloor", "GRP-GARB"),
+        ("Trash heap outside Degloor bus stand not cleared.", "Degloor", "GRP-GARB"),
+        ("Pothole outside railway station Nanded.", "Nanded", "UNMATCHED_NEW"),
+        ("Garbage pile near Nanded bus stand.", "Nanded", "UNMATCHED_NEW"),
+    ]
+    assigned_clusters = {}
+    for p_txt, p_tal, true_lbl in cluster_probes:
+        res_p = pipeline.match_grievance(complaint_text=p_txt, taluka=p_tal, db=db_session)
+        grp_out = res_p.get("incident_group_id") or res_p.get("suggested_incident_id") or "NEW"
+        assigned_clusters.setdefault(grp_out, []).append(true_lbl)
+
+    clustered_total = 0
+    majority_sum = 0
+    for grp_id, labels in assigned_clusters.items():
+        if grp_id == "NEW":
+            continue
+        clustered_total += len(labels)
+        majority_sum += max(labels.count(lbl) for lbl in set(labels))
+    cluster_purity = (majority_sum / clustered_total) if clustered_total > 0 else 1.0
+
+    # --- Anti-Chaining Check ---
+    # Ticket A has hospital landmark; intermediate ticket B sits in GRP-HOSP;
+    # Ticket C has railway_station landmark (contradicts cluster rep A) -> MUST be rejected.
+    db_session.add(
+        LiveGrievance(
+            grievance_id="GRV-CHAIN-B",
+            complaint_text="Broken road near Station Road in Nanded.",
+            category_id="C001",
+            category="Roads and Infrastructure",
+            department_id="D001",
+            broad_location_taluka="Nanded",
+            broad_location_locality="Station Road",
+            submission_date=h18,
+            status="In Progress",
+            incident_group_id="GRP-HOSP",
+            sensitive=False,
+            identity_hiding=False,
+        )
+    )
+    db_session.commit()
+    chain_res = pipeline.match_grievance(
+        complaint_text="Deep pothole right at railway station entrance on Station Road Nanded.",
+        taluka="Nanded",
+        db=db_session,
+    )
+    anti_chaining_passed = chain_res["decision"] != "MATCH" and chain_res.get("incident_group_id") != "GRP-HOSP"
+
+    mode_label = "GEMINI_ON" if use_gemini else "GEMINI_OFF"
+    print(f"\n[DUP EVAL {mode_label}] Total={len(pairs)} TP={tp} FP={fp} TN={tn} FN={fn}")
+    if use_gemini:
+        print(f"  LLM Calls: gemini_ok={llm_ok_count}, fallback={llm_fallback_count}")
+    print(f"  Precision={precision*100:.2f}% Recall={recall*100:.2f}% F1={f1*100:.2f}%")
+    print(f"  Confusion Matrix: [[TP={tp}, FN={fn}], [FP={fp}, TN={tn}]]")
+    print(f"  Cluster Purity={cluster_purity*100:.2f}% ({majority_sum}/{clustered_total})")
+    print(f"  Anti-Chaining Passed={anti_chaining_passed} (decision={chain_res['decision']}, reason={chain_res.get('reason')})")
+    for b_name, (b_ok, b_tot) in bucket_stats.items():
+        print(f"  - {b_name:<15}: {b_ok}/{b_tot}")
+    if misses:
+        print(f"  Misses: {misses}")
+
+    assert precision >= 0.95, f"Duplicate precision too low: {precision:.4f}"
+    assert recall >= 0.85, f"Duplicate recall too low: {recall:.4f}"
+    assert cluster_purity >= 0.95, f"Cluster purity too low: {cluster_purity:.4f}"
+    assert anti_chaining_passed, f"Anti-chaining failed: {chain_res}"
+
+
+

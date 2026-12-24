@@ -116,7 +116,7 @@ PROBLEM_DEFINITIONS = {
             "खड्डा", "खड्डे", "खड्ड्या", "गड्ढा", "गड्ढे", "गड्ढों", "pothole", "potholes",
             "रस्ता तुटला", "सड़क खराब", "सड़क टूटी", "broken road", "damaged road", "cave-in",
             "डामर", "तडे", "गिट्टी", "खड्ड्यांमुळे", "crater", "road surface", "bad road",
-            "broken surface", "damaged", "khadda", "khadde", "khaddya", "gaddha", "gaddhe",
+            "broken surface", "bad road", "khadda", "khadde", "khaddya", "gaddha", "gaddhe",
             "rasta", "rastyavar", "sadak", "रास्ते", "बाइक सवार गिर", "गिर रहे", "फिसल रहे",
             "घसरली", "दुचाकी घसरली", "skidding", "skid"
         ],

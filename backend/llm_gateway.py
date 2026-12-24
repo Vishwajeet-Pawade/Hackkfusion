@@ -167,10 +167,13 @@ class LLMGateway:
                 try:
                     from google import genai
                     timeout_s = _env_float("GEMINI_TIMEOUT_SECONDS", 7.0, low=6.0, high=8.0)
-                    # google-genai HttpOptions timeout is in milliseconds or seconds depending on version;
-                    # wall-clock timeout is strictly enforced via ThreadPoolExecutor future.result(timeout=...)
+                    # google-genai rejects server deadlines < 10s with 400 INVALID_ARGUMENT; keep HTTP timeout >= 10s
+                    # while enforcing the strict 6-8s client timeout via ThreadPoolExecutor future.result(timeout=...).
                     try:
-                        self._client = genai.Client(api_key=api_key, http_options={"timeout": int(timeout_s * 1000)})
+                        self._client = genai.Client(
+                            api_key=api_key,
+                            http_options={"timeout": int(max(10.0, timeout_s) * 1000)},
+                        )
                     except Exception:
                         self._client = genai.Client(api_key=api_key)
                     self._client_api_key = api_key
