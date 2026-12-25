@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { fetchPerformanceLeaderboard, fetchSupervisorBottlenecks } from '../api';
 
-export default function PerformanceTracker() {
+export default function PerformanceTracker({ showBottlenecks = true }) {
   const [data, setData] = useState([]);
   const [bottlenecks, setBottlenecks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -18,7 +18,9 @@ export default function PerformanceTracker() {
     try {
       const [leaderboard, bnRes] = await Promise.all([
         fetchPerformanceLeaderboard(),
-        fetchSupervisorBottlenecks().catch(() => ({ rows: [] })),
+        showBottlenecks
+          ? fetchSupervisorBottlenecks().catch(() => ({ rows: [] }))
+          : Promise.resolve({ rows: [] }),
       ]);
       setData(Array.isArray(leaderboard) ? leaderboard : []);
       setBottlenecks(Array.isArray(bnRes?.rows) ? bnRes.rows : []);

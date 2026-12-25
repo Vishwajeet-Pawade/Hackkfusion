@@ -18,7 +18,7 @@ import {
   fetchLiveGrievances, fetchGrievanceById, fetchInfoRequests, createInfoRequest,
   confirmIncidentGroup, assignGrievance,
   updateGrievanceStatus, fetchAuditLogs, fetchClusterReport, fetchClusterMembers,
-  downloadWeeklyReport, releaseFlaggedGrievance
+  downloadWeeklyReport, downloadAllDepartmentsWeeklyReport, releaseFlaggedGrievance
 } from '../api';
 import EvidenceCard from './EvidenceCard';
 import SLABacktestProof from './SLABacktestProof';
@@ -136,6 +136,7 @@ export function TicketReportCard({
   onConfirmGroup,
   onStatusChange,
   onReleaseSpam,
+  isSupervisor = false,
 }) {
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [infoRequests, setInfoRequests] = useState([]);
@@ -322,14 +323,16 @@ export function TicketReportCard({
             )}
             <StatusBadge status={ticket.status} />
             <PriorityBadge priority={ticket.priority} />
-            <button
-              type="button"
-              onClick={() => setShowReceiptModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition cursor-pointer ml-1"
-            >
-              <FileText size={13} />
-              <span>Receipt & QR</span>
-            </button>
+            {!isSupervisor && (
+              <button
+                type="button"
+                onClick={() => setShowReceiptModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition cursor-pointer ml-1"
+              >
+                <FileText size={13} />
+                <span>Receipt & QR</span>
+              </button>
+            )}
           </div>
         </div>
         {/* Administrative Action Bar */}
@@ -393,24 +396,26 @@ export function TicketReportCard({
                   <Eye size={13} /> Audit Trail
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setInfoReqError('');
-                  if (isProtected && (infoReqType === 'GPS' || infoReqType === 'PHOTO')) {
-                    setInfoReqType('DETAILS');
-                  }
-                  setShowInfoReqForm(v => !v);
-                }}
-                className="px-3 py-1.5 text-xs bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition"
-              >
-                <MessageSquare size={13} /> Request more information
-              </button>
+              {!isSupervisor && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInfoReqError('');
+                    if (isProtected && (infoReqType === 'GPS' || infoReqType === 'PHOTO')) {
+                      setInfoReqType('DETAILS');
+                    }
+                    setShowInfoReqForm(v => !v);
+                  }}
+                  className="px-3 py-1.5 text-xs bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <MessageSquare size={13} /> Request more information
+                </button>
+              )}
             </div>
           </div>
         )}
 
-        {showInfoReqForm && (
+        {!isSupervisor && showInfoReqForm && (
           <form onSubmit={handleSubmitInfoRequest} className="px-6 py-4 bg-amber-50/70 border-b border-amber-200 space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-bold text-amber-950">
@@ -707,12 +712,14 @@ export function TicketReportCard({
           )}
 
           {/* Evidence Card & Explainable Priority Dossier */}
-          <EvidenceCard grievanceId={ticket.grievance_id} />
+          {!isSupervisor && <EvidenceCard grievanceId={ticket.grievance_id} />}
 
           {/* Complaint lifecycle timeline (Officer View with Milestone Logging) */}
-          <div className="lg:col-span-2 pt-4 border-t border-slate-200">
-            <ComplaintTimeline grievanceId={ticket.grievance_id} role="officer" />
-          </div>
+          {!isSupervisor && (
+            <div className="lg:col-span-2 pt-4 border-t border-slate-200">
+              <ComplaintTimeline grievanceId={ticket.grievance_id} role="officer" />
+            </div>
+          )}
         </div>
       </div>
 
@@ -1626,6 +1633,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const [downloadingReport, setDownloadingReport] = useState(false);
   const [selectedLocationTicket, setSelectedLocationTicket] = useState(null);
   const [showOfficerDossier, setShowOfficerDossier]         = useState(false);
+  const isSupervisor = currentUser?.role === 'supervisor';
 
   const openTicketDetail = async (ticketOrId) => {
     const gid = typeof ticketOrId === 'string' ? ticketOrId : ticketOrId?.grievance_id;
@@ -1637,12 +1645,22 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
     }
     setDetailTargetId(gid);
     setDetailError(null);
-    setDetailLoading(true);
-    if (typeof ticketOrId === 'object' && ticketOrId !== null) {
-      setSelectedTicketDetail(ticketOrId);
-    } else {
-      setSelectedTicketDetail(null);
+    const localTicket = (typeof ticketOrId === 'object' && ticketOrId !== null)
+      ? ticketOrId
+      : (Array.isArray(tickets) ? tickets.find(t => t?.grievance_id === gid) || null : null);
+    setSelectedTicketDetail(localTicket);
+
+    // Backend GET /api/grievances/{id} excludes role 'supervisor' (returns 403);
+    // use the ticket loaded from GET /api/grievances instead.
+    if (isSupervisor) {
+      setDetailLoading(false);
+      if (!localTicket) {
+        setDetailError(`Ticket ${gid} is not loaded in the current queue.`);
+      }
+      return;
     }
+
+    setDetailLoading(true);
     try {
       const fresh = await fetchGrievanceById(gid);
       setSelectedTicketDetail(fresh);
@@ -1663,7 +1681,11 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const handleDownloadReport = async () => {
     setDownloadingReport(true);
     try {
-      await downloadWeeklyReport('Nanded District');
+      if (isSupervisor) {
+        await downloadAllDepartmentsWeeklyReport('Nanded District');
+      } else {
+        await downloadWeeklyReport('Nanded District');
+      }
     } catch (err) {
       alert('Failed to generate PDF report: ' + (err.message || 'Please check backend is running.'));
     } finally {
@@ -1680,7 +1702,9 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       if (locationFilter) params.location = locationFilter;
       const [data, clusterRes] = await Promise.all([
         fetchLiveGrievances(params),
-        fetchClusterReport(2).catch(() => ({ clusters: [] })),
+        isSupervisor
+          ? Promise.resolve({ clusters: [] })
+          : fetchClusterReport(2).catch(() => ({ clusters: [] })),
       ]);
       const list = Array.isArray(data) ? data : [];
       setTickets(list);
@@ -1881,21 +1905,21 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
     { id: 'performance', label: 'Performance',         icon: Trophy },
     { id: 'backtest',    label: 'SLA Backtest Proof',  icon: Sparkles },
     { id: 'reports',     label: 'Reports & Audit',     icon: FileBarChart2 },
-  ];
+  ].filter(item => !isSupervisor || (item.id !== 'similar' && item.id !== 'backtest'));
 
   const pageMeta = {
-    overview:    { title: 'Officer Dashboard', sub: 'Situational awareness, urgent triage, and active incident monitoring' },
-    all:         { title: 'All Complaints Queue', sub: 'Filter, inspect, assign, and resolve department grievances' },
+    overview:    { title: isSupervisor ? 'Supervisor Dashboard' : 'Officer Dashboard', sub: 'Situational awareness, urgent triage, and active incident monitoring' },
+    all:         { title: 'All Complaints Queue', sub: isSupervisor ? 'Filter, inspect, and resolve grievances across all departments' : 'Filter, inspect, assign, and resolve department grievances' },
     similar:     { title: 'Consolidated Incident Groups', sub: 'Multilingual duplicate clusters linked without erasing citizen records' },
     map:         { title: 'GIS Hotspot Map', sub: 'Geospatial distribution and high-density complaint zones across Nanded District' },
     actions:     { title: 'Autonomous Action Center', sub: 'Departmental webhook dispatches, notifications, and SLA escalation' },
-    performance: { title: 'Performance Dashboard', sub: 'Departmental SLA rankings and Taluka × Category bottleneck matrix' },
+    performance: { title: 'Performance Dashboard', sub: isSupervisor ? 'Departmental SLA rankings across Nanded District' : 'Departmental SLA rankings and Taluka × Category bottleneck matrix' },
     backtest:    { title: 'SLA Backtest Proof', sub: 'Zero-leakage Day-0 historical validation and risk-tier discrimination' },
     reports:     { title: 'Reports & Audit Log', sub: 'Weekly AI PDF reports and verifiable governance audit trail' },
   };
 
   const activeMeta = (selectedTicketDetail || detailTargetId || detailError || detailLoading)
-    ? { title: `Case Dossier · ${selectedTicketDetail?.grievance_id || detailTargetId || ''}`, sub: 'Full complaint record, AI recommendation, RAG precedent & lifecycle timeline' }
+    ? { title: `Case Dossier · ${selectedTicketDetail?.grievance_id || detailTargetId || ''}`, sub: isSupervisor ? 'Complaint record, SLA assessment & citizen information request status' : 'Full complaint record, AI recommendation, RAG precedent & lifecycle timeline' }
     : (pageMeta[viewTab] || pageMeta.overview);
 
   const switchTab = (tabId) => {
@@ -1916,7 +1940,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
           </div>
           <div className="min-w-0">
             <div className="font-bold text-sm text-slate-900 truncate">Civic Operations</div>
-            <div className="text-[11px] text-slate-500 truncate">Nanded Officer Console</div>
+            <div className="text-[11px] text-slate-500 truncate">{isSupervisor ? 'Nanded Supervisor Console' : 'Nanded Officer Console'}</div>
           </div>
         </div>
 
@@ -1954,26 +1978,40 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
           })}
         </nav>
 
-        {/* Sidebar Footer: Officer Session */}
+        {/* Sidebar Footer: Session */}
         <div className="p-3 border-t border-slate-200 space-y-2 bg-slate-50/70">
-          <button
-            type="button"
-            onClick={() => setShowOfficerDossier(true)}
-            className="w-full text-left p-2.5 rounded-xl bg-white border border-slate-200 hover:border-blue-300 transition cursor-pointer"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-900 truncate">{currentUser?.name || 'Duty Officer'}</span>
-              <span className="px-1.5 py-0.2 text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded">
-                {currentUser?.department_id || 'ALL'}
-              </span>
+          {isSupervisor ? (
+            <div className="w-full text-left p-2.5 rounded-xl bg-white border border-slate-200">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900 truncate">{currentUser?.name || 'Supervisor'}</span>
+                <span className="px-1.5 py-0.2 text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 rounded">
+                  ALL
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                All Departments · Supervisor
+              </div>
             </div>
-            <div className="text-[11px] text-slate-500 truncate mt-0.5">
-              {officerDeptName || 'All Departments'}
-            </div>
-            <div className="text-[10px] font-semibold text-blue-700 mt-1 flex items-center gap-1">
-              <ShieldCheck size={11} /> View Account Dossier
-            </div>
-          </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowOfficerDossier(true)}
+              className="w-full text-left p-2.5 rounded-xl bg-white border border-slate-200 hover:border-blue-300 transition cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900 truncate">{currentUser?.name || 'Duty Officer'}</span>
+                <span className="px-1.5 py-0.2 text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded">
+                  {currentUser?.department_id || 'ALL'}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                {officerDeptName || 'All Departments'}
+              </div>
+              <div className="text-[10px] font-semibold text-blue-700 mt-1 flex items-center gap-1">
+                <ShieldCheck size={11} /> View Account Dossier
+              </div>
+            </button>
+          )}
 
           {onLogout && (
             <button
@@ -2025,13 +2063,15 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               })}
             </nav>
             <div className="p-3 border-t border-slate-200 space-y-2">
-              <button
-                type="button"
-                onClick={() => { setMobileNavOpen(false); setShowOfficerDossier(true); }}
-                className="w-full px-3 py-2 text-xs font-semibold bg-slate-100 rounded-lg text-slate-800 text-left"
-              >
-                Officer Account Dossier
-              </button>
+              {!isSupervisor && (
+                <button
+                  type="button"
+                  onClick={() => { setMobileNavOpen(false); setShowOfficerDossier(true); }}
+                  className="w-full px-3 py-2 text-xs font-semibold bg-slate-100 rounded-lg text-slate-800 text-left"
+                >
+                  Officer Account Dossier
+                </button>
+              )}
               {onLogout && (
                 <button
                   type="button"
@@ -2104,13 +2144,15 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 <span className="hidden md:inline">Refresh</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setShowOfficerDossier(true)}
-                className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-2 bg-slate-100 text-slate-800 rounded-lg text-xs font-semibold cursor-pointer"
-              >
-                <User size={13} />
-              </button>
+              {!isSupervisor && (
+                <button
+                  type="button"
+                  onClick={() => setShowOfficerDossier(true)}
+                  className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-2 bg-slate-100 text-slate-800 rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  <User size={13} />
+                </button>
+              )}
 
               {onLogout && (
                 <button
@@ -2137,15 +2179,16 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               onBack={() => { closeTicketDetail(); loadTickets(); }}
               onViewLocation={setSelectedLocationTicket}
               onResolve={setResolveModal}
-              onReassign={setReassignModal}
+              onReassign={isSupervisor ? undefined : setReassignModal}
               onAudit={(gid) => { setAuditGrievanceId(gid); loadAuditLogs(gid); setShowAuditDrawer(true); }}
-              onConfirmGroup={handleConfirmGroup}
+              onConfirmGroup={isSupervisor ? undefined : handleConfirmGroup}
               onStatusChange={handleQuickStatusChange}
-              onReleaseSpam={handleReleaseSpam}
+              onReleaseSpam={isSupervisor ? undefined : handleReleaseSpam}
+              isSupervisor={isSupervisor}
             />
           ) : viewTab === 'overview' ? (
             <div className="space-y-6">
-              {/* Officer Jurisdiction Strip */}
+              {/* Jurisdiction Strip */}
               <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 flex items-center justify-center flex-shrink-0">
@@ -2153,21 +2196,23 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   </div>
                   <div>
                     <div className="text-xs font-semibold text-slate-500">
-                      Active Officer · <span className="font-mono text-slate-700">@{currentUser?.username || 'officer'}</span>
+                      {isSupervisor ? 'Active Supervisor' : 'Active Officer'} · <span className="font-mono text-slate-700">@{currentUser?.username || (isSupervisor ? 'supervisor' : 'officer')}</span>
                     </div>
                     <div className="text-sm font-bold text-slate-900">
-                      {currentUser?.name || 'Duty Officer'} — {officerDeptName ? `${officerDeptName} (${currentUser.department_id})` : 'All Departments'}
+                      {currentUser?.name || (isSupervisor ? 'Supervisor' : 'Duty Officer')} — {isSupervisor ? 'All Departments' : (officerDeptName ? `${officerDeptName} (${currentUser.department_id})` : 'All Departments')}
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setShowOfficerDossier(true)}
-                    className="px-3 py-1.5 text-xs font-semibold bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg cursor-pointer"
-                  >
-                    Account Dossier
-                  </button>
+                  {!isSupervisor && (
+                    <button
+                      type="button"
+                      onClick={() => setShowOfficerDossier(true)}
+                      className="px-3 py-1.5 text-xs font-semibold bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg cursor-pointer"
+                    >
+                      Account Dossier
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => switchTab('all')}
@@ -2221,15 +2266,20 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
                 <button
                   type="button"
-                  onClick={() => switchTab('similar')}
-                  className="bg-white rounded-xl border border-slate-200 hover:border-blue-300 p-4 text-left transition cursor-pointer shadow-2xs"
+                  onClick={() => !isSupervisor && switchTab('similar')}
+                  disabled={isSupervisor}
+                  className={`bg-white rounded-xl border border-slate-200 p-4 text-left transition shadow-2xs ${
+                    isSupervisor ? 'opacity-70 cursor-default' : 'hover:border-blue-300 cursor-pointer'
+                  }`}
                 >
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                     <span>Incident Clusters</span>
                     <Layers size={15} className="text-blue-700" />
                   </div>
                   <div className="text-2xl font-extrabold text-slate-900 mt-2 officer-tabular">{pendingGroupsCount}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">Grouped duplicate civic reports</div>
+                  <div className="text-[11px] text-slate-500 mt-1">
+                    {isSupervisor ? 'Cluster drill-down is officer/admin only' : 'Grouped duplicate civic reports'}
+                  </div>
                 </button>
               </div>
 
@@ -2318,47 +2368,49 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
                 {/* Right col: Similar Incident Clusters + Quick Links */}
                 <div className="space-y-4">
-                  <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
-                    <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                      <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                        <Layers size={15} className="text-blue-700" />
-                        <span>Active Incident Clusters</span>
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() => switchTab('similar')}
-                        className="text-xs font-semibold text-blue-700 hover:text-blue-900 cursor-pointer"
-                      >
-                        See all →
-                      </button>
+                  {!isSupervisor && (
+                    <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
+                      <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                        <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                          <Layers size={15} className="text-blue-700" />
+                          <span>Active Incident Clusters</span>
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={() => switchTab('similar')}
+                          className="text-xs font-semibold text-blue-700 hover:text-blue-900 cursor-pointer"
+                        >
+                          See all →
+                        </button>
+                      </div>
+                      <div className="p-4 space-y-2.5">
+                        {clustersPreview.length === 0 ? (
+                          <p className="text-xs text-slate-500 py-4 text-center">No multi-report clusters active right now.</p>
+                        ) : (
+                          clustersPreview.slice(0, 4).map(c => (
+                            <button
+                              key={c.incident_group_id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedClusterInit(c);
+                                setViewTab('similar');
+                              }}
+                              className="w-full text-left p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 transition cursor-pointer"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-xs font-bold text-blue-800">{c.incident_group_id}</span>
+                                <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-bold officer-tabular">
+                                  {c.complaint_count || c.count} reports
+                                </span>
+                              </div>
+                              <div className="text-xs font-semibold text-slate-800 mt-1 truncate">{c.category}</div>
+                              <div className="text-[11px] text-slate-500 truncate">{c.locality || c.taluka}</div>
+                            </button>
+                          ))
+                        )}
+                      </div>
                     </div>
-                    <div className="p-4 space-y-2.5">
-                      {clustersPreview.length === 0 ? (
-                        <p className="text-xs text-slate-500 py-4 text-center">No multi-report clusters active right now.</p>
-                      ) : (
-                        clustersPreview.slice(0, 4).map(c => (
-                          <button
-                            key={c.incident_group_id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedClusterInit(c);
-                              setViewTab('similar');
-                            }}
-                            className="w-full text-left p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 transition cursor-pointer"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-xs font-bold text-blue-800">{c.incident_group_id}</span>
-                              <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-bold officer-tabular">
-                                {c.complaint_count || c.count} reports
-                              </span>
-                            </div>
-                            <div className="text-xs font-semibold text-slate-800 mt-1 truncate">{c.category}</div>
-                            <div className="text-[11px] text-slate-500 truncate">{c.locality || c.taluka}</div>
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  </div>
+                  )}
 
                   <div className="bg-white rounded-xl border border-slate-200 shadow-2xs p-4 space-y-2.5">
                     <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">Quick Modules</h3>
@@ -2396,15 +2448,15 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 </div>
               </div>
             </div>
-          ) : viewTab === 'backtest' ? (
+          ) : viewTab === 'backtest' && !isSupervisor ? (
             <SLABacktestProof />
           ) : viewTab === 'performance' ? (
-            <PerformanceTracker />
+            <PerformanceTracker showBottlenecks={!isSupervisor} />
           ) : viewTab === 'map' ? (
             <HotspotMap onViewDetails={openTicketDetail} />
           ) : viewTab === 'actions' ? (
             <ActionCenter />
-          ) : viewTab === 'similar' ? (
+          ) : viewTab === 'similar' && !isSupervisor ? (
             <ClusterPanel
               departments={departments}
               initialCluster={selectedClusterInit}
@@ -2668,9 +2720,9 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                       key={t.grievance_id}
                       ticket={t}
                       departments={departments}
-                      onConfirmGroup={handleConfirmGroup}
+                      onConfirmGroup={isSupervisor ? undefined : handleConfirmGroup}
                       onAudit={(gid) => { setAuditGrievanceId(gid); loadAuditLogs(gid); setShowAuditDrawer(true); }}
-                      onReassign={setReassignModal}
+                      onReassign={isSupervisor ? undefined : setReassignModal}
                       onResolve={setResolveModal}
                       onViewPhoto={setPhotoModalUrl}
                       onSelectTicket={openTicketDetail}

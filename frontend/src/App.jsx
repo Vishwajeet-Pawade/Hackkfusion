@@ -123,7 +123,7 @@ export default function App() {
         />
       );
     }
-    if (currentUser.role === 'officer') {
+    if (currentUser.role === 'officer' || currentUser.role === 'supervisor') {
       return (
         <OfficerDashboard
           departments={departments}
@@ -142,7 +142,7 @@ export default function App() {
     return <LoginScreen onAuthenticated={handleAuthenticated} />;
   };
 
-  const isOfficerSession = !loadingInitial && currentUser?.role === 'officer';
+  const isOfficerSession = !loadingInitial && (currentUser?.role === 'officer' || currentUser?.role === 'supervisor');
 
   if (isOfficerSession) {
     return (
