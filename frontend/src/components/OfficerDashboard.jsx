@@ -97,6 +97,15 @@ function StarsBadge({ stars = 1 }) {
   );
 }
 
+function isAtRiskTicket(ticket) {
+  return Boolean(
+    ticket?.sla_breach_risk ||
+    ticket?.is_overdue ||
+    ticket?.sla_alert_tier === 'RED' ||
+    ticket?.sla_alert_tier === 'ORANGE'
+  );
+}
+
 function getUrgencyBorderClass(ticket) {
   if (!ticket) return 'border-l-slate-300';
   if (ticket.is_overdue || ticket.sla_alert_tier === 'RED' || ticket.priority === 'CRITICAL') {
@@ -1591,6 +1600,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const [priorityFilter, setPriorityFilter]   = useState('');
   const [locationFilter, setLocationFilter]   = useState('');
   const [timeFilter, setTimeFilter]           = useState('ALL');
+  const [atRiskOnly, setAtRiskOnly]           = useState(false);
   const [viewTab, setViewTab]                 = useState('overview'); // overview | all | similar | map | actions | performance | backtest | reports
   const [selectedClusterInit, setSelectedClusterInit] = useState(null);
   const [mobileNavOpen, setMobileNavOpen]     = useState(false);
@@ -1794,6 +1804,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
     return safeTickets.filter(t => {
       if (!t) return false;
+      if (atRiskOnly && !isAtRiskTicket(t)) return false;
       if (priorityFilter && (t.priority || '').toUpperCase() !== priorityFilter) return false;
 
       if (timeFilter !== 'ALL' && t.submission_date) {
@@ -1822,7 +1833,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
       return true;
     });
-  }, [safeTickets, searchQuery, priorityFilter, timeFilter]);
+  }, [safeTickets, searchQuery, priorityFilter, timeFilter, atRiskOnly]);
 
   const availableLocations = useMemo(() => {
     const fromTickets = safeTickets.flatMap(t => [t?.district, t?.broad_location_taluka]).filter(Boolean);
@@ -1833,7 +1844,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   // Metrics
   const total              = safeTickets.length;
   const humanReview        = safeTickets.filter(t => t?.policy_gate_status === 'HUMAN_REVIEW_REQUIRED').length;
-  const breachRisk         = safeTickets.filter(t => t?.sla_breach_risk || t?.is_overdue || t?.sla_alert_tier === 'RED' || t?.sla_alert_tier === 'ORANGE').length;
+  const breachRisk         = safeTickets.filter(isAtRiskTicket).length;
   const resolvedCount      = safeTickets.filter(t => String(t?.status || '').toLowerCase().includes('resolved')).length;
   const pendingGroupsCount = new Set(safeTickets.map(t => t?.incident_group_id).filter(Boolean)).size;
 
@@ -2049,6 +2060,17 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               >
                 <Menu size={18} />
               </button>
+              {viewTab !== 'overview' && !(selectedTicketDetail || detailTargetId || detailError || detailLoading) && (
+                <button
+                  type="button"
+                  onClick={() => switchTab('overview')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition cursor-pointer flex-shrink-0"
+                  title="Back to Dashboard"
+                >
+                  <ArrowLeft size={14} />
+                  <span className="hidden sm:inline">Back</span>
+                </button>
+              )}
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">{activeMeta.title}</h1>
@@ -2160,7 +2182,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <button
                   type="button"
-                  onClick={() => { setPolicyFilter(''); setStatusFilter(''); setPriorityFilter(''); switchTab('all'); }}
+                  onClick={() => { setPolicyFilter(''); setStatusFilter(''); setPriorityFilter(''); setAtRiskOnly(false); switchTab('all'); }}
                   className="bg-white rounded-xl border border-slate-200 hover:border-blue-300 p-4 text-left transition cursor-pointer shadow-2xs"
                 >
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
@@ -2173,7 +2195,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
                 <button
                   type="button"
-                  onClick={() => { setPolicyFilter('HUMAN_REVIEW_REQUIRED'); switchTab('all'); }}
+                  onClick={() => { setPolicyFilter('HUMAN_REVIEW_REQUIRED'); setAtRiskOnly(false); switchTab('all'); }}
                   className="bg-white rounded-xl border border-slate-200 hover:border-amber-300 p-4 text-left transition cursor-pointer shadow-2xs"
                 >
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
@@ -2186,7 +2208,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
                 <button
                   type="button"
-                  onClick={() => { setPolicyFilter(''); switchTab('all'); }}
+                  onClick={() => { setSearchQuery(''); setLocationFilter(''); setStatusFilter(''); setPolicyFilter(''); setPriorityFilter(''); setTimeFilter('ALL'); setAtRiskOnly(true); switchTab('all'); }}
                   className="bg-white rounded-xl border border-slate-200 hover:border-rose-300 p-4 text-left transition cursor-pointer shadow-2xs"
                 >
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
@@ -2573,7 +2595,28 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     </select>
                   </div>
 
-                  {(searchQuery || locationFilter || statusFilter || policyFilter || priorityFilter || timeFilter !== 'ALL') && (
+                  {/* At-Risk Only Toggle */}
+                  <button
+                    type="button"
+                    aria-pressed={atRiskOnly}
+                    onClick={() => setAtRiskOnly(prev => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                      atRiskOnly
+                        ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
+                        : 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100'
+                    }`}
+                    title="Show only tickets that are overdue, SLA breach risk, RED, or ORANGE"
+                  >
+                    <AlertTriangle size={13} className={atRiskOnly ? 'text-white' : 'text-rose-600'} />
+                    <span>At-risk only</span>
+                    <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold officer-tabular ${
+                      atRiskOnly ? 'bg-rose-700 text-white' : 'bg-white text-rose-700 border border-rose-200'
+                    }`}>
+                      {breachRisk}
+                    </span>
+                  </button>
+
+                  {(searchQuery || locationFilter || statusFilter || policyFilter || priorityFilter || timeFilter !== 'ALL' || atRiskOnly) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2583,6 +2626,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                         setPolicyFilter('');
                         setPriorityFilter('');
                         setTimeFilter('ALL');
+                        setAtRiskOnly(false);
                       }}
                       className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
                     >
@@ -2610,6 +2654,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                       setPolicyFilter('');
                       setPriorityFilter('');
                       setTimeFilter('ALL');
+                      setAtRiskOnly(false);
                     }}
                     className="mt-3 px-4 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 cursor-pointer"
                   >

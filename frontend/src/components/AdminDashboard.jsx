@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import {
   ShieldCheck, Users, FileText, Eye, RefreshCw, UserPlus,
-  CheckCircle2, Ban, AlertTriangle, Building2, Edit3, KeyRound, X
+  CheckCircle2, Ban, AlertTriangle, Building2, Edit3, KeyRound, X,
+  ArrowLeft, Download
 } from 'lucide-react';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchAuditLogs, fetchAdminOfficers,
   createOfficerAccount, toggleOfficerStatus, updateOfficerAccount, resetOfficerPassword,
-  assignGrievance, updateGrievanceStatus, confirmIncidentGroup, releaseFlaggedGrievance
+  assignGrievance, updateGrievanceStatus, confirmIncidentGroup, releaseFlaggedGrievance,
+  downloadAllDepartmentsWeeklyReport
 } from '../api';
 import { TicketReportCard } from './OfficerDashboard';
 import LocationDetailsModal from './LocationDetailsModal';
@@ -18,6 +20,7 @@ export default function AdminDashboard({ departments = [] }) {
   const [auditLogs, setAuditLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
+  const [downloadingReport, setDownloadingReport] = useState(false);
 
   // Create officer form
   const [offName, setOffName] = useState('');
@@ -159,6 +162,18 @@ export default function AdminDashboard({ departments = [] }) {
     }
   }, [departments, offDept]);
 
+  const handleDownloadAllWeeklyReport = async () => {
+    setDownloadingReport(true);
+    setMsg('');
+    try {
+      await downloadAllDepartmentsWeeklyReport('Nanded District');
+    } catch (err) {
+      setMsg(err?.message || 'Failed to generate all-department weekly report.');
+    } finally {
+      setDownloadingReport(false);
+    }
+  };
+
   const loadAll = async () => {
     setLoading(true);
     try {
@@ -283,13 +298,25 @@ export default function AdminDashboard({ departments = [] }) {
             All tickets, repeat urgency stars, full audit trail, and officer account provisioning.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={loadAll}
-          className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
-        >
-          <RefreshCw size={14} /> Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleDownloadAllWeeklyReport}
+            disabled={downloadingReport}
+            className="flex items-center gap-2 px-4 py-2 bg-blue-700 hover:bg-blue-800 disabled:bg-slate-600 rounded-xl text-xs font-bold cursor-pointer"
+            title="Download All-Departments Weekly PDF Report"
+          >
+            {downloadingReport ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
+            <span>{downloadingReport ? 'Generating...' : 'Weekly PDF (All Depts)'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={loadAll}
+            className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+          >
+            <RefreshCw size={14} /> Refresh
+          </button>
+        </div>
       </div>
 
       {msg && (
@@ -299,26 +326,37 @@ export default function AdminDashboard({ departments = [] }) {
       )}
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-300 bg-white px-3 rounded-t-xl">
-        {[
-          ['tickets', `All Tickets (${tickets.length})`, FileText],
-          ['officers', `Officer Accounts (${officers.length})`, Users],
-          ['audit', `Audit Trail (${auditLogs.length})`, Eye],
-        ].map(([id, label, Icon]) => (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-300 bg-white px-3 rounded-t-xl">
+        <div className="flex flex-wrap gap-2">
+          {[
+            ['tickets', `All Tickets (${tickets.length})`, FileText],
+            ['officers', `Officer Accounts (${officers.length})`, Users],
+            ['audit', `Audit Trail (${auditLogs.length})`, Eye],
+          ].map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition cursor-pointer ${
+                tab === id
+                  ? 'border-blue-700 text-blue-900 bg-blue-50/50'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Icon size={15} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+        {tab !== 'tickets' && !(selectedTicketDetail || detailTargetId || detailError || detailLoading) && (
           <button
-            key={id}
             type="button"
-            onClick={() => setTab(id)}
-            className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition cursor-pointer ${
-              tab === id
-                ? 'border-blue-700 text-blue-900 bg-blue-50/50'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
+            onClick={() => setTab('tickets')}
+            className="my-1.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
           >
-            <Icon size={15} />
-            <span>{label}</span>
+            <ArrowLeft size={13} /> Back to All Tickets
           </button>
-        ))}
+        )}
       </div>
 
       {loading ? (

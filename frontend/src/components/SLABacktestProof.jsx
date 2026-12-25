@@ -65,7 +65,7 @@ export default function SLABacktestProof() {
   const tierStats = data.breach_rate_by_tier_test_set?.tiers || {};
   const overallTestBreachRate = data.breach_rate_by_tier_test_set?.overall_test_breach_rate ?? null;
   const testTotal = summary.test_cases_count ?? (cm.TP + cm.FP + cm.TN + cm.FN);
-  const fbDist = data.test_fallback_level_distribution || data.fallback_level_distribution_test_set || {};
+  const fbDist = data.test_fallback_level_distribution || {};
   const fmtPct = (v, digits = 1) => (v !== null && v !== undefined ? `${(Number(v) * 100).toFixed(digits)}%` : 'N/A');
   const fmtRateDiff = (rate) => {
     if (rate === null || rate === undefined || overallTestBreachRate === null) return 'N/A';
