@@ -274,13 +274,22 @@ def ensure_schema_migrations():
             """
         )
 
+        # 6. Cross-process SLA scheduler lease lock table
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS scheduler_locks (
+                lock_name TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                acquired_at REAL NOT NULL,
+                expires_at REAL NOT NULL
+            );
+            """
+        )
+
         conn.commit()
         conn.close()
     except Exception as e:
         print(f"[Migration] Note: {e}")
-
-_scheduler_task: Optional[asyncio.Task] = None
-_is_scheduler_loop_active = False
 
 def dispatch_sla_escalation_via_action_agent(request: WorkOrderRequest, db: Session) -> Dict[str, Any]:
     """Routes 15-minute SLA scheduler escalations through ActionAgent so webhook and notification logs are written."""
@@ -322,42 +331,8 @@ def dispatch_sla_escalation_via_action_agent(request: WorkOrderRequest, db: Sess
     }
 
 
-async def periodic_sla_scheduler():
-    """
-    Background task: re-evaluates all open live tickets every 15 minutes.
-    Protected by a singleton active-loop guard so uvicorn reload or duplicate
-    invocations can never spawn parallel scheduler loops.
-    """
-    global _is_scheduler_loop_active
-    if _is_scheduler_loop_active:
-        print("[SLAScheduler] Singleton guard: Loop already active in another task, ignoring duplicate spawn.")
-        return
-
-    _is_scheduler_loop_active = True
-    print("[SLAScheduler] 15-minute background SLA scheduler loop started.")
-    try:
-        while True:
-            try:
-                await asyncio.sleep(900) # 15 minutes
-                with SessionLocal() as db:
-                    _auto_close_expired_confirmations(db)
-                    sla_predictor.evaluate_and_escalate_live_tickets(
-                        db=db,
-                        webhook_dispatcher=dispatch_sla_escalation_via_action_agent
-                    )
-            except asyncio.CancelledError:
-                print("[SLAScheduler] Background SLA scheduler received cancellation signal.")
-                break
-            except Exception as e:
-                print(f"[SLAScheduler] Unexpected error: {e}")
-                await asyncio.sleep(60)
-    finally:
-        _is_scheduler_loop_active = False
-        print("[SLAScheduler] Background SLA scheduler loop exited.")
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _scheduler_task
     # Startup: create tables, ingest CSV data dynamically, index RAG
     print("[Startup] Initializing SQLite database tables...")
     Base.metadata.create_all(bind=engine)
@@ -378,23 +353,9 @@ async def lifespan(app: FastAPI):
     if not os.getenv("PYTEST_CURRENT_TEST"):
         get_llm_gateway().verify_models_on_startup(timeout_seconds=5.0)
 
-    # Launch 15-minute background SLA scheduler (singleton protected)
-    if _scheduler_task is None or _scheduler_task.done():
-        print("[Startup] Launching 15-minute background SLA scheduler singleton task...")
-        _scheduler_task = asyncio.create_task(periodic_sla_scheduler(), name="sla_periodic_scheduler")
-    else:
-        print("[Startup] SLA scheduler task already active, skipping duplicate task creation.")
-
+    # SLA scheduler runs in the standalone worker process (backend/sla_worker.py), not inside the API process.
     yield
 
-    print("[Shutdown] Stopping background SLA scheduler...")
-    if _scheduler_task and not _scheduler_task.done():
-        _scheduler_task.cancel()
-        try:
-            await _scheduler_task
-        except asyncio.CancelledError:
-            pass
-        _scheduler_task = None
     print("[Shutdown] Application stopping...")
 
 app = FastAPI(
@@ -3339,21 +3300,20 @@ def get_or_generate_premortem(
 
 @app.post("/api/sla/run-scheduler")
 def run_sla_scheduler(
-    db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles("officer", "admin"))
 ):
     """
-    Direct Python scheduler invocation:
+    Manual SLA sweep trigger sharing the database lease lock with backend/sla_worker.py.
     Processes ONLY live open grievances in live_grievances.
     De-duplicates alerts (only fires when tier gets worse).
-    Fires mock webhooks via /api/work-orders and logs AI_SYSTEM audit events.
     """
-    _auto_close_expired_confirmations(db)
-    result = sla_predictor.evaluate_and_escalate_live_tickets(
-        db=db,
-        webhook_dispatcher=dispatch_sla_escalation_via_action_agent
+    from sla_worker import run_sla_sweep_with_lock
+    return run_sla_sweep_with_lock(
+        session_factory=SessionLocal,
+        predictor=sla_predictor,
+        webhook_dispatcher=dispatch_sla_escalation_via_action_agent,
+        auto_close_fn=_auto_close_expired_confirmations,
     )
-    return result
 
 @app.get("/api/sla/backtest")
 def get_sla_backtest(

@@ -27,6 +27,11 @@ os.environ["DB_PATH"] = str(TEST_DB_PATH)
 os.environ["PYTEST_CURRENT_TEST"] = "1"
 # Block live Gemini calls during tests even if backend/.env has a real key
 os.environ["GEMINI_API_KEY"] = ""
+# Disable LangSmith tracing during tests (do not edit .env)
+os.environ["LANGCHAIN_TRACING_V2"] = "false"
+os.environ["LANGSMITH_TRACING"] = "false"
+os.environ["LANGCHAIN_API_KEY"] = ""
+os.environ["LANGSMITH_API_KEY"] = ""
 
 # Now import database and configure it to strictly bind to the temporary test database
 import database

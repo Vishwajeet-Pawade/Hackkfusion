@@ -1,13 +1,17 @@
 import asyncio
+import threading
+import time
 from datetime import datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from models import LiveGrievance, AuditLog
+from models import LiveGrievance, AuditLog, SchedulerLock
 from agents.sla_predictor import SLAPredictor
 from agents.audit_logger import AuditLogger
-from main import app, periodic_sla_scheduler, dispatch_work_order
+from main import app, dispatch_work_order
 import main
+import sla_worker
+import database
 
 def test_audit_log_honesty_and_separate_fields(db_session):
     """Verifies model is 'sla-empirical-baseline-v1' and risk/sample_size are logged separately."""
@@ -206,12 +210,195 @@ def test_webhook_failure_protection(db_session):
     assert ticket.sla_last_alerted_tier is not None
 
 def test_singleton_scheduler_guard():
-    """Verifies that concurrent scheduler loops cannot be started."""
+    """Verifies that concurrent scheduler loops cannot be started in the worker."""
     async def run_check():
-        main._is_scheduler_loop_active = True
-        task = asyncio.create_task(main.periodic_sla_scheduler())
-        done, _ = await asyncio.wait([task], timeout=1.0)
-        assert task in done, "Duplicate scheduler loop did not exit immediately!"
-        main._is_scheduler_loop_active = False
+        sla_worker._is_scheduler_loop_active = True
+        try:
+            task = asyncio.create_task(sla_worker.periodic_sla_scheduler())
+            done, _ = await asyncio.wait([task], timeout=1.0)
+            assert task in done, "Duplicate scheduler loop did not exit immediately!"
+        finally:
+            sla_worker._is_scheduler_loop_active = False
 
     asyncio.run(run_check())
+
+
+def test_api_process_does_not_start_scheduler_loop():
+    """Verifies the API module no longer owns or starts the periodic scheduler loop."""
+    assert not hasattr(main, "periodic_sla_scheduler")
+    assert not hasattr(main, "_scheduler_task")
+
+
+def test_tier_worsening_alert_fires_once_and_second_sweep_sends_nothing(db_session):
+    """A tier-worsening alert fires exactly once; a repeat sweep at the same tier sends nothing."""
+    predictor = SLAPredictor(db=db_session)
+    t0 = datetime(2026, 11, 1, 0, 0, 0)
+    test_id = "TEST-ONCE-005"
+
+    # C025 / Mudkhed / D015 has L1 base risk 2/5 = 0.4000 (GREEN on Day 0, SLA 7 days)
+    ticket = LiveGrievance(
+        grievance_id=test_id,
+        complaint_text="Ration shop service delay in Mudkhed",
+        category_id="C025",
+        category="Food and Civil Supplies",
+        department_id="D015",
+        broad_location_taluka="Mudkhed",
+        submission_date=t0.strftime("%Y-%m-%d %H:%M:%S"),
+        status="In Progress",
+        sla_days=7,
+        priority="MEDIUM",
+        data_origin="LIVE_PORTAL",
+    )
+    db_session.add(ticket)
+    db_session.commit()
+
+    dispatched = []
+    def mock_dispatcher(wo, db=None):
+        if wo.grievance_id == test_id:
+            dispatched.append(wo)
+        return {"status": "DISPATCHED"}
+
+    # Day 0: GREEN -> no alert
+    r0 = sla_worker.run_sla_sweep_with_lock(
+        session_factory=database.SessionLocal,
+        predictor=predictor,
+        webhook_dispatcher=mock_dispatcher,
+        lock_name="test_once_lock",
+        as_of=t0,
+    )
+    assert r0["status"] == "COMPLETED"
+    assert len(dispatched) == 0
+
+    # Day 5 (u = 5/7): worsens into elevated tier -> fires exactly once
+    t_worse = t0 + timedelta(days=5)
+    r1 = sla_worker.run_sla_sweep_with_lock(
+        session_factory=database.SessionLocal,
+        predictor=predictor,
+        webhook_dispatcher=mock_dispatcher,
+        lock_name="test_once_lock",
+        as_of=t_worse,
+    )
+    assert r1["status"] == "COMPLETED"
+    assert len(dispatched) == 1
+
+    # Second sweep at same timestamp -> sends nothing
+    r2 = sla_worker.run_sla_sweep_with_lock(
+        session_factory=database.SessionLocal,
+        predictor=predictor,
+        webhook_dispatcher=mock_dispatcher,
+        lock_name="test_once_lock",
+        as_of=t_worse,
+    )
+    assert r2["status"] == "COMPLETED"
+    assert len(dispatched) == 1
+
+
+def test_two_workers_never_run_sweep_together():
+    """Two concurrent workers contend for the same DB lease lock; exactly one runs."""
+    lock_name = "test_concurrent_workers_lock"
+    entered = threading.Event()
+    release = threading.Event()
+    state_lock = threading.Lock()
+    active = 0
+    max_active = 0
+    runs = 0
+
+    class BlockingPredictor:
+        def evaluate_and_escalate_live_tickets(self, db, webhook_dispatcher=None, as_of=None):
+            nonlocal active, max_active, runs
+            with state_lock:
+                active += 1
+                runs += 1
+                max_active = max(max_active, active)
+            entered.set()
+            release.wait(timeout=3.0)
+            with state_lock:
+                active -= 1
+            return {
+                "status": "COMPLETED",
+                "timestamp": "2026-12-25 00:00:00",
+                "live_tickets_evaluated": 0,
+                "alerts_dispatched_count": 0,
+                "deduplicated_count": 0,
+                "alerts": [],
+            }
+
+    pred = BlockingPredictor()
+
+    async def run_two():
+        t1 = asyncio.create_task(
+            asyncio.to_thread(
+                sla_worker.run_sla_sweep_with_lock,
+                session_factory=database.SessionLocal,
+                predictor=pred,
+                lock_name=lock_name,
+                owner_id="worker-A",
+                lease_seconds=60.0,
+            )
+        )
+        # Wait until worker-A holds the lock and is inside the sweep
+        assert await asyncio.to_thread(entered.wait, 3.0)
+        res2 = await asyncio.to_thread(
+            sla_worker.run_sla_sweep_with_lock,
+            session_factory=database.SessionLocal,
+            predictor=pred,
+            lock_name=lock_name,
+            owner_id="worker-B",
+            lease_seconds=60.0,
+        )
+        release.set()
+        res1 = await t1
+        return res1, res2
+
+    r1, r2 = asyncio.run(run_two())
+    assert {r1["status"], r2["status"]} == {"COMPLETED", "SKIPPED_LOCKED"}
+    assert runs == 1
+    assert max_active == 1
+
+
+def test_expired_scheduler_lock_is_reclaimed(db_session):
+    """A crashed worker's expired lock row is taken over cleanly and deleted after sweep."""
+    lock_name = "test_expired_lock"
+    sla_worker.ensure_scheduler_lock_table(database.engine)
+    db_session.query(SchedulerLock).filter(SchedulerLock.lock_name == lock_name).delete()
+    db_session.add(
+        SchedulerLock(
+            lock_name=lock_name,
+            owner_id="crashed-worker",
+            acquired_at=time.time() - 600.0,
+            expires_at=time.time() - 10.0,
+        )
+    )
+    db_session.commit()
+
+    predictor = SLAPredictor(db=db_session)
+    res = sla_worker.run_sla_sweep_with_lock(
+        session_factory=database.SessionLocal,
+        predictor=predictor,
+        lock_name=lock_name,
+        owner_id="healthy-worker",
+        lease_seconds=60.0,
+    )
+    assert res["status"] == "COMPLETED"
+    db_session.expire_all()
+    assert db_session.query(SchedulerLock).filter(SchedulerLock.lock_name == lock_name).first() is None
+
+
+def test_run_scheduler_endpoint_respects_db_lock(db_session, officer_headers):
+    """POST /api/sla/run-scheduler skips with SKIPPED_LOCKED when another worker holds the lock."""
+    sla_worker.ensure_scheduler_lock_table(database.engine)
+    owner = sla_worker.try_acquire_scheduler_lock(
+        db_session,
+        lock_name=sla_worker.DEFAULT_LOCK_NAME,
+        owner_id="external-worker-test",
+        lease_seconds=60.0,
+    )
+    assert owner == "external-worker-test"
+    client = TestClient(app)
+    try:
+        resp = client.post("/api/sla/run-scheduler", headers=officer_headers)
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "SKIPPED_LOCKED"
+    finally:
+        sla_worker.release_scheduler_lock(db_session, owner, lock_name=sla_worker.DEFAULT_LOCK_NAME)

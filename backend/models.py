@@ -252,3 +252,13 @@ class IdCounter(Base):
 
     counter_name = Column(String, primary_key=True)
     next_val = Column(Integer, nullable=False, default=1)
+
+
+class SchedulerLock(Base):
+    """Database lease lock ensuring only one SLA scheduler sweep runs at a time."""
+    __tablename__ = "scheduler_locks"
+
+    lock_name = Column(String, primary_key=True)
+    owner_id = Column(String, nullable=False)
+    acquired_at = Column(Float, nullable=False)
+    expires_at = Column(Float, nullable=False)
