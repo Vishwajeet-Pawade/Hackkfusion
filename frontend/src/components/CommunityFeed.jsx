@@ -2,12 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { ThumbsUp, Check, MapPin, Building2, Clock, Users, RefreshCw, AlertCircle } from 'lucide-react';
 import { fetchCommunityFeed, upvoteGrievance } from '../api';
 
-export default function CommunityFeed({ defaultTaluka = 'Nashik' }) {
+export default function CommunityFeed({ defaultTaluka = 'ALL' }) {
   const [feed, setFeed] = useState([]);
   const [loading, setLoading] = useState(true);
   const [talukaFilter, setTalukaFilter] = useState('ALL');
   const [votedMap, setVotedMap] = useState({});
   const [votingId, setVotingId] = useState(null);
+  const [voteError, setVoteError] = useState(null);
 
   // Load user's previous votes from localStorage
   useEffect(() => {
@@ -40,6 +41,7 @@ export default function CommunityFeed({ defaultTaluka = 'Nashik' }) {
   const handleVote = async (ticketId) => {
     if (votedMap[ticketId] || votingId) return;
     setVotingId(ticketId);
+    setVoteError(null);
     try {
       const res = await upvoteGrievance(ticketId);
       // Update local state
@@ -50,7 +52,7 @@ export default function CommunityFeed({ defaultTaluka = 'Nashik' }) {
         localStorage.setItem('district_citizen_voted_grievances', JSON.stringify(nextMap));
       } catch (e) {}
     } catch (err) {
-      alert('Unable to submit vote. Please try again.');
+      setVoteError(err?.message || 'Unable to submit vote. Please try again.');
     } finally {
       setVotingId(null);
     }
@@ -76,13 +78,13 @@ export default function CommunityFeed({ defaultTaluka = 'Nashik' }) {
             onChange={e => setTalukaFilter(e.target.value)}
             className="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg text-slate-800 outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer shadow-xs"
           >
-            <option value="ALL">📍 All Areas (District)</option>
-            <option value="Nashik">Nashik</option>
+            <option value="ALL">📍 All Talukas (Nanded District)</option>
             <option value="Nanded">Nanded</option>
             <option value="Mukhed">Mukhed</option>
             <option value="Degloor">Degloor</option>
             <option value="Kandhar">Kandhar</option>
             <option value="Biloli">Biloli</option>
+            <option value="Bhokar">Bhokar</option>
           </select>
 
           <button
@@ -95,6 +97,22 @@ export default function CommunityFeed({ defaultTaluka = 'Nashik' }) {
           </button>
         </div>
       </div>
+
+      {voteError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-900 font-semibold flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertCircle size={15} className="text-rose-700 flex-shrink-0" />
+            <span>{voteError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setVoteError(null)}
+            className="text-rose-700 hover:text-rose-950 font-bold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* ── Feed List ── */}
       {loading ? (

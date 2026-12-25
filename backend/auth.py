@@ -334,7 +334,10 @@ def require_roles(*allowed_roles: str):
     return _checker
 
 
-def require_roles_or_mcp_service(*allowed_roles: str):
+def require_roles_or_mcp_service(
+    *allowed_roles: str,
+    unauth_status_code: int = status.HTTP_401_UNAUTHORIZED,
+):
     """
     Accepts either a valid user session whose role is in allowed_roles OR
     'Authorization: Bearer <MCP_SERVICE_TOKEN>' via constant-time compare.
@@ -356,7 +359,12 @@ def require_roles_or_mcp_service(*allowed_roles: str):
                     name="MCP Service",
                     username="mcp-service",
                 )
-        principal = get_current_user(authorization=authorization, db=db)
+        try:
+            principal = get_current_user(authorization=authorization, db=db)
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_401_UNAUTHORIZED and unauth_status_code != status.HTTP_401_UNAUTHORIZED:
+                raise HTTPException(status_code=unauth_status_code, detail=exc.detail)
+            raise
         if principal.role not in allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

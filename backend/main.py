@@ -2,28 +2,34 @@ import os
 import re
 import json
 import uuid
+import time
+import random
+import sqlite3
+import logging
 import base64
 import hashlib
 import asyncio
 from datetime import datetime, timedelta
 from contextlib import asynccontextmanager, ExitStack
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 
 from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request, BackgroundTasks, status, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
+from sqlalchemy.exc import IntegrityError
 
+import database
 from database import engine, Base, get_db, SessionLocal
 from models import (
     Category, Department, GrievanceHistory, LiveGrievance,
-    AuditLog, Reminder, User, AuthSession, ComplaintStatusHistory, InfoRequest
+    AuditLog, Reminder, User, AuthSession, ComplaintStatusHistory, IdCounter, InfoRequest
 )
 from action_models import ActionWebhookLog, ActionNotificationLog
 from schemas import (
     CategoryBase, DepartmentBase, GrievanceCreate, GrievanceOut,
-    AssignRequest, StatusUpdateRequest, ConfirmGroupRequest,
+    AssignRequest, StatusUpdateRequest, ConfirmGroupRequest, SpamResubmitRequest,
     WorkOrderRequest, AuditLogOut, IntakeRequest, IntakeResponse,
     CitizenSignupRequest, LoginRequest, AuthUserOut, AuthSessionOut,
     OfficerCreateRequest, OfficerUpdateRequest, OfficerResetPasswordRequest,
@@ -40,18 +46,20 @@ from auth import (
 )
 from ingestion import ingest_csv_data
 from agents import (
-    IntakeAgent, RAGDuplicateAgent, PolicyGateAgent,
+    IntakeAgent, RAGDuplicateAgent, get_shared_rag_agent, PolicyGateAgent,
     SLAPredictor, AuditLogger
 )
-from agents.priority_scorer import PriorityScorer, compute_priority
+from agents.priority_scorer import PriorityScorer, compute_priority, resolve_rule_based_urgency, is_vague_or_nonsense_text
 from agents.sensitivity_guard import assess_sensitivity, has_bribery_signal, resolve_corruption_category
+from agents.spam_guard import evaluate_spam_and_abuse
 from agents.incident_extractor import extract_structured_incident
 from agents.tracer import get_tracer
 from agents.gemini_config import get_gemini_model
+from llm_gateway import get_llm_gateway, FALLBACK_MODEL_TAG
 
-# Initialize AI Agents
+# Initialize AI Agents (using single shared RAG/embedder instance across routers)
 intake_agent = IntakeAgent()
-rag_agent = RAGDuplicateAgent()
+rag_agent = get_shared_rag_agent()
 policy_agent = PolicyGateAgent()
 sla_predictor = SLAPredictor()
 priority_scorer = PriorityScorer()
@@ -113,16 +121,33 @@ def _auto_close_expired_confirmations(db: Session) -> None:
     )
     now = datetime.now()
     now_str = now.strftime("%Y-%m-%d %H:%M:%S")
-    changed = False
+    closed_tickets: List[LiveGrievance] = []
     for t in pending:
         awaiting_dt = _parse_dt(t.awaiting_confirmation_since)
         if awaiting_dt and (now - awaiting_dt).total_seconds() >= 72 * 3600:
+            prev_status = t.status
             t.status = "Resolved"
             t.resolution_date = now_str
             t.awaiting_confirmation_since = None
             if not t.citizen_feedback or t.citizen_feedback == "Not yet provided":
                 t.citizen_feedback = "Auto-closed after 72h with no citizen objection"
-            changed = True
+            closed_tickets.append(t)
+            try:
+                db.add(ComplaintStatusHistory(
+                    grievance_id=t.grievance_id,
+                    previous_status=prev_status,
+                    new_status="Resolved",
+                    stage_name="Auto-Closed (72h Window)",
+                    description="Ticket automatically closed after 72 hours awaiting citizen confirmation with no dispute.",
+                    remarks=t.citizen_feedback,
+                    updated_by="AI Governance Engine",
+                    updated_by_role="AI_SYSTEM",
+                    department_id=t.department_id,
+                    timestamp=now_str,
+                    is_public=True,
+                ))
+            except Exception as hist_err:
+                print(f"[AutoClose] Timeline notice for {t.grievance_id}: {hist_err}")
             AuditLogger.log(
                 db=db,
                 actor="AI_SYSTEM",
@@ -130,10 +155,35 @@ def _auto_close_expired_confirmations(db: Session) -> None:
                 tool_action="AUTO_CLOSE_72H_TIMEOUT",
                 policy_rule="CITIZEN_CONFIRMATION_72H_EXPIRY",
                 reasoning="Ticket automatically closed after 72 hours awaiting citizen confirmation with no dispute.",
-                confidence=1.0
+                confidence=None,
+                model="sla-72h-auto-close-v1",
             )
-    if changed:
+    if closed_tickets:
         db.commit()
+        try:
+            from agents.action_agent import ActionAgent
+            act_agent = ActionAgent()
+            act_agent.ensure_tables()
+            for t in closed_tickets:
+                db.refresh(t)
+                dept_obj = db.query(Department).filter(Department.department_id == t.department_id).first()
+                cat_obj = db.query(Category).filter(Category.category_id == t.category_id).first()
+                assignee_name = (
+                    (cat_obj.default_assignee if cat_obj and cat_obj.default_assignee else None)
+                    or (f"{dept_obj.department_name} - Duty Officer" if dept_obj else "Department Duty Officer")
+                )
+                eff_lang = (getattr(t, "detected_language", None) or getattr(t, "original_language", None) or "en").strip().lower()
+                act_agent.send_status_notifications(
+                    db=db,
+                    ticket=t,
+                    dept_obj=dept_obj,
+                    assignee=assignee_name,
+                    event_type="AUTO_CLOSED_72H",
+                    language=eff_lang,
+                    allow_llm=False,
+                )
+        except Exception as notif_err:
+            print(f"[AutoClose] Notification note: {notif_err}")
 
 def ensure_schema_migrations():
     """Safely adds Phase 2/3 SLA tracking columns to live_grievances and audit_logs if not already present."""
@@ -164,6 +214,10 @@ def ensure_schema_migrations():
             ("vote_count", "INTEGER DEFAULT 0"),
             ("original_text", "TEXT"),
             ("detected_language", "VARCHAR"),
+            ("spam_flagged", "BOOLEAN DEFAULT 0"),
+            ("spam_reason", "TEXT"),
+            ("spam_rules", "TEXT"),
+            ("abusive_language_flag", "BOOLEAN DEFAULT 0"),
         ]
         for col_name, col_type in new_cols:
             if col_name not in existing_cols:
@@ -190,6 +244,12 @@ def ensure_schema_migrations():
             if col_name not in tbl_cols:
                 cursor.execute(f"ALTER TABLE {tbl_name} ADD COLUMN {col_name} {col_type};")
 
+        # 4. Concurrency-safe ID counter table
+        cursor.execute(
+            "CREATE TABLE IF NOT EXISTS id_counters (counter_name TEXT PRIMARY KEY, next_val INTEGER NOT NULL);"
+        )
+
+        # 5. Citizen information requests table
         cursor.execute(
             """
             CREATE TABLE IF NOT EXISTS info_requests (
@@ -213,6 +273,46 @@ def ensure_schema_migrations():
 _scheduler_task: Optional[asyncio.Task] = None
 _is_scheduler_loop_active = False
 
+def dispatch_sla_escalation_via_action_agent(request: WorkOrderRequest, db: Session) -> Dict[str, Any]:
+    """Routes 15-minute SLA scheduler escalations through ActionAgent so webhook and notification logs are written."""
+    from agents.action_agent import ActionAgent
+    act_agent = ActionAgent()
+    act_agent.ensure_tables()
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == request.grievance_id).first()
+    if not ticket:
+        return dispatch_work_order(request, db=db)
+
+    dept_obj = db.query(Department).filter(Department.department_id == (request.department_id or ticket.department_id)).first()
+    cat_obj = db.query(Category).filter(Category.category_id == ticket.category_id).first()
+    assignee_name = (
+        (cat_obj.default_assignee if cat_obj and cat_obj.default_assignee else None)
+        or (f"{dept_obj.department_name} - Duty Officer" if dept_obj else "Department Supervisor")
+    )
+    eff_lang = (getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en").strip().lower()
+
+    wh_row = act_agent.dispatch_department_webhook(
+        db=db,
+        ticket=ticket,
+        dept_obj=dept_obj,
+        action_type=request.action_type or "SLA_ESCALATION_DISPATCH",
+        assignee=assignee_name,
+    )
+    notif_rows = act_agent.send_status_notifications(
+        db=db,
+        ticket=ticket,
+        dept_obj=dept_obj,
+        assignee=assignee_name,
+        event_type="SLA_ESCALATION",
+        language=eff_lang,
+        allow_llm=False,
+    )
+    return {
+        "status": "DISPATCHED",
+        "webhook_log_id": wh_row.webhook_log_id if wh_row else None,
+        "notifications_sent": len(notif_rows),
+    }
+
+
 async def periodic_sla_scheduler():
     """
     Background task: re-evaluates all open live tickets every 15 minutes.
@@ -231,9 +331,10 @@ async def periodic_sla_scheduler():
             try:
                 await asyncio.sleep(900) # 15 minutes
                 with SessionLocal() as db:
+                    _auto_close_expired_confirmations(db)
                     sla_predictor.evaluate_and_escalate_live_tickets(
                         db=db,
-                        webhook_dispatcher=dispatch_work_order
+                        webhook_dispatcher=dispatch_sla_escalation_via_action_agent
                     )
             except asyncio.CancelledError:
                 print("[SLAScheduler] Background SLA scheduler received cancellation signal.")
@@ -264,6 +365,10 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
+    # Verify configured Gemini primary/fallback models on startup (non-fatal if offline)
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        get_llm_gateway().verify_models_on_startup(timeout_seconds=5.0)
+
     # Launch 15-minute background SLA scheduler (singleton protected)
     if _scheduler_task is None or _scheduler_task.done():
         print("[Startup] Launching 15-minute background SLA scheduler singleton task...")
@@ -290,13 +395,46 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Enable CORS
+logger = logging.getLogger("samadhanai")
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """Global exception handler so no endpoint returns a raw 500 HTML/text page."""
+    request_id = uuid.uuid4().hex[:10]
+    logger.exception(
+        "Unhandled server exception [%s] on %s %s",
+        request_id,
+        request.method,
+        request.url.path,
+        exc_info=exc,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": "internal_server_error",
+            "detail": "Something went wrong while processing your request. Please try again in a moment.",
+            "retry_message": "Our system hit a temporary issue. Please retry your request shortly.",
+            "request_id": request_id,
+        },
+    )
+
+# Restrict CORS to configured frontend origin(s) from .env (no wildcard '*')
+def get_allowed_cors_origins() -> List[str]:
+    raw = (os.getenv("CORS_ORIGINS") or os.getenv("FRONTEND_ORIGIN") or "").strip()
+    if raw:
+        origins = [o.strip().rstrip("/") for o in raw.split(",") if o.strip() and o.strip() != "*"]
+        if origins:
+            return origins
+    return ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=get_allowed_cors_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-MCP-Service-Token"],
 )
 
 # -------------------------------------------------------------
@@ -430,7 +568,8 @@ def get_community_feed(
 ):
     """Feature D: Returns top most-voted non-sensitive open grievances in the citizen's area/taluka (never exposes photo/GPS)."""
     query = db.query(LiveGrievance).filter(
-        LiveGrievance.status.notin_(["Resolved", "Closed"]),
+        LiveGrievance.status.notin_(["Resolved", "Closed", "Flagged - Spam Review"]),
+        LiveGrievance.spam_flagged.isnot(True),
         LiveGrievance.sensitive.isnot(True),
         LiveGrievance.identity_hiding.isnot(True),
         LiveGrievance.policy_gate_status != "HUMAN_REVIEW_REQUIRED"
@@ -446,8 +585,8 @@ def get_community_feed(
         item["gps_latitude"] = None
         item["gps_longitude"] = None
         item["gps_address"] = None
-        if current_user.role in ("citizen", "developer"):
-            item["citizen_contact"] = None
+        item["citizen_name"] = None
+        item["citizen_contact"] = None
         sanitized.append(item)
     return sanitized
 
@@ -613,6 +752,13 @@ def analyze_intake(
             language_hint=request.language,
             db=db
         )
+        if res.get("_fallback_reason"):
+            get_llm_gateway().record_fallback_audit(
+                db=db,
+                grievance_id=None,
+                tool_action="INTAKE_LLM_FALLBACK",
+                reason=res["_fallback_reason"],
+            )
         return IntakeResponse(**res)
     except ValueError as ve:
         raise HTTPException(status_code=422, detail=str(ve))
@@ -647,6 +793,63 @@ def create_grievance(
         current_user=current_user,
         data_origin="LIVE_PORTAL"
     )
+
+
+def allocate_next_grievance_id() -> str:
+    """
+    Concurrency-safe grievance ID allocator using SQLite BEGIN IMMEDIATE + id_counters table
+    with retry on transient lock contention. Guarantees unique GRV-LIVE-XXXX across threads.
+    """
+    db_file = database.DB_PATH
+    for attempt in range(10):
+        conn = None
+        try:
+            conn = sqlite3.connect(db_file, timeout=30.0, isolation_level=None)
+            cur = conn.cursor()
+            cur.execute("PRAGMA busy_timeout=15000;")
+            cur.execute("BEGIN IMMEDIATE;")
+            cur.execute(
+                "CREATE TABLE IF NOT EXISTS id_counters (counter_name TEXT PRIMARY KEY, next_val INTEGER NOT NULL);"
+            )
+            cur.execute("SELECT next_val FROM id_counters WHERE counter_name = 'live_grievance';")
+            row = cur.fetchone()
+            counter_next = int(row[0]) if row else 1
+
+            cur.execute("SELECT grievance_id FROM live_grievances WHERE grievance_id LIKE 'GRV-LIVE-%';")
+            max_existing = 0
+            for (gid,) in cur.fetchall():
+                try:
+                    num = int(str(gid).split("-")[-1])
+                    if num > max_existing:
+                        max_existing = num
+                except (ValueError, IndexError):
+                    pass
+
+            allocated = max(counter_next, max_existing + 1)
+            cur.execute(
+                "INSERT INTO id_counters (counter_name, next_val) VALUES ('live_grievance', ?) "
+                "ON CONFLICT(counter_name) DO UPDATE SET next_val = excluded.next_val;",
+                (allocated + 1,),
+            )
+            cur.execute("COMMIT;")
+            return f"GRV-LIVE-{allocated:04d}"
+        except sqlite3.OperationalError as err:
+            if conn is not None:
+                try:
+                    conn.execute("ROLLBACK;")
+                except Exception:
+                    pass
+            if "locked" in str(err).lower() or "busy" in str(err).lower():
+                time.sleep(0.01 * (attempt + 1) + random.uniform(0.0, 0.01))
+                continue
+            raise
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    raise RuntimeError("Failed to allocate unique grievance ID after retries.")
 
 
 _VALID_INFO_REQUEST_TYPES = {"LOCATION_TEXT", "GPS", "PHOTO", "DETAILS"}
@@ -862,21 +1065,10 @@ def create_grievance_internal(
     # Photo evidence size limit check (max ~6 MB decoded)
     _validate_photo_size_or_400(payload.photo_url)
 
-    # Generate strictly unique Grievance ID
-    existing_ids = [row[0] for row in db.query(LiveGrievance.grievance_id).filter(LiveGrievance.grievance_id.like("GRV-LIVE-%")).all()]
-    max_num = 0
-    for gid in existing_ids:
-        try:
-            num = int(gid.split("-")[-1])
-            if num > max_num:
-                max_num = num
-        except (ValueError, IndexError):
-            pass
-    new_id = f"GRV-LIVE-{max_num + 1:04d}"
+    new_id = allocate_next_grievance_id()
 
     complaint_raw = (payload.complaint_text or "").strip()
-    if not complaint_raw:
-        raise HTTPException(status_code=400, detail="Complaint text cannot be empty.")
+    has_audio_payload = bool(payload.audio_base64 and len(str(payload.audio_base64).strip()) > 50)
     owner_user_id = current_user.user_id if isinstance(current_user, AuthPrincipal) else None
     eff_citizen_name = (
         payload.citizen_name or (current_user.name if isinstance(current_user, AuthPrincipal) else "") or ""
@@ -885,6 +1077,124 @@ def create_grievance_internal(
         payload.citizen_contact or (current_user.phone if isinstance(current_user, AuthPrincipal) else "") or ""
     ).strip() or None
     contact_hash = hash_contact(eff_citizen_contact)
+
+    # Step 0 (BEFORE Gemini): Layered deterministic spam & abuse detection
+    # Skip pre-intake spam check only if raw text is empty AND audio_base64 was supplied for transcription.
+    spam_res = {"is_spam": False, "rules_fired": [], "reason": "", "abusive_flag": False, "abusive_terms": [], "sensitivity_protected": False}
+    if not (has_audio_payload and not complaint_raw):
+        cat_hint_row = (
+            db.query(Category).filter(Category.category_id == payload.category_id).first()
+            if payload.category_id else None
+        )
+        cat_sensitive_hint = bool(cat_hint_row and cat_hint_row.sensitive) or bool(payload.sensitive)
+        spam_res = evaluate_spam_and_abuse(
+            complaint_raw,
+            db=db,
+            citizen_user_id=owner_user_id,
+            citizen_contact_hash=contact_hash,
+            category_sensitive=cat_sensitive_hint,
+        )
+
+    if spam_res["is_spam"]:
+        # Spam is NEVER deleted: create ticket with status="Flagged - Spam Review" and skip Gemini
+        stored_text = complaint_raw if complaint_raw else "[EMPTY_SUBMISSION]"
+        cat_obj_spam = (
+            db.query(Category).filter(Category.category_id == payload.category_id).first()
+            if payload.category_id else None
+        )
+        spam_cat_id = cat_obj_spam.category_id if cat_obj_spam else "C029"
+        spam_cat_name = cat_obj_spam.category if cat_obj_spam else "District Coordination"
+        spam_subcat = cat_obj_spam.subcategory if cat_obj_spam else "Spam Review Queue"
+        spam_dept_id = cat_obj_spam.responsible_department_id if cat_obj_spam else "D020"
+        spam_taluka = (payload.broad_location_taluka or "").strip() or "Unspecified"
+        spam_locality = (payload.broad_location_locality or "").strip() or "Unspecified"
+        spam_sla_days = cat_obj_spam.sla_days if cat_obj_spam else 7
+        spam_due = (datetime.now() + timedelta(days=spam_sla_days)).strftime("%Y-%m-%d %H:%M:%S")
+
+        spam_ticket = LiveGrievance(
+            grievance_id=new_id,
+            complaint_text=stored_text,
+            category_id=spam_cat_id,
+            category=spam_cat_name,
+            subcategory=spam_subcat,
+            department_id=spam_dept_id,
+            district=(payload.district or "Nanded").strip(),
+            broad_location_taluka=spam_taluka,
+            broad_location_locality=spam_locality,
+            submission_date=now_str,
+            status="Flagged - Spam Review",
+            priority="LOW",
+            sla_days=spam_sla_days,
+            sensitive=False,
+            identity_hiding=False,
+            resolution_actor="HUMAN_OFFICER_QUEUED",
+            ai_auto_closed=False,
+            data_origin=data_origin,
+            citizen_name=eff_citizen_name,
+            citizen_contact=eff_citizen_contact,
+            citizen_user_id=owner_user_id,
+            citizen_contact_hash=contact_hash,
+            original_language=detected_lang_override or "en",
+            original_complaint_text=stored_text,
+            original_text=stored_text,
+            detected_language=detected_lang_override or "en",
+            ai_summary=f"Flagged for Spam Review ({', '.join(spam_res['rules_fired'])}): {spam_res['reason']}",
+            sentiment="Flagged",
+            ai_confidence=1.0,
+            policy_gate_status="HUMAN_REVIEW_REQUIRED",
+            policy_gate_reason=f"Flagged - Spam Review: {spam_res['reason']}",
+            sla_due_date=spam_due,
+            sla_breach_risk=False,
+            spam_flagged=True,
+            spam_reason=spam_res["reason"],
+            spam_rules=json.dumps(spam_res["rules_fired"]),
+            abusive_language_flag=bool(spam_res["abusive_flag"]),
+        )
+        for _ins_attempt in range(3):
+            try:
+                spam_ticket.grievance_id = new_id
+                db.add(spam_ticket)
+                db.commit()
+                db.refresh(spam_ticket)
+                new_id = spam_ticket.grievance_id
+                break
+            except IntegrityError:
+                db.rollback()
+                new_id = allocate_next_grievance_id()
+        else:
+            raise HTTPException(status_code=503, detail="Database busy allocating grievance ID. Please retry.")
+
+        AuditLogger.log(
+            db=db,
+            actor="AI_SYSTEM",
+            grievance_id=new_id,
+            tool_action="SPAM_DETECTION_FLAG",
+            policy_rule=",".join(spam_res["rules_fired"]),
+            reasoning=f"Ticket created as 'Flagged - Spam Review' (never deleted). Rules: {spam_res['rules_fired']}. Reason: {spam_res['reason']}",
+            confidence=1.0,
+            model="spam-guard-v1",
+        )
+        try:
+            db.add(ComplaintStatusHistory(
+                grievance_id=new_id,
+                previous_status=None,
+                new_status="Flagged - Spam Review",
+                stage_name="Spam & Quality Review",
+                description=f"Submission flagged for review: {spam_res['reason']}",
+                remarks="Citizen may edit and resubmit; officer may release to active queue.",
+                updated_by="Spam Guard",
+                updated_by_role="AI_SYSTEM",
+                department_id=spam_dept_id,
+                timestamp=now_str,
+                is_public=True,
+            ))
+            db.commit()
+        except Exception:
+            db.rollback()
+
+        out_obj = GrievanceOut.model_validate(spam_ticket)
+        out_obj.message = f"Your submission was flagged for spam review: {spam_res['reason']} You can edit and resubmit it."
+        return out_obj
 
     tracer = get_tracer()
     trace_stack = ExitStack()
@@ -930,7 +1240,9 @@ def create_grievance_internal(
         pipeline_trace.add_metadata({"model": get_gemini_model(), "confidence": confidence})
 
         district = (payload.district or intake_data.get("district_suggestion") or "Nanded").strip()
-        taluka = (payload.broad_location_taluka or intake_data.get("broad_location_taluka") or district or "Nanded").strip()
+        raw_taluka = (payload.broad_location_taluka or intake_data.get("broad_location_taluka") or "").strip()
+        taluka_missing = raw_taluka.lower() in ("", "unknown", "none", "null", "n/a", "not specified", "unspecified")
+        taluka = "Unspecified" if taluka_missing else raw_taluka
         locality = (payload.broad_location_locality or intake_data.get("broad_location_locality") or "District Area").strip()
 
         # Child Step: Category lookup (enforce bribery/corruption mapping to sensitive master category, never D020)
@@ -998,22 +1310,30 @@ def create_grievance_internal(
                 "signals": guard_res.get("signals"),
             })
 
-        # Priority Scoring: explainable multi-factor priority
+        # Priority Scoring: explainable multi-factor priority (rule-based urgency for vague/nonsense text)
         cat_default_priority = cat_obj.default_priority if cat_obj else "MEDIUM"
         if evidence_data.get("verdict") in ("WEAK", "NO_PRECEDENT"):
             start_severity = "MEDIUM"
         else:
             start_severity = cat_default_priority or "MEDIUM"
 
-        priority_res = priority_scorer.score(
-            category_default_priority=start_severity,
-            urgency=intake_data.get("urgency", "MEDIUM"),
+        is_vague_text = is_vague_or_nonsense_text(complaint_raw, category_id=category_id, sensitive=pre_sensitive)
+        effective_urgency = resolve_rule_based_urgency(
+            complaint_text=complaint_raw,
+            model_urgency=intake_data.get("urgency", "MEDIUM"),
+            category_id=category_id,
             sensitive=pre_sensitive,
-            complaint_text=english_text,
+        )
+
+        priority_res = priority_scorer.score(
+            category_default_priority="MEDIUM" if is_vague_text else start_severity,
+            urgency=effective_urgency,
+            sensitive=pre_sensitive,
+            complaint_text=complaint_raw if is_vague_text else english_text,
             duplicate_count=0
         )
 
-        # Step 3: Incident Matching & Duplicate Clustering (stays in English; skipped if sensitive)
+        # Step 3: Incident Matching & Duplicate Clustering (stays in English; skipped if sensitive or taluka unspecified)
         auto_group_id = None
         suggested_group_id = None
         if pre_sensitive or pre_identity_hiding:
@@ -1024,6 +1344,15 @@ def create_grievance_internal(
                 "suggested_incident_id": None,
                 "confidence": 0.0,
                 "reason": "sensitive: never clustered"
+            }
+        elif taluka_missing:
+            match_res = {
+                "decision": "NEW",
+                "decision_type": "NEW_INCIDENT",
+                "incident_group_id": None,
+                "suggested_incident_id": None,
+                "confidence": 0.0,
+                "reason": "taluka_missing: skipped clustering until taluka is specified"
             }
         else:
             match_res = rag_agent.match_grievance(
@@ -1047,14 +1376,24 @@ def create_grievance_internal(
         matched_gid = match_res.get("matched_grievance_id") if match_res.get("decision") in ("MATCH", "REVIEW") else None
         if matched_gid and not (pre_sensitive or pre_identity_hiding):
             cand = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == matched_gid).first()
-            same_owner = cand and (
-                (owner_user_id and cand.citizen_user_id == owner_user_id)
-                or (contact_hash and cand.citizen_contact_hash == contact_hash)
-            )
+            if cand:
+                if owner_user_id and cand.citizen_user_id:
+                    same_owner = (cand.citizen_user_id == owner_user_id)
+                else:
+                    same_owner = bool(
+                        (owner_user_id and cand.citizen_user_id == owner_user_id)
+                        or (contact_hash and cand.citizen_contact_hash == contact_hash)
+                    )
+            else:
+                same_owner = False
             if same_owner and cand.status not in ("Resolved", "Closed"):
-                if category_id in ("C028", "C029") or cand.category_id in ("C028", "C029"):
+                if (
+                    category_id in ("C028", "C029")
+                    or cand.category_id in ("C028", "C029")
+                    or is_vague_or_nonsense_text(complaint_raw, category_id=category_id, sensitive=pre_sensitive)
+                ):
                     raw_sim = rag_agent.pipeline.embedder.compute_similarity(
-                        english_text,
+                        complaint_raw,
                         cand.original_complaint_text or cand.complaint_text or "",
                     )
                     if raw_sim >= 0.55:
@@ -1063,13 +1402,7 @@ def create_grievance_internal(
                     repeat_orig = cand
 
         if not repeat_orig and (owner_user_id or contact_hash):
-            if owner_user_id and contact_hash:
-                own_query = db.query(LiveGrievance).filter(
-                    (LiveGrievance.citizen_user_id == owner_user_id) |
-                    (LiveGrievance.citizen_contact_hash == contact_hash),
-                    LiveGrievance.status.notin_(["Resolved", "Closed"]),
-                )
-            elif owner_user_id:
+            if owner_user_id:
                 own_query = db.query(LiveGrievance).filter(
                     LiveGrievance.citizen_user_id == owner_user_id,
                     LiveGrievance.status.notin_(["Resolved", "Closed"]),
@@ -1101,14 +1434,26 @@ def create_grievance_internal(
                     _lscore, _lm, loc_conflict, _lexp = rag_agent.pipeline.validate_location(new_inc, cand_inc)
                     if loc_conflict:
                         continue
+                    if cand.sensitive or cand.identity_hiding or pre_sensitive or pre_identity_hiding:
+                        # For sensitive tickets, only treat as a repeat if the actual complaint texts match closely,
+                        # never via generic category boilerplate templates.
+                        sim = rag_agent.pipeline.embedder.compute_similarity(
+                            complaint_raw,
+                            cand_text,
+                        )
+                        if sim >= 0.75:
+                            repeat_orig = cand
+                            break
+                        continue
                     is_generic_bucket = (
                         category_id in ("C028", "C029")
                         or cand.category_id in ("C028", "C029")
                         or new_inc.problem_type == "General Civic Issue"
                         or cand_inc.problem_type == "General Civic Issue"
+                        or is_vague_or_nonsense_text(complaint_raw, category_id=category_id, sensitive=pre_sensitive)
                     )
                     if is_generic_bucket:
-                        sim = rag_agent.pipeline.embedder.compute_similarity(english_text, cand_text)
+                        sim = rag_agent.pipeline.embedder.compute_similarity(complaint_raw, cand_text)
                     else:
                         sim = rag_agent.pipeline.embedder.compute_similarity(
                             new_inc.normalized_text or english_text,
@@ -1215,6 +1560,10 @@ def create_grievance_internal(
 
         policy_status = policy_res["policy_gate_status"]
         policy_reason = policy_res["policy_gate_reason"]
+        if taluka_missing:
+            policy_status = "HUMAN_REVIEW_REQUIRED"
+            taluka_prompt = "Taluka was not specified; please ask the citizen which taluka this complaint belongs to instead of defaulting to Nanded."
+            policy_reason = f"{policy_reason} | {taluka_prompt}" if policy_reason else taluka_prompt
         sensitive = policy_res["sensitive"] or pre_sensitive
         identity_hiding = policy_res["identity_hiding"] or pre_identity_hiding
         sla_days = policy_res["sla_days"]
@@ -1243,9 +1592,15 @@ def create_grievance_internal(
             auto_group_id = None
             suggested_group_id = None
             if not pre_sensitive:
+                effective_urgency_sens = resolve_rule_based_urgency(
+                    complaint_text=complaint_raw,
+                    model_urgency=intake_data.get("urgency", "MEDIUM"),
+                    category_id=category_id,
+                    sensitive=True,
+                )
                 priority_res = priority_scorer.score(
                     category_default_priority=start_severity,
-                    urgency=intake_data.get("urgency", "MEDIUM"),
+                    urgency=effective_urgency_sens,
                     sensitive=True,
                     complaint_text=english_text,
                     duplicate_count=0
@@ -1290,7 +1645,8 @@ def create_grievance_internal(
                 department_id=dept_id,
                 grievance_id=new_id,
                 db=db,
-                sensitive=is_protected_ticket
+                sensitive=is_protected_ticket,
+                allow_llm=False,
             )
             pm_explanation = pm_res.get("premortem_explanation")
             pm_actor = pm_res.get("premortem_actor")
@@ -1423,14 +1779,37 @@ def create_grievance_internal(
             sla_premortem_breach_count=pm_breach_count,
             sla_premortem_days_elapsed=pm_days_elapsed,
             dispute_count=0,
-            dispute_reason=None
+            dispute_reason=None,
+            spam_flagged=False,
+            spam_reason=None,
+            spam_rules=json.dumps(spam_res["rules_fired"]) if spam_res.get("rules_fired") else None,
+            abusive_language_flag=bool(spam_res.get("abusive_flag")),
         )
 
-        db.add(live_ticket)
-        db.commit()
-        db.refresh(live_ticket)
+        for _ins_attempt in range(3):
+            try:
+                live_ticket.grievance_id = new_id
+                db.add(live_ticket)
+                db.commit()
+                db.refresh(live_ticket)
+                new_id = live_ticket.grievance_id
+                break
+            except IntegrityError:
+                db.rollback()
+                new_id = allocate_next_grievance_id()
+        else:
+            raise HTTPException(status_code=503, detail="Database busy allocating grievance ID. Please retry.")
 
-        # Step 7: Audit Logs (Every agent step logged with AI_SYSTEM)
+        # Step 7: Audit Logs (Every agent step logged honestly: rule-based steps get engine tags; LLM only when Gemini succeeded)
+        from llm_gateway import FALLBACK_MODEL_TAG
+        intake_model = intake_data.get("_model_used") or FALLBACK_MODEL_TAG
+        if intake_data.get("_fallback_reason"):
+            get_llm_gateway().record_fallback_audit(
+                db=db,
+                grievance_id=new_id,
+                tool_action="INTAKE_LLM_FALLBACK",
+                reason=str(intake_data["_fallback_reason"]),
+            )
         AuditLogger.log(
             db=db,
             actor="AI_SYSTEM",
@@ -1438,8 +1817,22 @@ def create_grievance_internal(
             tool_action="INTAKE_CLASSIFICATION",
             policy_rule="DYNAMIC_CATEGORY_MAPPING",
             reasoning=f"Classified into category {category_id} ({category_name}). Confidence: {confidence}.",
-            confidence=confidence
+            confidence=round(float(confidence), 4) if confidence is not None else None,
+            risk_score=round(float(confidence), 4) if confidence is not None else None,
+            model=intake_model,
         )
+
+        if spam_res.get("abusive_flag"):
+            AuditLogger.log(
+                db=db,
+                actor="AI_SYSTEM",
+                grievance_id=new_id,
+                tool_action="ABUSE_LANGUAGE_FLAG",
+                policy_rule="SPAM_RULE_6_OFFICER_ABUSE_FLAG_ONLY",
+                reasoning=f"Abusive language aimed at officers detected ({spam_res.get('abusive_terms')}); flagged without blocking complaint.",
+                confidence=None,
+                model="spam-guard-v1",
+            )
 
         AuditLogger.log(
             db=db,
@@ -1453,7 +1846,10 @@ def create_grievance_internal(
                 f"agree: {evidence_data['agree_count']}/{len(similar_cases)}, failed: {evidence_data['failed_count']}, "
                 f"median_days: {evidence_data['median_days']}). Reasons: {'; '.join(evidence_data['reasons'])}"
             ),
-            confidence=confidence
+            confidence=round(float(evidence_data["score"]), 4),
+            risk_score=round(float(evidence_data["score"]), 4),
+            sample_size=len(retrieved_case_ids),
+            model="evidence-scorer-v1",
         )
 
         AuditLogger.log(
@@ -1463,10 +1859,11 @@ def create_grievance_internal(
             tool_action="POLICY_GATE_CHECK",
             policy_rule="SENSITIVE_IDENTITY_SAFETY_GATE",
             reasoning=f"Policy decision: {policy_status}. Reason: {policy_reason}. Sensitive: {sensitive}, Identity Hiding: {identity_hiding}.",
-            confidence=confidence
+            confidence=round(float(confidence), 4) if confidence is not None else None,
+            model="policy-gate-v1",
         )
 
-        if guard_res.get("by_precedent") or guard_res.get("by_keywords"):
+        if guard_res.get("by_precedent") or guard_res.get("by_keywords") or guard_res.get("triggered"):
             AuditLogger.log(
                 db=db,
                 actor="AI_SYSTEM",
@@ -1474,7 +1871,9 @@ def create_grievance_internal(
                 tool_action="SENSITIVITY_GUARD",
                 policy_rule="SENSITIVITY_SAFETY_NET",
                 reasoning=f"Sensitivity safety net triggered. Signals: {guard_res.get('signals', [])}. Matched terms: {guard_res.get('matched_terms', [])}.",
-                confidence=None
+                confidence=None,
+                risk_score=1.0 if guard_res.get("triggered") else 0.0,
+                model="sensitivity-guard-v1",
             )
 
         AuditLogger.log(
@@ -1484,7 +1883,10 @@ def create_grievance_internal(
             tool_action="SLA_PREDICTION",
             policy_rule="HISTORICAL_SLA_BREACH_PREDICTION",
             reasoning=f"SLA Due: {sla_calc['sla_due_date']} ({sla_days} days). Breach Risk: {sla_calc['sla_breach_risk']}. {delay_pred['reason']}",
-            confidence=None
+            confidence=None,
+            risk_score=round(float(sla_calc["risk"]), 4),
+            sample_size=sla_calc.get("sample_size"),
+            model="sla-empirical-v1",
         )
 
         AuditLogger.log(
@@ -1494,11 +1896,14 @@ def create_grievance_internal(
             tool_action="PRIORITY_SCORE",
             policy_rule="EXPLAINABLE_MULTI_FACTOR_PRIORITY",
             reasoning=f"Priority {priority_res['label']} (score: {priority_res['score']}). Parts: {priority_res['parts']}. Reasons: {'; '.join(priority_res['reasons'])}",
-            confidence=None
+            confidence=round(float(priority_res["score"]), 4),
+            risk_score=round(float(priority_res["score"]), 4),
+            model="priority-scorer-v1",
         )
 
         if not (sensitive or identity_hiding) and match_res.get("decision") in ("MATCH", "REVIEW"):
             target_group = auto_group_id or suggested_group_id
+            m_conf = round(float(match_res["confidence"]), 4)
             AuditLogger.log(
                 db=db,
                 actor="AI_SYSTEM",
@@ -1506,7 +1911,9 @@ def create_grievance_internal(
                 tool_action="INCIDENT_CLUSTER_EVALUATION",
                 policy_rule="MULTILINGUAL_MULTI_STAGE_INCIDENT_MATCH",
                 reasoning=f"Incident decision: {match_res['decision_type']} for group {target_group} (confidence: {match_res['confidence']}). {match_res.get('reason', '')}",
-                confidence=match_res["confidence"]
+                confidence=m_conf,
+                risk_score=m_conf,
+                model="incident-matcher-v1",
             )
 
         # Step 8: Autonomous Action Execution (Feature 06: Assignment, Webhook Dispatch & Notifications)
@@ -1514,12 +1921,15 @@ def create_grievance_internal(
             from agents.action_agent import ActionAgent
             action_agent = ActionAgent()
             if live_ticket.resolution_text and detected_lang in ("mr", "hi"):
-                live_ticket.resolution_text = action_agent.localize_message(live_ticket.resolution_text, detected_lang)
+                live_ticket.resolution_text = action_agent.localize_message(
+                    live_ticket.resolution_text, detected_lang, allow_llm=False
+                )
                 db.commit()
             action_agent.execute_for_grievance(
                 db=db,
                 grievance_id=new_id,
-                language=detected_lang
+                language=detected_lang,
+                allow_llm=False,
             )
         except Exception as e:
             print(f"[ActionAgent] Execution note for {new_id}: {e}")
@@ -1693,6 +2103,29 @@ def assign_grievance(
         reasoning=f"Reassigned from {old_dept} to {ticket.department_id} by {current_user.name}. SLA Tier: {ticket.sla_alert_tier}. Note: {payload.officer_notes or 'None'}.",
         confidence=1.0
     )
+
+    try:
+        from agents.action_agent import ActionAgent
+        act_agent = ActionAgent()
+        act_agent.ensure_tables()
+        dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()
+        cat_obj = db.query(Category).filter(Category.category_id == ticket.category_id).first()
+        assignee_name = (
+            (cat_obj.default_assignee if cat_obj and cat_obj.default_assignee else None)
+            or (f"{dept_obj.department_name} - Duty Officer" if dept_obj else "Department Duty Officer")
+        )
+        eff_lang = (getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en").strip().lower()
+        act_agent.send_status_notifications(
+            db=db,
+            ticket=ticket,
+            dept_obj=dept_obj,
+            assignee=assignee_name,
+            event_type="DEPARTMENT_REASSIGNED",
+            language=eff_lang,
+            allow_llm=False,
+        )
+    except Exception as notif_err:
+        print(f"[Main] Reassignment notification note: {notif_err}")
 
     return ticket
 
@@ -1937,6 +2370,258 @@ def update_status(
         confidence=1.0
     )
 
+    return ticket
+
+
+def _reprocess_released_ticket(db: Session, ticket: LiveGrievance) -> LiveGrievance:
+    """Re-run intake/category/policy/SLA/action pipeline in-place when a spam-flagged ticket is cleared."""
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    raw_txt = (ticket.original_text or ticket.complaint_text or "").strip()
+    intake_data = intake_agent.process_intake(text=raw_txt, language_hint=ticket.detected_language, db=db)
+    detected_lang = (intake_data.get("detected_language") or ticket.detected_language or "en").strip().lower()
+    english_text = raw_txt if detected_lang == "en" else (intake_data.get("description") or raw_txt)
+    cat_id = ticket.category_id if ticket.category_id not in (None, "", "C029") else (intake_data.get("category_id_suggestion") or "C029")
+    cat_obj = db.query(Category).filter(Category.category_id == cat_id).first()
+    if has_bribery_signal(raw_txt):
+        all_cats = [
+            {"category_id": c.category_id, "category": c.category, "subcategory": c.subcategory,
+             "responsible_department_id": c.responsible_department_id, "responsible_department": c.responsible_department,
+             "sensitive": c.sensitive, "identity_hiding": c.identity_hiding}
+            for c in db.query(Category).all()
+        ]
+        corr = resolve_corruption_category(all_cats)
+        if corr:
+            cat_id = corr["category_id"]
+            cat_obj = db.query(Category).filter(Category.category_id == cat_id).first()
+
+    similar_cases = rag_agent.retrieve_similar_cases(english_text, n_results=3, db=db)
+    evidence_data = rag_agent.compute_evidence(similar_cases, cat_id)
+    guard_res = assess_sensitivity(
+        text=raw_txt,
+        category_sensitive=bool(cat_obj and cat_obj.sensitive),
+        intake_sensitive=bool(intake_data.get("sensitive_flag")),
+        intake_identity_hiding=bool(intake_data.get("identity_hiding_flag")),
+        similar_cases=similar_cases,
+    )
+    confidence = float(intake_data.get("ai_confidence") or 0.90)
+    taluka = (ticket.broad_location_taluka if ticket.broad_location_taluka not in (None, "", "Unspecified") else None) or intake_data.get("broad_location_taluka") or "Nanded"
+    locality = (ticket.broad_location_locality if ticket.broad_location_locality not in (None, "", "Unspecified") else None) or intake_data.get("broad_location_locality") or "District Area"
+    policy_res = policy_agent.evaluate(
+        category_id=cat_id,
+        ai_confidence=confidence,
+        complaint_text=english_text,
+        citizen_name=ticket.citizen_name,
+        citizen_contact=ticket.citizen_contact,
+        db=db,
+        evidence=evidence_data,
+        guard_triggered=guard_res.get("triggered"),
+        guard_signals=guard_res.get("signals"),
+        force_identity_hiding=bool(guard_res.get("triggered")),
+        locality=locality,
+    )
+    is_vague = is_vague_or_nonsense_text(raw_txt, category_id=cat_id, sensitive=policy_res["sensitive"])
+    eff_urgency = resolve_rule_based_urgency(raw_txt, model_urgency=intake_data.get("urgency"), category_id=cat_id, sensitive=policy_res["sensitive"])
+    prio_res = priority_scorer.score(
+        category_default_priority="MEDIUM" if is_vague else (cat_obj.default_priority if cat_obj else "MEDIUM"),
+        urgency=eff_urgency,
+        sensitive=policy_res["sensitive"],
+        complaint_text=raw_txt if is_vague else english_text,
+    )
+    sla_calc = sla_predictor.calculate_sla(
+        submission_date_str=ticket.submission_date or now_str,
+        sla_days=policy_res["sla_days"],
+        category_id=cat_id,
+        taluka=taluka,
+        department_id=policy_res["department_id"],
+        sensitive=bool(policy_res["sensitive"] or policy_res["identity_hiding"]),
+    )
+
+    ticket.complaint_text = policy_res["masked_text"]
+    ticket.original_text = policy_agent.mask_pii(raw_txt, citizen_name=ticket.citizen_name, citizen_contact=ticket.citizen_contact, locality=locality)["masked_text"] if policy_res["identity_hiding"] else raw_txt
+    ticket.original_complaint_text = ticket.original_text
+    ticket.detected_language = detected_lang
+    ticket.original_language = detected_lang
+    ticket.category_id = cat_id
+    ticket.category = cat_obj.category if cat_obj else "District Coordination"
+    ticket.subcategory = cat_obj.subcategory if cat_obj else "General Civic Issue"
+    ticket.department_id = policy_res["department_id"]
+    ticket.broad_location_taluka = taluka
+    ticket.broad_location_locality = locality
+    ticket.sensitive = bool(policy_res["sensitive"])
+    ticket.identity_hiding = bool(policy_res["identity_hiding"])
+    ticket.citizen_name = policy_res["masked_name"]
+    ticket.citizen_contact = policy_res["masked_contact"]
+    ticket.priority = prio_res["label"]
+    ticket.sla_days = policy_res["sla_days"]
+    ticket.sla_due_date = sla_calc["sla_due_date"]
+    ticket.sla_breach_risk = sla_calc["sla_breach_risk"]
+    ticket.sla_risk_score = sla_calc["risk"]
+    ticket.sla_alert_tier = sla_calc["alert_tier"]
+    ticket.ai_confidence = confidence
+    ticket.policy_gate_status = policy_res["policy_gate_status"]
+    ticket.policy_gate_reason = policy_res["policy_gate_reason"]
+    ticket.ai_summary = (
+        f"Confidential {ticket.category} grievance held for mandatory human review."
+        if (ticket.sensitive or ticket.identity_hiding)
+        else english_text[:250]
+    )
+    ticket.status = "In Progress" if policy_res["policy_gate_status"] == "AUTO_ROUTED" else "Pending Review"
+    ticket.spam_flagged = False
+    ticket.spam_reason = None
+    db.commit()
+    db.refresh(ticket)
+
+    try:
+        from agents.action_agent import ActionAgent
+        ActionAgent().execute_for_grievance(db=db, grievance_id=ticket.grievance_id, language=detected_lang, allow_llm=False)
+        db.refresh(ticket)
+    except Exception:
+        pass
+    return ticket
+
+
+@app.patch("/api/grievances/{grievance_id}/resubmit", response_model=GrievanceOut)
+def resubmit_flagged_grievance(
+    grievance_id: str,
+    payload: SpamResubmitRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen")),
+):
+    """Citizen edits and resubmits a 'Flagged - Spam Review' ticket using the same grievance_id."""
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Live grievance not found")
+    ch = hash_contact(current_user.phone)
+    owns = (ticket.citizen_user_id == current_user.user_id) or (ch and ticket.citizen_contact_hash == ch)
+    if not owns:
+        raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
+    if ticket.status != "Flagged - Spam Review" and not ticket.spam_flagged:
+        raise HTTPException(status_code=400, detail="Only tickets flagged for spam review can be resubmitted.")
+
+    new_text = (payload.complaint_text or "").strip()
+    if payload.broad_location_taluka:
+        ticket.broad_location_taluka = payload.broad_location_taluka.strip()
+    if payload.broad_location_locality:
+        ticket.broad_location_locality = payload.broad_location_locality.strip()
+    if payload.category_id:
+        ticket.category_id = payload.category_id.strip()
+
+    spam_res = evaluate_spam_and_abuse(
+        new_text,
+        db=db,
+        citizen_user_id=current_user.user_id,
+        citizen_contact_hash=ch,
+        check_flood=False,  # Editing an existing ticket does not consume flood budget
+    )
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    if spam_res["is_spam"]:
+        ticket.complaint_text = new_text or "[EMPTY_SUBMISSION]"
+        ticket.original_text = ticket.complaint_text
+        ticket.original_complaint_text = ticket.complaint_text
+        ticket.spam_flagged = True
+        ticket.spam_reason = spam_res["reason"]
+        ticket.spam_rules = json.dumps(spam_res["rules_fired"])
+        ticket.abusive_language_flag = bool(spam_res["abusive_flag"])
+        ticket.policy_gate_reason = f"Flagged - Spam Review: {spam_res['reason']}"
+        db.commit()
+        db.refresh(ticket)
+        AuditLogger.log(
+            db=db,
+            actor="CITIZEN",
+            grievance_id=grievance_id,
+            tool_action="CITIZEN_SPAM_RESUBMIT_FLAGGED",
+            policy_rule=",".join(spam_res["rules_fired"]),
+            reasoning=f"Citizen edited and resubmitted, still flagged: {spam_res['reason']}",
+            confidence=1.0,
+            model=None,
+        )
+        out_obj = GrievanceOut.model_validate(ticket)
+        out_obj.message = f"Edited submission is still flagged: {spam_res['reason']}"
+        return out_obj
+
+    ticket.complaint_text = new_text
+    ticket.original_text = new_text
+    ticket.original_complaint_text = new_text
+    ticket.abusive_language_flag = bool(spam_res["abusive_flag"])
+    db.commit()
+    ticket = _reprocess_released_ticket(db, ticket)
+
+    AuditLogger.log(
+        db=db,
+        actor="CITIZEN",
+        grievance_id=grievance_id,
+        tool_action="CITIZEN_SPAM_RESUBMIT_CLEARED",
+        policy_rule="SPAM_EDIT_RESUBMIT_PASSED",
+        reasoning=f"Citizen edited and resubmitted flagged ticket; cleared spam review into status '{ticket.status}'.",
+        confidence=None,
+        model=None,
+    )
+    try:
+        db.add(ComplaintStatusHistory(
+            grievance_id=grievance_id,
+            previous_status="Flagged - Spam Review",
+            new_status=ticket.status,
+            stage_name="Citizen Edited & Resubmitted",
+            description="Citizen updated grievance details and cleared spam review.",
+            updated_by=current_user.name or "Citizen",
+            updated_by_role="CITIZEN",
+            department_id=ticket.department_id,
+            timestamp=now_str,
+            is_public=True,
+        ))
+        db.commit()
+    except Exception:
+        db.rollback()
+    return ticket
+
+
+@app.post("/api/grievances/{grievance_id}/release-spam", response_model=GrievanceOut)
+def release_flagged_spam(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin")),
+):
+    """Officer or Admin releases a 'Flagged - Spam Review' ticket into the active processing queue."""
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Live grievance not found")
+    if current_user.role == "officer":
+        if not current_user.department_id or ticket.department_id != current_user.department_id:
+            raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
+    if ticket.status != "Flagged - Spam Review" and not ticket.spam_flagged:
+        raise HTTPException(status_code=400, detail="Ticket is not flagged for spam review.")
+
+    prev_reason = ticket.spam_reason or "Flagged - Spam Review"
+    ticket = _reprocess_released_ticket(db, ticket)
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    AuditLogger.log(
+        db=db,
+        actor="HUMAN_OFFICER",
+        grievance_id=grievance_id,
+        tool_action="OFFICER_RELEASE_SPAM",
+        policy_rule="HUMAN_SPAM_RELEASE_OVERRIDE",
+        reasoning=f"Officer {current_user.name} released ticket from spam review (prior reason: {prev_reason}) -> status '{ticket.status}'.",
+        confidence=None,
+        model=None,
+    )
+    try:
+        db.add(ComplaintStatusHistory(
+            grievance_id=grievance_id,
+            previous_status="Flagged - Spam Review",
+            new_status=ticket.status,
+            stage_name="Released from Spam Review",
+            description=f"Released by {current_user.name} for departmental processing.",
+            updated_by=current_user.name,
+            updated_by_role="OFFICER",
+            department_id=ticket.department_id,
+            timestamp=now_str,
+            is_public=True,
+        ))
+        db.commit()
+    except Exception:
+        db.rollback()
     return ticket
 
 
@@ -2313,8 +2998,8 @@ def dispatch_work_order(
     work_order_id = f"WO-{uuid.uuid4().hex[:8].upper()}"
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    model_name = get_gemini_model()
-    conf = 0.95
+    model_name = "action-webhook-v1"
+    conf = None
     sla_risk = None
     sla_sample = None
     if request.payload and isinstance(request.payload, dict):
@@ -2615,9 +3300,10 @@ def run_sla_scheduler(
     De-duplicates alerts (only fires when tier gets worse).
     Fires mock webhooks via /api/work-orders and logs AI_SYSTEM audit events.
     """
+    _auto_close_expired_confirmations(db)
     result = sla_predictor.evaluate_and_escalate_live_tickets(
         db=db,
-        webhook_dispatcher=dispatch_work_order
+        webhook_dispatcher=dispatch_sla_escalation_via_action_agent
     )
     return result
 
@@ -3117,9 +3803,12 @@ def developer_reset_database(
 
 @app.get("/api/health")
 def health_check():
+    llm_health = get_llm_gateway().get_health_status()
     return {
         "status": "healthy",
         "service": "District Grievance AI",
+        "llm_state": llm_health["state"],
+        "llm_details": llm_health,
         "timestamp": datetime.now().isoformat()
     }
 

@@ -116,7 +116,7 @@ PROBLEM_DEFINITIONS = {
             "खड्डा", "खड्डे", "खड्ड्या", "गड्ढा", "गड्ढे", "गड्ढों", "pothole", "potholes",
             "रस्ता तुटला", "सड़क खराब", "सड़क टूटी", "broken road", "damaged road", "cave-in",
             "डामर", "तडे", "गिट्टी", "खड्ड्यांमुळे", "crater", "road surface", "bad road",
-            "broken surface", "damaged", "khadda", "khadde", "khaddya", "gaddha", "gaddhe",
+            "broken surface", "bad road", "khadda", "khadde", "khaddya", "gaddha", "gaddhe",
             "rasta", "rastyavar", "sadak", "रास्ते", "बाइक सवार गिर", "गिर रहे", "फिसल रहे",
             "घसरली", "दुचाकी घसरली", "skidding", "skid"
         ],
@@ -165,7 +165,7 @@ PROBLEM_DEFINITIONS = {
             "garbage dump", "waste accumulation", "trash", "uncollected waste", "dustbin overflow",
             "garbage pile", "trash pile", "uncollected trash", "waste", "rubbish", "litter",
             "garbage mound", "dump", "garbage accumulated", "waste accumulated", "कचरा साचला",
-            "कचरा जमा झाला", "कचरा जमा", "कूड़ा जमा", "garbage", "कचऱ्याची"
+            "कचरा जमा झाला", "कचरा जमा", "कूड़ा जमा", "garbage", "कचऱ्याची", "कचऱ्या", "ढीग", "साचला"
         ],
         "subtypes": {
             "garbage_dump": ["कचरा", "कूड़ा", "कचरा ढीग", "garbage", "trash", "pile", "mound"],
@@ -299,7 +299,7 @@ class StructuredIncident(BaseModel):
     problem_type: str = "General Grievance"
     problem_subtype: Optional[str] = None
     district: str = "Nanded"
-    taluka: str = "Nanded"
+    taluka: Optional[str] = None
     locality: Optional[str] = None
     landmark: Optional[str] = None
     street_road: Optional[str] = None
@@ -310,27 +310,121 @@ class StructuredIncident(BaseModel):
     normalized_text: str = ""
 
 
+_MR_DEVANAGARI_STRONG = {
+    "आहे", "आहेत", "नाही", "नाहीत", "झाला", "झाली", "झाले", "पडला", "पडली", "पडले",
+    "फुटली", "फुटला", "फुटले", "तुटली", "तुटला", "तुटले", "येत", "येतोय", "येतेय", "होत",
+    "होतोय", "आमच्या", "माझ्या", "तुमच्या", "त्यांनी", "येथील", "येथे", "जवळ", "समोर", "मध्ये",
+    "रस्त्यावर", "रस्ता", "खड्डा", "खड्डे", "दवाखाना", "रुग्णालय", "शाळा", "लाच", "मागितली",
+    "तक्रार", "लवकर", "करा", "करावी", "करावे", "तात्काळ", "घसरून", "पथदिवे", "दिवा", "वीज",
+    "कचरा", "दुर्गंधी", "गटार", "साचला", "साचले", "पाणी", "पाण्याची", "गळती",
+}
+_HI_DEVANAGARI_STRONG = {
+    "है", "हैं", "था", "थी", "थे", "हुआ", "हुई", "हुए", "नहीं", "गया", "गई", "गए",
+    "रहा", "रही", "रहे", "में", "पर", "से", "को", "का", "की", "के", "लिए", "वाला",
+    "वाली", "वाले", "हमारा", "हमारे", "हमारी", "मेरा", "मेरे", "मेरी", "यहाँ", "वहाँ",
+    "पास", "सामने", "सड़क", "गड्ढा", "गड्ढे", "बिजली", "खंभा", "अस्पताल", "स्कूल", "कूड़ा",
+    "रिश्वत", "मांगी", "शिकायत", "तुरंत", "करें", "कीजिए", "करो", "चाहिए", "होता", "होती",
+    "बड़ा", "बड़ी", "बहुत", "गिर", "खराब", "पानी", "टूटा", "टूटी", "फूटी", "नाली",
+}
+
+_MR_ROMAN_STRONG = {
+    "aahe", "ahe", "aahet", "ahet", "naahi", "nahiye", "zala", "zhala", "zali", "zhali",
+    "zale", "zhale", "padla", "padli", "padle", "futla", "futli", "futle", "tutla", "tutli",
+    "tutle", "yetoy", "yetey", "yete", "hotoy", "hotey", "hote", "karava", "karave", "karavi",
+    "kara", "kela", "keli", "kele", "dila", "dili", "magitli", "magitla", "sanga", "bagha",
+    "lava", "amchya", "aamchya", "majhya", "tumchya", "tyanni", "tyancha", "yethil", "yethe",
+    "ithe", "tithe", "javal", "jawal", "samor", "pashi", "madhe", "madhye", "pasun", "mhanun",
+    "khup", "khoop", "motha", "mothi", "mothe", "khadda", "khadde", "rasta", "rastyavar",
+    "rastyawar", "gallit", "durgandhi", "gatar", "pathdive", "pathdiva", "diwa", "veej",
+    "laach", "lach", "davakhana", "dawakhan", "takrar", "krupaya", "tatkal", "lavkar",
+    "apghat", "banda", "basla", "basli", "sachla", "sachli", "ghasrun", "vaahatuk", "vahatuk",
+}
+_HI_ROMAN_STRONG = {
+    "hai", "hain", "tha", "thi", "hua", "hui", "nahin", "nhi", "gaya",
+    "gayi", "gaye", "raha", "rahi", "rahe", "karo", "kijiye", "kariye", "karna", "karvao",
+    "karwayein", "karwai", "pada", "padi", "tuta", "tuti", "toota", "tooti", "phuta", "phuti",
+    "bahta", "behta", "beh", "gir", "gira", "aata", "aati", "aaya", "chahiye", "lagta",
+    "maangi", "manga", "mang", "batao", "dekho", "mein", "humare", "hamare", "humara",
+    "hamara", "mera", "mere", "meri", "unke", "unka", "yahan", "wahan", "paas", "saamne",
+    "samne", "peeche", "upar", "neeche", "liye", "wala", "wali", "wale", "bahut", "zyada",
+    "bada", "badi", "bade", "sadak", "gaddha", "gaddhe", "bijli", "khamba", "khambe",
+    "naali", "nali", "mohalle", "mohalla", "gandagi", "badbu", "aspatal", "dawakhana",
+    "rishwat", "shikayat", "turant", "kripaya", "kripya", "jaldi", "abhi", "kyun", "kya",
+    "theek", "thik", "kharab", "bandh",
+}
+_SHARED_INDIC_ROMAN = {"nahi", "paani", "pani", "kachra", "gali", "paisa", "paise"}
+_HI_ROMAN_LIGHT = {"ka", "ki", "ke", "ko", "se", "pe", "par", "me"}
+_MR_ROMAN_LIGHT = {"var", "war", "la", "chya", "kade"}
+
+
 def detect_language(text: str) -> str:
-    """Accurately detects Marathi (mr), Hindi (hi), or English (en)."""
+    """Accurately detects Marathi (mr), Hindi (hi), or English (en) across Devanagari, Romanized, and code-mixed text."""
     if not text:
         return "en"
+
     has_devanagari = any("\u0900" <= c <= "\u097F" for c in text)
-    if not has_devanagari:
+    if has_devanagari:
+        mr_score = 0.0
+        hi_score = 0.0
+        if "ळ" in text:
+            mr_score += 3.0
+        dev_tokens = re.findall(r"[\u0900-\u097F]+", text)
+        for tok in dev_tokens:
+            if tok in _MR_DEVANAGARI_STRONG:
+                mr_score += 2.0
+            if tok in _HI_DEVANAGARI_STRONG:
+                hi_score += 2.0
+            if tok.endswith(("वर", "मध्ये", "च्या", "ला", "तून", "कडे", "पासून")) and len(tok) > 3:
+                mr_score += 1.0
+        if hi_score == 0 and mr_score == 0:
+            for w in _MR_DEVANAGARI_STRONG:
+                if w in text:
+                    mr_score += 1.0
+            for w in _HI_DEVANAGARI_STRONG:
+                if w in text:
+                    hi_score += 1.0
+        return "hi" if hi_score > mr_score else "mr"
+
+    # Romanized / code-mixed (Latin script)
+    tokens = re.findall(r"[a-zA-Z]+", text.lower())
+    if not tokens:
         return "en"
 
-    marathi_markers = [
-        "आहे", "आहेत", "पडला", "झाला", "झाली", "झाले", "करा", "होत", "नाही",
-        "रस्त्यावर", "खड्डा", "रुग्णालय", "दवाखाना", "ळ", "पाणी", "तुटले", "घसरून", "जवळ"
-    ]
-    hindi_markers = [
-        "है", "हैं", "में", "का", "की", "के", "पर", "से", "नहीं", "गया", "गई",
-        "बड़ा", "गड्ढा", "सड़क", "बहुत", "कृपया", "अस्पताल", "पानी", "गिर", "पास"
-    ]
+    mr_strong = 0.0
+    hi_strong = 0.0
+    mr_light = 0.0
+    hi_light = 0.0
+    shared = 0
 
-    mr_score = sum(1 for w in marathi_markers if w in text)
-    hi_score = sum(1 for w in hindi_markers if w in text)
+    for tok in tokens:
+        if tok in _MR_ROMAN_STRONG:
+            mr_strong += 2.0
+        if tok in _HI_ROMAN_STRONG:
+            hi_strong += 2.0
+        if tok in _SHARED_INDIC_ROMAN:
+            shared += 1
+        if tok in _MR_ROMAN_LIGHT:
+            mr_light += 1.0
+        if tok in _HI_ROMAN_LIGHT:
+            hi_light += 1.0
+        # Attached Marathi romanized postpositions (e.g., rastyavar, schoolmadhe, hospitaljaval)
+        if len(tok) > 5 and tok.endswith(("var", "war", "madhe", "madhye", "javal", "chya")):
+            mr_strong += 1.5
 
-    return "hi" if hi_score > mr_score else "mr"
+    # Only include light postpositions when corroborated by another Indic/postposition signal
+    mr_total = mr_strong + shared + (mr_light if (mr_strong > 0 or shared > 0 or mr_light >= 2) else 0.0)
+    hi_total = hi_strong + shared + (hi_light if (hi_strong > 0 or shared > 0 or hi_light >= 2) else 0.0)
+
+    if max(mr_total, hi_total) < 2.0:
+        return "en"
+    if mr_total == hi_total:
+        # Tie-breaker on light postpositions or strong markers
+        if mr_strong + mr_light > hi_strong + hi_light:
+            return "mr"
+        if hi_strong + hi_light > mr_strong + mr_light:
+            return "hi"
+        return "mr"
+    return "mr" if mr_total > hi_total else "hi"
 
 
 def extract_structured_incident(
@@ -347,12 +441,17 @@ def extract_structured_incident(
     lowered = text.lower()
     lang = language_hint or detect_language(text)
 
-    # 1. Detect Taluka
-    detected_taluka = "Nanded"
+    # 1. Detect Taluka (strictly no silent "Nanded" default when omitted)
+    detected_taluka: Optional[str] = None
     for taluka_key, canonical_taluka in TALUKA_MAPPINGS.items():
-        if taluka_key in lowered:
-            detected_taluka = canonical_taluka
-            break
+        if any("\u0900" <= ch <= "\u097F" for ch in taluka_key):
+            if taluka_key in lowered:
+                detected_taluka = canonical_taluka
+                break
+        else:
+            if re.search(rf"\b{re.escape(taluka_key)}\b", lowered):
+                detected_taluka = canonical_taluka
+                break
 
     # 2. Detect Locality
     detected_locality = None
@@ -456,8 +555,9 @@ def extract_structured_incident(
         loc_part.append(f"on {detected_road}")
     if detected_locality:
         loc_part.append(f"in {detected_locality}")
-    loc_part.append(f"{detected_taluka} Taluka")
-    loc_str = " ".join(loc_part)
+    if detected_taluka:
+        loc_part.append(f"{detected_taluka} Taluka")
+    loc_str = " ".join(loc_part) if loc_part else "location unspecified"
 
     attrs_str = ", ".join(attributes).replace("_", " ") if attributes else "incident reported"
     normalized_desc = f"{category_name}: {problem_type} ({problem_subtype or 'reported issue'}) located {loc_str}. Attributes: {attrs_str}."

@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import uuid
+import logging
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException
@@ -97,9 +98,14 @@ def chat_message(
         return turn_result
     except HTTPException:
         raise
-    except Exception as e:
-        print(f"[ChatbotRoute] Turn error: {e}")
-        raise HTTPException(status_code=500, detail=f"Chat processing error: {str(e)}")
+    except HTTPException:
+        raise
+    except Exception:
+        logging.getLogger("samadhanai.chatbot").exception("Error in /api/chatbot/message")
+        raise HTTPException(
+            status_code=500,
+            detail="The assistant hit a temporary error processing your message. Please retry in a moment."
+        )
 
 
 @router.get("/session/{session_id}")

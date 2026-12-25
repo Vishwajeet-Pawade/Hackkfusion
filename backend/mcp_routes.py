@@ -10,14 +10,15 @@ from pydantic import BaseModel
 from typing import Optional
 import json
 import uuid
+import logging
 
 from database import get_db
-from models import LiveGrievance
-from agents import RAGDuplicateAgent
+from models import LiveGrievance, User
+from agents import get_shared_rag_agent
 from auth import AuthPrincipal, require_roles, require_roles_or_mcp_service
 
 router = APIRouter(prefix="/api/mcp", tags=["MCP"])
-rag_agent = RAGDuplicateAgent()
+rag_agent = get_shared_rag_agent()
 
 # ─── Request Schemas ──────────────────────────────────────────────────────────
 
@@ -34,7 +35,11 @@ class CheckDuplicateRequest(BaseModel):
 # ─── Endpoints ────────────────────────────────────────────────────────────────
 
 @router.post("/search-similar")
-def search_similar_cases(req: SearchSimilarRequest, db: Session = Depends(get_db)):
+def search_similar_cases(
+    req: SearchSimilarRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles_or_mcp_service("citizen", "officer", "admin", "developer")),
+):
     """
     RAG: search top-k similar historical cases.
     Called by MCP server when Gemini needs supporting evidence.
@@ -43,12 +48,22 @@ def search_similar_cases(req: SearchSimilarRequest, db: Session = Depends(get_db
     try:
         cases = rag_agent.retrieve_similar_cases(req.complaint_text, n_results=req.n_results)
         return {"similar_cases": cases, "count": len(cases)}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logging.getLogger("samadhanai.mcp").exception("Error in /api/mcp/search-similar")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to search similar cases right now. Please retry shortly."
+        )
 
 
 @router.post("/check-duplicate")
-def check_duplicate(req: CheckDuplicateRequest, db: Session = Depends(get_db)):
+def check_duplicate(
+    req: CheckDuplicateRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles_or_mcp_service("citizen", "officer", "admin", "developer")),
+):
     """
     Duplicate detection: 9-stage incident matching pipeline.
     Called by MCP server on every new complaint submission.
@@ -71,8 +86,14 @@ def check_duplicate(req: CheckDuplicateRequest, db: Session = Depends(get_db)):
             "evidence": match_res.get("evidence", {}),
             "reason": match_res.get("reason", "")
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logging.getLogger("samadhanai.mcp").exception("Error in /api/mcp/check-duplicate")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to check duplicate grievances right now. Please retry shortly."
+        )
 
 
 @router.get("/cluster-report")
@@ -112,7 +133,7 @@ def get_cluster_report(
             languages = set()
             issue_summary = ""
             for m in members:
-                lang = _detect_language(m.complaint_text or "")
+                lang = m.detected_language or _detect_language(m.original_text or m.complaint_text or "")
                 languages.add(lang)
                 if not issue_summary and m.ai_summary:
                     issue_summary = m.ai_summary
@@ -133,8 +154,14 @@ def get_cluster_report(
             enriched.append(cluster)
 
         return {"clusters": enriched, "total": len(enriched)}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logging.getLogger("samadhanai.mcp").exception("Error in /api/mcp/cluster-report")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate cluster report right now. Please retry shortly."
+        )
 
 
 @router.get("/cluster-members/{incident_group_id}")
@@ -159,6 +186,12 @@ def get_cluster_members(
                 raise HTTPException(status_code=403, detail="Officer has no assigned department.")
             q_mem = q_mem.filter(LiveGrievance.department_id == current_user.department_id)
         members = q_mem.order_by(LiveGrievance.submission_date).all()
+        user_ids = {m.citizen_user_id for m in members if getattr(m, "citizen_user_id", None)}
+        users_by_id = (
+            {u.user_id: u for u in db.query(User).filter(User.user_id.in_(user_ids)).all()}
+            if user_ids else {}
+        )
+        is_mcp_service = isinstance(current_user, AuthPrincipal) and current_user.role == "mcp_service"
 
         result = []
         TALUKA_CENTERS = {
@@ -174,7 +207,13 @@ def get_cluster_members(
         }
 
         for idx, m in enumerate(members):
-            lang = _detect_language(m.complaint_text or "")
+            lang = m.detected_language or _detect_language(m.original_text or m.complaint_text or "")
+            linked_user = users_by_id.get(m.citizen_user_id) if getattr(m, "citizen_user_id", None) else None
+            c_name = m.citizen_name or (linked_user.name if linked_user else None)
+            c_contact = m.citizen_contact or (linked_user.phone if linked_user else None)
+            if is_mcp_service:
+                c_name = "[MASKED_CITIZEN]"
+                c_contact = "[MASKED_CONTACT]"
 
             # Ensure distinct coordinates so pins never overlap or default to 0
             lat = m.gps_latitude
@@ -192,11 +231,19 @@ def get_cluster_members(
 
             result.append({
                 "grievance_id":           m.grievance_id,
+                "citizen_name":           c_name,
+                "citizen_contact":        c_contact,
                 "language":               lang,
+                "detected_language":      lang,
                 "complaint_text":         m.complaint_text,
+                "original_text":          m.original_text,
+                "original_complaint_text": m.original_complaint_text,
                 "ai_summary":             m.ai_summary,
                 "category":               m.category,
                 "subcategory":            m.subcategory,
+                "department_id":          m.department_id,
+                "incident_group_id":      m.incident_group_id,
+                "suggested_incident_id":  m.suggested_incident_id,
                 "district":               m.district or "Nanded",
                 "broad_location_taluka":  m.broad_location_taluka or "Nanded",
                 "broad_location_locality":m.broad_location_locality or "District Area",
@@ -207,6 +254,11 @@ def get_cluster_members(
                 "submission_date":        m.submission_date,
                 "status":                 m.status,
                 "priority":               m.priority,
+                "sla_days":               m.sla_days,
+                "sensitive":              bool(m.sensitive),
+                "identity_hiding":        bool(m.identity_hiding),
+                "stars":                  m.stars,
+                "repeat_count":           m.repeat_count,
                 "sentiment":              m.sentiment,
                 "ai_confidence":          m.ai_confidence,
                 "policy_gate_status":     m.policy_gate_status,
@@ -229,8 +281,14 @@ def get_cluster_members(
             "summary": cluster_summary,
             "members": result
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logging.getLogger("samadhanai.mcp").exception("Error in /api/mcp/cluster-members")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to load cluster members right now. Please retry shortly."
+        )
 
 
 # ─── New MCP Grievance Tracking & Verification Tools ─────────────────────────
@@ -269,7 +327,13 @@ def _assert_mcp_non_sensitive(db: Session, grievance_id: str) -> LiveGrievance:
     return ticket
 
 @router.get("/complaints/{grievance_id}/timeline")
-def get_complaint_timeline_mcp(grievance_id: str, db: Session = Depends(get_db)):
+def get_complaint_timeline_mcp(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(
+        require_roles_or_mcp_service("citizen", "officer", "admin", "developer", unauth_status_code=403)
+    ),
+):
     """MCP Tool: Retrieves the public lifecycle timeline for a non-sensitive grievance."""
     _assert_mcp_non_sensitive(db, grievance_id)
     from timeline_routes import get_complaint_timeline
@@ -280,7 +344,13 @@ def get_complaint_timeline_mcp(grievance_id: str, db: Session = Depends(get_db))
     return events
 
 @router.get("/complaints/{grievance_id}/tracking")
-def get_complaint_tracking_details(grievance_id: str, db: Session = Depends(get_db)):
+def get_complaint_tracking_details(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(
+        require_roles_or_mcp_service("citizen", "officer", "admin", "developer", unauth_status_code=403)
+    ),
+):
     """MCP Tool: Retrieves masked tracking details, SLA status, and receipt metadata."""
     _assert_mcp_non_sensitive(db, grievance_id)
     from receipt_generator import get_receipt_data
@@ -299,7 +369,10 @@ def get_complaint_tracking_details(grievance_id: str, db: Session = Depends(get_
     }
 
 @router.post("/validate-complaint")
-def validate_complaint_details(req: ValidateComplaintRequest):
+def validate_complaint_details(
+    req: ValidateComplaintRequest,
+    current_user: AuthPrincipal = Depends(require_roles_or_mcp_service("citizen", "officer", "admin", "developer")),
+):
     """
     MCP Tool: Validates whether a drafted citizen complaint possesses all mandatory details
     for intake submission.
@@ -359,19 +432,6 @@ def register_confirmed_complaint_mcp(
 # ─── Helper ───────────────────────────────────────────────────────────────────
 
 def _detect_language(text: str) -> str:
-    """Accurate language detection for Marathi, Hindi, and English."""
-    if not text:
-        return "en"
-    has_devanagari = any("\u0900" <= c <= "\u097F" for c in text)
-    if not has_devanagari:
-        return "en"
-
-    marathi_markers = ["आहे", "आहेत", "पडला", "झाला", "झाली", "झाले", "करा", "होत", "नाही", "रस्त्यावर", "खड्डा", "रुग्णालय", "दवाखाना", "ळ", "पाणी", "तुटले"]
-    hindi_markers = ["है", "हैं", "में", "का", "की", "के", "पर", "से", "नहीं", "गया", "गई", "बड़ा", "गड्ढा", "सड़क", "बहुत", "कृपया", "अस्पताल", "पानी"]
-
-    mr_score = sum(1 for w in marathi_markers if w in text)
-    hi_score = sum(1 for w in hindi_markers if w in text)
-
-    if hi_score > mr_score:
-        return "hi"
-    return "mr"
+    """Accurate language detection delegating to incident_extractor.detect_language."""
+    from agents.incident_extractor import detect_language
+    return detect_language(text)

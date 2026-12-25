@@ -3,7 +3,9 @@ from datetime import datetime
 from typing import Optional
 from sqlalchemy.orm import Session
 from models import AuditLog
-from .gemini_config import get_gemini_model
+
+_HUMAN_OR_CITIZEN_ACTORS = {"CITIZEN", "HUMAN_OFFICER", "OFFICER", "ADMIN", "DEVELOPER"}
+
 
 class AuditLogger:
     """
@@ -24,7 +26,9 @@ class AuditLogger:
         sample_size: Optional[int] = None,
         model: Optional[str] = None
     ) -> AuditLog:
-        resolved_model = model or get_gemini_model()
+        actor_norm = str(actor or "").strip().upper()
+        # Human and citizen actions never run an LLM model; record model=None honestly.
+        resolved_model = None if actor_norm in _HUMAN_OR_CITIZEN_ACTORS else model
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         entry = AuditLog(
             grievance_id=grievance_id,

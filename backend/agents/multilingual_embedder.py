@@ -8,6 +8,7 @@ import re
 import math
 from typing import List, Optional, Any
 import numpy as np
+from llm_gateway import get_llm_gateway
 
 
 def _fallback_embed(texts: List[str], dim: int = 512) -> List[List[float]]:
@@ -55,25 +56,15 @@ class MultilingualEmbedder:
                 self.neural_fn = None
                 self.mode = "hybrid"
 
-        api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        if api_key and not api_key.startswith("your_"):
-            try:
-                from google import genai
-                self.gemini_client = genai.Client(api_key=api_key)
-                print("[MultilingualEmbedder] Gemini embeddings active.")
-            except Exception as e:
-                print(f"[MultilingualEmbedder] Fallback to offline: {e}")
+        self.gemini_client = get_llm_gateway().get_client()
+        if self.gemini_client:
+            print("[MultilingualEmbedder] Gemini embeddings active.")
 
     def embed(self, texts: List[str]) -> List[List[float]]:
         if self.gemini_client:
-            try:
-                result = self.gemini_client.models.embed_content(
-                    model="models/gemini-embedding-001",
-                    contents=texts
-                )
-                return [e.values for e in result.embeddings]
-            except Exception as e:
-                print(f"[MultilingualEmbedder] API error, using fallback: {e}")
+            embs = get_llm_gateway().embed_texts(texts, client_override=self.gemini_client)
+            if embs is not None:
+                return embs
         return _fallback_embed(texts)
 
     def compute_similarity(self, text_a: str, text_b: str) -> float:
@@ -98,3 +89,14 @@ class MultilingualEmbedder:
             return round(float(max(0.0, min(1.0, np.dot(v1, v2)))), 4)
         except Exception:
             return 0.0
+
+
+_SHARED_EMBEDDER: Optional[MultilingualEmbedder] = None
+
+
+def get_shared_embedder() -> MultilingualEmbedder:
+    """Return the process-wide shared MultilingualEmbedder instance."""
+    global _SHARED_EMBEDDER
+    if _SHARED_EMBEDDER is None:
+        _SHARED_EMBEDDER = MultilingualEmbedder()
+    return _SHARED_EMBEDDER

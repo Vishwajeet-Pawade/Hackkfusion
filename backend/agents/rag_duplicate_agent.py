@@ -404,9 +404,13 @@ class RAGDuplicateAgent:
         """Retrieves top-N similar historical cases enriched with SQLite history details."""
         if self.collection:
             try:
+                total_indexed = self.collection.count()
+                if not total_indexed or total_indexed <= 0:
+                    return []
+                eff_n = max(1, min(int(n_results), int(total_indexed)))
                 results = self.collection.query(
                     query_texts=[text],
-                    n_results=n_results
+                    n_results=eff_n
                 )
                 output = []
                 if results and "ids" in results and results["ids"]:
@@ -766,3 +770,14 @@ class RAGDuplicateAgent:
                 clusters[gid]["any_breach_risk"] = True
                 clusters[gid]["has_breach_risk"] = True
         return sorted(clusters.values(), key=lambda x: x["count"], reverse=True)
+
+
+_SHARED_RAG_AGENT: Optional[RAGDuplicateAgent] = None
+
+
+def get_shared_rag_agent() -> RAGDuplicateAgent:
+    """Return a single shared RAGDuplicateAgent instance across routers and agents."""
+    global _SHARED_RAG_AGENT
+    if _SHARED_RAG_AGENT is None:
+        _SHARED_RAG_AGENT = RAGDuplicateAgent()
+    return _SHARED_RAG_AGENT

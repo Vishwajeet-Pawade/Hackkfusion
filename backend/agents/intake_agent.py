@@ -14,6 +14,7 @@ from models import Category
 from .tracer import trace_step
 from .sensitivity_guard import has_bribery_signal, resolve_corruption_category
 from .gemini_config import get_gemini_model, get_gemini_candidate_models
+from llm_gateway import get_llm_gateway, FALLBACK_MODEL_TAG
 
 class IntakeAgent:
     """
@@ -37,14 +38,7 @@ class IntakeAgent:
         self._init_client()
 
     def _init_client(self):
-        self.client = None
-        if self.api_key and not self.api_key.startswith("your_"):
-            try:
-                from google import genai
-                self.client = genai.Client(api_key=self.api_key)
-            except Exception as e:
-                print(f"[IntakeAgent] Warning: Google GenAI client initialization failed: {e}")
-                self.client = None
+        self.client = get_llm_gateway().get_client()
 
     def get_dynamic_categories(self, db: Session) -> List[Dict[str, Any]]:
         cats = db.query(Category).all()
@@ -76,8 +70,9 @@ class IntakeAgent:
 
         raw_input = (text or "").strip()
         has_audio = bool(audio_base64 and len(str(audio_base64).strip()) > 50)
+        fallback_reason: Optional[str] = None
 
-        # If Gemini client is configured, call Gemini (with audio if provided)
+        # If Gemini client is configured, route through centralized LLM Gateway
         if self.client and (raw_input or has_audio):
             try:
                 from google.genai import types
@@ -122,8 +117,8 @@ Perform the following:
 1. Listen carefully to the voice recording and TRANSCRIBE the spoken speech VERBATIM in its original language (Devanagari Marathi/Hindi, or English) into "original_text".
 2. Accurately detect if the spoken language is Marathi ('mr'), Hindi ('hi'), or English ('en').
 3. ALWAYS translate and normalize the spoken complaint into a clear, professional ENGLISH description ("description") for government administrative officers, while preserving all facts, locations, and urgency.
-4. Identify the Taluka and locality mentioned (e.g. Nanded, Mukhed, Degloor, Biloli, Kandhar, Bhokar, Loha, Hadgaon, Kinwat, Mudkhed, Ardhapur, etc.).
-5. Check if key details are missing (e.g. landmark, exact pole/house number, road name).
+4. Identify the Taluka and locality if explicitly mentioned (e.g. Nanded, Mukhed, Degloor, Biloli, Kandhar, Bhokar, Loha, Hadgaon, Kinwat, Mudkhed, Ardhapur, etc.). DO NOT default or guess "broad_location_taluka" to "Nanded" if no taluka was stated — set "broad_location_taluka": null and include "Taluka name" in "missing_details".
+5. Check if key details are missing (e.g. taluka, landmark, exact pole/house number, road name).
 6. Pick the best matching category_id from the official choices.
 
 Return ONLY a valid JSON object:
@@ -155,8 +150,8 @@ Perform the following:
 1. Detect if the language is Marathi ('mr'), Hindi ('hi'), or English ('en').
 2. ALWAYS translate and normalize the complaint into a clear, professional ENGLISH description for government administrative officers, while preserving all facts.
 3. Keep the verbatim original text as "original_text".
-4. Identify Taluka and locality (e.g. Nanded, Bhokar, Kandhar, Degloor, Mudkhed, Biloli, Kinwat, Mukhed, Loha, Ardhapur, etc.).
-5. Check if key details are missing (e.g. landmark, exact house/pole number, contact).
+4. Identify Taluka and locality if explicitly mentioned (e.g. Nanded, Bhokar, Kandhar, Degloor, Mudkhed, Biloli, Kinwat, Mukhed, Loha, Ardhapur, etc.). DO NOT default or guess "broad_location_taluka" to "Nanded" if no taluka is stated — set "broad_location_taluka": null and include "Taluka name" in "missing_details".
+5. Check if key details are missing (e.g. taluka, landmark, exact house/pole number, contact).
 6. Pick the best matching category_id from the choices provided.
 
 Return ONLY a valid JSON object with the following fields:
@@ -177,61 +172,79 @@ Return ONLY a valid JSON object with the following fields:
 }}
 """
                 contents.append(prompt)
+                gw = get_llm_gateway()
+                gw_res = gw.generate_text(
+                    contents=contents if audio_detected else prompt,
+                    purpose="intake_audio" if audio_detected else "intake_text",
+                    primary_model=self.model_name,
+                    client_override=self.client,
+                    expect_json=True,
+                    use_cache=not audio_detected,
+                    audit_action="INTAKE_LLM_FALLBACK",
+                )
 
-                # Try GEMINI_MODEL first, then optional GEMINI_FALLBACK_MODEL / default
-                candidate_models = get_gemini_candidate_models(self.model_name)
-
-                response = None
-                for candidate_model in candidate_models:
+                if gw_res.ok and gw_res.parsed_json:
+                    parsed = dict(gw_res.parsed_json)
+                    cid = parsed.get("category_id_suggestion")
+                    if has_bribery_signal(raw_input) or has_bribery_signal(parsed.get("original_text")) or has_bribery_signal(parsed.get("description")):
+                        corr_cat = resolve_corruption_category(categories)
+                        if corr_cat:
+                            cid = corr_cat["category_id"]
+                            parsed["category_id_suggestion"] = cid
+                            parsed["category_name_suggestion"] = f"{corr_cat['category']} - {corr_cat['subcategory']}"
+                            parsed["sensitive_flag"] = True
+                            parsed["identity_hiding_flag"] = True
+                    if cid and session:
+                        matched_cat = session.query(Category).filter(Category.category_id == cid).first()
+                        if matched_cat:
+                            parsed["sensitive_flag"] = bool(matched_cat.sensitive) or bool(parsed.get("sensitive_flag"))
+                            parsed["identity_hiding_flag"] = bool(matched_cat.identity_hiding) or bool(parsed.get("identity_hiding_flag"))
+                    if not parsed.get("original_text"):
+                        parsed["original_text"] = raw_input or parsed.get("description") or ""
+                    if not parsed.get("description"):
+                        parsed["description"] = parsed["original_text"]
+                    parsed["missing_details"] = parsed.get("missing_details") if isinstance(parsed.get("missing_details"), list) else []
+                    combined_evidence_text = f"{raw_input or ''} {parsed.get('original_text') or ''}".lower()
+                    raw_llm_taluka = parsed.get("broad_location_taluka")
+                    if raw_llm_taluka and str(raw_llm_taluka).strip().lower() == "nanded":
+                        if not any(m in combined_evidence_text for m in ("nanded", "नांदेड", "नांदेड़")):
+                            parsed["broad_location_taluka"] = None
+                    if not parsed.get("broad_location_taluka"):
+                        parsed["broad_location_taluka"] = None
+                        if not any("taluka" in str(m).lower() for m in parsed["missing_details"]):
+                            parsed["missing_details"].append("Taluka name (e.g., Nanded, Mukhed, Degloor)")
+                    from agents.priority_scorer import resolve_rule_based_urgency
+                    parsed["urgency"] = resolve_rule_based_urgency(
+                        complaint_text=raw_input or parsed.get("original_text"),
+                        model_urgency=parsed.get("urgency"),
+                        category_id=parsed.get("category_id_suggestion"),
+                        sensitive=bool(parsed.get("sensitive_flag", False)),
+                    )
+                    parsed["detected_language"] = str(parsed.get("detected_language") or language_hint or "en").lower()
+                    if parsed["detected_language"] == "auto":
+                        parsed["detected_language"] = "en"
+                    from agents.incident_extractor import detect_language
+                    det_lang_rule = detect_language(raw_input or parsed.get("original_text") or "")
+                    if parsed["detected_language"] == "en" and det_lang_rule in ("mr", "hi"):
+                        parsed["detected_language"] = det_lang_rule
                     try:
-                        response = self.client.models.generate_content(
-                            model=candidate_model,
-                            contents=contents
-                        )
-                        if response and response.text:
-                            break
-                    except Exception as model_err:
-                        print(f"[IntakeAgent] Model {candidate_model} failed ({model_err}), trying next candidate...")
-                        continue
-
-                if response and response.text:
-                    text_out = response.text.strip()
-                    json_match = re.search(r"\{.*\}", text_out, re.DOTALL)
-                    if json_match:
-                        parsed = json.loads(json_match.group(0))
-                        cid = parsed.get("category_id_suggestion")
-                        if has_bribery_signal(raw_input) or has_bribery_signal(parsed.get("original_text")) or has_bribery_signal(parsed.get("description")):
-                            corr_cat = resolve_corruption_category(categories)
-                            if corr_cat:
-                                cid = corr_cat["category_id"]
-                                parsed["category_id_suggestion"] = cid
-                                parsed["category_name_suggestion"] = f"{corr_cat['category']} - {corr_cat['subcategory']}"
-                                parsed["sensitive_flag"] = True
-                                parsed["identity_hiding_flag"] = True
-                        if cid and session:
-                            matched_cat = session.query(Category).filter(Category.category_id == cid).first()
-                            if matched_cat:
-                                parsed["sensitive_flag"] = bool(matched_cat.sensitive) or bool(parsed.get("sensitive_flag"))
-                                parsed["identity_hiding_flag"] = bool(matched_cat.identity_hiding) or bool(parsed.get("identity_hiding_flag"))
-                        if not parsed.get("original_text"):
-                            parsed["original_text"] = raw_input or parsed.get("description") or ""
-                        if not parsed.get("description"):
-                            parsed["description"] = parsed["original_text"]
-                        parsed["urgency"] = str(parsed.get("urgency") or "MEDIUM").upper()
-                        parsed["missing_details"] = parsed.get("missing_details") if isinstance(parsed.get("missing_details"), list) else []
-                        parsed["detected_language"] = str(parsed.get("detected_language") or language_hint or "en").lower()
-                        if parsed["detected_language"] == "auto":
-                            parsed["detected_language"] = "en"
-                        try:
-                            parsed["ai_confidence"] = float(parsed.get("ai_confidence") if parsed.get("ai_confidence") is not None else 0.90)
-                        except (TypeError, ValueError):
-                            parsed["ai_confidence"] = 0.90
-                        parsed["sensitive_flag"] = bool(parsed.get("sensitive_flag", False))
-                        parsed["identity_hiding_flag"] = bool(parsed.get("identity_hiding_flag", False))
-                        if parsed["original_text"]:
-                            return parsed
+                        parsed["ai_confidence"] = float(parsed.get("ai_confidence") if parsed.get("ai_confidence") is not None else 0.90)
+                    except (TypeError, ValueError):
+                        parsed["ai_confidence"] = 0.90
+                    parsed["sensitive_flag"] = bool(parsed.get("sensitive_flag", False))
+                    parsed["identity_hiding_flag"] = bool(parsed.get("identity_hiding_flag", False))
+                    parsed["_model_used"] = gw_res.model_used
+                    parsed["_fallback_reason"] = None
+                    if parsed["original_text"]:
+                        return parsed
+                    fallback_reason = "empty_original_text_from_llm"
+                else:
+                    fallback_reason = gw_res.fallback_reason or "llm_gateway_fallback"
             except Exception as e:
+                fallback_reason = f"intake_exception:{type(e).__name__}"
                 print(f"[IntakeAgent] Gemini API call error: {e}. Falling back to dynamic rule & translation engine.")
+        elif not self.client and (raw_input or has_audio):
+            fallback_reason = "gemini_client_unconfigured"
 
         # If voice audio was submitted with no usable text transcript and Gemini could not transcribe it,
         # fail explicitly instead of returning canned sample text.
@@ -242,7 +255,10 @@ Return ONLY a valid JSON object with the following fields:
             raise ValueError("Complaint text is required for intake analysis.")
 
         # Robust Dynamic Multilingual Translator & Rule-Based Fallback
-        return self._heuristic_intake(raw_input, categories)
+        res = self._heuristic_intake(raw_input, categories)
+        res["_model_used"] = FALLBACK_MODEL_TAG
+        res["_fallback_reason"] = fallback_reason or "rule_based_intake"
+        return res
 
     def _heuristic_intake(self, text: str, categories: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
@@ -287,40 +303,180 @@ Return ONLY a valid JSON object with the following fields:
             if w in ('supply', 'supplied', 'supplies'):
                 expanded.add('supply')
 
-        mr_concepts = {
-            'पाणी': ['water', 'pipeline', 'supply', 'leakage'],
-            'खड्डा': ['pothole', 'potholes', 'road', 'roads'],
-            'खड्डे': ['pothole', 'potholes', 'road', 'roads'],
-            'रस्ता': ['road', 'roads', 'pothole'],
-            'कचरा': ['sanitation', 'waste', 'garbage', 'dumping'],
-            'घाण': ['sanitation', 'waste', 'garbage'],
-            'सांडपाणी': ['drainage', 'sanitation', 'waste'],
-            'वीज': ['electricity', 'lighting', 'wire', 'power'],
-            'लाईट': ['electricity', 'lighting', 'light'],
-            'बिजली': ['electricity', 'power', 'lighting'],
-            'मुल': ['child', 'children', 'welfare'],
-            'मुले': ['child', 'children', 'welfare'],
-            'बाळ': ['child', 'children', 'welfare'],
-            'महिला': ['women', 'woman', 'welfare'],
-            'स्त्री': ['women', 'woman', 'welfare'],
-            'सुरक्षा': ['safety', 'protection'],
-            'संरक्षण': ['protection', 'safety'],
-            'आरोग्य': ['health', 'hospital', 'medical'],
-            'दवाखाना': ['health', 'hospital'],
-            'रुग्णालय': ['hospital', 'health'],
-            'शाळा': ['school', 'education'],
-            'बस': ['bus', 'transport'],
-            'शेती': ['agriculture', 'irrigation'],
-            'लाच': ['bribe', 'bribery', 'corruption', 'safety'],
-            'रिश्वत': ['bribe', 'bribery', 'corruption', 'safety'],
-            'घूस': ['bribe', 'bribery', 'corruption', 'safety'],
-            'भ्रष्टाचार': ['corruption', 'bribe', 'safety'],
-            'rishwat': ['bribe', 'bribery', 'corruption', 'safety'],
-            'laach': ['bribe', 'bribery', 'corruption', 'safety'],
+        # Concept expansion across Marathi, Hindi, Romanized & English civic domains
+        raw_text_val = text or ""
+        is_footpath = any(w in lowered or w in raw_text_val for w in ("footpath", "sidewalk", "pavement", "पदपथ"))
+        if is_footpath:
+            expanded.update(["footpath", "sidewalk", "damage", "roads", "infrastructure"])
+            expanded.discard("road")
+
+        has_drain_word = any(w in lowered or w in raw_text_val for w in ("सांडपाणी", "गटार", "गटर", "नाली", "तुंब", "naali", "drain", "drainage", "sewage", "sewer", "waterlog"))
+        has_water_word = (
+            any(w in lowered or w in raw_text_val for w in ("पाणी", "पानी", "paani", "water"))
+            and not has_drain_word
+            and "सिंचन" not in raw_text_val
+            and "irrigation" not in lowered
+        )
+        if has_water_word:
+            expanded.add("water")
+
+        domain_concepts = {
+            # C001 / C002 Roads & Footpath
+            "खड्डा": ["pothole", "potholes", "road", "roads"],
+            "खड्डे": ["pothole", "potholes", "road", "roads"],
+            "गड्ढ": ["pothole", "potholes", "road", "roads"],
+            "रस्ता": ["road", "roads", "pothole"],
+            "रस्त्या": ["road", "roads", "pothole"],
+            "सड़क": ["road", "roads", "pothole"],
+            "sadak": ["road", "roads"],
+            # C003 / C004 / C005 Water Supply
+            "पाईपलाईन": ["water", "pipeline", "leakage"],
+            "पाइप": ["water", "pipeline", "leakage"],
+            "pipeline": ["water", "pipeline", "leakage"],
+            "leak": ["water", "pipeline", "leakage"],
+            "leaking": ["water", "pipeline", "leakage"],
+            "गळती": ["water", "pipeline", "leakage"],
+            "फुटली": ["water", "pipeline", "leakage"],
+            "अनियमित": ["water", "irregular", "supply"],
+            "पाणीपुरवठा": ["water", "irregular", "supply"],
+            "येत नाही": ["water", "irregular", "supply"],
+            "contaminated": ["water", "quality", "concern"],
+            "muddy": ["water", "quality", "concern"],
+            "foul": ["water", "quality", "concern"],
+            "दूषित": ["water", "quality", "concern"],
+            # C006 / C007 Sanitation & Waste
+            "कचरा गाडी": ["sanitation", "waste", "missed", "collection"],
+            "घंटागाडी": ["sanitation", "waste", "missed", "collection"],
+            "उचलायला": ["sanitation", "waste", "missed", "collection"],
+            "missed": ["sanitation", "waste", "missed", "collection"],
+            "कचरा": ["sanitation", "waste", "garbage"],
+            "कचऱ्या": ["sanitation", "waste", "garbage"],
+            "घाण": ["sanitation", "waste", "garbage"],
+            "ढीग": ["open", "dumping", "waste", "litter"],
+            "साचला": ["open", "dumping", "waste", "litter"],
+            "dump": ["open", "dumping", "waste", "litter"],
+            "pile": ["open", "dumping", "waste", "litter"],
+            # C008 Drainage
+            "सांडपाणी": ["blocked", "drainage", "flooding"],
+            "गटार": ["blocked", "drainage", "flooding"],
+            "गटर": ["blocked", "drainage", "flooding"],
+            "नाली": ["blocked", "drainage", "flooding"],
+            "तुंब": ["blocked", "drainage", "flooding"],
+            "naali": ["blocked", "drainage", "flooding"],
+            "jaam": ["blocked", "drainage", "flooding"],
+            "drain": ["blocked", "drainage", "flooding"],
+            "drainage": ["blocked", "drainage", "flooding"],
+            "sewage": ["blocked", "drainage", "flooding"],
+            # C009 / C010 Street Lighting & Exposed Wire
+            "वीज": ["electricity", "lighting", "streetlight"],
+            "विजेची": ["electricity", "electrical", "lighting"],
+            "लाईट": ["electricity", "lighting", "streetlight"],
+            "पथदिवे": ["electricity", "lighting", "streetlight"],
+            "दिवा": ["electricity", "lighting", "streetlight"],
+            "बिजली": ["electricity", "lighting", "streetlight"],
+            "उघडी": ["exposed", "wire", "electrical", "hazard"],
+            "ट्रान्सफॉर्मर": ["exposed", "wire", "electrical", "hazard"],
+            "exposed": ["exposed", "wire", "electrical", "hazard"],
+            "live wire": ["exposed", "wire", "electrical", "hazard"],
+            # C011 / C012 / C030 Public Health
+            "आरोग्य केंद्र": ["public", "health", "centre", "facility"],
+            "औषधे": ["public", "health", "centre", "facility"],
+            "उपचार": ["public", "health", "centre", "facility"],
+            "doctor": ["public", "health", "centre", "facility"],
+            "medicine": ["public", "health", "centre", "facility"],
+            "दवाखाना": ["health", "centre", "facility"],
+            "रुग्णालय": ["health", "hospital"],
+            "स्वच्छतागृह": ["unsafe", "public", "sanitation", "condition", "health"],
+            "शौचालय": ["unsafe", "public", "sanitation", "condition", "health"],
+            "अस्वच्छता": ["unsafe", "public", "sanitation", "condition", "health"],
+            "toilet": ["unsafe", "public", "sanitation", "condition", "health"],
+            "गोपनीय": ["confidential", "medical", "access", "health"],
+            "वैद्यकीय": ["confidential", "medical", "access", "health"],
+            "maternity": ["confidential", "medical", "access", "health"],
+            "confidential": ["confidential", "medical", "access", "health"],
+            # C013 / C014 Revenue & Land Records
+            "तहसील": ["revenue", "records", "delayed", "certificate"],
+            "tehsil": ["revenue", "records", "delayed", "certificate"],
+            "दाखला": ["revenue", "records", "delayed", "certificate"],
+            "प्रमाणपत्र": ["revenue", "records", "delayed", "certificate"],
+            "सातबारा": ["revenue", "land", "record", "correction"],
+            "7/12": ["revenue", "land", "record", "correction"],
+            "उताऱ्या": ["revenue", "land", "record", "correction"],
+            "जमीन नोंदणी": ["revenue", "land", "record", "correction"],
+            "talathi": ["revenue", "land", "record", "correction"],
+            "mutation": ["revenue", "land", "record", "correction"],
+            # C015 / C016 Rural & Municipal Civic
+            "ग्रामपंचायत": ["rural", "civic", "gram", "panchayat"],
+            "गावातील": ["rural", "civic", "gram", "panchayat"],
+            "उद्यान": ["municipal", "civic", "public", "park", "maintenance"],
+            "बगीचा": ["municipal", "civic", "public", "park", "maintenance"],
+            "खेळणी": ["municipal", "civic", "public", "park", "maintenance"],
+            "park": ["municipal", "civic", "public", "park", "maintenance"],
+            # C017 / C018 Women & Child Welfare
+            "मुल": ["child", "children", "welfare", "protection"],
+            "मुले": ["child", "children", "welfare", "protection"],
+            "बाळ": ["child", "children", "welfare", "protection"],
+            "बाल": ["child", "children", "welfare", "protection"],
+            "महिला": ["women", "woman", "welfare", "safety", "harassment"],
+            "स्त्री": ["women", "woman", "welfare", "safety"],
+            "गस्त": ["women", "safety", "harassment", "protection"],
+            "stalking": ["women", "safety", "harassment", "welfare"],
+            "सुरक्ष": ["safety", "protection"],
+            "संरक्षण": ["protection", "safety"],
+            # C019 Social Welfare
+            "निवृत्तीवेतन": ["social", "welfare", "scheme", "delay"],
+            "योजने": ["social", "welfare", "scheme", "delay"],
+            "योजना": ["social", "welfare", "scheme", "delay"],
+            "pension": ["social", "welfare", "scheme", "delay"],
+            # C020 Education
+            "शाळा": ["education", "government", "school", "infrastructure"],
+            "शाळे": ["education", "government", "school", "infrastructure"],
+            "वर्गखोली": ["education", "government", "school", "infrastructure"],
+            # C021 Transport
+            "बस स्थानक": ["transport", "bus", "stop", "public"],
+            "बस थांब": ["transport", "bus", "stop", "public"],
+            "प्रवाशांना": ["transport", "bus", "stop", "public"],
+            # C022 / C023 Agriculture & Irrigation
+            "शेती": ["agriculture", "agricultural", "extension"],
+            "कृषी": ["agriculture", "agricultural", "extension"],
+            "शेतकऱ्यां": ["agriculture", "agricultural", "extension"],
+            "बियाणे": ["agriculture", "agricultural", "extension"],
+            "खते": ["agriculture", "agricultural", "extension"],
+            "crop": ["agriculture", "agricultural", "extension"],
+            "seeds": ["agriculture", "agricultural", "extension"],
+            "krishi": ["agriculture", "agricultural", "extension"],
+            "सिंचन": ["agriculture", "irrigation", "support", "canal", "maintenance"],
+            "कालवा": ["agriculture", "irrigation", "support", "canal", "maintenance"],
+            "canal": ["agriculture", "irrigation", "support", "canal", "maintenance"],
+            "irrigation": ["agriculture", "irrigation", "support", "canal", "maintenance"],
+            # C024 Animal Husbandry
+            "पशुवैद्यकीय": ["animal", "husbandry", "veterinary"],
+            "कुत्र": ["animal", "husbandry", "veterinary"],
+            "stray": ["animal", "husbandry", "veterinary"],
+            # C025 Food & Civil Supplies
+            "रेशन": ["food", "supplies", "ration", "shop"],
+            "धान्य": ["food", "supplies", "ration", "shop"],
+            # C026 Public Safety / Bribery
+            "लाच": ["bribe", "bribery", "corruption", "safety"],
+            "रिश्वत": ["bribe", "bribery", "corruption", "safety"],
+            "घूस": ["bribe", "bribery", "corruption", "safety"],
+            "भ्रष्टाचार": ["corruption", "bribe", "safety"],
+            "rishwat": ["bribe", "bribery", "corruption", "safety"],
+            "laach": ["bribe", "bribery", "corruption", "safety"],
+            # C027 Disaster Management
+            "वादळ": ["disaster", "management", "flooding", "storm", "damage"],
+            "आपत्ती": ["disaster", "management", "flooding", "storm", "damage"],
+            "storm": ["disaster", "management", "flooding", "storm", "damage"],
+            "uprooted": ["disaster", "management", "flooding", "storm", "damage"],
+            "flooded": ["disaster", "management", "flooding", "storm", "damage"],
         }
-        for mr_word, en_tokens in mr_concepts.items():
-            if mr_word in (text or ""):
+        for kw, en_tokens in domain_concepts.items():
+            if kw == "वैद्यकीय" and "पशुवैद्यकीय" in raw_text_val:
+                continue
+            if kw in raw_text_val or kw in lowered:
                 expanded.update(en_tokens)
+        if re.search(r"(?<![\u0900-\u097F])तार(?![\u0900-\u097F])", raw_text_val):
+            expanded.update(["exposed", "wire", "electrical", "hazard"])
 
         def _score_category(cat: Dict[str, Any]) -> float:
             cat_name = (cat.get('category') or '').lower()
@@ -376,6 +532,8 @@ Return ONLY a valid JSON object with the following fields:
         is_identity_hiding = (matched_cat.get("identity_hiding", False) if matched_cat else False) or is_bribery
 
         missing_details = []
+        if not inc.taluka:
+            missing_details.append("Taluka name (e.g., Nanded, Mukhed, Degloor)")
         if not inc.landmark and not inc.street_road:
             missing_details.append("Specific street, road, or prominent landmark")
 
@@ -430,25 +588,22 @@ Return ONLY a valid JSON object with the following fields:
             f"Transcript:\n{raw}"
         )
 
-        candidate_models = get_gemini_candidate_models(self.model_name)
-
-        for candidate in candidate_models:
-            try:
-                resp = self.client.models.generate_content(
-                    model=candidate,
-                    contents=prompt,
-                )
-                cleaned = (getattr(resp, "text", None) or "").strip()
-                if cleaned and len(cleaned) >= max(2, len(raw) // 4):
-                    return {
-                        "cleaned_text": cleaned,
-                        "raw_transcript": raw,
-                        "language": lang,
-                        "used_ai": True,
-                    }
-            except Exception as e:
-                print(f"[IntakeAgent] Voice cleanup fallback ({candidate}): {e}")
-                continue
+        gw_res = get_llm_gateway().generate_text(
+            contents=prompt,
+            purpose="voice_cleanup",
+            primary_model=self.model_name,
+            client_override=self.client,
+            audit_action="VOICE_CLEANUP_FALLBACK",
+        )
+        if gw_res.ok and gw_res.text:
+            cleaned = gw_res.text.strip()
+            if cleaned and len(cleaned) >= max(2, len(raw) // 4):
+                return {
+                    "cleaned_text": cleaned,
+                    "raw_transcript": raw,
+                    "language": lang,
+                    "used_ai": True,
+                }
 
         return {
             "cleaned_text": raw,

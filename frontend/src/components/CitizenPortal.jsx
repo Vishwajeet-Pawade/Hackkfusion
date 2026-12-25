@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import {
   analyzeIntake, cleanupVoiceTranscript, submitGrievance, fetchGrievanceById,
-  updateGrievanceStatus, fetchInfoRequests, respondToInfoRequest
+  updateGrievanceStatus, resubmitFlaggedGrievance, fetchInfoRequests, respondToInfoRequest
 } from '../api';
 import CommunityFeed from './CommunityFeed';
 import CitizenAccountModal from './CitizenAccountModal';
@@ -50,7 +50,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
   
   // Location details
   const [district, setDistrict] = useState('Nanded');
-  const [taluka, setTaluka] = useState('Mukhed');
+  const [taluka, setTaluka] = useState('');
   const [placeProblem, setPlaceProblem] = useState('');
 
   // Sync state if authenticated user changes
@@ -75,6 +75,9 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
   const [disputeReason, setDisputeReason] = useState('');
   const [showDisputeModal, setShowDisputeModal] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState(null);
+  const [resubmitText, setResubmitText] = useState('');
+  const [resubmitting, setResubmitting] = useState(false);
+  const [resubmitNotice, setResubmitNotice] = useState(null);
   const [infoRequests, setInfoRequests] = useState([]);
   const [infoTextAnswers, setInfoTextAnswers] = useState({});
   const [infoPhotoAnswers, setInfoPhotoAnswers] = useState({});
@@ -227,12 +230,18 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
 
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRecognition) {
+    if (SpeechRecognition || (navigator.mediaDevices?.getUserMedia && window.MediaRecorder)) {
       setSpeechSupported(true);
     }
     return () => {
       if (recognitionRef.current) {
         try { recognitionRef.current.stop(); } catch (e) {}
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try { mediaRecorderRef.current.stop(); } catch (e) {}
+      }
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
       }
     };
   }, []);
@@ -303,8 +312,80 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      setVoiceError('Browser speech recognition is not available here. Please use Chrome/Edge or type your complaint below.');
-      return;
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+        setVoiceError('Voice recording is not supported in this browser. Please type your complaint below.');
+        return;
+      }
+      try {
+        speechCancelledRef.current = false;
+        audioChunksRef.current = [];
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.current = stream;
+        const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+        const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            audioChunksRef.current.push(ev.data);
+          }
+        };
+
+        recorder.onstop = async () => {
+          setIsRecording(false);
+          clearInterval(recordingTimerRef.current);
+          if (mediaStreamRef.current) {
+            mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
+            mediaStreamRef.current = null;
+          }
+          if (speechCancelledRef.current) {
+            speechCancelledRef.current = false;
+            audioChunksRef.current = [];
+            return;
+          }
+          const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+          audioChunksRef.current = [];
+          if (!blob.size) {
+            setVoiceError('No audio captured. Please speak clearly or type your complaint.');
+            return;
+          }
+          setVoiceError(null);
+          setIsGeminiProcessingVoice(true);
+          try {
+            const audioBase64 = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(reader.result);
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+            const res = await analyzeIntake({ audio_base64: audioBase64, language });
+            const transcript = (res?.original_text || res?.description || '').trim();
+            if (transcript) {
+              const spliced = spliceVoiceSegment(voiceRangeRef.current, transcript);
+              setInputText(spliced.text);
+              setCaretPosition(complaintTextareaRef.current, spliced.cursorPos);
+              applyDraftResponse(res);
+              setVoiceSuccessNotice('Voice transcribed via audio intake - please check and edit before submitting');
+            } else {
+              setVoiceError('Audio could not be transcribed right now. Please type your complaint.');
+            }
+          } catch (intakeErr) {
+            setVoiceError(intakeErr?.message || 'Audio transcription failed. Please type your complaint below.');
+          } finally {
+            setIsGeminiProcessingVoice(false);
+          }
+        };
+
+        recorder.start();
+        setIsRecording(true);
+        setRecordingDuration(0);
+        recordingTimerRef.current = setInterval(() => setRecordingDuration(prev => prev + 1), 1000);
+        return;
+      } catch (micErr) {
+        setVoiceError(`Microphone access issue (${micErr.message || 'Unavailable'}). Please allow microphone access or type below.`);
+        setIsRecording(false);
+        return;
+      }
     }
 
     try {
@@ -388,6 +469,12 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
       } catch {
         setIsRecording(false);
       }
+    } else if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {
+        setIsRecording(false);
+      }
     } else {
       setIsRecording(false);
     }
@@ -398,6 +485,13 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
     clearInterval(recordingTimerRef.current);
     if (recognitionRef.current) {
       try { recognitionRef.current.stop(); } catch (e) {}
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try { mediaRecorderRef.current.stop(); } catch (e) {}
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
+      mediaStreamRef.current = null;
     }
     audioChunksRef.current = [];
     speechTranscriptRef.current = '';
@@ -579,7 +673,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
         citizen_contact: citizenContact,
         category_id: extractedDraft.category_id_suggestion,
         district: district.trim() || extractedDraft.district_suggestion || 'Nanded',
-        broad_location_taluka: taluka.trim() || extractedDraft.broad_location_taluka || 'Mukhed',
+        broad_location_taluka: taluka.trim() || extractedDraft.broad_location_taluka || 'Unspecified',
         broad_location_locality: placeProblem.trim() || extractedDraft.broad_location_locality || 'District Area',
         priority: extractedDraft.urgency,
         photo_url: photoPreview,
@@ -597,6 +691,9 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
       setTrackingId(created.grievance_id);
       setTrackedTicket(created);
       setSubmittedTicket(created);
+      if (created.status === 'Flagged - Spam Review') {
+        setResubmitText(created.original_text || created.complaint_text || '');
+      }
       speakConfirmation(created);
       if (onTicketSubmitted) onTicketSubmitted(created);
     } catch (err) {
@@ -609,11 +706,40 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
   const handleTrackTicket = async (idToTrack = trackingId) => {
     if (!idToTrack.trim()) return;
     setTrackingLoading(true);
+    setResubmitNotice(null);
     try {
       const res = await fetchGrievanceById(idToTrack.trim());
       setTrackedTicket(res);
+      if (res?.status === 'Flagged - Spam Review') {
+        setResubmitText(res.original_text || res.complaint_text || '');
+      }
     } catch (err) { alert('Grievance ticket not found. Please verify the ID.'); }
     finally { setTrackingLoading(false); }
+  };
+
+  const handleResubmitFlagged = async () => {
+    if (!trackedTicket || !resubmitText.trim()) return;
+    setResubmitting(true);
+    setResubmitNotice(null);
+    try {
+      const updated = await resubmitFlaggedGrievance(trackedTicket.grievance_id, {
+        complaint_text: resubmitText.trim(),
+        broad_location_taluka: trackedTicket.broad_location_taluka,
+        broad_location_locality: trackedTicket.broad_location_locality,
+      });
+      setTrackedTicket(updated);
+      setSubmittedTicket(updated);
+      if (updated.status === 'Flagged - Spam Review') {
+        setResubmitNotice(updated.spam_reason || updated.message || 'Still flagged for review.');
+      } else {
+        setResubmitNotice('Your edited complaint passed review and has been routed.');
+      }
+      if (onTicketSubmitted) onTicketSubmitted(updated);
+    } catch (err) {
+      setResubmitNotice(err?.message || 'Failed to resubmit complaint.');
+    } finally {
+      setResubmitting(false);
+    }
   };
 
   const handleDisputeResolution = async () => {
@@ -1175,7 +1301,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                     <label className="block text-xs font-bold text-slate-700 mb-1">District / जिल्हा</label>
                     <input
                       type="text"
-                      placeholder="e.g. Nashik, Nanded, Pune"
+                      placeholder="e.g. Nanded, Parbhani, Latur"
                       value={district}
                       onChange={(e) => setDistrict(e.target.value)}
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-blue-600 outline-none bg-white"
@@ -1185,7 +1311,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                     <label className="block text-xs font-bold text-slate-700 mb-1">Taluka / तालुका</label>
                     <input
                       type="text"
-                      placeholder="e.g. Nashik, Mukhed, Bhokar"
+                      placeholder="e.g. Nanded, Mukhed, Bhokar"
                       value={taluka}
                       onChange={(e) => setTaluka(e.target.value)}
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-blue-600 outline-none bg-white"
@@ -1377,7 +1503,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide block mb-1">Confirmed Location</span>
                     <p className="font-bold text-slate-900 flex items-center space-x-1">
                       <MapPin className="w-4 h-4 text-rose-600" />
-                      <span>{district || 'Nashik'} District · {taluka || 'Nashik'} {placeProblem ? `· ${placeProblem}` : ''}</span>
+                      <span>{district || 'Nanded'} District · {taluka || 'Unspecified'} {placeProblem ? `· ${placeProblem}` : ''}</span>
                     </p>
                   </div>
                 </div>
@@ -1554,6 +1680,32 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                       <span>Consolidated with similar reports:</span>
                     </span>
                     <p className="text-blue-900 font-mono font-bold text-xs">{trackedTicket.incident_group_id || trackedTicket.suggested_incident_id}</p>
+                  </div>
+                )}
+
+                {trackedTicket.status === 'Flagged - Spam Review' && (
+                  <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 space-y-2">
+                    <span className="text-amber-950 font-bold block">
+                      Flagged for Spam Review: {trackedTicket.spam_reason || 'Please clarify your civic issue and location.'}
+                    </span>
+                    <textarea
+                      rows={3}
+                      value={resubmitText}
+                      onChange={(e) => setResubmitText(e.target.value)}
+                      placeholder="Edit your complaint with clear civic issue and location details..."
+                      className="w-full p-2 border border-amber-300 rounded bg-white text-xs text-slate-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleResubmitFlagged}
+                      disabled={resubmitting || !resubmitText.trim()}
+                      className="w-full py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-lg font-bold text-xs cursor-pointer disabled:bg-slate-300"
+                    >
+                      {resubmitting ? 'Resubmitting...' : 'Edit & Resubmit Complaint'}
+                    </button>
+                    {resubmitNotice && (
+                      <p className="text-[11px] font-semibold text-amber-900">{resubmitNotice}</p>
+                    )}
                   </div>
                 )}
 

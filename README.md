@@ -32,24 +32,41 @@ A standalone District Grievance Portal for Nanded District built with **React**,
 
 ## 🚀 How to Run
 
-### Option 1: Fast Start (Single Command)
-Run the provided batch script:
-```bat
-start.bat
+### Option 1: One-Command Fresh Start (Install + Build + Empty DB + Seed + Run)
+From `hackfusion/`:
+```powershell
+.\fresh_start.ps1 --fresh-db
 ```
+*(Or cross-platform: `python fresh_start.py --fresh-db`. Pass `--skip-install` after dependencies are already installed, or `--no-run` to initialize without starting Uvicorn.)*
+
 Then open `http://localhost:8000` in your browser.
 
-### Option 2: Run Backend & Frontend Separately
-1. **Backend:**
+### Option 2: Step-by-Step Setup (Install → Build → Seed → Run)
+1. **Install dependencies:**
    ```powershell
    cd backend
-   .venv\Scripts\uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+   pip install -r requirements.txt
+   cd ..\frontend
+   npm install
    ```
-2. **Frontend:**
+2. **Configure environment:** Copy `backend/.env.example` to `backend/.env` and set `GEMINI_API_KEY`, `FRONTEND_ORIGIN=http://localhost:5173`, `ADMIN_USERNAME` / `ADMIN_PASSWORD_HASH`, `DEV_USERNAME` / `DEV_PASSWORD_HASH`, `DEMO_CITIZEN_PASSWORD`, and `DEMO_OFFICER_PASSWORD`.
+3. **Build the frontend bundle:**
    ```powershell
    cd frontend
-   npm run dev
+   npm run build
    ```
+4. **Initialize & Seed the database:**
+   ```powershell
+   cd ..\backend
+   python fresh_start.py --skip-install --skip-build --no-run --fresh-db
+   ```
+   *(To reset live tickets cleanly between judge demos while preserving user accounts, run `python backend\reset_demo.py`.)*
+5. **Run the server:**
+   ```powershell
+   cd backend
+   uvicorn main:app --host 0.0.0.0 --port 8000
+   ```
+   For frontend hot-reload during development, run `npm run dev` in `frontend/`.
 
 ---
 

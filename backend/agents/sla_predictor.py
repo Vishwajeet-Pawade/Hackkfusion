@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from dotenv import load_dotenv
 from .tracer import trace_step
 from .gemini_config import get_gemini_model, get_gemini_candidate_models
+from llm_gateway import get_llm_gateway
 
 # Ensure environment variables are loaded
 load_dotenv()
@@ -123,16 +124,8 @@ class SLAPredictor:
         self.load_and_precompute(db=db, data_dir=data_dir)
 
     def _init_llm_client(self):
-        """Initializes Google GenAI client if valid API key is present."""
-        if self.api_key and not self.api_key.startswith("your_"):
-            try:
-                from google import genai
-                self.client = genai.Client(api_key=self.api_key)
-            except Exception as e:
-                print(f"[SLAPredictor] Note: Google GenAI client initialization failed: {e}")
-                self.client = None
-        else:
-            self.client = None
+        """Initializes Google GenAI client via centralized LLM Gateway."""
+        self.client = get_llm_gateway().get_client()
 
     def _resolve_data_dir(self, data_dir: Optional[Path] = None) -> Path:
         """Finds the /data directory from environment, parameter, or project root."""
@@ -817,7 +810,8 @@ class SLAPredictor:
         department_id: Optional[str] = None,
         grievance_id: Optional[str] = None,
         db: Optional[Session] = None,
-        sensitive: bool = False
+        sensitive: bool = False,
+        allow_llm: bool = True,
     ) -> Dict[str, Any]:
         """
         Phase 4: Pre-Mortem Explanation Engine (LLM + Telemetry Trace)
@@ -1050,9 +1044,9 @@ class SLAPredictor:
         # In pytest runs, only call LLM if client was explicitly mocked with MagicMock
         is_mocked = self.client and (hasattr(self.client, "_mock_return_value") or "Mock" in type(self.client).__name__)
         is_pytest = bool(os.environ.get("PYTEST_CURRENT_TEST"))
-        should_call_llm = bool(self.client and (not is_pytest or is_mocked))
+        should_call_llm = bool(allow_llm and self.client and (not is_pytest or is_mocked))
 
-        # Rule 2: Attempt Gemini LLM generation if client is available
+        # Rule 2: Attempt Gemini LLM generation via centralized LLM Gateway
         if should_call_llm:
             prompt = f"""You are the District Grievance AI Risk Analyst for Nanded District.
 An empirical statistical model has evaluated a citizen grievance and flagged an elevated risk of SLA breach.
@@ -1081,25 +1075,18 @@ COMPUTED EMPIRICAL FACTS:
 - Computed Delay Risk: {pct_str} (Tier: {tier})
 - Evidence Level: {evidence_phrase} ({breach_count} breaches out of {sample_size} cases, {hist_pct_str} historical breach rate)
 """
-            candidate_models = get_gemini_candidate_models(self.gemini_model)
-
-            used_model = candidate_models[0] if candidate_models else get_gemini_model()
-            for m in candidate_models:
-                try:
-                    response = self.client.models.generate_content(
-                        model=m,
-                        contents=prompt
-                    )
-                    if response and response.text:
-                        raw_text = response.text.strip()
-                        used_model = m
-                        break
-                except Exception as e:
-                    err_str = str(e)
-                    print(f"[SLAPredictor] Model {m} note: {err_str[:120]}")
-                    if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str or "quota" in err_str.lower():
-                        break
-                    continue
+            gw_res = get_llm_gateway().generate_text(
+                contents=prompt,
+                purpose="sla_premortem",
+                primary_model=self.gemini_model,
+                client_override=self.client,
+                db=db,
+                grievance_id=grievance_id,
+                audit_action="SLA_PREMORTEM_LLM_FALLBACK",
+            )
+            used_model = gw_res.model_used
+            if gw_res.ok and gw_res.text:
+                raw_text = gw_res.text.strip()
 
             if raw_text:
                 cleaned = raw_text.strip('"').strip("'").strip()
@@ -1119,7 +1106,7 @@ COMPUTED EMPIRICAL FACTS:
                     print(f"[SLAPredictor] Candidate LLM pre-mortem failed validation constraints ({reason}); discarding and using template fallback.")
                     explanation = None
             else:
-                rejection_reason = "No response from Gemini API"
+                rejection_reason = gw_res.fallback_reason or "No response from Gemini API"
 
         if not explanation:
             explanation = _build_template()
@@ -1436,10 +1423,21 @@ COMPUTED EMPIRICAL FACTS:
         if not self.is_initialized:
             self.load_and_precompute(data_dir=data_dir)
 
-        # 1. Extract all 496 resolved cases
+        # 1. Extract all resolved cases
         resolved_list = list(self.resolved_records.values())
         if not resolved_list:
-            raise ValueError("No resolved cases found for backtest.")
+            return {
+                "status": "EMPTY_HISTORY",
+                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "disclaimer": "No resolved historical cases available yet for backtesting.",
+                "data_summary": {
+                    "total_resolved_cases": 0,
+                    "train_cases_count": 0,
+                    "test_cases_count": 0,
+                },
+                "predictive_model_performance": {},
+                "baseline_comparisons": {},
+            }
 
         # Sort strictly chronologically by submission_date
         resolved_list.sort(key=lambda x: self._parse_date(x["submission_date"]) or datetime.min)

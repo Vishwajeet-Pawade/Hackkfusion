@@ -13,10 +13,23 @@ if _backend_dir not in sys.path:
 
 from models import Category, Department, LiveGrievance, ChatSession
 from .tracer import trace_step
-from .rag_duplicate_agent import RAGDuplicateAgent
+from .rag_duplicate_agent import get_shared_rag_agent
 from .sensitivity_guard import assess_sensitivity, has_bribery_signal, resolve_corruption_category
 from .incident_extractor import extract_structured_incident
 from .gemini_config import get_gemini_model, get_gemini_candidate_models
+from llm_gateway import get_llm_gateway
+
+_DEFAULT_FALLBACK_CATEGORY: Dict[str, Any] = {
+    "category_id": "C029",
+    "category": "District Coordination",
+    "subcategory": "General Civic Issue",
+    "department_id": "D020",
+    "department_name": "General Administration",
+    "default_priority": "MEDIUM",
+    "sla_days": 7,
+    "sensitive": False,
+    "identity_hiding": False,
+}
 
 _PLACEHOLDER_VALUES = {
     "", "null", "none", "unknown", "n/a", "na", "not specified", "unspecified",
@@ -53,17 +66,11 @@ class ChatbotAgent:
         self.db = db
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
         self.model_name = get_gemini_model()
-        self.rag_agent = RAGDuplicateAgent()
+        self.rag_agent = get_shared_rag_agent()
         self._init_client()
 
     def _init_client(self):
-        self.client = None
-        if self.api_key and not self.api_key.startswith("your_"):
-            try:
-                from google import genai
-                self.client = genai.Client(api_key=self.api_key)
-            except Exception as e:
-                print(f"[ChatbotAgent] Client initialization error: {e}")
+        self.client = get_llm_gateway().get_client()
 
     def get_categories(self, db: Session) -> List[Dict[str, Any]]:
         cats = db.query(Category).all()
@@ -204,7 +211,9 @@ class ChatbotAgent:
                 if inc_cat.category_id in cat_map and inc_cat.category_id not in ("C028", "C029"):
                     matched = cat_map[inc_cat.category_id]
             if not matched:
-                if "pothole" in str(merged_state.get("problem_type", "")).lower() or "खड्डा" in merged_state["original_text"] or "road" in merged_state["original_text"].lower():
+                if not categories:
+                    matched = dict(_DEFAULT_FALLBACK_CATEGORY)
+                elif "pothole" in str(merged_state.get("problem_type", "")).lower() or "खड्डा" in merged_state["original_text"] or "road" in merged_state["original_text"].lower():
                     matched = cat_map.get("C001", categories[0])
                 else:
                     matched = categories[0]
@@ -214,38 +223,53 @@ class ChatbotAgent:
             merged_state["department_name"] = matched["department_name"]
             merged_state["sla_days"] = matched["sla_days"]
 
+        # Guard against Gemini silently guessing "Nanded" when the user never stated a taluka
+        combined_text_lower = (merged_state.get("original_text") or user_message or "").lower()
+        llm_taluka = str(merged_state.get("taluka") or "").strip()
+        if llm_taluka.lower() == "nanded" and not any(m in combined_text_lower for m in ("nanded", "नांदेड", "नांदेड़")):
+            if not current_state.get("taluka"):
+                merged_state["taluka"] = ""
+
         # Clean placeholder location values strictly
         for loc_k in ("taluka", "locality", "landmark"):
             v = str(merged_state.get(loc_k) or "").strip()
             if v.lower() in _PLACEHOLDER_VALUES:
                 merged_state[loc_k] = ""
 
-        # Track whether specific location (locality or landmark) was explicitly identified vs missing
-        has_specific_loc = bool(merged_state.get("locality") or merged_state.get("landmark"))
+        # Also run deterministic taluka/locality extraction as backup in case LLM skipped stated entities
+        det_inc = extract_structured_incident(merged_state.get("original_text") or user_message)
+        if not merged_state.get("taluka") and det_inc.taluka:
+            merged_state["taluka"] = det_inc.taluka
+        if not merged_state.get("locality") and (det_inc.locality or det_inc.street_road):
+            merged_state["locality"] = det_inc.locality or det_inc.street_road
 
-        # Check required fields strictly before confirming readiness
+        # Track whether specific location (locality or landmark) AND taluka were explicitly provided
+        has_specific_loc = bool(merged_state.get("locality") or merged_state.get("landmark"))
+        has_taluka = bool(merged_state.get("taluka"))
+
+        # Check required fields strictly before confirming readiness — NEVER silently default taluka to Nanded
         missing = []
         if not merged_state.get("problem_type") and not merged_state.get("description"):
             missing.append("problem_description")
         if not has_specific_loc:
             missing.append("specific_location_or_landmark")
-
-        # Only fill taluka when specific location is known or explicitly provided
-        if not merged_state.get("taluka"):
-            if has_specific_loc:
-                merged_state["taluka"] = (citizen_profile or {}).get("taluka") or "Nanded"
-            else:
-                merged_state["taluka"] = ""
+        if not has_taluka:
+            missing.append("taluka")
 
         # Ready for submission ONLY when problem AND specific location/landmark AND taluka are non-empty
-        is_ready = len(missing) == 0 and bool(merged_state.get("problem_type") or merged_state.get("description")) and has_specific_loc
+        is_ready = (
+            len(missing) == 0
+            and bool(merged_state.get("problem_type") or merged_state.get("description"))
+            and has_specific_loc
+            and has_taluka
+        )
         merged_state["ready_for_submission"] = is_ready
         merged_state["missing_fields"] = missing
 
-        # Duplicate check integration (NEVER run or link if sensitivity safety net triggers)
+        # Duplicate check integration (NEVER run or link if sensitivity safety net triggers or taluka unknown)
         duplicate_info = None
-        if merged_state.get("problem_type") or merged_state.get("description"):
-            taluka_to_check = merged_state.get("taluka") or "Nanded"
+        if has_taluka and (merged_state.get("problem_type") or merged_state.get("description")):
+            taluka_to_check = merged_state.get("taluka")
             text_to_check = merged_state.get("original_text") or user_message
             cat_id_now = merged_state.get("category_id")
             cat_row = db.query(Category).filter(Category.category_id == cat_id_now).first() if cat_id_now else None
@@ -284,7 +308,7 @@ class ChatbotAgent:
         review_card = None
         if is_ready:
             eff_locality = (merged_state.get("locality") or merged_state.get("landmark") or "").strip()
-            eff_taluka = (merged_state.get("taluka") or "Nanded").strip()
+            eff_taluka = (merged_state.get("taluka") or "").strip()
             review_card = {
                 "problem": merged_state.get("problem_type") or "Civic Grievance",
                 "description": merged_state.get("description") or merged_state.get("original_text") or user_message,
@@ -306,7 +330,9 @@ class ChatbotAgent:
         bot_reply = (extracted.bot_reply or "").strip()
         if not is_ready:
             premature_phrases = ("खालील तपशील", "नीचे समीक्षा", "summary below", "below", "ready")
-            if not bot_reply or any(p in bot_reply.lower() for p in premature_phrases):
+            missing_taluka_only = ("taluka" in missing and "specific_location_or_landmark" not in missing)
+            asks_taluka = any(w in bot_reply.lower() for w in ("taluka", "तालुका", "तालुक्या", "taluk"))
+            if not bot_reply or any(p in bot_reply.lower() for p in premature_phrases) or (missing_taluka_only and not asks_taluka):
                 bot_reply = self._default_reply(active_lang, False, missing, merged_state)
         elif not bot_reply:
             bot_reply = self._default_reply(active_lang, is_ready, missing, merged_state)
@@ -389,7 +415,7 @@ CRITICAL CONVERSATIONAL INTELLIGENCE RULES:
 2. Analyze what the citizen has ALREADY told you in their message or previous state:
    - If they gave problem + location + landmark in one sentence, DO NOT ask "What is your complaint?" or "Where is it?".
    - Ask ONLY for genuinely missing or clarifying details (e.g., "हा खड्डा मुख्य रस्त्यावर आहे की अंतर्गत गल्लीत?", "जवळचा विशिष्ट लँडमार्क कोणता आहे?").
-3. If all core facts (Problem type, Locality/Area, Taluka) are already clear, DO NOT ask further questions! Set "ready_for_submission": true and summarize warmly.
+3. If all core facts (Problem type, Locality/Area, AND Taluka) are already clear, DO NOT ask further questions! Set "ready_for_submission": true and summarize warmly. If Taluka was NOT stated by the citizen, NEVER guess or default "taluka" to "Nanded": set "taluka": null, add "taluka" to "missing_fields", set "ready_for_submission": false, and ask the citizen which taluka it is in.
 4. Keep bot_reply warm, empathetic, and concise (1 to 3 sentences maximum).
 5. STRICT FACTUAL GROUNDING: NEVER invent ticket IDs (GRV-...), SLA due dates, inspection results, officer names, or locations not stated by the citizen. Only quote categories from OFFICIAL CATEGORIES MASTER DATA and facts explicitly provided in PREVIOUSLY ACCUMULATED STATE or LATEST CITIZEN MESSAGE.
 
@@ -422,26 +448,24 @@ Extract and reply strictly in valid JSON format matching this schema:
   "detected_language": "mr" | "hi" | "en"
 }}
 """
-        # Call Gemini client with resilient candidate fallback
+        # Call Gemini client through centralized LLM Gateway
         if self.client:
-            candidate_models = get_gemini_candidate_models(self.model_name)
-
-            for candidate in candidate_models:
+            gw_res = get_llm_gateway().generate_text(
+                contents=prompt,
+                purpose="chatbot_turn",
+                primary_model=self.model_name,
+                client_override=self.client,
+                expect_json=True,
+                use_cache=False,
+                audit_action="CHATBOT_LLM_FALLBACK",
+            )
+            if gw_res.ok and gw_res.parsed_json:
                 try:
-                    response = self.client.models.generate_content(
-                        model=candidate,
-                        contents=prompt
-                    )
-                    if response and response.text:
-                        text_out = response.text.strip()
-                        m = re.search(r"\{.*\}", text_out, re.DOTALL)
-                        if m:
-                            data = json.loads(m.group(0))
-                            return ExtractedGrievance(**data)
-                except Exception as e:
-                    print(f"[ChatbotAgent] Model {candidate} error: {e}, attempting next...")
+                    return ExtractedGrievance(**gw_res.parsed_json)
+                except Exception as parse_err:
+                    print(f"[ChatbotAgent] Schema validation fallback: {parse_err}")
 
-        # Deterministic fallback when Gemini is unreachable
+        # Deterministic fallback when Gemini is unreachable or invalid
         return self._heuristic_fallback(user_message, current_state, categories, active_lang)
 
     def _heuristic_fallback(
@@ -461,45 +485,55 @@ Extract and reply strictly in valid JSON format matching this schema:
             matched_cat = next((c for c in categories if c["category_id"] == inc.category_id), None)
 
         problem = current_state.get("problem_type") or (inc.problem_type if inc.problem_type != "General Civic Issue" else "")
+        fallback_cat = categories[0] if categories else dict(_DEFAULT_FALLBACK_CATEGORY)
         if has_bribery_signal(user_message):
             matched_cat = resolve_corruption_category(categories) or matched_cat
             problem = "Bribery & Corruption Concern"
         elif any(w in text_lower or w in user_message for w in ["खड्डा", "रस्ता", "गड्ढा", "road", "pothole", "डांबर"]):
-            matched_cat = matched_cat or next((c for c in categories if c["category_id"] == "C001"), categories[0])
+            matched_cat = matched_cat or next((c for c in categories if c["category_id"] == "C001"), fallback_cat)
             problem = "Road Pothole / Damaged Road"
         elif any(w in text_lower or w in user_message for w in ["पाणी", "पानी", "water", "गळती", "leak"]):
-            matched_cat = matched_cat or next((c for c in categories if "water" in c["category"].lower()), categories[0])
+            matched_cat = matched_cat or next((c for c in categories if "water" in c["category"].lower()), fallback_cat)
             problem = "Drinking Water Supply Issue"
         elif any(w in text_lower or w in user_message for w in ["कचरा", "garbage", "waste", "सफाई", "दुर्गंधी"]):
-            matched_cat = matched_cat or next((c for c in categories if "waste" in c["category"].lower() or "sanitation" in c["category"].lower()), categories[0])
+            matched_cat = matched_cat or next((c for c in categories if "waste" in c["category"].lower() or "sanitation" in c["category"].lower()), fallback_cat)
             problem = "Garbage Accumulation & Sanitation"
         elif any(w in text_lower or w in user_message for w in ["लाईट", "लाइट", "light", "दिवा", "पथदिवा", "विद्युत", "तार", "wire"]):
-            matched_cat = matched_cat or next((c for c in categories if "light" in c["category"].lower() or "elec" in c["category"].lower()), categories[0])
+            matched_cat = matched_cat or next((c for c in categories if "light" in c["category"].lower() or "elec" in c["category"].lower()), fallback_cat)
             problem = "Streetlight / Electrical Issue"
         if not matched_cat:
-            matched_cat = next((c for c in categories if c["category_id"] == inc.category_id), categories[0])
+            matched_cat = next((c for c in categories if c["category_id"] == inc.category_id), fallback_cat)
         if not problem:
             problem = inc.problem_type or "Civic Grievance"
 
-        # Bilingual Taluka detection (English + Devanagari)
+        # Bilingual Taluka detection (English + Devanagari, no silent default)
         taluka_aliases = {
             "Nanded": ["nanded", "नांदेड", "नांदेड़"],
             "Mukhed": ["mukhed", "मुखेड"],
             "Degloor": ["degloor", "देगलूर", "देगलुर"],
             "Biloli": ["biloli", "बिलोली"],
-            "Kandhar": ["kandhar", "kandhar", "कंधार"],
+            "Kandhar": ["kandhar", "कंधार"],
             "Bhokar": ["bhokar", "भोकर"],
             "Loha": ["loha", "लोहा"],
             "Hadgaon": ["hadgaon", "हदगाव", "हदगांव"],
             "Kinwat": ["kinwat", "किनवट"],
             "Mudkhed": ["mudkhed", "मुदखेड"],
             "Ardhapur": ["ardhapur", "अर्धापूर"],
+            "Mahur": ["mahur", "माहूर"],
+            "Naigaon": ["naigaon", "नायगाव"],
+            "Dharmabad": ["dharmabad", "धर्माबाद"],
+            "Umri": ["umri", "उमरी"],
+            "Himayatnagar": ["himayatnagar", "हिमायतनगर"],
         }
-        detected_taluka = current_state.get("taluka") or ""
+        detected_taluka = current_state.get("taluka") or inc.taluka or ""
         if str(detected_taluka).strip().lower() in _PLACEHOLDER_VALUES:
             detected_taluka = ""
         for canonical_t, aliases in taluka_aliases.items():
-            if any(a in text_lower or a in user_message for a in aliases):
+            if any(
+                (a in user_message) if any("\u0900" <= ch <= "\u097F" for ch in a)
+                else bool(re.search(rf"\b{re.escape(a)}\b", text_lower))
+                for a in aliases
+            ):
                 detected_taluka = canonical_t
                 break
 
@@ -528,44 +562,87 @@ Extract and reply strictly in valid JSON format matching this schema:
                 break
 
         has_location = bool(detected_locality or detected_landmark)
-        ready = bool(problem and has_location)
+        has_taluka = bool(detected_taluka)
+        missing_fields = []
+        if not has_location:
+            missing_fields.append("specific_location_or_landmark")
+        if not has_taluka:
+            missing_fields.append("taluka")
+        ready = bool(problem and has_location and has_taluka)
 
+        loc_hint = detected_locality or detected_landmark or ""
         if active_lang == "mr":
-            bot_reply = "आपल्या तक्रारीची नोंद घेतली आहे. खालील तपशील तपासा." if ready else "आपली तक्रार समजली. कृपया समस्येचे विशिष्ट ठिकाण, रस्ता किंवा जवळचा लँडमार्क सांगा."
+            if ready:
+                bot_reply = "आपल्या तक्रारीची नोंद घेतली आहे. खालील तपशील तपासा."
+            elif has_location and not has_taluka:
+                bot_reply = f"कृपया सांगा, {loc_hint} कोणत्या तालुक्यात येते (उदा. नांदेड, मुखेड, देगलूर, भोकर, कंधार)?"
+            elif not has_location and not has_taluka:
+                bot_reply = "आपली तक्रार समजली. कृपया समस्येचे विशिष्ट ठिकाण/लँडमार्क आणि तालुका सांगा."
+            else:
+                bot_reply = "आपली तक्रार समजली. कृपया समस्येचे विशिष्ट ठिकाण, रस्ता किंवा जवळचा लँडमार्क सांगा."
         elif active_lang == "hi":
-            bot_reply = "आपकी शिकायत का विवरण दर्ज कर लिया गया है। कृपया नीचे समीक्षा करें।" if ready else "आपकी शिकायत समझ आ गई है। कृपया समस्या का विशिष्ट स्थान, सड़क या नजदीकी लैंडमार्क बताएं।"
+            if ready:
+                bot_reply = "आपकी शिकायत का विवरण दर्ज कर लिया गया है। कृपया नीचे समीक्षा करें।"
+            elif has_location and not has_taluka:
+                bot_reply = f"कृपया बताएं कि {loc_hint} किस तालुका में आता है (जैसे नांदेड, मुखेड, देगलूर, भोकर, कंधार)?"
+            elif not has_location and not has_taluka:
+                bot_reply = "आपकी शिकायत समझ आ गई है। कृपया समस्या का विशिष्ट स्थान/लैंडमार्क और तालुका बताएं।"
+            else:
+                bot_reply = "आपकी शिकायत समझ आ गई है। कृपया समस्या का विशिष्ट स्थान, सड़क या नजदीकी लैंडमार्क बताएं।"
         else:
-            bot_reply = "I have noted your complaint details. Please review the summary below." if ready else "Please mention the specific street, locality, or nearest landmark for this issue."
+            if ready:
+                bot_reply = "I have noted your complaint details. Please review the summary below."
+            elif has_location and not has_taluka:
+                bot_reply = f"Which taluka is {loc_hint} located in (e.g., Nanded, Mukhed, Degloor, Bhokar, Kandhar)?"
+            elif not has_location and not has_taluka:
+                bot_reply = "Please specify both the locality/landmark and the taluka for this issue."
+            else:
+                bot_reply = "Please mention the specific street, locality, or nearest landmark for this issue."
 
+        desc_loc = ", ".join([p for p in (detected_locality or detected_landmark, detected_taluka) if p])
         return ExtractedGrievance(
             category_id=matched_cat["category_id"],
             category_name=matched_cat["category"],
             problem_type=problem,
-            description=inc.normalized_text or f"{problem} reported in {detected_locality or detected_landmark or 'Central Area'}, {detected_taluka}.",
+            description=inc.normalized_text or (f"{problem} reported in {desc_loc}." if desc_loc else f"{problem} reported."),
             taluka=detected_taluka,
             locality=detected_locality,
             landmark=detected_landmark,
             severity=inc.severity or "MEDIUM",
-            missing_fields=[] if ready else ["specific_location_or_landmark"],
+            missing_fields=missing_fields,
             ready_for_submission=ready,
             bot_reply=bot_reply,
             detected_language=active_lang
         )
 
     def _default_reply(self, lang: str, is_ready: bool, missing: List[str], state: Dict[str, Any]) -> str:
-        loc = state.get("locality") or state.get("taluka") or "Nanded"
+        loc = state.get("locality") or state.get("taluka") or ""
         prob = state.get("problem_type") or "तक्रार"
+        missing_loc = "specific_location_or_landmark" in (missing or [])
+        missing_taluka = "taluka" in (missing or [])
         if lang == "mr":
             if is_ready:
                 return f"धन्यवाद. {loc} येथील {prob} बाबत आपल्या तक्रारीचा सर्व आवश्यक तपशील प्राप्त झाला आहे."
+            if not missing_loc and missing_taluka:
+                return f"कृपया सांगा, {loc or 'हे ठिकाण'} कोणत्या तालुक्यात येते (उदा. नांदेड, मुखेड, देगलूर, भोकर, कंधार)?"
+            if missing_loc and missing_taluka:
+                return "आपली तक्रार समजली. कृपया समस्येचे अचूक ठिकाण/लँडमार्क आणि तालुका सांगा."
             return "आपली तक्रार समजली. कृपया समस्येचे अचूक ठिकाण किंवा जवळचा लँडमार्क सांगा."
         elif lang == "hi":
             if is_ready:
                 return f"धन्यवाद। {loc} में {prob} के संबंध में आपकी शिकायत का आवश्यक विवरण प्राप्त हो गया है।"
+            if not missing_loc and missing_taluka:
+                return f"कृपया बताएं कि {loc or 'यह स्थान'} किस तालुका में आता है (जैसे नांदेड, मुखेड, देगलूर, भोकर, कंधार)?"
+            if missing_loc and missing_taluka:
+                return "आपकी समस्या समझ आ गई है। कृपया सटीक स्थान/लैंडमार्क और तालुका बताएं।"
             return "आपकी समस्या समझ आ गई है। कृपया सटीक स्थान या नजदीकी लैंडमार्क बताएं।"
         else:
             if is_ready:
                 return f"Thank you. I have captured all necessary details for your complaint regarding {prob} at {loc}."
+            if not missing_loc and missing_taluka:
+                return f"Which taluka is {loc or 'this location'} located in (e.g., Nanded, Mukhed, Degloor, Bhokar, Kandhar)?"
+            if missing_loc and missing_taluka:
+                return "I understand your issue. Could you please specify the exact locality/landmark and taluka?"
             return "I understand your issue. Could you please specify the exact location or nearest landmark?"
 
     def _get_duplicate_notice(self, lang: str, group_id: str) -> str:

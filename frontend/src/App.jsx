@@ -124,7 +124,14 @@ export default function App() {
       );
     }
     if (currentUser.role === 'officer') {
-      return <OfficerDashboard departments={departments} currentUser={currentUser} />;
+      return (
+        <OfficerDashboard
+          departments={departments}
+          currentUser={currentUser}
+          liveCount={Array.isArray(liveTickets) ? liveTickets.length : 0}
+          onLogout={handleLogout}
+        />
+      );
     }
     if (currentUser.role === 'admin') {
       return <AdminDashboard departments={departments} />;
@@ -134,6 +141,18 @@ export default function App() {
     }
     return <LoginScreen onAuthenticated={handleAuthenticated} />;
   };
+
+  const isOfficerSession = !loadingInitial && currentUser?.role === 'officer';
+
+  if (isOfficerSession) {
+    return (
+      <ErrorBoundary>
+        <ErrorBoundary>
+          {renderRoleView()}
+        </ErrorBoundary>
+      </ErrorBoundary>
+    );
+  }
 
   return (
     <ErrorBoundary>

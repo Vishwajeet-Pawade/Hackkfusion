@@ -1,17 +1,16 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { MapPin, Filter, Layers, AlertTriangle, RefreshCw, Eye, CheckCircle2, ShieldAlert } from 'lucide-react';
+import { MapPin, AlertTriangle, RefreshCw } from 'lucide-react';
 import { fetchLiveGrievances } from '../api';
 
 // ── Canonical Taluka Centers (Fallback when GPS is not provided) ─────────────
 const TALUKA_COORDINATES = {
-  nanded:  [19.1383, 77.3210],
-  mukhed:  [18.1234, 77.6789],
-  degloor: [18.5432, 77.8901],
-  biloli:  [18.7654, 77.5432],
-  kandhar: [18.3456, 77.6543],
-  // Additional Maharashtra talukas
+  nanded:      [19.1383, 77.3210],
+  mukhed:      [18.1234, 77.6789],
+  degloor:     [18.5432, 77.8901],
+  biloli:      [18.7654, 77.5432],
+  kandhar:     [18.3456, 77.6543],
   ardhapur:    [19.2600, 77.4100],
   mudkhed:     [19.1700, 77.5200],
   bhokar:      [19.2200, 77.6700],
@@ -26,9 +25,8 @@ const TALUKA_COORDINATES = {
   pune:        [18.5204, 73.8567],
 };
 
-const DEFAULT_CENTER = [19.1383, 77.3210]; // Nanded City Center
+const DEFAULT_CENTER = [19.1383, 77.3210];
 
-// ── Helper to resolve coordinates with deterministic dispersion ─────────────
 function getCoordinatesForTicket(ticket, index) {
   if (ticket.gps_latitude && ticket.gps_longitude) {
     const lat = Number(ticket.gps_latitude);
@@ -41,55 +39,31 @@ function getCoordinatesForTicket(ticket, index) {
   const talukaKey = (ticket.broad_location_taluka || 'nanded').toLowerCase().trim();
   const base = TALUKA_COORDINATES[talukaKey] || DEFAULT_CENTER;
 
-  // Add deterministic jitter so complaints at the same taluka center don't overlap completely
   const hash = Math.abs(
     (ticket.grievance_id || `${index}`).split('').reduce((acc, c) => acc + c.charCodeAt(0), index * 37)
   );
   const angle = (hash % 360) * (Math.PI / 180);
-  const radius = 0.008 + ((hash % 15) * 0.002); // ~1km to 3km radius dispersion
+  const radius = 0.008 + ((hash % 15) * 0.002);
 
-  const jitteredLat = base[0] + radius * Math.cos(angle);
-  const jitteredLng = base[1] + (radius * 1.2) * Math.sin(angle);
-  return [jitteredLat, jitteredLng];
+  return [
+    base[0] + radius * Math.cos(angle),
+    base[1] + (radius * 1.2) * Math.sin(angle),
+  ];
 }
 
-// ── Color mappings by Priority ──────────────────────────────────────────────
 function getPriorityColor(priority = '') {
   const p = (priority || '').toUpperCase();
-  if (p === 'CRITICAL' || p === 'HIGH') return '#dc2626'; // RED
-  if (p === 'MEDIUM') return '#eab308'; // YELLOW
-  return '#16a34a'; // GREEN (LOW or default)
+  if (p === 'CRITICAL' || p === 'HIGH') return '#dc2626';
+  if (p === 'MEDIUM') return '#d97706';
+  return '#16a34a';
 }
 
-// ── Custom Leaflet Pin Icon ──────────────────────────────────────────────────
 function createPinIcon(priority) {
   const color = getPriorityColor(priority);
   const html = `
-    <div style="
-      position: relative;
-      width: 26px;
-      height: 26px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    ">
-      <div style="
-        width: 22px;
-        height: 22px;
-        background-color: ${color};
-        border: 2.5px solid #ffffff;
-        border-radius: 50% 50% 50% 0;
-        transform: rotate(-45deg);
-        box-shadow: 0 2px 6px rgba(0,0,0,0.35);
-      "></div>
-      <div style="
-        position: absolute;
-        top: 6px;
-        width: 7px;
-        height: 7px;
-        background-color: #ffffff;
-        border-radius: 50%;
-      "></div>
+    <div style="position:relative;width:26px;height:26px;display:flex;align-items:center;justify-content:center;">
+      <div style="width:22px;height:22px;background-color:${color};border:2.5px solid #ffffff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 2px 6px rgba(15,23,42,0.3);"></div>
+      <div style="position:absolute;top:6px;width:7px;height:7px;background-color:#ffffff;border-radius:50%;"></div>
     </div>
   `;
   return L.divIcon({
@@ -116,7 +90,6 @@ export default function HotspotMap({ onViewDetails }) {
     onViewDetailsRef.current = onViewDetails;
   }, [onViewDetails]);
 
-  // Load live complaints
   const loadGrievances = async () => {
     setLoading(true);
     try {
@@ -133,10 +106,8 @@ export default function HotspotMap({ onViewDetails }) {
     loadGrievances();
   }, []);
 
-  // Initialize Leaflet Map once
   useEffect(() => {
-    if (!mapContainerRef.current) return;
-    if (mapInstanceRef.current) return;
+    if (!mapContainerRef.current || mapInstanceRef.current) return;
 
     const map = L.map(mapContainerRef.current, {
       center: DEFAULT_CENTER,
@@ -144,7 +115,6 @@ export default function HotspotMap({ onViewDetails }) {
       zoomControl: true,
     });
 
-    // Free OpenStreetMap Tiles (No API key needed)
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 18,
@@ -173,24 +143,18 @@ export default function HotspotMap({ onViewDetails }) {
     };
   }, []);
 
-  // Extract unique categories and statuses for filter dropdowns
   const uniqueCategories = useMemo(() => {
     const set = new Set();
-    tickets.forEach(t => {
-      if (t.category) set.add(t.category);
-    });
+    tickets.forEach(t => { if (t.category) set.add(t.category); });
     return Array.from(set).sort();
   }, [tickets]);
 
   const uniqueStatuses = useMemo(() => {
     const set = new Set();
-    tickets.forEach(t => {
-      if (t.status) set.add(t.status);
-    });
+    tickets.forEach(t => { if (t.status) set.add(t.status); });
     return Array.from(set).sort();
   }, [tickets]);
 
-  // Filtered tickets based on dropdowns (never map sensitive or identity-hiding tickets)
   const filteredTickets = useMemo(() => {
     return tickets.filter(t => {
       if (t.sensitive || t.identity_hiding || t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED') {
@@ -202,7 +166,6 @@ export default function HotspotMap({ onViewDetails }) {
     });
   }, [tickets, categoryFilter, statusFilter]);
 
-  // Compute Hotspots: Areas with 3+ complaints within ~3.5km
   const hotspots = useMemo(() => {
     const clusters = [];
     const pointsWithCoords = filteredTickets.map((t, idx) => ({
@@ -229,7 +192,6 @@ export default function HotspotMap({ onViewDetails }) {
       }
 
       if (group.length >= 3) {
-        // Average coordinates
         const avgLat = group.reduce((s, p) => s + p.coords[0], 0) / group.length;
         const avgLng = group.reduce((s, p) => s + p.coords[1], 0) / group.length;
         clusters.push({
@@ -244,7 +206,6 @@ export default function HotspotMap({ onViewDetails }) {
     return clusters;
   }, [filteredTickets]);
 
-  // Update map markers and hotspot circles whenever tickets or filters change
   useEffect(() => {
     const map = mapInstanceRef.current;
     const layerGroup = layerGroupRef.current;
@@ -252,35 +213,26 @@ export default function HotspotMap({ onViewDetails }) {
 
     layerGroup.clearLayers();
 
-    // 1. Draw Red Hotspot Circles for clusters of 3+ complaints
     hotspots.forEach(hs => {
       const circle = L.circle([hs.lat, hs.lng], {
         color: '#dc2626',
         fillColor: '#ef4444',
-        fillOpacity: 0.22,
-        radius: 2800, // 2.8 km hotspot radius
+        fillOpacity: 0.18,
+        radius: 2800,
         weight: 2,
         dashArray: '4, 6'
       });
 
       circle.bindPopup(`
-        <div style="font-family: system-ui, sans-serif; font-size: 12px; line-height: 1.4;">
-          <div style="font-weight: bold; color: #991b1b; display: flex; align-items: center; gap: 4px;">
-            <span style="font-size: 14px;">⚠️</span>
-            <span>Civic Hotspot Cluster</span>
-          </div>
-          <div style="margin-top: 4px; color: #1e293b;">
-            <strong>${hs.count} Active Grievances</strong> reported within this cluster.
-          </div>
-          <div style="color: #64748b; font-size: 11px; margin-top: 2px;">
-            Area: ${hs.taluka} (${hs.locality})
-          </div>
+        <div style="font-family:system-ui,sans-serif;font-size:12px;line-height:1.45;">
+          <div style="font-weight:700;color:#991b1b;">Civic Hotspot Zone</div>
+          <div style="margin-top:4px;color:#0f172a;"><strong>${hs.count} Active Grievances</strong> within 3.5 km</div>
+          <div style="color:#64748b;font-size:11px;margin-top:2px;">${hs.taluka} · ${hs.locality}</div>
         </div>
       `);
       circle.addTo(layerGroup);
     });
 
-    // 2. Draw Individual Complaint Pins
     const nextById = {};
     filteredTickets.forEach((ticket, idx) => {
       if (ticket.grievance_id) nextById[ticket.grievance_id] = ticket;
@@ -296,65 +248,20 @@ export default function HotspotMap({ onViewDetails }) {
       const priorityColor = getPriorityColor(priority);
 
       const popupContent = `
-        <div style="font-family: system-ui, sans-serif; font-size: 12px; min-width: 220px; line-height: 1.4;">
-          <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 6px;">
-            <strong style="color: #0f172a; font-size: 13px;">${ticket.grievance_id}</strong>
-            <span style="
-              font-size: 10px;
-              font-weight: bold;
-              padding: 2px 6px;
-              border-radius: 4px;
-              background-color: ${priorityColor}15;
-              color: ${priorityColor};
-              border: 1px solid ${priorityColor}40;
-            ">${priority}</span>
+        <div style="font-family:system-ui,sans-serif;font-size:12px;min-width:220px;line-height:1.45;">
+          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #e2e8f0;padding-bottom:6px;margin-bottom:6px;">
+            <strong style="color:#0f172a;font-size:13px;font-family:monospace;">${ticket.grievance_id}</strong>
+            <span style="font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background-color:${priorityColor}15;color:${priorityColor};border:1px solid ${priorityColor}40;">${priority}</span>
           </div>
-          
-          <div style="margin-bottom: 4px;">
-            <span style="color: #64748b; font-size: 11px;">Category:</span>
-            <span style="color: #1e293b; font-weight: 600; margin-left: 4px;">${category}</span>
-          </div>
-
-          <div style="margin-bottom: 4px;">
-            <span style="color: #64748b; font-size: 11px;">Status:</span>
-            <span style="
-              display: inline-block;
-              font-size: 10px;
-              font-weight: 600;
-              padding: 1px 6px;
-              border-radius: 4px;
-              background-color: #f1f5f9;
-              color: #334155;
-              margin-left: 4px;
-            ">${status}</span>
-          </div>
-
-          <div style="margin-bottom: 4px;">
-            <span style="color: #64748b; font-size: 11px;">Citizen:</span>
-            <span style="color: #1e293b; margin-left: 4px;">${citizenName}</span>
-          </div>
-
-          <div style="margin-bottom: 4px;">
-            <span style="color: #64748b; font-size: 11px;">Date:</span>
-            <span style="color: #1e293b; margin-left: 4px;">${submissionDate}</span>
-          </div>
-
-          <div style="margin-top: 6px; padding-top: 6px; border-top: 1px solid #f1f5f9; font-size: 11px; color: #475569;">
-            📍 ${ticket.broad_location_taluka || 'Nanded'} · ${ticket.broad_location_locality || 'District Area'}
+          <div style="margin-bottom:3px;"><span style="color:#64748b;">Category:</span> <strong style="color:#1e293b;">${category}</strong></div>
+          <div style="margin-bottom:3px;"><span style="color:#64748b;">Status:</span> <span style="color:#334155;font-weight:600;">${status}</span></div>
+          <div style="margin-bottom:3px;"><span style="color:#64748b;">Citizen:</span> <strong style="color:#1e293b;">${citizenName}</strong></div>
+          <div style="margin-bottom:3px;"><span style="color:#64748b;">Date:</span> <span style="color:#334155;">${submissionDate}</span></div>
+          <div style="margin-top:6px;padding-top:6px;border-top:1px solid #f1f5f9;font-size:11px;color:#475569;">
+            ${ticket.broad_location_taluka || 'Nanded'} · ${ticket.broad_location_locality || 'District Area'}
           </div>
           ${onViewDetailsRef.current ? `
-            <button type="button" data-view-ticket="${ticket.grievance_id}" style="
-              margin-top: 8px;
-              width: 100%;
-              padding: 6px 10px;
-              background-color: #0f172a;
-              color: #ffffff;
-              border: none;
-              border-radius: 6px;
-              font-size: 11px;
-              font-weight: 700;
-              cursor: pointer;
-            ">View in detail</button>
+            <button type="button" data-view-ticket="${ticket.grievance_id}" style="margin-top:8px;width:100%;padding:6px 10px;background-color:#0f172a;color:#ffffff;border:none;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer;">View Case Dossier</button>
           ` : ''}
         </div>
       `;
@@ -363,108 +270,94 @@ export default function HotspotMap({ onViewDetails }) {
       marker.addTo(layerGroup);
     });
     ticketsByIdRef.current = nextById;
-
   }, [filteredTickets, hotspots]);
 
   return (
     <div className="space-y-4">
-      {/* ── Top Map Controls & Filters ── */}
-      <div className="bg-white p-4 rounded-xl border border-slate-300 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-        {/* Left: Summary Title & Legend */}
+      {/* Controls & Legend */}
+      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center space-x-2">
-            <div className="p-2 bg-blue-50 border border-blue-200 rounded-lg text-blue-800">
-              <MapPin size={18} />
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-blue-50 border border-blue-200 rounded-lg text-blue-700">
+              <MapPin size={16} />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-900">GIS Civic Hotspot Map</h2>
-              <p className="text-xs text-slate-500">
-                Live spatial incident clustering across Nanded District
-              </p>
+              <h2 className="text-sm font-bold text-slate-900">District Spatial View</h2>
+              <p className="text-xs text-slate-500">Protected / sensitive cases are excluded from map pins</p>
             </div>
           </div>
 
-          {/* Map Priority Legend */}
-          <div className="flex items-center gap-2 pl-2 border-l border-slate-200 text-xs">
-            <span className="flex items-center gap-1 font-semibold text-slate-700">
-              <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block"></span> High / Critical
+          <div className="flex flex-wrap items-center gap-3 pl-0 sm:pl-4 sm:border-l border-slate-200 text-xs text-slate-600">
+            <span className="flex items-center gap-1.5 font-medium">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" /> High / Critical
             </span>
-            <span className="flex items-center gap-1 font-semibold text-slate-700">
-              <span className="w-2.5 h-2.5 rounded-full bg-yellow-500 inline-block"></span> Medium
+            <span className="flex items-center gap-1.5 font-medium">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block" /> Medium
             </span>
-            <span className="flex items-center gap-1 font-semibold text-slate-700">
-              <span className="w-2.5 h-2.5 rounded-full bg-green-600 inline-block"></span> Low
+            <span className="flex items-center gap-1.5 font-medium">
+              <span className="w-2.5 h-2.5 rounded-full bg-green-600 inline-block" /> Low
             </span>
-            <span className="flex items-center gap-1 font-semibold text-red-700">
-              <span className="w-3 h-3 rounded-full border-2 border-dashed border-red-500 bg-red-100 inline-block"></span> 3+ Hotspot Circle
+            <span className="flex items-center gap-1.5 font-semibold text-rose-700">
+              <span className="w-3 h-3 rounded-full border-2 border-dashed border-red-500 bg-red-100 inline-block" /> 3+ Hotspot
             </span>
           </div>
         </div>
 
-        {/* Right: Dropdown Filters & Refresh */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Category Dropdown */}
-          <div className="relative">
-            <select
-              value={categoryFilter}
-              onChange={e => setCategoryFilter(e.target.value)}
-              className="pl-3 pr-8 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600 text-slate-800 cursor-pointer shadow-xs"
-            >
-              <option value="ALL">All Categories ({tickets.length})</option>
-              {uniqueCategories.map(cat => (
-                <option key={cat} value={cat}>{cat}</option>
-              ))}
-            </select>
-          </div>
+          <select
+            value={categoryFilter}
+            onChange={e => setCategoryFilter(e.target.value)}
+            className="px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:ring-2 focus:ring-blue-500 text-slate-800 cursor-pointer"
+          >
+            <option value="ALL">All Categories ({tickets.length})</option>
+            {uniqueCategories.map(cat => (
+              <option key={cat} value={cat}>{cat}</option>
+            ))}
+          </select>
 
-          {/* Status Dropdown */}
-          <div className="relative">
-            <select
-              value={statusFilter}
-              onChange={e => setStatusFilter(e.target.value)}
-              className="pl-3 pr-8 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600 text-slate-800 cursor-pointer shadow-xs"
-            >
-              <option value="ALL">All Statuses</option>
-              {uniqueStatuses.map(st => (
-                <option key={st} value={st}>{st}</option>
-              ))}
-            </select>
-          </div>
+          <select
+            value={statusFilter}
+            onChange={e => setStatusFilter(e.target.value)}
+            className="px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:ring-2 focus:ring-blue-500 text-slate-800 cursor-pointer"
+          >
+            <option value="ALL">All Statuses</option>
+            {uniqueStatuses.map(st => (
+              <option key={st} value={st}>{st}</option>
+            ))}
+          </select>
 
-          {/* Refresh Button */}
           <button
             type="button"
             onClick={loadGrievances}
             disabled={loading}
-            className="p-2 text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors cursor-pointer"
-            title="Refresh map data"
+            className="px-3 py-1.5 text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh
           </button>
         </div>
       </div>
 
-      {/* ── Active Stats Strip ── */}
-      <div className="flex items-center justify-between text-xs px-2 text-slate-600 font-medium">
+      {/* Status Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1 text-slate-500 officer-tabular">
         <div>
-          Showing <strong>{filteredTickets.length}</strong> of <strong>{tickets.length}</strong> grievances mapped.
+          Showing <strong className="text-slate-800">{filteredTickets.length}</strong> of <strong className="text-slate-800">{tickets.length}</strong> non-sensitive grievances
         </div>
         <div>
           {hotspots.length > 0 ? (
-            <span className="inline-flex items-center gap-1 text-red-700 font-bold bg-red-50 px-2 py-0.5 rounded border border-red-200">
+            <span className="inline-flex items-center gap-1.5 text-rose-700 font-semibold bg-rose-50 px-2.5 py-0.5 rounded-md border border-rose-200">
               <AlertTriangle size={12} /> {hotspots.length} Concentrated Hotspot Zone(s) Detected
             </span>
           ) : (
-            <span className="text-slate-500">No dense hotspot clusters found under current filters.</span>
+            <span>No dense 3+ hotspot clusters under current filters</span>
           )}
         </div>
       </div>
 
-      {/* ── Map Canvas Container ── */}
-      <div className="relative bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden h-[560px]">
+      {/* Map Canvas */}
+      <div className="relative bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden h-[560px]">
         {loading && (
-          <div className="absolute inset-0 bg-white/70 z-[1000] flex items-center justify-center text-slate-600 text-xs font-semibold">
-            <RefreshCw size={18} className="animate-spin mr-2 text-blue-700" />
+          <div className="absolute inset-0 bg-white/75 z-[1000] flex items-center justify-center text-slate-600 text-xs font-semibold">
+            <RefreshCw size={16} className="animate-spin mr-2 text-blue-700" />
             Loading geospatial complaint markers...
           </div>
         )}
