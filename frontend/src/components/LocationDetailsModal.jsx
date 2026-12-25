@@ -39,7 +39,6 @@ export default function LocationDetailsModal({ ticket, onClose, onNavigateToHots
         maxZoom: 19
       }).addTo(map);
 
-      // Custom government marker
       const pinIcon = L.divIcon({
         className: 'custom-gps-pin',
         html: `
@@ -64,7 +63,6 @@ export default function LocationDetailsModal({ ticket, onClose, onNavigateToHots
         </div>
       `).openPopup();
 
-      // Circle buffer ~100m
       L.circle([lat, lng], {
         color: '#dc2626',
         fillColor: '#ef4444',
@@ -74,7 +72,6 @@ export default function LocationDetailsModal({ ticket, onClose, onNavigateToHots
 
       mapInstanceRef.current = map;
 
-      // Invalidate size after layout
       setTimeout(() => {
         map.invalidateSize();
       }, 200);
@@ -102,88 +99,77 @@ export default function LocationDetailsModal({ ticket, onClose, onNavigateToHots
     : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${locationName}`)}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs">
-      <div className="bg-white rounded-2xl border border-slate-300 shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]">
-        
-        {/* Modal Header */}
-        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
-          <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-lg bg-blue-800 text-white flex items-center justify-center">
-              <MapPin className="w-4 h-4 text-white" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]">
+        {/* Header */}
+        <div className="px-6 py-4 bg-white border-b border-slate-200 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center">
+              <MapPin className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-white tracking-wide">
-                Geographical Evidence & Location Details
-              </h2>
-              <p className="text-[11px] text-slate-300">
-                Demo Geotagged Complaint Location · Grievance {ticket.grievance_id}
+              <h2 className="text-sm font-bold text-slate-900">Geographical Evidence & Location Details</h2>
+              <p className="text-[11px] text-slate-500">
+                Geotagged Complaint Location · <span className="font-mono">{ticket.grievance_id}</span>
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
             title="Close"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Modal Body */}
-        <div className="p-6 overflow-y-auto space-y-5">
-          
-          {/* Prominent Location Name Banner */}
-          <div className="p-4 rounded-xl bg-blue-50 border border-blue-200">
-            <div className="flex items-start space-x-3">
+        {/* Body */}
+        <div className="p-6 overflow-y-auto space-y-4">
+          <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200">
+            <div className="flex items-start gap-3">
               <MapPin className="w-5 h-5 text-rose-600 flex-shrink-0 mt-0.5" />
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-blue-900 block">
-                  Identified Location / Address:
+                  Identified Location / Address
                 </span>
-                <h3 className="text-base font-extrabold text-slate-900 leading-snug mt-0.5">
-                  {locationName}
-                </h3>
+                <h3 className="text-base font-bold text-slate-900 leading-snug mt-0.5">{locationName}</h3>
                 <p className="text-xs text-slate-600 mt-1">
-                  Administrative Area: <strong className="text-slate-800">{locality}</strong> · Taluka: <strong className="text-slate-800">{taluka}</strong> · District: <strong className="text-slate-800">{district}</strong>
+                  Area: <strong className="text-slate-800">{locality}</strong> · Taluka: <strong className="text-slate-800">{taluka}</strong> · District: <strong className="text-slate-800">{district}</strong>
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Interactive Map Preview */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
+              <span className="text-xs font-bold text-slate-700 uppercase tracking-wide flex items-center gap-1.5">
                 <Navigation className="w-3.5 h-3.5 text-blue-700" />
-                Live Satellite / Street Geotag Preview
+                Geotag Map Preview
               </span>
-              <span className="text-[11px] font-mono text-slate-500">
-                WGS84 High Precision GPS Fix
-              </span>
+              <span className="text-[11px] font-mono text-slate-400">WGS84 GPS Fix</span>
             </div>
             {hasCoords ? (
-              <div 
-                ref={mapContainerRef} 
-                className="w-full h-56 rounded-xl border border-slate-300 shadow-inner overflow-hidden relative z-0"
+              <div
+                ref={mapContainerRef}
+                className="w-full h-56 rounded-xl border border-slate-200 overflow-hidden relative z-0"
               />
             ) : (
-              <div className="w-full h-44 rounded-xl border border-slate-200 bg-slate-100 flex items-center justify-center text-xs text-slate-600 font-semibold">
-                <span>GPS coordinates not captured by citizen device. Registered under taluka jurisdiction: {taluka}.</span>
+              <div className="w-full h-44 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center text-xs text-slate-500 font-medium px-4 text-center">
+                GPS coordinates not captured by citizen device. Registered under taluka jurisdiction: {taluka}.
               </div>
             )}
           </div>
 
-          {/* Coordinates & Metadata Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
               <span className="text-[10px] uppercase font-bold text-slate-500 block">Latitude</span>
-              <span className="text-xs font-mono font-extrabold text-slate-900">
+              <span className="text-xs font-mono font-bold text-slate-900">
                 {hasCoords ? `${lat.toFixed(5)}° N` : 'Not Available'}
               </span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
               <span className="text-[10px] uppercase font-bold text-slate-500 block">Longitude</span>
-              <span className="text-xs font-mono font-extrabold text-slate-900">
+              <span className="text-xs font-mono font-bold text-slate-900">
                 {hasCoords ? `${lng.toFixed(5)}° E` : 'Not Available'}
               </span>
             </div>
@@ -196,24 +182,21 @@ export default function LocationDetailsModal({ ticket, onClose, onNavigateToHots
             </div>
           </div>
 
-          {/* Grievance Context Snippet */}
           <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-            <span className="font-bold text-slate-700 block mb-1">Incident Report Context:</span>
-            <p className="text-slate-800 italic leading-relaxed">
-              "{ticket.complaint_text}"
-            </p>
+            <span className="font-bold text-slate-700 block mb-1">Incident Report Context</span>
+            <p className="text-slate-700 italic leading-relaxed">"{ticket.complaint_text}"</p>
           </div>
         </div>
 
-        {/* Modal Actions */}
-        <div className="px-6 py-3.5 bg-slate-100 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center space-x-2">
+        {/* Footer */}
+        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
             <button
               onClick={handleCopy}
-              className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-white text-slate-800 border border-slate-300 hover:bg-slate-50 cursor-pointer shadow-xs transition"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-white text-slate-700 border border-slate-200 hover:bg-slate-100 cursor-pointer transition"
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-600" />}
-              <span>{copied ? 'Copied Location' : 'Copy Details'}</span>
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-500" />}
+              <span>{copied ? 'Copied' : 'Copy Details'}</span>
             </button>
 
             {onNavigateToHotspot && (
@@ -222,7 +205,7 @@ export default function LocationDetailsModal({ ticket, onClose, onNavigateToHots
                   onClose();
                   onNavigateToHotspot();
                 }}
-                className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-blue-800 text-white hover:bg-blue-900 cursor-pointer shadow-xs transition"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-blue-700 text-white hover:bg-blue-800 cursor-pointer transition"
               >
                 <MapPin className="w-3.5 h-3.5" />
                 <span>View in Hotspot Map</span>
@@ -230,25 +213,24 @@ export default function LocationDetailsModal({ ticket, onClose, onNavigateToHots
             )}
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center gap-2">
             <a
               href={googleMapsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-lg text-xs font-bold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer shadow-xs transition"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 cursor-pointer transition"
             >
               <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Open in Google Maps ↗</span>
+              <span>Open in Google Maps</span>
             </a>
             <button
               onClick={onClose}
-              className="px-4 py-2 rounded-lg text-xs font-bold text-slate-700 hover:bg-slate-200 cursor-pointer transition"
+              className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200 cursor-pointer transition"
             >
               Close
             </button>
           </div>
         </div>
-
       </div>
     </div>
   );

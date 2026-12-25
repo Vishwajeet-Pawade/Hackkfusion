@@ -13,7 +13,7 @@ import uuid
 import logging
 
 from database import get_db
-from models import LiveGrievance
+from models import LiveGrievance, User
 from agents import get_shared_rag_agent
 from auth import AuthPrincipal, require_roles, require_roles_or_mcp_service
 
@@ -133,7 +133,7 @@ def get_cluster_report(
             languages = set()
             issue_summary = ""
             for m in members:
-                lang = _detect_language(m.complaint_text or "")
+                lang = m.detected_language or _detect_language(m.original_text or m.complaint_text or "")
                 languages.add(lang)
                 if not issue_summary and m.ai_summary:
                     issue_summary = m.ai_summary
@@ -186,6 +186,12 @@ def get_cluster_members(
                 raise HTTPException(status_code=403, detail="Officer has no assigned department.")
             q_mem = q_mem.filter(LiveGrievance.department_id == current_user.department_id)
         members = q_mem.order_by(LiveGrievance.submission_date).all()
+        user_ids = {m.citizen_user_id for m in members if getattr(m, "citizen_user_id", None)}
+        users_by_id = (
+            {u.user_id: u for u in db.query(User).filter(User.user_id.in_(user_ids)).all()}
+            if user_ids else {}
+        )
+        is_mcp_service = isinstance(current_user, AuthPrincipal) and current_user.role == "mcp_service"
 
         result = []
         TALUKA_CENTERS = {
@@ -201,7 +207,13 @@ def get_cluster_members(
         }
 
         for idx, m in enumerate(members):
-            lang = _detect_language(m.complaint_text or "")
+            lang = m.detected_language or _detect_language(m.original_text or m.complaint_text or "")
+            linked_user = users_by_id.get(m.citizen_user_id) if getattr(m, "citizen_user_id", None) else None
+            c_name = m.citizen_name or (linked_user.name if linked_user else None)
+            c_contact = m.citizen_contact or (linked_user.phone if linked_user else None)
+            if is_mcp_service:
+                c_name = "[MASKED_CITIZEN]"
+                c_contact = "[MASKED_CONTACT]"
 
             # Ensure distinct coordinates so pins never overlap or default to 0
             lat = m.gps_latitude
@@ -219,11 +231,19 @@ def get_cluster_members(
 
             result.append({
                 "grievance_id":           m.grievance_id,
+                "citizen_name":           c_name,
+                "citizen_contact":        c_contact,
                 "language":               lang,
+                "detected_language":      lang,
                 "complaint_text":         m.complaint_text,
+                "original_text":          m.original_text,
+                "original_complaint_text": m.original_complaint_text,
                 "ai_summary":             m.ai_summary,
                 "category":               m.category,
                 "subcategory":            m.subcategory,
+                "department_id":          m.department_id,
+                "incident_group_id":      m.incident_group_id,
+                "suggested_incident_id":  m.suggested_incident_id,
                 "district":               m.district or "Nanded",
                 "broad_location_taluka":  m.broad_location_taluka or "Nanded",
                 "broad_location_locality":m.broad_location_locality or "District Area",
@@ -234,6 +254,11 @@ def get_cluster_members(
                 "submission_date":        m.submission_date,
                 "status":                 m.status,
                 "priority":               m.priority,
+                "sla_days":               m.sla_days,
+                "sensitive":              bool(m.sensitive),
+                "identity_hiding":        bool(m.identity_hiding),
+                "stars":                  m.stars,
+                "repeat_count":           m.repeat_count,
                 "sentiment":              m.sentiment,
                 "ai_confidence":          m.ai_confidence,
                 "policy_gate_status":     m.policy_gate_status,
