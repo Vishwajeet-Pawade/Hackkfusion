@@ -108,22 +108,33 @@ def get_cluster_report(
     """
     try:
         raw_clusters = rag_agent.scan_all_duplicates(db)
+        if isinstance(current_user, AuthPrincipal) and current_user.role == "officer" and not current_user.department_id:
+            return {"clusters": [], "total": 0}
 
-        # Enrich with language detection from actual ticket data
-        enriched = []
-        for cluster in raw_clusters:
-            # Fetch actual tickets in this group (both confirmed and pending review, excluding sensitive)
-            q_mem = db.query(LiveGrievance).filter(
-                (LiveGrievance.incident_group_id == cluster["incident_group_id"]) |
-                (LiveGrievance.suggested_incident_id == cluster["incident_group_id"]),
+        group_ids = [c["incident_group_id"] for c in raw_clusters if c.get("incident_group_id")]
+        members_by_group: dict = {}
+        if group_ids:
+            q_all = db.query(LiveGrievance).filter(
+                (LiveGrievance.incident_group_id.in_(group_ids)) |
+                (LiveGrievance.suggested_incident_id.in_(group_ids)),
                 LiveGrievance.sensitive.isnot(True),
-                LiveGrievance.identity_hiding.isnot(True)
+                LiveGrievance.identity_hiding.isnot(True),
             )
             if isinstance(current_user, AuthPrincipal) and current_user.role == "officer":
-                if not current_user.department_id:
-                    continue
-                q_mem = q_mem.filter(LiveGrievance.department_id == current_user.department_id)
-            members = q_mem.all()
+                q_all = q_all.filter(LiveGrievance.department_id == current_user.department_id)
+            seen_per_group: dict = {}
+            for m in q_all.all():
+                for gid in (m.incident_group_id, m.suggested_incident_id):
+                    if gid and gid in group_ids:
+                        seen = seen_per_group.setdefault(gid, set())
+                        if m.grievance_id not in seen:
+                            seen.add(m.grievance_id)
+                            members_by_group.setdefault(gid, []).append(m)
+
+        # Enrich with language detection from actual batch-loaded ticket data
+        enriched = []
+        for cluster in raw_clusters:
+            members = members_by_group.get(cluster["incident_group_id"], [])
 
             member_count = len(members)
             if member_count < min_count:
