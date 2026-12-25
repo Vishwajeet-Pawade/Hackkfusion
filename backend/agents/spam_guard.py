@@ -580,3 +580,30 @@ def evaluate_spam_and_abuse(
         "abusive_terms": abusive_terms,
         "sensitivity_protected": False,
     }
+
+
+def is_non_civic_message(text: str, extra_civic_terms: Optional[Set[str]] = None) -> bool:
+    """
+    Checks via spam_guard rules whether a chatbot message is off-topic / non-civic
+    before calling any LLM. Sensitive safety complaints are never treated as off-topic.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return True
+    if _check_sensitivity_first(raw)["triggered"] or has_bribery_signal(raw):
+        return False
+    if _has_civic_entity(raw, extra_civic_terms=extra_civic_terms):
+        return False
+    spam_res = evaluate_spam_and_abuse(
+        complaint_text=raw,
+        extra_civic_terms=extra_civic_terms,
+    )
+    rules = set(spam_res.get("rules_fired") or [])
+    return bool(
+        rules & {
+            "SPAM_RULE_1_TOO_SHORT",
+            "SPAM_RULE_2_PROMO_SCAM",
+            "SPAM_RULE_3_GIBBERISH",
+            "SPAM_RULE_4_NON_CIVIC",
+        }
+    )

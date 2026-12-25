@@ -15,7 +15,9 @@ from models import Category, Department, LiveGrievance, ChatSession
 from .tracer import trace_step
 from .rag_duplicate_agent import get_shared_rag_agent
 from .sensitivity_guard import assess_sensitivity, has_bribery_signal, resolve_corruption_category
-from .incident_extractor import extract_structured_incident
+from .spam_guard import is_non_civic_message
+from .incident_matcher import count_other_group_reporters
+from .incident_extractor import extract_structured_incident, detect_language
 from .gemini_config import get_gemini_model, get_gemini_candidate_models
 from llm_gateway import get_llm_gateway
 
@@ -117,21 +119,22 @@ class ChatbotAgent:
         self,
         session_id: str,
         user_message: str,
-        language: str,
+        language: Optional[str],
         db: Session,
         citizen_profile: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Processes a single conversational turn:
         1. Loads accumulated session state and compact recent messages.
-        2. Prompts Gemini with accumulated state + new citizen message.
-        3. Validates category, department, and severity against DB master data.
-        4. Evaluates duplicate detection via RAG agent if problem + location are identified.
-        5. Updates persistent session state in DB.
-        6. Returns structured response with reply message, state, and optional review card.
+        2. Runs spam_guard non-civic check before any Gemini call.
+        3. Prompts Gemini (or fallback) with accumulated state + new citizen message.
+        4. Validates category, department, and severity against DB master data.
+        5. Evaluates duplicate detection via RAG agent if problem + location are identified.
+        6. Updates persistent session state in DB.
+        7. Returns structured response with reply message, state, and optional review card.
         """
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        session = self.get_or_create_session(session_id, language, db)
+        session = self.get_or_create_session(session_id, language or "mr", db)
         categories = self.get_categories(db)
         cat_map = {c["category_id"]: c for c in categories}
         cat_name_map = {c["category"].lower(): c for c in categories}
@@ -158,6 +161,50 @@ class ChatbotAgent:
         recent_history = messages[-6:]
 
         active_lang = language or session.language or "mr"
+
+        # Pre-LLM non-civic guard via spam_guard (never invokes Gemini for off-topic chatter)
+        extra_terms = {
+            tok
+            for c in categories
+            for tok in re.findall(r"[a-z]{3,}", f"{c.get('category', '')} {c.get('subcategory', '')}".lower())
+        }
+        if is_non_civic_message(user_message, extra_civic_terms=extra_terms):
+            has_devanagari = any("\u0900" <= ch <= "\u097F" for ch in (user_message or ""))
+            if language and language.strip().lower() in ("mr", "hi", "en"):
+                reply_lang = language.strip().lower()
+            elif has_devanagari:
+                reply_lang = detect_language(user_message)
+            else:
+                reply_lang = detect_language(user_message) or active_lang
+            off_topic_replies = {
+                "en": "I can only help with grievance-related questions.",
+                "mr": "मी फक्त तक्रारीशी संबंधित प्रश्नांमध्येच मदत करू शकतो.",
+                "hi": "मैं केवल शिकायत से संबंधित प्रश्नों में ही मदद कर सकता हूँ।",
+            }
+            refusal_text = off_topic_replies.get(reply_lang, off_topic_replies["en"])
+            messages.append({
+                "sender": "bot",
+                "text": refusal_text,
+                "timestamp": now_str,
+                "is_ready": False,
+                "review_card": None,
+                "off_topic": True,
+            })
+            session.messages_json = json.dumps(messages[-20:], ensure_ascii=False)
+            session.updated_at = now_str
+            db.commit()
+            return {
+                "session_id": session_id,
+                "reply_text": refusal_text,
+                "language": reply_lang,
+                "extracted_state": current_state,
+                "missing_fields": ["grievance_details"],
+                "ready_for_confirmation": False,
+                "review_card": None,
+                "potential_duplicate": None,
+                "off_topic": True,
+                "quick_replies": self._generate_quick_replies(reply_lang, False, [], current_state),
+            }
 
         # AI Extraction & Dialogue generation
         extracted = self._generate_ai_turn(
@@ -293,13 +340,15 @@ class ChatbotAgent:
                         group_id = dup_match.get("incident_group_id") or dup_match.get("suggested_incident_id")
                         if group_id:
                             merged_state["incident_group_id"] = group_id
+                            other_count = count_other_group_reporters(db, group_id)
                             duplicate_info = {
                                 "is_duplicate": True,
                                 "incident_group_id": group_id,
                                 "group_id": group_id,
+                                "other_reporters_count": other_count,
                                 "confidence": dup_match.get("confidence", 0.85),
                                 "matched_ticket_id": dup_match.get("matched_grievance_id"),
-                                "notice": self._get_duplicate_notice(active_lang, group_id)
+                                "notice": self._get_duplicate_notice(active_lang, group_id, other_count)
                             }
                 except Exception as e:
                     print(f"[ChatbotAgent] Duplicate check warning: {e}")
@@ -645,13 +694,15 @@ Extract and reply strictly in valid JSON format matching this schema:
                 return "I understand your issue. Could you please specify the exact locality/landmark and taluka?"
             return "I understand your issue. Could you please specify the exact location or nearest landmark?"
 
-    def _get_duplicate_notice(self, lang: str, group_id: str) -> str:
+    def _get_duplicate_notice(self, lang: str, group_id: str, other_count: int = 0) -> str:
+        n = max(1, int(other_count or 1))
         if lang == "mr":
-            return f"या समस्येबाबत आपल्या भागात आधीच तक्रार नोंदवली गेली आहे (Group ID: {group_id}). आपण आपली तक्रार नोंदवून या समस्येला पाठिंबा देऊ शकता."
+            return f"{n} इतर नागरिकांनीही हीच समस्या नोंदवली आहे; आपण एकाच समूहात आहात (Group ID: {group_id})."
         elif lang == "hi":
-            return f"इस समस्या के संबंध में आपके क्षेत्र में पहले से शिकायत दर्ज है (Group ID: {group_id})। आप अपनी शिकायत दर्ज करके इस मुद्दे का समर्थन कर सकते हैं।"
+            return f"{n} अन्य नागरिकों ने भी यही समस्या दर्ज की है; आप एक ही समूह में हैं (Group ID: {group_id})।"
         else:
-            return f"Similar complaints regarding this issue have already been reported in your area (Group ID: {group_id}). You can still register your complaint to support the existing incident."
+            plural = "citizen has" if n == 1 else "citizens have"
+            return f"{n} other {plural} reported the same issue; you are in the same group (Group ID: {group_id})."
 
     def _generate_quick_replies(self, lang: str, is_ready: bool, missing: List[str], state: Dict[str, Any]) -> List[str]:
         if is_ready:

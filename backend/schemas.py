@@ -127,6 +127,7 @@ class GrievanceOut(BaseModel):
     reminder_added: bool = False
     message: Optional[str] = None
     open_info_requests_count: int = 0
+    other_reporters_count: int = 0
 
     # Spam & Abuse Detection (Phase 3)
     spam_flagged: bool = False

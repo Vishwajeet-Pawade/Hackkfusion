@@ -54,6 +54,12 @@ from agents.priority_scorer import PriorityScorer, compute_priority, resolve_rul
 from agents.sensitivity_guard import assess_sensitivity, has_bribery_signal, resolve_corruption_category
 from agents.spam_guard import evaluate_spam_and_abuse
 from agents.incident_extractor import extract_structured_incident
+from agents.incident_matcher import count_other_group_reporters
+from access import (
+    filter_tickets_for_user,
+    verify_guest_ticket_access,
+    format_guest_tracking_view,
+)
 from agents.tracer import get_tracer
 from agents.gemini_config import get_gemini_model
 from llm_gateway import get_llm_gateway, FALLBACK_MODEL_TAG
@@ -487,26 +493,14 @@ def get_live_grievances(
     district: Optional[str] = None,
     location: Optional[str] = None,
     policy_status: Optional[str] = None,
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
 ):
-    """Retrieves live grievances scoped strictly by role (citizen sees own; developer sees protected masked)."""
+    """Retrieves live grievances scoped strictly by role (citizen sees all own tickets; developer sees protected masked)."""
     _auto_close_expired_confirmations(db)
-    query = db.query(LiveGrievance)
-    if current_user.role == "citizen":
-        ch = hash_contact(current_user.phone)
-        if ch:
-            query = query.filter(
-                (LiveGrievance.citizen_user_id == current_user.user_id) |
-                (LiveGrievance.citizen_contact_hash == ch)
-            )
-        else:
-            query = query.filter(LiveGrievance.citizen_user_id == current_user.user_id)
-    elif current_user.role == "officer":
-        if current_user.department_id:
-            query = query.filter(LiveGrievance.department_id == current_user.department_id)
-        else:
-            return []
+    query = filter_tickets_for_user(db.query(LiveGrievance), current_user)
     if status:
         query = query.filter(LiveGrievance.status.ilike(status))
     if taluka:
@@ -521,8 +515,13 @@ def get_live_grievances(
         )
     if policy_status:
         query = query.filter(LiveGrievance.policy_gate_status == policy_status)
-    
-    records = query.order_by(desc(LiveGrievance.submission_date), desc(LiveGrievance.grievance_id)).all()
+
+    query = query.order_by(desc(LiveGrievance.submission_date), desc(LiveGrievance.grievance_id))
+    if offset:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+    records = query.all()
     
     # Recalculate live SLA breach risks on read with empirical fallback features
     for r in records:
@@ -556,6 +555,7 @@ def get_live_grievances(
                 r.sla_premortem_days_elapsed = None
     db.commit()
     _attach_open_info_request_counts(db, records)
+    _attach_other_reporters_counts(db, records, current_user)
     if current_user.role == "developer":
         return [mask_ticket_for_developer(GrievanceOut.model_validate(r).model_dump()) for r in records]
     return records
@@ -565,9 +565,9 @@ def get_community_feed(
     taluka: Optional[str] = None,
     limit: int = Query(10, ge=1, le=50),
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "guest", "officer", "admin", "developer"))
 ):
-    """Feature D: Returns top most-voted non-sensitive open grievances in the citizen's area/taluka (never exposes photo/GPS)."""
+    """Feature D: Returns top most-voted non-sensitive open grievances in the citizen's area/taluka (never exposes PII, photo, or GPS)."""
     query = db.query(LiveGrievance).filter(
         LiveGrievance.status.notin_(["Resolved", "Closed", "Flagged - Spam Review"]),
         LiveGrievance.spam_flagged.isnot(True),
@@ -588,8 +588,44 @@ def get_community_feed(
         item["gps_address"] = None
         item["citizen_name"] = None
         item["citizen_contact"] = None
+        item["citizen_user_id"] = None
         sanitized.append(item)
     return sanitized
+
+
+@app.get("/api/grievances/guest-track")
+def guest_track_grievance(
+    grievance_id: str = Query(..., min_length=3),
+    phone_last4: str = Query(..., min_length=4, max_length=10),
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("guest", "citizen", "officer", "admin", "developer")),
+):
+    """
+    Read-only guest ticket tracking endpoint requiring Ticket ID + exact last 4 phone digits.
+    Returns strictly public status & sanitized timeline without citizen PII, complaint text, photo, or GPS.
+    """
+    cleaned_digits = re.sub(r"\D", "", (phone_last4 or "").strip())
+    if len(cleaned_digits) != 4:
+        raise HTTPException(status_code=400, detail="Please enter the exact last 4 digits of the registered phone number.")
+
+    norm_gid = grievance_id.strip().upper()
+    record = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == norm_gid).first()
+    if not record or not verify_guest_ticket_access(record, cleaned_digits, db):
+        raise HTTPException(
+            status_code=403,
+            detail="Ticket ID not found or last 4 phone digits do not match.",
+        )
+
+    timeline_events = (
+        db.query(ComplaintStatusHistory)
+        .filter(
+            ComplaintStatusHistory.grievance_id == record.grievance_id,
+            ComplaintStatusHistory.is_public.is_(True),
+        )
+        .order_by(ComplaintStatusHistory.id.asc())
+        .all()
+    )
+    return format_guest_tracking_view(record, timeline_events)
 
 @app.get("/api/grievances/{grievance_id}", response_model=GrievanceOut)
 def get_grievance_by_id(
@@ -620,6 +656,7 @@ def get_grievance_by_id(
         if isinstance(record, LiveGrievance) and (not current_user.department_id or record.department_id != current_user.department_id):
             raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
     _attach_open_info_request_counts(db, [record])
+    _attach_other_reporters_counts(db, [record], current_user)
     if current_user.role == "developer":
         return mask_ticket_for_developer(GrievanceOut.model_validate(record).model_dump())
     return record
@@ -905,6 +942,75 @@ def _attach_open_info_request_counts(db: Session, records: List[LiveGrievance]) 
         counts[gid] = counts.get(gid, 0) + 1
     for r in records:
         setattr(r, "open_info_requests_count", counts.get(r.grievance_id, 0))
+
+
+def _attach_other_reporters_counts(
+    db: Session,
+    records: List[LiveGrievance],
+    current_user: Optional[AuthPrincipal] = None,
+) -> None:
+    """Batch-attaches count-only other_reporters_count per ticket without N+1 queries or PII."""
+    actor_uid = current_user.user_id if isinstance(current_user, AuthPrincipal) else None
+    actor_ch = hash_contact(current_user.phone) if isinstance(current_user, AuthPrincipal) and current_user.phone else None
+
+    target_groups = {
+        getattr(r, "incident_group_id", None) or getattr(r, "suggested_incident_id", None)
+        for r in records
+        if not getattr(r, "sensitive", False) and not getattr(r, "identity_hiding", False)
+    }
+    target_groups.discard(None)
+    if not target_groups:
+        for r in records:
+            setattr(r, "other_reporters_count", 0)
+        return
+
+    group_list = list(target_groups)
+    rows = (
+        db.query(
+            LiveGrievance.grievance_id,
+            LiveGrievance.incident_group_id,
+            LiveGrievance.suggested_incident_id,
+            LiveGrievance.citizen_user_id,
+            LiveGrievance.citizen_contact_hash,
+        )
+        .filter(
+            (LiveGrievance.incident_group_id.in_(group_list))
+            | (LiveGrievance.suggested_incident_id.in_(group_list)),
+            LiveGrievance.sensitive.isnot(True),
+            LiveGrievance.identity_hiding.isnot(True),
+            LiveGrievance.status != "Flagged - Spam Review",
+            LiveGrievance.spam_flagged.isnot(True),
+        )
+        .all()
+    )
+
+    by_group: Dict[str, List[tuple]] = {}
+    for gid, inc_gid, sug_gid, uid, chash in rows:
+        for g in {inc_gid, sug_gid}:
+            if g and g in target_groups:
+                by_group.setdefault(g, []).append((gid, uid, chash))
+
+    for r in records:
+        if getattr(r, "sensitive", False) or getattr(r, "identity_hiding", False):
+            setattr(r, "other_reporters_count", 0)
+            continue
+        grp_id = getattr(r, "incident_group_id", None) or getattr(r, "suggested_incident_id", None)
+        if not grp_id:
+            setattr(r, "other_reporters_count", 0)
+            continue
+        ex_gid = getattr(r, "grievance_id", None)
+        ex_uid = actor_uid or getattr(r, "citizen_user_id", None)
+        ex_ch = actor_ch or getattr(r, "citizen_contact_hash", None)
+        others = set()
+        for gid, uid, chash in by_group.get(grp_id, []):
+            if ex_gid and gid == ex_gid:
+                continue
+            if ex_uid and uid and uid == ex_uid:
+                continue
+            if ex_ch and chash and chash == ex_ch:
+                continue
+            others.add(uid or chash or gid)
+        setattr(r, "other_reporters_count", len(others))
 
 
 def _create_info_request_with_notify(
@@ -1992,6 +2098,7 @@ def create_grievance_internal(
             print(f"[InfoRequest] Auto-request note for {new_id}: {info_err}")
 
         _attach_open_info_request_counts(db, [live_ticket])
+        _attach_other_reporters_counts(db, [live_ticket], current_user)
 
         pipeline_trace.set_outputs(
             {
@@ -2574,6 +2681,8 @@ def resubmit_flagged_grievance(
         db.commit()
     except Exception:
         db.rollback()
+    _attach_open_info_request_counts(db, [ticket])
+    _attach_other_reporters_counts(db, [ticket], current_user)
     return ticket
 
 
@@ -2623,6 +2732,8 @@ def release_flagged_spam(
         db.commit()
     except Exception:
         db.rollback()
+    _attach_open_info_request_counts(db, [ticket])
+    _attach_other_reporters_counts(db, [ticket], current_user)
     return ticket
 
 

@@ -28,7 +28,7 @@ chatbot_agent = ChatbotAgent()
 class ChatMessageRequest(BaseModel):
     session_id: Optional[str] = None
     message: str
-    language: Optional[str] = "mr" # mr | hi | en
+    language: Optional[str] = None # mr | hi | en (detected when omitted)
     citizen_name: Optional[str] = None
     citizen_contact: Optional[str] = None
     citizen_taluka: Optional[str] = None
@@ -86,7 +86,7 @@ def chat_message(
         turn_result = chatbot_agent.process_turn(
             session_id=sid,
             user_message=payload.message,
-            language=payload.language or "mr",
+            language=payload.language,
             db=db,
             citizen_profile=citizen_profile
         )
@@ -228,10 +228,12 @@ def confirm_complaint(
         db.commit()
 
     receipt_data = get_receipt_data(db, live_ticket.grievance_id)
+    other_cnt = int(getattr(live_ticket, "other_reporters_count", 0) or 0)
     return {
         "status": "SUCCESS",
         "repeat_detected": False,
         "grievance_id": live_ticket.grievance_id,
+        "other_reporters_count": other_cnt,
         "message": f"Your complaint has been officially registered with ID {live_ticket.grievance_id}.",
         "receipt": receipt_data,
         "ticket": {
@@ -241,6 +243,9 @@ def confirm_complaint(
             "taluka": live_ticket.broad_location_taluka,
             "submission_date": live_ticket.submission_date,
             "sla_due_date": live_ticket.sla_due_date,
-            "sla_breach_risk": live_ticket.sla_breach_risk
+            "sla_breach_risk": live_ticket.sla_breach_risk,
+            "incident_group_id": live_ticket.incident_group_id,
+            "suggested_incident_id": live_ticket.suggested_incident_id,
+            "other_reporters_count": other_cnt,
         }
     }
