@@ -42,7 +42,8 @@ from auth import (
     AuthPrincipal, hash_password, verify_password, normalize_contact,
     contact_lookup_candidates, hash_contact, check_login_lockout, record_login_failure,
     clear_login_failures, authenticate_env_role, create_auth_session, revoke_token,
-    revoke_user_sessions, get_current_user, require_roles, mask_ticket_for_developer
+    revoke_user_sessions, get_current_user, require_roles, mask_ticket_for_developer,
+    create_guest_session,
 )
 from ingestion import ingest_csv_data
 from agents import (
@@ -3485,6 +3486,13 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         reasoning=f"{user_row.role} {user_row.user_id} signed in.",
         confidence=None,
     )
+    return AuthSessionOut(token=token, user=AuthUserOut(**principal.model_dump()))
+
+
+@app.post("/api/auth/guest", response_model=AuthSessionOut)
+def guest_login(db: Session = Depends(get_db)):
+    """Issues a read-only guest session token for public feed, FAQ, and ticket tracking."""
+    token, principal = create_guest_session(db)
     return AuthSessionOut(token=token, user=AuthUserOut(**principal.model_dump()))
 
 

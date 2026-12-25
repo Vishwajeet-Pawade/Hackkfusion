@@ -299,7 +299,7 @@ def get_current_user(
     phone = None
     dept_id = sess.department_id
     display_name = sess.display_name
-    if sess.role in ("citizen", "officer"):
+    if sess.role in ("citizen", "officer", "field_worker"):
         user_row = db.query(User).filter(User.user_id == sess.user_id).first()
         if not user_row or not user_row.is_active:
             raise HTTPException(
@@ -318,6 +318,19 @@ def get_current_user(
         phone=phone,
         department_id=dept_id,
     )
+
+
+def create_guest_session(db: Session) -> tuple[str, AuthPrincipal]:
+    """Create a read-only guest session token for public feed, FAQ, and ticket tracking."""
+    guest_id = f"GUEST-{secrets.token_hex(6).upper()}"
+    principal = AuthPrincipal(
+        user_id=guest_id,
+        role="guest",
+        name="Guest Citizen",
+        username=guest_id.lower(),
+    )
+    token = create_auth_session(db, principal)
+    return token, principal
 
 
 def require_roles(*allowed_roles: str):
