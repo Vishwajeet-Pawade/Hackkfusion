@@ -602,17 +602,16 @@ class ActionAgent:
         }
 
     @trace_step(run_type="tool", name="ActionAgent_EscalateSLA")
-    def escalate_sla_breaches(self, db: Session) -> Dict[str, Any]:
+    def escalate_sla_breaches(self, db: Session, department_id: Optional[str] = None) -> Dict[str, Any]:
         """Scans open live tickets with sla_breach_risk == True and triggers escalations."""
         self.ensure_tables()
-        at_risk = (
-            db.query(LiveGrievance)
-            .filter(
-                LiveGrievance.sla_breach_risk == True,
-                LiveGrievance.status.notin_(["Resolved", "Closed"]),
-            )
-            .all()
+        q = db.query(LiveGrievance).filter(
+            LiveGrievance.sla_breach_risk == True,
+            LiveGrievance.status.notin_(["Resolved", "Closed"]),
         )
+        if department_id:
+            q = q.filter(LiveGrievance.department_id == department_id)
+        at_risk = q.all()
         escalated_ids: List[str] = []
         for ticket in at_risk:
             dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()

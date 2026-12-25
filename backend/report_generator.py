@@ -1,6 +1,6 @@
 import io
 from datetime import datetime, timedelta
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
@@ -14,7 +14,11 @@ from reportlab.platypus import (
 
 from models import LiveGrievance, GrievanceHistory, Department, Category
 
-def generate_weekly_pdf_report(db: Session, district_name: str = "Nanded District") -> bytes:
+def generate_weekly_pdf_report(
+    db: Session,
+    district_name: str = "Nanded District",
+    department_id: Optional[str] = None,
+) -> bytes:
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer,
@@ -80,8 +84,13 @@ def generate_weekly_pdf_report(db: Session, district_name: str = "Nanded Distric
     )
 
     # 1. Fetch data
-    live_tickets = db.query(LiveGrievance).all()
-    hist_tickets = db.query(GrievanceHistory).all()
+    live_q = db.query(LiveGrievance)
+    hist_q = db.query(GrievanceHistory)
+    if department_id:
+        live_q = live_q.filter(LiveGrievance.department_id == department_id)
+        hist_q = hist_q.filter(GrievanceHistory.department_id == department_id)
+    live_tickets = live_q.all()
+    hist_tickets = hist_q.all()
     all_tickets = list(live_tickets) + list(hist_tickets)
 
     total_count = len(all_tickets)
