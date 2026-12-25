@@ -145,6 +145,53 @@ def test_guest_login_and_field_worker_auth_and_guest_tracking_masking(db_session
     assert r_fw.status_code == 200, r_fw.text
     assert r_fw.json()["user"]["role"] == "field_worker"
     assert r_fw.json()["user"]["department_id"] == "D001"
+    fw_headers = {"Authorization": f"Bearer {r_fw.json()['token']}"}
+
+    # Field worker can update own-dept ticket status & timeline, blocked on other dept
+    t_fw_d001 = LiveGrievance(
+        grievance_id=f"GRV-FW-D1-{suffix}",
+        complaint_text="D001 field check",
+        category_id="C001",
+        department_id="D001",
+        status="In Progress",
+        priority="MEDIUM",
+        citizen_name="C",
+        citizen_contact="9823001122",
+        citizen_contact_hash=hash_contact("9823001122"),
+    )
+    t_fw_d002 = LiveGrievance(
+        grievance_id=f"GRV-FW-D2-{suffix}",
+        complaint_text="D002 field check",
+        category_id="C003",
+        department_id="D002",
+        status="In Progress",
+        priority="MEDIUM",
+        citizen_name="C",
+        citizen_contact="9823001122",
+        citizen_contact_hash=hash_contact("9823001122"),
+    )
+    db_session.add_all([t_fw_d001, t_fw_d002])
+    db_session.commit()
+    assert client.patch(
+        f"/api/grievances/{t_fw_d001.grievance_id}/status",
+        headers=fw_headers,
+        json={"status": "Proposed Resolved", "resolution_text": "Fixed on site"},
+    ).status_code == 200
+    assert client.patch(
+        f"/api/grievances/{t_fw_d002.grievance_id}/status",
+        headers=fw_headers,
+        json={"status": "Proposed Resolved"},
+    ).status_code == 403
+    assert client.post(
+        f"/api/grievances/{t_fw_d001.grievance_id}/timeline",
+        headers=fw_headers,
+        json={"stage_name": "On-Site Inspection", "description": "Checked site"},
+    ).status_code == 200
+    assert client.post(
+        f"/api/grievances/{t_fw_d002.grievance_id}/timeline",
+        headers=fw_headers,
+        json={"stage_name": "On-Site Inspection", "description": "Checked site"},
+    ).status_code == 403
 
     # 3. Guest tracking verification & strict PII stripping
     t = LiveGrievance(
@@ -167,3 +214,186 @@ def test_guest_login_and_field_worker_auth_and_guest_tracking_masking(db_session
     assert "citizen_name" not in view
     assert "citizen_contact" not in view
     assert "complaint_text" not in view
+
+
+def test_phase2_cross_department_and_citizen_isolation_and_guest_track_and_dev_reset(
+    db_session, citizen_session, officer_headers, monkeypatch
+):
+    from models import AuditLog, ChatSession
+    from agents.action_agent import ActionWebhookLog, ActionNotificationLog
+
+    client = TestClient(main.app)
+
+    # Create D001 and D002 tickets
+    t1 = LiveGrievance(
+        grievance_id="GRV-P2-D001",
+        complaint_text="D001 road pothole",
+        category_id="C001",
+        department_id="D001",
+        status="In Progress",
+        priority="HIGH",
+        citizen_name="Citizen Alpha",
+        citizen_contact=citizen_session["phone"],
+        citizen_contact_hash=hash_contact(citizen_session["phone"]),
+        citizen_user_id=citizen_session["user"]["user_id"],
+    )
+    t2 = LiveGrievance(
+        grievance_id="GRV-P2-D002",
+        complaint_text="D002 water leak",
+        category_id="C003",
+        department_id="D002",
+        status="In Progress",
+        priority="HIGH",
+        citizen_name="Citizen Beta",
+        citizen_contact="9823007788",
+        citizen_contact_hash=hash_contact("9823007788"),
+        citizen_user_id="CIT-OTHER-BETA",
+    )
+    db_session.add_all([t1, t2])
+    db_session.add_all([
+        ActionWebhookLog(
+            grievance_id="GRV-P2-D002",
+            department_id="D002",
+            target_url="https://mock.local/d002",
+            action_type="DISPATCH_WORK_ORDER",
+            payload_json='{"dept":"D002"}',
+            http_status=200,
+            execution_mode="SIMULATED_MOCK",
+            created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        ),
+        ActionNotificationLog(
+            grievance_id="GRV-P2-D002",
+            channel="WHATSAPP",
+            recipient_role="CITIZEN",
+            recipient_address="9823007788",
+            language="en",
+            message_body="D002 update",
+            delivery_status="SIMULATED_DELIVERED",
+            created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        ),
+        AuditLog(
+            actor="AI_SYSTEM",
+            grievance_id="GRV-P2-D002",
+            tool_action="TEST_D002",
+            policy_rule="TEST",
+            reasoning="D002 secret audit",
+            timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        ),
+        ChatSession(
+            session_id="SESS-P2-BETA",
+            citizen_user_id="CIT-OTHER-BETA",
+            language="en",
+            is_submitted=True,
+            grievance_id="GRV-P2-D002",
+            collected_data_json="{}",
+            messages_json="[]",
+            created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            updated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        ),
+    ])
+    db_session.commit()
+
+    # Officer D001 blocked from D002 across every hardened endpoint
+    assert client.post("/api/actions/execute/GRV-P2-D002", headers=officer_headers, json={}).status_code == 403
+    assert client.post(
+        "/api/work-orders",
+        headers=officer_headers,
+        json={"grievance_id": "GRV-P2-D002", "department_id": "D002", "action": "DISPATCH"},
+    ).status_code == 403
+    assert client.get("/api/grievances/GRV-P2-D002/evidence", headers=officer_headers).status_code == 403
+    assert client.get("/api/chatbot/session/SESS-P2-BETA", headers=officer_headers).status_code == 403
+
+    wh_ids = {w["grievance_id"] for w in client.get("/api/actions/webhooks", headers=officer_headers).json()}
+    assert "GRV-P2-D002" not in wh_ids
+    notif_ids = {n["grievance_id"] for n in client.get("/api/actions/notifications", headers=officer_headers).json()}
+    assert "GRV-P2-D002" not in notif_ids
+    audit_ids = {a["grievance_id"] for a in client.get("/api/audit-logs", headers=officer_headers).json()}
+    assert "GRV-P2-D002" not in audit_ids
+
+    hist_items = client.get("/api/grievances/history", headers=officer_headers).json()["items"]
+    assert all(item["department_id"] == "D001" for item in hist_items)
+
+    perf_off = client.get("/api/performance/officers", headers=officer_headers).json()
+    assert all(d["department_id"] == "D001" for d in perf_off)
+    perf_lb = client.get("/api/performance/leaderboard", headers=officer_headers).json()
+    assert all(d["department_id"] == "D001" for d in perf_lb)
+
+    # Weekly report scoping: officer gets dept PDF, 403 on /all; admin gets 200 on /all
+    r_wk_off = client.get("/api/reports/weekly", headers=officer_headers)
+    assert r_wk_off.status_code == 200
+    assert "D001" in r_wk_off.headers.get("Content-Disposition", "")
+    assert client.get("/api/reports/weekly/all", headers=officer_headers).status_code == 403
+
+    adm_tok = create_auth_session(
+        db_session,
+        AuthPrincipal(user_id="ENV-ADMIN", role="admin", name="Admin", username="admin_test"),
+    )
+    assert client.get("/api/reports/weekly/all", headers={"Authorization": f"Bearer {adm_tok}"}).status_code == 200
+
+    # Citizen A cannot read Citizen B's ticket or chat session
+    assert client.get("/api/grievances/GRV-P2-D002", headers=citizen_session["headers"]).status_code == 403
+    assert client.get("/api/grievances/track/GRV-P2-D002", headers=citizen_session["headers"]).status_code == 403
+    assert client.get("/api/chatbot/session/SESS-P2-BETA", headers=citizen_session["headers"]).status_code == 403
+
+    # Guest tracking: valid last4 works (zero PII), wrong last4 -> 403
+    g_tok = client.post("/api/auth/guest").json()["token"]
+    g_headers = {"Authorization": f"Bearer {g_tok}"}
+    assert client.get("/api/grievances/track/GRV-P2-D002?phone_last4=0000", headers=g_headers).status_code == 403
+    r_trk = client.get("/api/grievances/track/GRV-P2-D002?phone_last4=7788", headers=g_headers)
+    assert r_trk.status_code == 200, r_trk.text
+    trk_data = r_trk.json()
+    assert trk_data["grievance_id"] == "GRV-P2-D002"
+    assert trk_data["status"] == "In Progress"
+    for secret_key in ("citizen_name", "citizen_contact", "complaint_text", "original_text", "photo_url", "gps_latitude"):
+        assert secret_key not in trk_data
+
+    # /api/dev/reset-db blocked unless ALLOW_DEV_RESET=true
+    dev_tok = create_auth_session(
+        db_session,
+        AuthPrincipal(user_id="ENV-DEV", role="developer", name="Dev", username="developer"),
+    )
+    dev_headers = {"Authorization": f"Bearer {dev_tok}"}
+    monkeypatch.delenv("ALLOW_DEV_RESET", raising=False)
+    assert client.post("/api/dev/reset-db", headers=dev_headers).status_code == 403
+
+
+def test_phase3_pagination_and_rate_limits(db_session, citizen_session, monkeypatch):
+    from rate_limit import reset_rate_limits
+
+    reset_rate_limits()
+    client = TestClient(main.app)
+
+    # Create 3 tickets for pagination test
+    for idx in range(3):
+        db_session.add(
+            LiveGrievance(
+                grievance_id=f"GRV-PAG-{idx}",
+                complaint_text=f"Pagination test ticket {idx}",
+                category_id="C001",
+                department_id="D001",
+                status="In Progress",
+                priority="MEDIUM",
+                citizen_name="Pag User",
+                citizen_contact=citizen_session["phone"],
+                citizen_contact_hash=hash_contact(citizen_session["phone"]),
+                citizen_user_id=citizen_session["user"]["user_id"],
+            )
+        )
+    db_session.commit()
+
+    page1 = client.get("/api/grievances?limit=2&offset=0", headers=citizen_session["headers"]).json()
+    page2 = client.get("/api/grievances?limit=2&offset=2", headers=citizen_session["headers"]).json()
+    assert len(page1) == 2
+    assert len(page2) >= 1
+    assert {t["grievance_id"] for t in page1}.isdisjoint({t["grievance_id"] for t in page2})
+
+    # Per-IP & per-user rate limit test (temporarily set limit=2/min)
+    monkeypatch.setenv("RATE_LIMIT_PER_IP_PER_MIN", "2")
+    monkeypatch.setenv("RATE_LIMIT_PER_USER_PER_MIN", "2")
+    reset_rate_limits()
+
+    assert client.post("/api/auth/guest").status_code == 200
+    assert client.post("/api/auth/guest").status_code == 200
+    assert client.post("/api/auth/guest").status_code == 429
+
+    reset_rate_limits()
