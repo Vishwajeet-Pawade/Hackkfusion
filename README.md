@@ -106,3 +106,11 @@ backend\.venv\Scripts\python.exe -c "import getpass, sys; sys.path.insert(0, 'ba
    .venv\Scripts\uvicorn main:app --host 0.0.0.0 --port 8000
    ```
 4. Open the portal and sign in using **Citizen**, **Officer**, or **Other** (for Admin/Developer).
+
+---
+
+## 12. Citizen Information Requests (Same-Ticket Follow-Up)
+- **AI & Officer Requests:** When location or site-photo evidence is missing, AI auto-creates up to 2 non-duplicate `OPEN` requests (`LOCATION_TEXT`, `GPS`, `PHOTO`, or `DETAILS`), or an assigned department officer / admin can trigger **Request more information** from the ticket detail view (`POST /api/grievances/{id}/info-requests`).
+- **Protected Cases:** `GPS` and `PHOTO` requests are strictly blocked (`403`) on `sensitive` or `identity_hiding` grievances; only `DETAILS` or broad-area `LOCATION_TEXT` is permitted.
+- **Citizen Response:** Open requests appear in the Citizen Tracker in the citizen's detected language. Citizens can answer on the same ticket (GPS tag with remove, photo ≤ 6 MB with remove, or text) to re-run credibility checks, or click **I can't provide this** (`DECLINED`) without rejecting/closing the ticket or altering priority/SLA.
+- **Notifications, Audit & Privacy:** Every request notifies via localized simulated WhatsApp/Email, writes `AuditLog` entries, displays an **Awaiting citizen** badge on the Officer queue, and never exposes answer photos/GPS in the community feed, receipts, MCP output, traces, or protected hotspot pins.

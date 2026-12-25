@@ -24,7 +24,7 @@ import database
 from database import engine, Base, get_db, SessionLocal
 from models import (
     Category, Department, GrievanceHistory, LiveGrievance,
-    AuditLog, Reminder, User, AuthSession, ComplaintStatusHistory, IdCounter
+    AuditLog, Reminder, User, AuthSession, ComplaintStatusHistory, IdCounter, InfoRequest
 )
 from action_models import ActionWebhookLog, ActionNotificationLog
 from schemas import (
@@ -35,7 +35,8 @@ from schemas import (
     OfficerCreateRequest, OfficerUpdateRequest, OfficerResetPasswordRequest,
     OfficerStatusToggleRequest, OfficerAccountOut,
     VoiceCleanupRequest, VoiceCleanupResponse,
-    SLARiskOut, PreMortemResponse
+    SLARiskOut, PreMortemResponse,
+    InfoRequestCreate, InfoRequestRespond, InfoRequestOut
 )
 from auth import (
     AuthPrincipal, hash_password, verify_password, normalize_contact,
@@ -246,6 +247,22 @@ def ensure_schema_migrations():
         # 4. Concurrency-safe ID counter table
         cursor.execute(
             "CREATE TABLE IF NOT EXISTS id_counters (counter_name TEXT PRIMARY KEY, next_val INTEGER NOT NULL);"
+        )
+
+        # 5. Citizen information requests table
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS info_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                grievance_id VARCHAR NOT NULL,
+                requested_by VARCHAR NOT NULL,
+                type VARCHAR NOT NULL,
+                note TEXT,
+                status VARCHAR NOT NULL DEFAULT 'OPEN',
+                created_at VARCHAR NOT NULL,
+                answered_at VARCHAR
+            );
+            """
         )
 
         conn.commit()
@@ -537,6 +554,7 @@ def get_live_grievances(
                 r.sla_premortem_breach_count = None
                 r.sla_premortem_days_elapsed = None
     db.commit()
+    _attach_open_info_request_counts(db, records)
     if current_user.role == "developer":
         return [mask_ticket_for_developer(GrievanceOut.model_validate(r).model_dump()) for r in records]
     return records
@@ -548,7 +566,7 @@ def get_community_feed(
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
 ):
-    """Feature D: Returns top most-voted non-sensitive open grievances in the citizen's area/taluka."""
+    """Feature D: Returns top most-voted non-sensitive open grievances in the citizen's area/taluka (never exposes photo/GPS)."""
     query = db.query(LiveGrievance).filter(
         LiveGrievance.status.notin_(["Resolved", "Closed", "Flagged - Spam Review"]),
         LiveGrievance.spam_flagged.isnot(True),
@@ -563,6 +581,10 @@ def get_community_feed(
     sanitized = []
     for r in rows:
         item = GrievanceOut.model_validate(r).model_dump()
+        item["photo_url"] = None
+        item["gps_latitude"] = None
+        item["gps_longitude"] = None
+        item["gps_address"] = None
         item["citizen_name"] = None
         item["citizen_contact"] = None
         sanitized.append(item)
@@ -596,6 +618,7 @@ def get_grievance_by_id(
     elif current_user.role == "officer":
         if isinstance(record, LiveGrievance) and (not current_user.department_id or record.department_id != current_user.department_id):
             raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
+    _attach_open_info_request_counts(db, [record])
     if current_user.role == "developer":
         return mask_ticket_for_developer(GrievanceOut.model_validate(record).model_dump())
     return record
@@ -829,6 +852,192 @@ def allocate_next_grievance_id() -> str:
     raise RuntimeError("Failed to allocate unique grievance ID after retries.")
 
 
+_VALID_INFO_REQUEST_TYPES = {"LOCATION_TEXT", "GPS", "PHOTO", "DETAILS"}
+_GENERIC_LOCALITY_VALUES = {
+    "", "district area", "main ward area", "nanded", "unknown",
+    "central area", "specified area", "not specified", "null", "none",
+}
+_PHYSICAL_INFRA_CATS = {"C001", "C002", "C003", "C004", "C005", "C006", "C007", "C008", "C009", "C010"}
+_PHYSICAL_INFRA_KEYWORDS = (
+    "pothole", "road", "streetlight", "street light", "lamp", "garbage",
+    "waste", "sanitation", "drain", "water leak", "pipeline", "leak",
+)
+
+
+def _validate_photo_size_or_400(photo_str: Optional[str]) -> None:
+    if not photo_str:
+        return
+    photo_data_part = photo_str.split(",", 1)[1] if "," in photo_str else photo_str
+    try:
+        decoded_bytes = base64.b64decode(photo_data_part)
+        if len(decoded_bytes) > 6 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Photo size exceeds maximum limit of 6 MB")
+    except HTTPException:
+        raise
+    except Exception:
+        if len(photo_str.encode("utf-8")) > 6 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Photo size exceeds maximum limit of 6 MB")
+
+
+def _is_generic_locality(loc: Optional[str]) -> bool:
+    return (loc or "").strip().lower() in _GENERIC_LOCALITY_VALUES
+
+
+def _is_physical_infra(category_id: Optional[str], category_name: Optional[str], subcategory_name: Optional[str], text: Optional[str]) -> bool:
+    if (category_id or "").strip().upper() in _PHYSICAL_INFRA_CATS:
+        return True
+    blob = f"{category_name or ''} {subcategory_name or ''} {text or ''}".lower()
+    return any(kw in blob for kw in _PHYSICAL_INFRA_KEYWORDS)
+
+
+def _attach_open_info_request_counts(db: Session, records: List[LiveGrievance]) -> None:
+    gids = [r.grievance_id for r in records if getattr(r, "grievance_id", None)]
+    if not gids:
+        return
+    open_rows = (
+        db.query(InfoRequest.grievance_id)
+        .filter(InfoRequest.grievance_id.in_(gids), InfoRequest.status == "OPEN")
+        .all()
+    )
+    counts: dict = {}
+    for (gid,) in open_rows:
+        counts[gid] = counts.get(gid, 0) + 1
+    for r in records:
+        setattr(r, "open_info_requests_count", counts.get(r.grievance_id, 0))
+
+
+def _create_info_request_with_notify(
+    db: Session,
+    ticket: LiveGrievance,
+    requested_by: str,
+    req_type: str,
+    note: str,
+    actor: str,
+    policy_rule: str,
+    action_agent=None,
+) -> InfoRequest:
+    from agents.action_agent import ActionAgent
+
+    agent = action_agent or ActionAgent()
+    agent.ensure_tables()
+    eff_lang = (ticket.detected_language or ticket.original_language or "en").strip().lower()
+    localized_note = agent.localize_message(note, eff_lang) or note
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    req_row = InfoRequest(
+        grievance_id=ticket.grievance_id,
+        requested_by=requested_by,
+        type=req_type,
+        note=localized_note,
+        status="OPEN",
+        created_at=now_str,
+    )
+    db.add(req_row)
+    db.commit()
+    db.refresh(req_row)
+
+    AuditLogger.log(
+        db=db,
+        actor=actor,
+        grievance_id=ticket.grievance_id,
+        tool_action="INFO_REQUEST_CREATED",
+        policy_rule=policy_rule,
+        reasoning=f"Created {req_type} info request (#{req_row.id}) by {requested_by}: {note}",
+        confidence=None,
+    )
+    try:
+        dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()
+        agent.send_info_request_notifications(
+            db=db,
+            ticket=ticket,
+            req_type=req_type,
+            note=note,
+            dept_obj=dept_obj,
+            language=eff_lang,
+        )
+    except Exception as notif_err:
+        print(f"[InfoRequest] Notification note: {notif_err}")
+    return req_row
+
+
+def _create_auto_info_requests(
+    db: Session,
+    ticket: LiveGrievance,
+    intake_data: dict,
+    action_agent=None,
+) -> List[InfoRequest]:
+    existing_all = db.query(InfoRequest).filter(InfoRequest.grievance_id == ticket.grievance_id).all()
+    open_ai_count = sum(1 for r in existing_all if r.status == "OPEN" and r.requested_by == "AI_SYSTEM")
+    existing_types = {r.type for r in existing_all}
+    if open_ai_count >= 2:
+        return []
+
+    is_protected = bool(ticket.sensitive or ticket.identity_hiding)
+    has_gps = bool(ticket.gps_latitude is not None and ticket.gps_longitude is not None)
+    missing_details_str = " ".join(str(x) for x in (intake_data.get("missing_details") or [])).lower()
+    cred_reasons_str = " ".join(str(x) for x in (intake_data.get("credibility_reasons") or [])).lower()
+    missing_loc = (
+        _is_generic_locality(ticket.broad_location_locality)
+        or (
+            not has_gps
+            and any(k in f"{missing_details_str} {cred_reasons_str}" for k in ("location", "landmark", "street", "road", "address"))
+            and _is_generic_locality(ticket.broad_location_locality)
+        )
+    )
+    if "location" in cred_reasons_str and not has_gps:
+        missing_loc = True
+
+    planned: List[tuple] = []
+    if missing_loc:
+        if is_protected:
+            planned.append((
+                "LOCATION_TEXT",
+                "Please clarify only the general taluka or broad area (no exact home address needed).",
+            ))
+        else:
+            planned.append((
+                "LOCATION_TEXT" if _is_generic_locality(ticket.broad_location_locality) else "GPS",
+                (
+                    "Please specify the exact street, landmark, or area for this complaint."
+                    if _is_generic_locality(ticket.broad_location_locality)
+                    else "Please tag the GPS location of the issue site if possible."
+                ),
+            ))
+
+    if (
+        not ticket.photo_url
+        and not is_protected
+        and _is_physical_infra(ticket.category_id, ticket.category, ticket.subcategory, ticket.complaint_text)
+    ):
+        planned.append((
+            "PHOTO",
+            "Please attach a photo of the physical issue (max 6 MB) to help field inspection.",
+        ))
+
+    created: List[InfoRequest] = []
+    for req_type, note in planned:
+        if open_ai_count >= 2:
+            break
+        if req_type in existing_types:
+            continue
+        if is_protected and req_type in ("GPS", "PHOTO"):
+            continue
+        row = _create_info_request_with_notify(
+            db=db,
+            ticket=ticket,
+            requested_by="AI_SYSTEM",
+            req_type=req_type,
+            note=note,
+            actor="AI_SYSTEM",
+            policy_rule="AI_AUTO_INFO_REQUEST",
+            action_agent=action_agent,
+        )
+        created.append(row)
+        existing_types.add(req_type)
+        open_ai_count += 1
+    return created
+
+
 def create_grievance_internal(
     payload: GrievanceCreate,
     db: Session,
@@ -854,21 +1063,7 @@ def create_grievance_internal(
     """
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     # Photo evidence size limit check (max ~6 MB decoded)
-    if payload.photo_url:
-        photo_str = payload.photo_url
-        if "," in photo_str:
-            photo_data_part = photo_str.split(",", 1)[1]
-        else:
-            photo_data_part = photo_str
-        try:
-            decoded_bytes = base64.b64decode(photo_data_part)
-            if len(decoded_bytes) > 6 * 1024 * 1024:
-                raise HTTPException(status_code=400, detail="Photo size exceeds maximum limit of 6 MB")
-        except HTTPException:
-            raise
-        except Exception:
-            if len(photo_str.encode('utf-8')) > 6 * 1024 * 1024:
-                raise HTTPException(status_code=400, detail="Photo size exceeds maximum limit of 6 MB")
+    _validate_photo_size_or_400(payload.photo_url)
 
     new_id = allocate_next_grievance_id()
 
@@ -1784,6 +1979,19 @@ def create_grievance_internal(
         except Exception as e:
             print(f"[Main] Lifecycle history creation notice: {e}")
 
+        try:
+            from agents.action_agent import ActionAgent as _InfoActionAgent
+            _create_auto_info_requests(
+                db=db,
+                ticket=live_ticket,
+                intake_data=intake_data,
+                action_agent=_InfoActionAgent(),
+            )
+        except Exception as info_err:
+            print(f"[InfoRequest] Auto-request note for {new_id}: {info_err}")
+
+        _attach_open_info_request_counts(db, [live_ticket])
+
         pipeline_trace.set_outputs(
             {
                 "grievance_id": new_id,
@@ -2502,6 +2710,279 @@ def confirm_incident_group(
     )
 
     return ticket
+
+
+@app.get("/api/grievances/{grievance_id}/info-requests", response_model=List[InfoRequestOut])
+def list_info_requests(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin")),
+):
+    """Lists information requests for a grievance (scoped strictly to ticket owner, assigned dept officer, or admin)."""
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Live grievance not found")
+    if current_user.role == "citizen":
+        ch = hash_contact(current_user.phone)
+        owns = (ticket.citizen_user_id == current_user.user_id) or (ch and ticket.citizen_contact_hash == ch)
+        if not owns:
+            raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
+    elif current_user.role == "officer":
+        if not current_user.department_id or ticket.department_id != current_user.department_id:
+            raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
+    return (
+        db.query(InfoRequest)
+        .filter(InfoRequest.grievance_id == grievance_id)
+        .order_by(InfoRequest.id.asc())
+        .all()
+    )
+
+
+@app.post("/api/grievances/{grievance_id}/info-requests", response_model=InfoRequestOut, status_code=status.HTTP_201_CREATED)
+def create_officer_info_request(
+    grievance_id: str,
+    payload: InfoRequestCreate,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin")),
+):
+    """Officer (own department) or Admin requests more information from the citizen on the same ticket."""
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Live grievance not found")
+    if current_user.role == "officer":
+        if not current_user.department_id or ticket.department_id != current_user.department_id:
+            raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
+
+    req_type = (payload.type or "").strip().upper()
+    if req_type not in _VALID_INFO_REQUEST_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid request type '{payload.type}'. Allowed: {', '.join(sorted(_VALID_INFO_REQUEST_TYPES))}",
+        )
+
+    is_protected = bool(ticket.sensitive or ticket.identity_hiding)
+    if is_protected and req_type in ("GPS", "PHOTO"):
+        raise HTTPException(
+            status_code=403,
+            detail="GPS and photo requests are blocked on protected/sensitive tickets.",
+        )
+
+    already_open = (
+        db.query(InfoRequest)
+        .filter(
+            InfoRequest.grievance_id == grievance_id,
+            InfoRequest.type == req_type,
+            InfoRequest.status == "OPEN",
+        )
+        .first()
+    )
+    if already_open:
+        raise HTTPException(status_code=400, detail=f"An OPEN {req_type} information request already exists on this ticket.")
+
+    default_notes = {
+        "LOCATION_TEXT": (
+            "Please clarify only the general taluka or broad area (no exact home address needed)."
+            if is_protected
+            else "Please specify the exact street, landmark, or area for this complaint."
+        ),
+        "GPS": "Please tag the GPS location of the issue site if possible.",
+        "PHOTO": "Please attach a photo of the physical issue (max 6 MB) to help field inspection.",
+        "DETAILS": "Please share a brief additional description to help the department act.",
+    }
+    note_text = (payload.note or "").strip() or default_notes[req_type]
+
+    return _create_info_request_with_notify(
+        db=db,
+        ticket=ticket,
+        requested_by=current_user.user_id,
+        req_type=req_type,
+        note=note_text,
+        actor="HUMAN_OFFICER",
+        policy_rule="OFFICER_INFO_REQUEST",
+    )
+
+
+@app.post("/api/grievances/{grievance_id}/info-requests/{request_id}/respond")
+def respond_to_info_request(
+    grievance_id: str,
+    request_id: int,
+    payload: InfoRequestRespond,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen")),
+):
+    """Citizen answers or declines an OPEN information request on their own ticket (SLA clock unchanged)."""
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Live grievance not found")
+
+    ch = hash_contact(current_user.phone)
+    owns = (ticket.citizen_user_id == current_user.user_id) or (ch and ticket.citizen_contact_hash == ch)
+    if not owns:
+        raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
+
+    info_req = (
+        db.query(InfoRequest)
+        .filter(InfoRequest.id == request_id, InfoRequest.grievance_id == grievance_id)
+        .first()
+    )
+    if not info_req:
+        raise HTTPException(status_code=404, detail="Information request not found")
+    if info_req.status != "OPEN":
+        raise HTTPException(status_code=400, detail=f"Information request is already {info_req.status}")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    action = (payload.action or "ANSWER").strip().upper()
+    is_protected = bool(ticket.sensitive or ticket.identity_hiding)
+
+    if action == "DECLINE":
+        info_req.status = "DECLINED"
+        info_req.answered_at = now_str
+        db.commit()
+        db.refresh(info_req)
+        AuditLogger.log(
+            db=db,
+            actor="CITIZEN",
+            grievance_id=grievance_id,
+            tool_action="INFO_REQUEST_DECLINED",
+            policy_rule="CITIZEN_INFO_DECLINED",
+            reasoning=f"Citizen declined {info_req.type} request (#{info_req.id}); ticket remains open with unchanged priority/SLA.",
+            confidence=None,
+        )
+        _attach_open_info_request_counts(db, [ticket])
+        return {
+            "info_request": InfoRequestOut.model_validate(info_req).model_dump(),
+            "ticket": GrievanceOut.model_validate(ticket).model_dump(),
+        }
+
+    if action != "ANSWER":
+        raise HTTPException(status_code=400, detail="Invalid action. Use 'ANSWER' or 'DECLINE'.")
+
+    if is_protected and info_req.type in ("GPS", "PHOTO"):
+        raise HTTPException(status_code=403, detail="GPS and photo responses are blocked on protected/sensitive tickets.")
+
+    answer_summary = ""
+    raw_text_answer = None
+    if info_req.type == "PHOTO":
+        if not payload.photo_url:
+            raise HTTPException(status_code=400, detail="Photo upload is required for PHOTO information request.")
+        _validate_photo_size_or_400(payload.photo_url)
+        ticket.photo_url = payload.photo_url
+        answer_summary = "Attached photo evidence"
+    elif info_req.type == "GPS":
+        if payload.gps_latitude is None or payload.gps_longitude is None:
+            raise HTTPException(status_code=400, detail="GPS latitude and longitude are required.")
+        ticket.gps_latitude = float(payload.gps_latitude)
+        ticket.gps_longitude = float(payload.gps_longitude)
+        if payload.gps_address:
+            ticket.gps_address = payload.gps_address.strip()
+        answer_summary = f"Tagged GPS ({ticket.gps_latitude:.4f}, {ticket.gps_longitude:.4f})"
+    elif info_req.type == "LOCATION_TEXT":
+        raw_loc = (payload.location_text or payload.details_text or "").strip()
+        if not raw_loc:
+            raise HTTPException(status_code=400, detail="Location text is required.")
+        raw_text_answer = raw_loc
+        safe_loc = (
+            policy_agent.mask_pii(raw_loc, citizen_name=ticket.citizen_name, citizen_contact=ticket.citizen_contact)["masked_text"]
+            if is_protected
+            else raw_loc
+        )
+        if not is_protected and _is_generic_locality(ticket.broad_location_locality):
+            ticket.broad_location_locality = safe_loc[:120]
+        ticket.original_text = f"{ticket.original_text or ticket.complaint_text}\n[Location Update]: {safe_loc}"
+        ticket.original_complaint_text = ticket.original_text
+        ticket.complaint_text = f"{ticket.complaint_text}\n[Location Update]: {safe_loc}"
+        answer_summary = f"Location update: {safe_loc}"
+    elif info_req.type == "DETAILS":
+        raw_det = (payload.details_text or payload.location_text or "").strip()
+        if not raw_det:
+            raise HTTPException(status_code=400, detail="Details text is required.")
+        raw_text_answer = raw_det
+        safe_det = (
+            policy_agent.mask_pii(
+                raw_det,
+                citizen_name=ticket.citizen_name,
+                citizen_contact=ticket.citizen_contact,
+                locality=ticket.broad_location_locality,
+            )["masked_text"]
+            if is_protected
+            else raw_det
+        )
+        ticket.original_text = f"{ticket.original_text or ticket.complaint_text}\n[Citizen Update]: {safe_det}"
+        ticket.original_complaint_text = ticket.original_text
+        ticket.complaint_text = f"{ticket.complaint_text}\n[Citizen Update]: {safe_det}"
+        answer_summary = f"Additional details: {safe_det}"
+
+    info_req.status = "ANSWERED"
+    info_req.answered_at = now_str
+
+    # Re-run credibility / evidence & sensitivity safety check after citizen answer (SLA clock untouched)
+    similar_cases = rag_agent.retrieve_similar_cases(ticket.complaint_text or "", n_results=3, db=db)
+    ticket.retrieved_case_ids = json.dumps([c["grievance_id"] for c in similar_cases])
+    evidence_data = rag_agent.compute_evidence(similar_cases, ticket.category_id or "C001")
+
+    if raw_text_answer and not is_protected:
+        guard_check = assess_sensitivity(
+            text=raw_text_answer,
+            category_sensitive=bool(ticket.sensitive),
+            intake_sensitive=False,
+            intake_identity_hiding=bool(ticket.identity_hiding),
+            similar_cases=similar_cases,
+        )
+        if guard_check.get("triggered"):
+            ticket.sensitive = True
+            ticket.identity_hiding = True
+            ticket.policy_gate_status = "HUMAN_REVIEW_REQUIRED"
+            ticket.status = "Pending Review"
+            ticket.photo_url = None
+            ticket.gps_latitude = None
+            ticket.gps_longitude = None
+            ticket.gps_address = None
+            pii_m = policy_agent.mask_pii(
+                ticket.complaint_text or "",
+                citizen_name=ticket.citizen_name,
+                citizen_contact=ticket.citizen_contact,
+                locality=ticket.broad_location_locality,
+            )
+            ticket.complaint_text = pii_m["masked_text"]
+            orig_m = policy_agent.mask_pii(
+                ticket.original_text or ticket.complaint_text or "",
+                citizen_name=ticket.citizen_name,
+                citizen_contact=ticket.citizen_contact,
+                locality=ticket.broad_location_locality,
+            )
+            ticket.original_text = orig_m["masked_text"]
+            ticket.original_complaint_text = orig_m["masked_text"]
+            ticket.citizen_name = pii_m["masked_name"] or "[ANONYMOUS_CITIZEN]"
+            ticket.citizen_contact = pii_m["masked_contact"] or "[CONFIDENTIAL_PROTECTED]"
+
+    db.commit()
+    db.refresh(info_req)
+    db.refresh(ticket)
+
+    AuditLogger.log(
+        db=db,
+        actor="CITIZEN",
+        grievance_id=grievance_id,
+        tool_action="INFO_REQUEST_ANSWERED",
+        policy_rule="CITIZEN_INFO_RESPONSE",
+        reasoning=f"Citizen answered {info_req.type} request (#{info_req.id}): {answer_summary}",
+        confidence=None,
+    )
+    AuditLogger.log(
+        db=db,
+        actor="AI_SYSTEM",
+        grievance_id=grievance_id,
+        tool_action="CREDIBILITY_RECHECK",
+        policy_rule="INFO_ANSWER_RECHECK",
+        reasoning=f"Re-ran credibility/evidence check after {info_req.type} answer: verdict={evidence_data.get('verdict')}, score={evidence_data.get('score')}.",
+        confidence=ticket.ai_confidence,
+    )
+
+    _attach_open_info_request_counts(db, [ticket])
+    return {
+        "info_request": InfoRequestOut.model_validate(info_req).model_dump(),
+        "ticket": GrievanceOut.model_validate(ticket).model_dump(),
+    }
 
 @app.post("/api/work-orders")
 def dispatch_work_order(

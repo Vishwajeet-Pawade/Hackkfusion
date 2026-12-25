@@ -15,7 +15,8 @@ import ComplaintTimeline from './ComplaintTimeline';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
 import { resolveLocationName } from '../utils/locationResolver';
 import {
-  fetchLiveGrievances, fetchGrievanceById, confirmIncidentGroup, assignGrievance,
+  fetchLiveGrievances, fetchGrievanceById, fetchInfoRequests, createInfoRequest,
+  confirmIncidentGroup, assignGrievance,
   updateGrievanceStatus, fetchAuditLogs, fetchClusterReport, fetchClusterMembers,
   downloadWeeklyReport, releaseFlaggedGrievance
 } from '../api';
@@ -128,6 +129,34 @@ export function TicketReportCard({
   onReleaseSpam,
 }) {
   const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [infoRequests, setInfoRequests] = useState([]);
+  const [infoLoading, setInfoLoading] = useState(false);
+  const [showInfoReqForm, setShowInfoReqForm] = useState(false);
+  const [infoReqType, setInfoReqType] = useState('LOCATION_TEXT');
+  const [infoReqNote, setInfoReqNote] = useState('');
+  const [infoReqError, setInfoReqError] = useState('');
+  const [infoReqSubmitting, setInfoReqSubmitting] = useState(false);
+
+  const loadInfoRequests = async (gid) => {
+    if (!gid) return;
+    setInfoLoading(true);
+    try {
+      const list = await fetchInfoRequests(gid);
+      setInfoRequests(Array.isArray(list) ? list : []);
+    } catch {
+      setInfoRequests([]);
+    } finally {
+      setInfoLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (ticket?.grievance_id) {
+      loadInfoRequests(ticket.grievance_id);
+    } else {
+      setInfoRequests([]);
+    }
+  }, [ticket?.grievance_id]);
 
   if (detailError && !ticket) {
     return (
@@ -173,6 +202,27 @@ export function TicketReportCard({
 
   const isSensitive  = Boolean(ticket.sensitive || ticket.identity_hiding || ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED');
   const isProtected  = Boolean(ticket.sensitive || ticket.identity_hiding);
+  const openInfoCount = infoRequests.filter(r => r.status === 'OPEN').length || (ticket.open_info_requests_count || 0);
+
+  const handleSubmitInfoRequest = async (e) => {
+    e.preventDefault();
+    setInfoReqError('');
+    setInfoReqSubmitting(true);
+    try {
+      await createInfoRequest(ticket.grievance_id, {
+        type: infoReqType,
+        note: infoReqNote.trim() || undefined,
+      });
+      setInfoReqNote('');
+      setShowInfoReqForm(false);
+      await loadInfoRequests(ticket.grievance_id);
+      if (onRetry) onRetry();
+    } catch (err) {
+      setInfoReqError(err?.message || 'Failed to send information request.');
+    } finally {
+      setInfoReqSubmitting(false);
+    }
+  };
   const lang         = ticket.detected_language || ticket.original_language || ticket.language || detectLang(ticket.original_text || ticket.original_complaint_text || ticket.complaint_text || '');
   const cfg          = LANG_CONFIG[lang] || LANG_CONFIG.en;
   const origText     = ticket.original_text || ticket.original_complaint_text;
@@ -251,6 +301,11 @@ export function TicketReportCard({
           <div className="flex items-center gap-2 flex-wrap">
             <LangBadge lang={lang} />
             <StarsBadge stars={ticket.stars} />
+            {openInfoCount > 0 && (
+              <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                Awaiting citizen
+              </span>
+            )}
             {ticket.ai_auto_closed && (
               <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-teal-50 text-teal-800 border border-teal-200">
                 AI-closed
@@ -268,7 +323,6 @@ export function TicketReportCard({
             </button>
           </div>
         </div>
-
         {/* Administrative Action Bar */}
         {(onResolve || onReassign || onAudit || onStatusChange) && (
           <div className="px-6 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
@@ -330,8 +384,63 @@ export function TicketReportCard({
                   <Eye size={13} /> Audit Trail
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setInfoReqError('');
+                  if (isProtected && (infoReqType === 'GPS' || infoReqType === 'PHOTO')) {
+                    setInfoReqType('DETAILS');
+                  }
+                  setShowInfoReqForm(v => !v);
+                }}
+                className="px-3 py-1.5 text-xs bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <MessageSquare size={13} /> Request more information
+              </button>
             </div>
           </div>
+        )}
+
+        {showInfoReqForm && (
+          <form onSubmit={handleSubmitInfoRequest} className="px-6 py-4 bg-amber-50/70 border-b border-amber-200 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-amber-950">
+                Request Additional Information from Citizen {isProtected ? '(Protected ticket: Location text / Details only)' : ''}
+              </span>
+              <button type="button" onClick={() => setShowInfoReqForm(false)} className="text-slate-500 hover:text-slate-800 font-bold cursor-pointer">
+                Close
+              </button>
+            </div>
+            {infoReqError && (
+              <div className="p-2 bg-rose-50 border border-rose-300 rounded text-rose-800 font-semibold">{infoReqError}</div>
+            )}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <select
+                value={infoReqType}
+                onChange={(e) => setInfoReqType(e.target.value)}
+                className="px-3 py-2 bg-white border border-slate-300 rounded-lg font-bold text-slate-800 outline-none focus:ring-2 focus:ring-amber-500"
+              >
+                <option value="LOCATION_TEXT">{isProtected ? 'LOCATION_TEXT (Broad Taluka/Area)' : 'LOCATION_TEXT (Street / Landmark)'}</option>
+                <option value="DETAILS">DETAILS (More Information)</option>
+                {!isProtected && <option value="GPS">GPS (Location Coordinates)</option>}
+                {!isProtected && <option value="PHOTO">PHOTO (Site Image, max 6 MB)</option>}
+              </select>
+              <input
+                type="text"
+                value={infoReqNote}
+                onChange={(e) => setInfoReqNote(e.target.value)}
+                placeholder="Short reason shown to citizen (will be localized)..."
+                className="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-lg font-medium text-slate-800 outline-none focus:ring-2 focus:ring-amber-500"
+              />
+              <button
+                type="submit"
+                disabled={infoReqSubmitting}
+                className="px-4 py-2 bg-amber-700 hover:bg-amber-800 disabled:bg-slate-400 text-white rounded-lg font-bold cursor-pointer"
+              >
+                {infoReqSubmitting ? 'Sending...' : 'Send Request'}
+              </button>
+            </div>
+          </form>
         )}
 
         {/* Two-Column Core Dossier */}
@@ -542,6 +651,48 @@ export function TicketReportCard({
                 <p className="mt-1.5 text-xs text-rose-900 leading-relaxed">
                   <strong>Citizen Reason:</strong> "{ticket.dispute_reason}"
                 </p>
+              )}
+            </div>
+          )}
+
+          {/* Citizen Information Requests Status */}
+          {(infoLoading || infoRequests.length > 0 || openInfoCount > 0) && (
+            <div className="lg:col-span-2 bg-amber-50/50 border border-amber-200 rounded-xl p-4 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-amber-950 uppercase tracking-wide flex items-center gap-1.5">
+                  <Clock size={14} className="text-amber-700" />
+                  Information Requests ({infoRequests.filter(r => r.status === 'OPEN').length} Open)
+                </span>
+                {openInfoCount > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold text-[11px] border border-amber-200">
+                    Awaiting citizen
+                  </span>
+                )}
+              </div>
+              {infoLoading ? (
+                <span className="text-slate-500">Loading information requests...</span>
+              ) : (
+                <div className="space-y-1.5">
+                  {infoRequests.map(req => (
+                    <div key={req.id} className="bg-white border border-slate-200 rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-mono font-bold text-slate-900 mr-2">{req.type}</span>
+                        <span className="text-slate-700">{req.note}</span>
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          Requested by {req.requested_by} · {req.created_at}
+                          {req.answered_at ? ` · Updated: ${req.answered_at}` : ''}
+                        </div>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded font-bold text-[10px] border ${
+                        req.status === 'OPEN' ? 'bg-amber-100 text-amber-900 border-amber-300' :
+                        req.status === 'ANSWERED' ? 'bg-emerald-100 text-emerald-900 border-emerald-300' :
+                        'bg-slate-100 text-slate-700 border-slate-300'
+                      }`}>
+                        {req.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           )}
@@ -1062,6 +1213,16 @@ function TicketCard({
             <span className="font-mono text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded">
               {ticket.grievance_id}
             </span>
+            {(ticket.open_info_requests_count || 0) > 0 && (
+              <span className="px-2 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-800 text-[11px] font-medium">
+                Awaiting citizen
+              </span>
+            )}
+            {ticket.ai_auto_closed && (
+              <span className="px-2 py-0.5 rounded border border-teal-200 bg-teal-50 text-teal-800 text-[11px] font-medium">
+                AI-closed
+              </span>
+            )}
           </div>
           {metaParts.length > 0 && (
             <p className="mt-1 text-[12px] text-slate-600 leading-snug officer-tabular">

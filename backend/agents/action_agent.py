@@ -82,6 +82,26 @@ class ActionAgent:
                 "mr": "नागरिकाने समस्येचे निराकरण झाल्याची पुष्टी केली आहे.",
                 "hi": "नागरिक ने समस्या के समाधान की पुष्टि की है।",
             },
+            "please specify the exact street, landmark, or area for this complaint.": {
+                "mr": "कृपया या तक्रारीसाठी नेमका रस्ता, जवळची खूण किंवा परिसर नमूद करा.",
+                "hi": "कृपया इस शिकायत के लिए सटीक सड़क, पहचान चिन्ह या क्षेत्र बताएं।",
+            },
+            "please clarify only the general taluka or broad area (no exact home address needed).": {
+                "mr": "कृपया फक्त सर्वसाधारण तालुका किंवा परिसर स्पष्ट करा (नेमका घरचा पत्ता आवश्यक नाही).",
+                "hi": "कृपया केवल सामान्य तालुका या बड़ा क्षेत्र स्पष्ट करें (सटीक घर का पता आवश्यक नहीं है)।",
+            },
+            "please tag the gps location of the issue site if possible.": {
+                "mr": "शक्य असल्यास कृपया समस्येच्या ठिकाणाचे GPS स्थान टॅग करा.",
+                "hi": "यदि संभव हो तो कृपया समस्या स्थल का GPS स्थान टैग करें।",
+            },
+            "please attach a photo of the physical issue (max 6 mb) to help field inspection.": {
+                "mr": "क्षेत्रीय तपासणीसाठी कृपया समस्येचा फोटो (कमाल 6 MB) जोडा.",
+                "hi": "क्षेत्रीय निरीक्षण में सहायता के लिए कृपया समस्या की फोटो (अधिकतम 6 MB) संलग्न करें।",
+            },
+            "please share a brief additional description to help the department act.": {
+                "mr": "विभागाला कारवाई करता यावी यासाठी कृपया थोडी अधिक माहिती द्या.",
+                "hi": "विभाग को कार्रवाई करने में मदद के लिए कृपया थोड़ा अतिरिक्त विवरण साझा करें।",
+            },
         }
         if lower_t in known_phrases:
             return known_phrases[lower_t][lang]
@@ -412,6 +432,67 @@ class ActionAgent:
             model="action-agent-v1",
         )
         return created
+
+    def send_info_request_notifications(
+        self,
+        db: Session,
+        ticket: LiveGrievance,
+        req_type: str,
+        note: str,
+        dept_obj: Optional[Department] = None,
+        language: Optional[str] = None,
+    ) -> List[ActionNotificationLog]:
+        """Delivers localized WhatsApp & Email mock notifications for a new information request."""
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        eff_lang = (
+            language
+            or getattr(ticket, "detected_language", None)
+            or getattr(ticket, "original_language", None)
+            or "en"
+        ).strip().lower()
+        localized_note = self.localize_message(note or "", eff_lang) or (note or "")
+        safe_name = self._safe_citizen_name(ticket)
+        safe_contact = self._safe_recipient_contact(ticket)
+
+        if eff_lang == "mr":
+            wa_subject = f"तक्रार {ticket.grievance_id}: अतिरिक्त माहिती विनंती ({req_type})"
+            wa_body = f"नमस्कार {safe_name}, तक्रार {ticket.grievance_id} साठी अधिक माहिती हवी आहे ({req_type}): {localized_note}"
+        elif eff_lang == "hi":
+            wa_subject = f"शिकायत {ticket.grievance_id}: अतिरिक्त जानकारी अनुरोध ({req_type})"
+            wa_body = f"नमस्ते {safe_name}, शिकायत {ticket.grievance_id} के लिए अतिरिक्त जानकारी आवश्यक है ({req_type}): {localized_note}"
+        else:
+            wa_subject = f"Grievance {ticket.grievance_id}: Information Request ({req_type})"
+            wa_body = f"Hello {safe_name}, additional information is requested for {ticket.grievance_id} ({req_type}): {localized_note}"
+
+        wa_row = ActionNotificationLog(
+            grievance_id=ticket.grievance_id,
+            channel="WHATSAPP",
+            recipient_role="CITIZEN",
+            recipient_address=safe_contact,
+            language=eff_lang,
+            subject=wa_subject,
+            message_body=wa_body,
+            delivery_status="SIMULATED_DELIVERED",
+            created_at=now_str,
+        )
+        dept_email = dept_obj.contact_email_demo if dept_obj and dept_obj.contact_email_demo else "demo-dept@example.invalid"
+        email_row = ActionNotificationLog(
+            grievance_id=ticket.grievance_id,
+            channel="EMAIL",
+            recipient_role="CITIZEN",
+            recipient_address=dept_email if ticket.identity_hiding else (safe_contact or dept_email),
+            language=eff_lang,
+            subject=wa_subject,
+            message_body=wa_body,
+            delivery_status="SIMULATED_DELIVERED",
+            created_at=now_str,
+        )
+        db.add(wa_row)
+        db.add(email_row)
+        db.commit()
+        db.refresh(wa_row)
+        db.refresh(email_row)
+        return [wa_row, email_row]
 
     def _select_tools_with_gemini(self, ticket: LiveGrievance, allow_llm: bool = False) -> Dict[str, Any]:
         """Selects action tools deterministically during intake or via LLM Gateway when explicitly requested."""

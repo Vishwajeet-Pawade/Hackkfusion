@@ -376,9 +376,13 @@ def require_roles_or_mcp_service(
 
 
 def mask_ticket_for_developer(ticket_dict: Dict[str, Any]) -> Dict[str, Any]:
-    """Masks protected citizen details when tickets are inspected by developer role."""
-    if ticket_dict.get("sensitive") or ticket_dict.get("identity_hiding"):
-        masked = dict(ticket_dict)
+    """Masks protected citizen details and strips answer photos/GPS for developer role."""
+    masked = dict(ticket_dict)
+    masked["photo_url"] = None
+    masked["gps_latitude"] = None
+    masked["gps_longitude"] = None
+    masked["gps_address"] = None
+    if masked.get("sensitive") or masked.get("identity_hiding"):
         masked["citizen_name"] = "[ANONYMOUS_CITIZEN]"
         masked["citizen_contact"] = "[CONFIDENTIAL_PROTECTED]"
         masked["citizen_user_id"] = "[PROTECTED_USER_ID]"
@@ -386,9 +390,4 @@ def mask_ticket_for_developer(ticket_dict: Dict[str, Any]) -> Dict[str, Any]:
         masked["complaint_text"] = "[PROTECTED_CITIZEN_COMPLAINT_MASKED]"
         masked["original_complaint_text"] = "[PROTECTED_CITIZEN_COMPLAINT_MASKED]"
         masked["original_text"] = "[PROTECTED_CITIZEN_COMPLAINT_MASKED]"
-        masked["photo_url"] = None
-        masked["gps_latitude"] = None
-        masked["gps_longitude"] = None
-        masked["gps_address"] = None
-        return masked
-    return ticket_dict
+    return masked

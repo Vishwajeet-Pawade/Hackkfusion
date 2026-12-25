@@ -224,6 +224,31 @@ export async function fetchGrievanceEvidence(id) {
   return parseJsonOrThrow(res, 'Failed to fetch evidence dossier');
 }
 
+export async function fetchInfoRequests(id) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(id)}/info-requests`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch information requests');
+}
+
+export async function createInfoRequest(id, payload) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(id)}/info-requests`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to create information request');
+}
+
+export async function respondToInfoRequest(id, requestId, payload) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(id)}/info-requests/${encodeURIComponent(requestId)}/respond`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to respond to information request');
+}
+
 // ── Admin APIs ────────────────────────────────────────────────────────────────
 export async function fetchAdminOfficers() {
   const res = await fetch(`${API_BASE}/admin/officers`, {
