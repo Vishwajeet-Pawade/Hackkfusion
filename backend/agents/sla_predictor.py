@@ -2,6 +2,7 @@ import os
 import csv
 import json
 import re
+import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
@@ -113,6 +114,7 @@ class SLAPredictor:
 
         # Cache initialization status
         self.is_initialized: bool = False
+        self._backtest_cache: Dict[Tuple[float, bool], Dict[str, Any]] = {}
 
         # Phase 4: LLM Client for Pre-Mortem Explanations
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -1390,13 +1392,49 @@ COMPUTED EMPIRICAL FACTS:
             "alerts": alerts_fired
         }
 
+    def _resolve_backtest_results_path(self, results_path: Optional[Path] = None) -> Path:
+        if results_path is not None:
+            return Path(results_path)
+        env_path = os.getenv("BACKTEST_RESULTS_PATH", "").strip()
+        if env_path:
+            return Path(env_path)
+        return Path(__file__).resolve().parent.parent / "backtest_results.json"
+
+    @staticmethod
+    def _atomic_write_json(target_path: Path, payload: Dict[str, Any]) -> None:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_name: Optional[str] = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=str(target_path.parent),
+                prefix=f".{target_path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp:
+                tmp_name = tmp.name
+                json.dump(payload, tmp, indent=2)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp_name, target_path)
+        except Exception:
+            if tmp_name and os.path.exists(tmp_name):
+                try:
+                    os.unlink(tmp_name)
+                except Exception:
+                    pass
+            raise
+
     def run_backtest(
         self,
         data_dir: Optional[Path] = None,
         train_ratio: float = 0.75,
         enable_smoothing: bool = False,
         smoothing_k: float = 5.0,
-        save_results: bool = True
+        save_results: bool = True,
+        force_recompute: bool = False,
+        results_path: Optional[Path] = None,
     ) -> Dict[str, Any]:
         """
         Phase 3: Rigorous Time-Split Backtest Engine (Proof Page)
@@ -1418,6 +1456,10 @@ COMPUTED EMPIRICAL FACTS:
            Reports lead times, precision, recall, F1, confusion matrix, and alerts/week.
         """
         import numpy as np
+
+        cache_key = (round(float(train_ratio), 4), bool(enable_smoothing))
+        if not force_recompute and cache_key in self._backtest_cache:
+            return self._backtest_cache[cache_key]
 
         # Ensure cache and historical data are loaded
         if not self.is_initialized:
@@ -1862,13 +1904,15 @@ COMPUTED EMPIRICAL FACTS:
             "all_test_predictions": eval_standard["test_predictions"]
         }
 
-        # Save only to backend/backtest_results.json
+        # Store in memory cache keyed by (train_ratio, enable_smoothing)
+        self._backtest_cache[cache_key] = results
+
+        # Atomically write results file only on recompute
         if save_results:
-            backend_json_path = Path(__file__).resolve().parent.parent / "backtest_results.json"
+            target_json_path = self._resolve_backtest_results_path(results_path=results_path)
             try:
-                with open(backend_json_path, "w", encoding="utf-8") as f:
-                    json.dump(results, f, indent=2)
+                self._atomic_write_json(target_json_path, results)
             except Exception as e:
-                print(f"[SLAPredictor] Note: Unable to write backtest_results.json: {e}")
+                print(f"[SLAPredictor] Note: Unable to write {target_json_path}: {e}")
 
         return results

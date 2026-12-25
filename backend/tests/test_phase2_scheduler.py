@@ -523,6 +523,83 @@ def test_sla_endpoints_rbac_and_no_write_on_403(db_session, citizen_session):
         app.dependency_overrides.pop(get_db, None)
 
 
+def test_developer_get_sla_risk_never_generates_clears_or_commits(db_session):
+    """Developer calling GET /api/sla/risk/{id} must never generate, clear, commit, or log a pre-mortem."""
+    from auth import create_auth_session, AuthPrincipal
+    from main import get_db
+
+    now = datetime.now()
+    # Elevated ticket with NO pre-mortem
+    red_ticket = LiveGrievance(
+        grievance_id="TEST-DEV-RO-RED",
+        complaint_text="Water pipeline leak in Nanded",
+        category_id="C003",
+        category="Water Supply",
+        department_id="D002",
+        broad_location_taluka="Nanded",
+        submission_date=(now - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S"),
+        status="In Progress",
+        sla_days=3,
+        priority="HIGH",
+        data_origin="LIVE_PORTAL",
+    )
+    # Green ticket with stale pre-mortem (must NOT be cleared by developer GET)
+    green_ticket = LiveGrievance(
+        grievance_id="TEST-DEV-RO-GRN",
+        complaint_text="Ration shop service ticket",
+        category_id="C025",
+        category="Food and Civil Supplies",
+        department_id="D015",
+        broad_location_taluka="Mudkhed",
+        submission_date=now.strftime("%Y-%m-%d %H:%M:%S"),
+        status="In Progress",
+        sla_days=7,
+        sla_alert_tier="GREEN",
+        sla_premortem_explanation="[ESTIMATE] Existing stored note",
+        sla_premortem_actor="Template Fallback",
+        priority="MEDIUM",
+        data_origin="LIVE_PORTAL",
+    )
+    db_session.add_all([red_ticket, green_ticket])
+    db_session.commit()
+
+    dev_hdr = {
+        "Authorization": "Bearer " + create_auth_session(
+            db_session,
+            AuthPrincipal(user_id="USR-DEV-RO-RISK", role="developer", name="Dev", username="dev_ro_risk"),
+        )
+    }
+
+    commit_calls = 0
+    orig_commit = db_session.commit
+    def spy_commit():
+        nonlocal commit_calls
+        commit_calls += 1
+        return orig_commit()
+    db_session.commit = spy_commit
+
+    app.dependency_overrides[get_db] = lambda: db_session
+    client = TestClient(app)
+    try:
+        r_red = client.get("/api/sla/risk/TEST-DEV-RO-RED", headers=dev_hdr)
+        assert r_red.status_code == 200, r_red.text
+        assert r_red.json()["premortem_explanation"] is None
+        assert r_red.json()["risk"] > 0
+
+        r_grn = client.get("/api/sla/risk/TEST-DEV-RO-GRN", headers=dev_hdr)
+        assert r_grn.status_code == 200, r_grn.text
+        assert r_grn.json()["premortem_explanation"] == "[ESTIMATE] Existing stored note"
+        assert commit_calls == 0
+    finally:
+        db_session.commit = orig_commit
+        app.dependency_overrides.pop(get_db, None)
+
+    db_session.expire_all()
+    assert db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-DEV-RO-RED").first().sla_premortem_explanation is None
+    assert db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-DEV-RO-GRN").first().sla_premortem_explanation == "[ESTIMATE] Existing stored note"
+    assert db_session.query(AuditLog).filter(AuditLog.grievance_id.in_(["TEST-DEV-RO-RED", "TEST-DEV-RO-GRN"])).count() == 0
+
+
 def test_get_grievances_is_read_only_and_never_commits(db_session, officer_headers):
     """GET /api/grievances must not auto-close tickets, recompute SLA rows, or call db.commit()."""
     from main import get_db

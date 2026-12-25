@@ -3074,7 +3074,8 @@ def get_sla_risk_by_id(
     target_tier = "OVERDUE" if sla_calc["is_already_breached"] else sla_calc["alert_tier"]
 
     # Verify if stored pre-mortem matches current computed facts, or regenerate if stale
-    if isinstance(ticket, LiveGrievance):
+    # Read-only developer role: never generate, clear, or commit anything.
+    if isinstance(ticket, LiveGrievance) and current_user.role != "developer":
         if target_tier in ("ORANGE", "RED", "OVERDUE"):
             facts_match = sla_predictor.premortem_matches_facts(
                 stored_tier=getattr(ticket, "sla_alert_tier", None),
@@ -3308,7 +3309,8 @@ def get_sla_backtest(
     return sla_predictor.run_backtest(
         train_ratio=train_ratio,
         enable_smoothing=enable_smoothing,
-        save_results=True
+        save_results=True,
+        force_recompute=force_recompute,
     )
 
 @app.get("/api/audit-logs", response_model=List[AuditLogOut])

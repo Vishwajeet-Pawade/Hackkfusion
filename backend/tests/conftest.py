@@ -21,9 +21,11 @@ REAL_DB_PATH = (backend_dir / "grievance.db").resolve()
 # Dedicated isolated temporary database file for the test session
 _TEST_DB_NAME = f"test_grievance_{os.getpid()}_{uuid.uuid4().hex[:8]}.db"
 TEST_DB_PATH = (Path(tempfile.gettempdir()) / _TEST_DB_NAME).resolve()
+TEST_BACKTEST_JSON_PATH = (Path(tempfile.gettempdir()) / f"test_backtest_{os.getpid()}_{uuid.uuid4().hex[:8]}.json").resolve()
 
 # Set environment variables BEFORE importing database or main
 os.environ["DB_PATH"] = str(TEST_DB_PATH)
+os.environ["BACKTEST_RESULTS_PATH"] = str(TEST_BACKTEST_JSON_PATH)
 os.environ["PYTEST_CURRENT_TEST"] = "1"
 # Block live Gemini calls during tests even if backend/.env has a real key
 os.environ["GEMINI_API_KEY"] = ""
@@ -99,10 +101,15 @@ def isolated_test_database_session():
     except Exception:
         pass
     
-    # 3. Clean up temporary test database
+    # 3. Clean up temporary test database and backtest JSON
     if TEST_DB_PATH.exists():
         try:
             TEST_DB_PATH.unlink()
+        except Exception:
+            pass
+    if TEST_BACKTEST_JSON_PATH.exists():
+        try:
+            TEST_BACKTEST_JSON_PATH.unlink()
         except Exception:
             pass
 
