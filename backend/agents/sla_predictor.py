@@ -1766,6 +1766,12 @@ COMPUTED EMPIRICAL FACTS:
         std_p_ci = eval_standard["orange_red_alerts"]["precision_95_ci"]
         std_r_ci = eval_standard["orange_red_alerts"]["recall_95_ci"]
         std_auc = eval_standard["orange_red_alerts"]["roc_auc"]
+        std_prec = eval_standard["orange_red_alerts"]["precision"]
+        std_rec = eval_standard["orange_red_alerts"]["recall"]
+        red_tier_stats = eval_standard["breach_rate_by_tier"]["RED"]
+        red_rate_str = f"{red_tier_stats['actual_breach_rate']:.1%}"
+        red_article = "an" if red_rate_str.startswith(("8", "11", "18")) else "a"
+        smoothed_total_alerts = eval_smoothed["orange_red_alerts"]["total_alerts"]
 
         results = {
             "status": "COMPLETED",
@@ -1805,7 +1811,10 @@ COMPUTED EMPIRICAL FACTS:
                 "yellow_plus_empirical": eval_standard["yellow_plus_alerts"],
                 "with_bayesian_smoothing": {
                     **eval_smoothed["orange_red_alerts"],
-                    "sample_size_assessment": "With N=124 test cases and only 16 alerts, the sample size is too small to definitively prefer smoothing over the standard baseline."
+                    "sample_size_assessment": (
+                        f"With N={len(test_cases)} test cases and only {smoothed_total_alerts} alerts, "
+                        "the sample size is too small to definitively prefer smoothing over the standard baseline."
+                    )
                 }
             },
             "baseline_comparisons": {
@@ -1843,9 +1852,10 @@ COMPUTED EMPIRICAL FACTS:
                 "This is an informational property of evaluating at intake, not an algorithmic model advantage."
             ),
             "honest_findings_summary": (
-                f"On 124 unseen test cases, the empirical baseline achieves 75.0% Precision (95% CI: [{std_p_ci[0]:.1%}, {std_p_ci[1]:.1%}]) "
-                f"and 30.0% Recall (95% CI: [{std_r_ci[0]:.1%}, {std_r_ci[1]:.1%}]), with ROC-AUC of {std_auc}. "
-                f"Red tier cases exhibit an 85.7% actual breach rate on the test set, whereas Green/Yellow/Orange hover near the 64.5% base rate. "
+                f"On {len(test_cases)} unseen test cases, the empirical baseline achieves {std_prec:.1%} Precision (95% CI: [{std_p_ci[0]:.1%}, {std_p_ci[1]:.1%}]) "
+                f"and {std_rec:.1%} Recall (95% CI: [{std_r_ci[0]:.1%}, {std_r_ci[1]:.1%}]), with ROC-AUC of {std_auc}. "
+                f"Red tier cases exhibit {red_article} {red_rate_str} ({red_tier_stats['breaches']}/{red_tier_stats['ticket_count']}) actual breach rate on the test set, "
+                f"whereas Green/Yellow/Orange hover near the {test_prior:.1%} base rate. "
                 f"The Naive 1-day rule achieves higher precision and recall because it acts later with time elapsed, whereas day-0 intake prediction operates without duration data."
             ),
             "sample_test_predictions": eval_standard["predictions_sample"],
