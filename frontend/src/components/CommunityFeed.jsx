@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ThumbsUp, Check, MapPin, Building2, Clock, Users, RefreshCw, AlertCircle } from 'lucide-react';
 import { fetchCommunityFeed, upvoteGrievance } from '../api';
 
-export default function CommunityFeed({ defaultTaluka = 'ALL' }) {
+export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false }) {
   const [feed, setFeed] = useState([]);
   const [loading, setLoading] = useState(true);
   const [talukaFilter, setTalukaFilter] = useState('ALL');
@@ -174,7 +174,11 @@ export default function CommunityFeed({ defaultTaluka = 'ALL' }) {
                     <span>{ticket.vote_count || 0} Citizens Affected</span>
                   </div>
 
-                  {hasVoted ? (
+                  {readOnly ? (
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Read-only guest view
+                    </span>
+                  ) : hasVoted ? (
                     <button
                       type="button"
                       disabled

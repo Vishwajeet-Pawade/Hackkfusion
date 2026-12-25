@@ -298,9 +298,23 @@ export default function CitizenChatbot({
       };
 
       const result = await confirmChatbotComplaint(confirmPayload);
+      const otherCount = Number(result.other_reporters_count ?? result.ticket?.other_reporters_count ?? 0);
+      const groupId = result.ticket?.incident_group_id || result.ticket?.suggested_incident_id || result.receipt?.incident_group_id;
+      const ticketPayload = {
+        ...(result.ticket || { grievance_id: result.grievance_id }),
+        other_reporters_count: otherCount,
+      };
 
-      setSubmittedTicket(result.ticket || { grievance_id: result.grievance_id });
+      setSubmittedTicket(ticketPayload);
       setShowConfirmationCard(false);
+
+      const groupCountLine = otherCount > 0
+        ? (language === 'mr'
+          ? `\n\n${otherCount} इतर नागरिकांनीही हीच समस्या नोंदवली आहे; आपण एकाच समूहात आहात${groupId ? ` (${groupId})` : ''}.`
+          : language === 'hi'
+          ? `\n\n${otherCount} अन्य नागरिकों ने भी यही समस्या दर्ज की है; आप एक ही समूह में हैं${groupId ? ` (${groupId})` : ''}।`
+          : `\n\n${otherCount} other ${otherCount === 1 ? 'citizen' : 'citizens'} reported the same issue; you are in the same group${groupId ? ` (${groupId})` : ''}.`)
+        : '';
 
       // Add final celebration message from AI
       setMessages((prev) => [
@@ -308,11 +322,11 @@ export default function CitizenChatbot({
         {
           id: `msg-success-${Date.now()}`,
           role: 'assistant',
-          text: language === 'mr' 
+          text: (language === 'mr'
             ? `अभिनंदन! आपली तक्रार अधिकृतपणे नोंदवली गेली आहे. तक्रार क्रमांक: ${result.grievance_id} आहे. आपण खालील पोचपावती (Receipt) डाउनलोड करू शकता.`
             : language === 'hi'
             ? `बधाई हो! आपकी शिकायत आधिकारिक तौर पर दर्ज कर ली गई है। शिकायत संख्या: ${result.grievance_id} है। आप नीचे से रसीद डाउनलोड कर सकते हैं।`
-            : `Success! Your grievance has been registered with ID: ${result.grievance_id}. You can view and download your demo receipt below.`,
+            : `Success! Your grievance has been registered with ID: ${result.grievance_id}. You can view and download your demo receipt below.`) + groupCountLine,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           isSuccess: true,
           ticketId: result.grievance_id
@@ -320,7 +334,7 @@ export default function CitizenChatbot({
       ]);
 
       if (onComplaintSubmitted) {
-        onComplaintSubmitted(result.ticket || { grievance_id: result.grievance_id });
+        onComplaintSubmitted(ticketPayload);
       }
     } catch (err) {
       alert(`Registration error: ${err.message}`);
@@ -514,7 +528,9 @@ export default function CitizenChatbot({
               <span>Similar Grievance Incident Detected Nearby</span>
             </div>
             <p className="text-[11px] text-amber-900">
-              A similar complaint was already recorded in <strong>{collectedDraft?.taluka}</strong> (Cluster ID: <code>{duplicateWarning.incident_group_id}</code>).
+              {Number(duplicateWarning.other_reporters_count || 0) > 0
+                ? `${duplicateWarning.other_reporters_count} other ${duplicateWarning.other_reporters_count === 1 ? 'citizen' : 'citizens'} reported the same issue; you will be placed in the same group (Cluster ID: ${duplicateWarning.incident_group_id}).`
+                : `A similar report was recorded in ${collectedDraft?.taluka || 'your area'} (Cluster ID: ${duplicateWarning.incident_group_id}).`}
             </p>
             <div className="flex items-center gap-2 pt-1">
               <button

@@ -58,6 +58,26 @@ export async function loginUser(payload) {
   return data;
 }
 
+export async function guestLogin() {
+  const res = await fetch(`${API_BASE}/auth/guest`, {
+    method: 'POST',
+  });
+  const data = await parseJsonOrThrow(res, 'Guest sign-in failed');
+  if (data.token) setAuthToken(data.token);
+  return data;
+}
+
+export async function trackGuestGrievance(grievanceId, phoneLast4) {
+  const query = new URLSearchParams({
+    grievance_id: (grievanceId || '').trim(),
+    phone_last4: (phoneLast4 || '').trim(),
+  }).toString();
+  const res = await fetch(`${API_BASE}/grievances/guest-track?${query}`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Unable to verify ticket tracking details');
+}
+
 export async function logoutUser() {
   try {
     await fetch(`${API_BASE}/auth/logout`, {

@@ -67,9 +67,11 @@ export default function App() {
       setCategories(Array.isArray(cats) ? cats : []);
       setDepartments(Array.isArray(depts) ? depts : []);
       setCurrentUser(me || null);
-      if (me) {
+      if (me && me.role !== 'guest') {
         const live = await fetchLiveGrievances().catch(() => []);
         setLiveTickets(Array.isArray(live) ? live : []);
+      } else {
+        setLiveTickets([]);
       }
     } catch (err) {
       console.error('Initial load failed:', err);
@@ -84,6 +86,10 @@ export default function App() {
 
   const handleAuthenticated = async (user) => {
     setCurrentUser(user);
+    if (user?.role === 'guest') {
+      setLiveTickets([]);
+      return;
+    }
     try {
       const live = await fetchLiveGrievances();
       setLiveTickets(live || []);
@@ -114,11 +120,12 @@ export default function App() {
     if (!currentUser) {
       return <LoginScreen onAuthenticated={handleAuthenticated} />;
     }
-    if (currentUser.role === 'citizen') {
+    if (currentUser.role === 'citizen' || currentUser.role === 'guest') {
       return (
         <CitizenPortal
           categories={categories}
           currentUser={currentUser}
+          liveTickets={liveTickets}
           onTicketSubmitted={handleTicketSubmitted}
         />
       );

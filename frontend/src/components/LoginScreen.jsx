@@ -3,7 +3,7 @@ import {
   Landmark, User, Shield, Lock, Phone, KeyRound,
   LogIn, UserPlus, AlertCircle, RefreshCw, Settings
 } from 'lucide-react';
-import { loginUser, signupCitizen } from '../api';
+import { loginUser, signupCitizen, guestLogin } from '../api';
 
 export default function LoginScreen({ onAuthenticated }) {
   // Three portal choices: Citizen, Officer, Other (Admin / Developer).
@@ -68,6 +68,19 @@ export default function LoginScreen({ onAuthenticated }) {
       if (onAuthenticated) onAuthenticated(res.user);
     } catch (err) {
       setErrorMsg(err.message || 'Citizen sign-up failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGuestContinue = async () => {
+    setErrorMsg('');
+    setLoading(true);
+    try {
+      const res = await guestLogin();
+      if (onAuthenticated) onAuthenticated(res.user);
+    } catch (err) {
+      setErrorMsg(err.message || 'Guest access unavailable.');
     } finally {
       setLoading(false);
     }
@@ -264,13 +277,23 @@ export default function LoginScreen({ onAuthenticated }) {
             </button>
 
             {portalChoice === 'citizen' ? (
-              <div className="text-center pt-2 border-t border-slate-200">
+              <div className="space-y-3 pt-2 border-t border-slate-200">
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => { setIsSignup(true); setErrorMsg(''); }}
+                    className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
+                  >
+                    New citizen? Sign up
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={() => { setIsSignup(true); setErrorMsg(''); }}
-                  className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
+                  onClick={handleGuestContinue}
+                  disabled={loading}
+                  className="w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition cursor-pointer"
                 >
-                  New citizen? Sign up
+                  Continue as Guest (Read-Only: Feed, FAQ &amp; Track Ticket)
                 </button>
               </div>
             ) : portalChoice === 'officer' ? (

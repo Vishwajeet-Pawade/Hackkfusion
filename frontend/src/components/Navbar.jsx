@@ -9,6 +9,7 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
 
   const roleColors = {
     citizen: 'bg-blue-100 text-blue-900 border-blue-300',
+    guest: 'bg-slate-100 text-slate-800 border-slate-300',
     officer: 'bg-emerald-100 text-emerald-900 border-emerald-300',
     admin: 'bg-amber-100 text-amber-900 border-amber-300',
     developer: 'bg-slate-800 text-emerald-300 border-slate-700',

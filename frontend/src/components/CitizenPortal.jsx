@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import {
   analyzeIntake, cleanupVoiceTranscript, submitGrievance, fetchGrievanceById,
+  fetchLiveGrievances, trackGuestGrievance,
   updateGrievanceStatus, resubmitFlaggedGrievance, fetchInfoRequests, respondToInfoRequest
 } from '../api';
 import CommunityFeed from './CommunityFeed';
@@ -18,8 +19,42 @@ import ComplaintReceiptModal from './ComplaintReceiptModal';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 import { captureVoiceSelection, spliceVoiceSegment, setCaretPosition } from '../utils/voiceInsert';
 
-export default function CitizenPortal({ categories, currentUser, onTicketSubmitted }) {
-  const [portalTab, setPortalTab] = useState('chatbot'); // 'chatbot' | 'submit' | 'community'
+const CITIZEN_FAQ_ITEMS = [
+  {
+    q: 'How do I file a civic grievance in Marathi, Hindi, or English?',
+    a: 'Sign in with a citizen account and use either the Multilingual AI Chatbot or Standard Form Filing. Your original words in Marathi, Hindi, or English are preserved verbatim alongside an administrative summary.',
+  },
+  {
+    q: 'What does "N other citizens reported the same issue; you are in the same group" mean?',
+    a: 'When multiple citizens report the exact same civic problem at the same location within an active window, our 9-stage matcher links the reports under a single Incident Group ID so officers can act faster while keeping every citizen’s tracking ID separate and private.',
+  },
+  {
+    q: 'How does Guest Tracking protect citizen privacy?',
+    a: 'Guests can browse non-sensitive community issues, read FAQs, and verify status/timeline for a specific ticket only by providing both the Grievance ID and the last 4 digits of the registered phone number. Names, phone numbers, complaint narratives, photos, and GPS coordinates are never shown in Guest mode.',
+  },
+  {
+    q: 'What if my complaint is flagged for review or SLA target passes?',
+    a: 'Flagged complaints are never deleted — you can edit and resubmit on the same ticket ID. If a resolution is marked complete before field work finishes, you can dispute it to reopen the case with elevated priority.',
+  },
+];
+
+export default function CitizenPortal({ categories, currentUser, liveTickets = [], onTicketSubmitted }) {
+  const isGuest = currentUser?.role === 'guest';
+  const [portalTab, setPortalTab] = useState(() => (
+    currentUser?.role === 'guest' ? 'community' : 'chatbot'
+  )); // 'chatbot' | 'submit' | 'my_complaints' | 'community' | 'track' | 'faq'
+  const [myTickets, setMyTickets] = useState(() => (Array.isArray(liveTickets) ? liveTickets : []));
+  const [myTicketsLoading, setMyTicketsLoading] = useState(false);
+  const [myTicketsError, setMyTicketsError] = useState('');
+  const [myStatusFilter, setMyStatusFilter] = useState('ALL');
+  const [mySearchQuery, setMySearchQuery] = useState('');
+
+  // Guest read-only ticket tracker state
+  const [guestTrackId, setGuestTrackId] = useState('');
+  const [guestPhoneLast4, setGuestPhoneLast4] = useState('');
+  const [guestTrackResult, setGuestTrackResult] = useState(null);
+  const [guestTrackLoading, setGuestTrackLoading] = useState(false);
+  const [guestTrackError, setGuestTrackError] = useState('');
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [receiptGrievanceId, setReceiptGrievanceId] = useState(null);
   const [language, setLanguage] = useState('mr');
@@ -60,6 +95,65 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
       if (currentUser.phone) setCitizenContact(currentUser.phone);
     }
   }, [currentUser]);
+
+  const loadMyComplaints = async () => {
+    if (!currentUser || currentUser.role === 'guest') {
+      setMyTickets([]);
+      return;
+    }
+    setMyTicketsLoading(true);
+    setMyTicketsError('');
+    try {
+      const list = await fetchLiveGrievances();
+      setMyTickets(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setMyTicketsError(err?.message || 'Unable to load your complaints.');
+    } finally {
+      setMyTicketsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (Array.isArray(liveTickets) && liveTickets.length > 0) {
+      setMyTickets(liveTickets);
+    }
+  }, [liveTickets]);
+
+  useEffect(() => {
+    if (isGuest) {
+      if (!['community', 'track', 'faq'].includes(portalTab)) {
+        setPortalTab('community');
+      }
+      setMyTickets([]);
+    } else if (currentUser) {
+      loadMyComplaints();
+    }
+  }, [isGuest, currentUser?.user_id]);
+
+  const handleGuestTrack = async (e) => {
+    if (e) e.preventDefault();
+    const gid = guestTrackId.trim();
+    const digits = guestPhoneLast4.replace(/\D/g, '');
+    setGuestTrackError('');
+    setGuestTrackResult(null);
+    if (!gid) {
+      setGuestTrackError('Please enter your Grievance ID (e.g. GRV-LIVE-0001).');
+      return;
+    }
+    if (digits.length !== 4) {
+      setGuestTrackError('Please enter the exact last 4 digits of the registered phone number.');
+      return;
+    }
+    setGuestTrackLoading(true);
+    try {
+      const res = await trackGuestGrievance(gid, digits);
+      setGuestTrackResult(res);
+    } catch (err) {
+      setGuestTrackError(err?.message || 'Unable to verify ticket tracking details.');
+    } finally {
+      setGuestTrackLoading(false);
+    }
+  };
 
   // Photo Evidence & GPS Tagging
   const [photoPreview, setPhotoPreview] = useState(null);
@@ -696,6 +790,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
       }
       speakConfirmation(created);
       if (onTicketSubmitted) onTicketSubmitted(created);
+      loadMyComplaints();
     } catch (err) {
       setIntakeError(`Failed to submit grievance: ${err.message || 'Please check that the backend is running.'}`);
     } finally {
@@ -735,6 +830,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
         setResubmitNotice('Your edited complaint passed review and has been routed.');
       }
       if (onTicketSubmitted) onTicketSubmitted(updated);
+      loadMyComplaints();
     } catch (err) {
       setResubmitNotice(err?.message || 'Failed to resubmit complaint.');
     } finally {
@@ -753,6 +849,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
       setDisputeReason('');
       alert(`Reopened (+1 star, now ${updated.stars || 1}/5 stars) with a new SLA deadline.`);
       if (onTicketSubmitted) onTicketSubmitted(updated);
+      loadMyComplaints();
     } catch (err) { alert('Failed to log dispute.'); }
   };
 
@@ -765,6 +862,7 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
       setTrackedTicket(updated);
       alert('Thank you! Grievance confirmed fixed and closed.');
       if (onTicketSubmitted) onTicketSubmitted(updated);
+      loadMyComplaints();
     } catch (err) { alert('Failed to confirm resolution.'); }
   };
 
@@ -847,52 +945,108 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
         </div>
       </div>
 
-      {/* ── Sub-Navigation Tabs: AI Chatbot vs Form vs Community Feed ── */}
-      <div className="flex items-center gap-2 border-b border-slate-300 bg-white px-3 pt-2 rounded-t-xl shadow-xs">
-        <button
-          type="button"
-          onClick={() => setPortalTab('chatbot')}
-          className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
-            portalTab === 'chatbot'
-              ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Bot size={16} className="text-blue-700" />
-          <span>Multilingual AI Chatbot</span>
-          <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-400 text-slate-900">
-            DEMO
+      {/* ── Sub-Navigation Tabs ── */}
+      {isGuest && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            <strong>Guest Read-Only Mode:</strong> Browse the Community Feed, read FAQs, or track a complaint using its Ticket ID and last 4 phone digits.
           </span>
-        </button>
+        </div>
+      )}
 
-        <button
-          type="button"
-          onClick={() => setPortalTab('submit')}
-          className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
-            portalTab === 'submit'
-              ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <FileCheck size={16} />
-          <span>Standard Form Filing</span>
-        </button>
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-300 bg-white px-3 pt-2 rounded-t-xl shadow-xs">
+        {!isGuest && (
+          <>
+            <button
+              type="button"
+              onClick={() => setPortalTab('chatbot')}
+              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+                portalTab === 'chatbot'
+                  ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Bot size={16} className="text-blue-700" />
+              <span>Multilingual AI Chatbot</span>
+              <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-400 text-slate-900">
+                DEMO
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPortalTab('submit')}
+              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+                portalTab === 'submit'
+                  ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <FileCheck size={16} />
+              <span>Standard Form Filing</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPortalTab('my_complaints');
+                loadMyComplaints();
+              }}
+              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+                portalTab === 'my_complaints'
+                  ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <FileText size={16} className="text-blue-700" />
+              <span>My Complaints ({myTickets.length})</span>
+            </button>
+          </>
+        )}
 
         <button
           type="button"
           onClick={() => setPortalTab('community')}
-          className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+          className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
             portalTab === 'community'
               ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
               : 'border-transparent text-slate-600 hover:text-slate-900'
           }`}
         >
           <ThumbsUp size={16} className="text-blue-700" />
-          <span>Community Feed & Upvotes</span>
+          <span>{isGuest ? 'Community Feed' : 'Community Feed & Upvotes'}</span>
+        </button>
+
+        {isGuest && (
+          <button
+            type="button"
+            onClick={() => setPortalTab('track')}
+            className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+              portalTab === 'track'
+                ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Clock size={16} className="text-blue-700" />
+            <span>Track Ticket</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setPortalTab('faq')}
+          className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+            portalTab === 'faq'
+              ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <HelpCircle size={16} className="text-blue-700" />
+          <span>FAQ</span>
         </button>
       </div>
 
-      {portalTab === 'chatbot' ? (
+      {!isGuest && portalTab === 'chatbot' ? (
         <CitizenChatbot
           currentUser={currentUser}
           currentCitizen={{ name: citizenName, phone: citizenContact, taluka, district }}
@@ -902,14 +1056,221 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
             setTrackedTicket(t);
             setSubmittedTicket(t);
             setReceiptGrievanceId(t?.grievance_id);
+            loadMyComplaints();
           }}
         />
+      ) : !isGuest && portalTab === 'my_complaints' ? (
+        <div className="bg-white rounded-2xl border border-slate-300 p-6 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                My Complaints ({myTickets.length})
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                All grievances submitted from your citizen account (including pending, grouped, flagged, and resolved cases).
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={mySearchQuery}
+                onChange={(e) => setMySearchQuery(e.target.value)}
+                placeholder="Search ID, category, taluka..."
+                className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              <select
+                value={myStatusFilter}
+                onChange={(e) => setMyStatusFilter(e.target.value)}
+                className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Pending Review">Pending Review</option>
+                <option value="Flagged - Spam Review">Flagged - Spam Review</option>
+                <option value="Resolved - awaiting citizen confirmation">Awaiting Confirmation</option>
+                <option value="Resolved">Resolved</option>
+              </select>
+              <button
+                type="button"
+                onClick={loadMyComplaints}
+                disabled={myTicketsLoading}
+                className="p-2 border border-slate-300 rounded-lg bg-slate-50 hover:bg-slate-100 cursor-pointer"
+                title="Refresh My Complaints"
+              >
+                <RefreshCw size={14} className={myTicketsLoading ? 'animate-spin' : ''} />
+              </button>
+            </div>
+          </div>
+
+          {myTicketsError && (
+            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs font-semibold text-rose-900">
+              {myTicketsError}
+            </div>
+          )}
+
+          {myTicketsLoading && myTickets.length === 0 ? (
+            <div className="py-12 text-center text-xs font-semibold text-slate-500">
+              Loading your complaints...
+            </div>
+          ) : (() => {
+            const q = mySearchQuery.trim().toLowerCase();
+            const filteredMine = myTickets.filter((t) => {
+              const statusOk = myStatusFilter === 'ALL' || (t.status || '').toLowerCase() === myStatusFilter.toLowerCase();
+              const textOk = !q || [t.grievance_id, t.category, t.broad_location_taluka, t.broad_location_locality, t.original_text, t.complaint_text]
+                .some(v => String(v || '').toLowerCase().includes(q));
+              return statusOk && textOk;
+            });
+            if (filteredMine.length === 0) {
+              return (
+                <div className="py-12 text-center text-xs text-slate-500">
+                  No complaints match this filter yet.
+                </div>
+              );
+            }
+            return (
+              <div className="space-y-3">
+                {filteredMine.map((t) => {
+                  const otherCnt = Number(t.other_reporters_count || 0);
+                  return (
+                    <div key={t.grievance_id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-bold text-xs text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                            {t.grievance_id}
+                          </span>
+                          <span className="text-xs font-bold text-slate-900">{t.category || 'Civic Grievance'}</span>
+                          <span className="text-[11px] text-slate-500">{t.broad_location_taluka || ''} {t.broad_location_locality ? `· ${t.broad_location_locality}` : ''}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white border border-slate-300 text-slate-800">
+                            {t.status}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTrackingId(t.grievance_id);
+                              setTrackedTicket(t);
+                              if (t.status === 'Flagged - Spam Review') {
+                                setResubmitText(t.original_text || t.complaint_text || '');
+                              }
+                              setPortalTab('submit');
+                            }}
+                            className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                          >
+                            Track & Manage
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-800 leading-relaxed">
+                        {t.original_text || t.original_complaint_text || t.complaint_text}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+                        <span>Submitted: <strong>{t.submission_date}</strong></span>
+                        <span>Priority: <strong>{t.priority}</strong></span>
+                        {t.sla_due_date && <span>Target SLA: <strong>{t.sla_due_date}</strong></span>}
+                        {(t.incident_group_id || t.suggested_incident_id) && otherCnt > 0 && (
+                          <span className="text-blue-800 font-semibold">
+                            {otherCnt} other {otherCnt === 1 ? 'citizen' : 'citizens'} reported the same issue; you are in the same group
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
+      ) : portalTab === 'track' ? (
+        <div className="bg-white rounded-2xl border border-slate-300 p-6 shadow-xs space-y-5 max-w-2xl mx-auto">
+          <div>
+            <h2 className="font-bold text-slate-900 text-base flex items-center gap-2">
+              <Clock className="w-5 h-5 text-blue-800" />
+              <span>Track Ticket Status (Guest Verification)</span>
+            </h2>
+            <p className="text-xs text-slate-600 mt-1">
+              Enter your Ticket ID and the <strong>last 4 digits</strong> of the phone number used when filing. Strictly non-personal status and timeline metadata are displayed.
+            </p>
+          </div>
+
+          <form onSubmit={handleGuestTrack} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input
+              type="text"
+              value={guestTrackId}
+              onChange={(e) => setGuestTrackId(e.target.value)}
+              placeholder="Ticket ID (e.g. GRV-LIVE-0001)"
+              className="px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono font-bold uppercase outline-none focus:ring-2 focus:ring-blue-600"
+            />
+            <input
+              type="text"
+              maxLength={4}
+              value={guestPhoneLast4}
+              onChange={(e) => setGuestPhoneLast4(e.target.value)}
+              placeholder="Last 4 phone digits"
+              className="px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono font-bold outline-none focus:ring-2 focus:ring-blue-600"
+            />
+            <button
+              type="submit"
+              disabled={guestTrackLoading}
+              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white rounded-lg text-xs font-bold cursor-pointer"
+            >
+              {guestTrackLoading ? 'Checking...' : 'Check Status'}
+            </button>
+          </form>
+
+          {guestTrackError && (
+            <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs font-semibold text-rose-900">
+              {guestTrackError}
+            </div>
+          )}
+
+          {guestTrackResult && (
+            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3 text-xs">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                <span className="font-mono font-bold text-sm text-slate-900">{guestTrackResult.grievance_id}</span>
+                <span className="px-2.5 py-0.5 rounded-full font-bold bg-blue-100 text-blue-900">{guestTrackResult.status}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><span className="text-slate-500 block">Taluka</span><strong>{guestTrackResult.broad_location_taluka || 'District Area'}</strong></div>
+                <div><span className="text-slate-500 block">Priority</span><strong>{guestTrackResult.priority}</strong></div>
+                <div><span className="text-slate-500 block">Department</span><strong>{guestTrackResult.department_id || 'Assigned'}</strong></div>
+                <div><span className="text-slate-500 block">Target SLA</span><strong>{guestTrackResult.sla_deadline || 'Standard Target'}</strong></div>
+              </div>
+              {Array.isArray(guestTrackResult.timeline) && guestTrackResult.timeline.length > 0 && (
+                <div className="pt-2 border-t border-slate-200 space-y-1.5">
+                  <span className="font-bold text-slate-700 block">Public Status Timeline</span>
+                  {guestTrackResult.timeline.map((ev, idx) => (
+                    <div key={idx} className="bg-white border border-slate-200 rounded p-2 flex items-center justify-between gap-2">
+                      <span><strong>{ev.stage_name || ev.new_status}</strong></span>
+                      <span className="text-slate-500 font-mono text-[11px]">{ev.timestamp}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ) : portalTab === 'faq' ? (
+        <div className="bg-white rounded-2xl border border-slate-300 p-6 shadow-xs space-y-4">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <HelpCircle className="w-5 h-5 text-blue-800" />
+            <span>Citizen Grievance Portal — Help &amp; FAQs</span>
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {CITIZEN_FAQ_ITEMS.map((item, idx) => (
+              <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5">
+                <h3 className="text-xs font-bold text-slate-900">{item.q}</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">{item.a}</p>
+              </div>
+            ))}
+          </div>
+        </div>
       ) : portalTab === 'community' ? (
-        <CommunityFeed defaultTaluka={taluka} />
+        <CommunityFeed defaultTaluka={taluka} readOnly={isGuest} />
       ) : (
         <>
 
-      {/* ── Post-Submit Group Notification ── */}
+      {/* ── Post-Submit Group Notification (Counts Only, No Other-Citizen PII) ── */}
       {submittedTicket && (submittedTicket.incident_group_id || submittedTicket.suggested_incident_id) && (
         <div className="bg-blue-50 border-2 border-blue-300 rounded-2xl p-5 shadow-sm">
           <div className="flex items-start space-x-3.5">
@@ -917,14 +1278,18 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
               <Users className="w-5 h-5 text-blue-800" />
             </div>
             <div className="flex-1">
-              <h3 className="font-bold text-blue-950 text-base mb-1 flex items-center space-x-2">
-                <span>Your complaint has been linked with similar civic reports in your area</span>
+              <h3 className="font-bold text-blue-950 text-base mb-1 flex items-center space-x-2 flex-wrap">
+                <span>
+                  {Number(submittedTicket.other_reporters_count || 0) > 0
+                    ? `${submittedTicket.other_reporters_count} other ${Number(submittedTicket.other_reporters_count) === 1 ? 'citizen' : 'citizens'} reported the same issue; you are in the same group`
+                    : 'Your complaint has been linked to an incident group in your area'}
+                </span>
                 <span className="px-2.5 py-0.5 bg-blue-200 text-blue-900 text-xs font-bold rounded-full">
                   Consolidated Incident
                 </span>
               </h3>
               <p className="text-blue-900 text-xs leading-relaxed mb-3">
-                Multiple citizens have reported the same issue in <strong>{submittedTicket.broad_location_taluka || 'your area'}</strong> — in Marathi, Hindi, and English. These are grouped into an incident cluster for expedited resolution while preserving your individual tracking ticket ID.
+                Related reports in <strong>{submittedTicket.broad_location_taluka || 'your area'}</strong> are grouped under one incident cluster for coordinated action while preserving your individual ticket ID.
               </p>
               <div className="bg-white rounded-xl border border-blue-200 p-3.5 flex flex-col sm:flex-row sm:items-center gap-3">
                 <div className="flex-1">
@@ -941,8 +1306,8 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                 </div>
                 <div className="w-px bg-blue-200 hidden sm:block h-8" />
                 <div className="flex-1">
-                  <span className="text-xs text-slate-500 font-semibold block mb-0.5">Resolution Priority</span>
-                  <span className="text-xs font-bold text-emerald-800">Elevated Priority Group</span>
+                  <span className="text-xs text-slate-500 font-semibold block mb-0.5">Other Citizens in Group</span>
+                  <span className="text-xs font-bold text-emerald-800">{Number(submittedTicket.other_reporters_count || 0)}</span>
                 </div>
               </div>
             </div>
@@ -1672,12 +2037,16 @@ export default function CitizenPortal({ categories, currentUser, onTicketSubmitt
                   <p className="font-bold text-slate-900">{trackedTicket.sla_due_date || 'Demo target active'}</p>
                 </div>
 
-                {/* Group notice in tracker */}
+                {/* Group notice in tracker (counts only, no other-citizen PII) */}
                 {(trackedTicket.incident_group_id || trackedTicket.suggested_incident_id) && (
                   <div className="bg-blue-50 p-2.5 rounded-lg border border-blue-200">
                     <span className="text-blue-900 font-bold flex items-center space-x-1 mb-0.5">
                       <Users className="w-3.5 h-3.5 text-blue-700" />
-                      <span>Consolidated with similar reports:</span>
+                      <span>
+                        {Number(trackedTicket.other_reporters_count || 0) > 0
+                          ? `${trackedTicket.other_reporters_count} other ${Number(trackedTicket.other_reporters_count) === 1 ? 'citizen' : 'citizens'} reported the same issue; you are in the same group:`
+                          : 'Consolidated Incident Group:'}
+                      </span>
                     </span>
                     <p className="text-blue-900 font-mono font-bold text-xs">{trackedTicket.incident_group_id || trackedTicket.suggested_incident_id}</p>
                   </div>
