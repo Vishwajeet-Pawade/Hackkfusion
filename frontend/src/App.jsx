@@ -5,6 +5,7 @@ import CitizenPortal from './components/CitizenPortal';
 import OfficerDashboard from './components/OfficerDashboard';
 import AdminDashboard from './components/AdminDashboard';
 import DeveloperConsole from './components/DeveloperConsole';
+import FieldWorkerView from './components/FieldWorkerView';
 import Footer from './components/Footer';
 import {
   fetchCategories, fetchDepartments, fetchLiveGrievances,
@@ -138,6 +139,14 @@ export default function App() {
     }
     if (currentUser.role === 'developer') {
       return <DeveloperConsole />;
+    }
+    if (currentUser.role === 'field_worker') {
+      return (
+        <FieldWorkerView
+          currentUser={currentUser}
+          departments={departments}
+        />
+      );
     }
     return <LoginScreen onAuthenticated={handleAuthenticated} />;
   };
