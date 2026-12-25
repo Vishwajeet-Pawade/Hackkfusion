@@ -288,6 +288,70 @@ class RealEmbeddingFunction(EmbeddingFunction):
             embeddings.append(vec.tolist())
         return embeddings
 
+def _bm25_tokenize(text: str) -> List[str]:
+    return re.findall(r"[A-Za-z0-9\u0900-\u097F]+", (text or "").lower())
+
+
+def _compute_bm25_scores(
+    query: str,
+    docs: List[str],
+    k1: float = 1.5,
+    b: float = 0.75,
+) -> List[float]:
+    """
+    Lightweight Okapi BM25 scorer normalized into [0.0, 1.0] for hybrid RAG retrieval.
+    Helps exact ward, road, sector, and landmark names rank accurately alongside vectors.
+    """
+    if not query or not docs:
+        return [0.0] * len(docs)
+
+    q_tokens = _bm25_tokenize(query)
+    if not q_tokens:
+        return [0.0] * len(docs)
+    unique_q = set(q_tokens)
+
+    tokenized_docs = [_bm25_tokenize(d) for d in docs]
+    n_docs = len(tokenized_docs)
+    avgdl = sum(len(dt) for dt in tokenized_docs) / max(1, n_docs)
+    if avgdl <= 0:
+        return [0.0] * n_docs
+
+    df: Dict[str, int] = {}
+    for dt in tokenized_docs:
+        seen = set(dt)
+        for tok in unique_q:
+            if tok in seen:
+                df[tok] = df.get(tok, 0) + 1
+
+    scores: List[float] = []
+    for dt in tokenized_docs:
+        dl = len(dt)
+        if dl == 0:
+            scores.append(0.0)
+            continue
+        tf_map: Dict[str, int] = {}
+        for tok in dt:
+            if tok in unique_q:
+                tf_map[tok] = tf_map.get(tok, 0) + 1
+        if not tf_map:
+            scores.append(0.0)
+            continue
+
+        raw_score = 0.0
+        matched_q = 0
+        for tok, freq in tf_map.items():
+            matched_q += 1
+            n_q = df.get(tok, 0)
+            idf = math.log(1.0 + (n_docs - n_q + 0.5) / (n_q + 0.5))
+            denom = freq + k1 * (1.0 - b + b * (dl / avgdl))
+            raw_score += idf * ((freq * (k1 + 1.0)) / max(1e-9, denom))
+
+        overlap_ratio = matched_q / max(1, len(unique_q))
+        norm = min(1.0, (raw_score / (raw_score + 2.5)) * (0.4 + 0.6 * overlap_ratio))
+        scores.append(round(norm, 4))
+    return scores
+
+
 class RAGDuplicateAgent:
     """
     RAG & Duplicate Agent:
@@ -336,18 +400,92 @@ class RAGDuplicateAgent:
         if not chromadb:
             return
         try:
-            abs_path = os.path.abspath(self.chroma_path)
-            os.makedirs(abs_path, exist_ok=True)
-            self.client = chromadb.PersistentClient(path=abs_path)
+            chroma_host = (os.getenv("CHROMA_HOST") or "").strip()
+            if chroma_host:
+                chroma_port = int(os.getenv("CHROMA_PORT", "8000") or 8000)
+                chroma_ssl = _get_env_bool("CHROMA_SSL", False)
+                self.client = chromadb.HttpClient(host=chroma_host, port=chroma_port, ssl=chroma_ssl)
+            else:
+                workers_cfg = 1
+                for env_name in ("WEB_CONCURRENCY", "UVICORN_WORKERS"):
+                    try:
+                        workers_cfg = max(workers_cfg, int((os.getenv(env_name) or "1").strip()))
+                    except (TypeError, ValueError):
+                        pass
+                if workers_cfg > 1:
+                    raise RuntimeError(
+                        "Multiple workers cannot share embedded ChromaDB (PersistentClient). "
+                        "Set CHROMA_HOST to use a Chroma server container or run in single-worker mode."
+                    )
+                abs_path = os.path.abspath(self.chroma_path)
+                os.makedirs(abs_path, exist_ok=True)
+                self.client = chromadb.PersistentClient(path=abs_path)
+
             self.collection = self.client.get_or_create_collection(
                 name=self.collection_name,
                 embedding_function=self.embedding_fn,
                 metadata={"hnsw:space": "cosine"}
             )
+        except RuntimeError:
+            raise
         except Exception as e:
             print(f"[RAGDuplicateAgent] ChromaDB init note: {e}")
             self.client = None
             self.collection = None
+
+    def index_resolved_ticket(self, ticket: Any, db: Optional[Session] = None) -> bool:
+        """
+        Auto-indexes a newly RESOLVED non-sensitive live ticket into ChromaDB using masked text only.
+        Never indexes sensitive, identity-hiding, spam-flagged, or human-review-held tickets.
+        """
+        if not self.collection or ticket is None:
+            return False
+        status_val = (getattr(ticket, "status", None) or "").strip()
+        if status_val not in ("Resolved", "Closed", "AUTO_RESOLVED"):
+            return False
+        if (
+            bool(getattr(ticket, "sensitive", False))
+            or bool(getattr(ticket, "identity_hiding", False))
+            or bool(getattr(ticket, "spam_flagged", False))
+        ):
+            return False
+
+        raw_text = (getattr(ticket, "complaint_text", None) or "").strip()
+        if not raw_text:
+            return False
+
+        from agents.policy_gate_agent import PolicyGateAgent
+        masked = PolicyGateAgent().mask_pii(
+            raw_text,
+            citizen_name=getattr(ticket, "citizen_name", None),
+            citizen_contact=getattr(ticket, "citizen_contact", None),
+            locality=getattr(ticket, "broad_location_locality", None),
+        )
+        masked_doc = (masked.get("masked_text") or "").strip()
+        if not masked_doc:
+            return False
+
+        meta = {
+            "category_id": getattr(ticket, "category_id", None) or "",
+            "category": getattr(ticket, "category", None) or "",
+            "subcategory": getattr(ticket, "subcategory", None) or "",
+            "taluka": getattr(ticket, "broad_location_taluka", None) or "",
+            "locality": getattr(ticket, "broad_location_locality", None) or "",
+            "status": status_val,
+            "resolution_text": (getattr(ticket, "resolution_text", None) or "")[:400],
+            "resolution_actor": getattr(ticket, "resolution_actor", None) or "",
+            "source": "live_resolved",
+        }
+        try:
+            self.collection.upsert(
+                documents=[masked_doc],
+                metadatas=[meta],
+                ids=[ticket.grievance_id],
+            )
+            return True
+        except Exception as e:
+            print(f"[RAGDuplicateAgent] Resolved ticket index note for {getattr(ticket, 'grievance_id', '?')}: {e}")
+            return False
 
     def index_history_if_needed(self, db: Session, max_records: int = 1000):
         """Indexes historical cases from SQLite into ChromaDB on startup."""
@@ -401,88 +539,135 @@ class RAGDuplicateAgent:
         n_results: int = 3,
         db: Optional[Session] = None
     ) -> List[Dict[str, Any]]:
-        """Retrieves top-N similar historical cases enriched with SQLite history details."""
-        if self.collection:
-            try:
-                total_indexed = self.collection.count()
-                if not total_indexed or total_indexed <= 0:
-                    return []
-                eff_n = max(1, min(int(n_results), int(total_indexed)))
-                results = self.collection.query(
-                    query_texts=[text],
-                    n_results=eff_n
+        """
+        Retrieves top-N similar resolved precedent cases using hybrid retrieval
+        (BM25 keyword score + ChromaDB vector score) for exact ward/road names.
+        Respects empty-collection guards and returns evidence only.
+        """
+        if not text or not str(text).strip() or not self.collection:
+            return []
+        try:
+            total_indexed = self.collection.count()
+        except Exception as e:
+            print(f"[RAGDuplicateAgent] Collection count note: {e}")
+            return []
+        if not total_indexed or total_indexed <= 0:
+            return []
+
+        try:
+            fetch_k = max(1, min(int(total_indexed), max(int(n_results) * 5, 25)))
+            results = self.collection.query(
+                query_texts=[text],
+                n_results=fetch_k
+            )
+            if results and "ids" in results and results["ids"] and results["ids"][0]:
+                retrieved_ids = results["ids"][0]
+                retrieved_docs = results["documents"][0] if "documents" in results else []
+                retrieved_metas = results["metadatas"][0] if "metadatas" in results else []
+                distances = results["distances"][0] if "distances" in results else [0.2] * len(retrieved_ids)
+
+                bm25_corpus = []
+                for i in range(len(retrieved_ids)):
+                    doc_i = retrieved_docs[i] if i < len(retrieved_docs) else ""
+                    meta_i = retrieved_metas[i] if i < len(retrieved_metas) else {}
+                    bm25_corpus.append(
+                        f"{doc_i} {meta_i.get('taluka', '')} {meta_i.get('locality', '')} {meta_i.get('category', '')}"
+                    )
+                bm25_scores = _compute_bm25_scores(text, bm25_corpus)
+                bm25_weight = max(0.0, min(0.7, _get_env_float("RAG_HYBRID_BM25_WEIGHT", 0.30)))
+
+                # Enrich with historical details + non-sensitive live resolved tickets
+                history_map = {}
+                live_map = {}
+                close_session = False
+                active_db = db
+                if active_db is None:
+                    try:
+                        from database import SessionLocal
+                        active_db = SessionLocal()
+                        close_session = True
+                    except Exception:
+                        active_db = None
+
+                if active_db and retrieved_ids:
+                    try:
+                        records = active_db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id.in_(retrieved_ids)).all()
+                        history_map = {r.grievance_id: r for r in records}
+                        missing_ids = [rid for rid in retrieved_ids if rid not in history_map]
+                        if missing_ids:
+                            live_records = (
+                                active_db.query(LiveGrievance)
+                                .filter(
+                                    LiveGrievance.grievance_id.in_(missing_ids),
+                                    LiveGrievance.sensitive.isnot(True),
+                                    LiveGrievance.identity_hiding.isnot(True),
+                                )
+                                .all()
+                            )
+                            live_map = {r.grievance_id: r for r in live_records}
+                    except Exception as e:
+                        print(f"[RAGDuplicateAgent] History query note: {e}")
+                    finally:
+                        if close_session and active_db:
+                            active_db.close()
+
+                ranked_output: List[Dict[str, Any]] = []
+                for i, cid in enumerate(retrieved_ids):
+                    doc = retrieved_docs[i] if i < len(retrieved_docs) else ""
+                    meta = retrieved_metas[i] if i < len(retrieved_metas) else {}
+                    dist = distances[i] if i < len(distances) else 0.2
+                    vector_sim = max(0.0, min(1.0, 1.0 - dist))
+                    bm25_sim = bm25_scores[i] if i < len(bm25_scores) else 0.0
+                    hybrid_sim = round(
+                        min(1.0, vector_sim + bm25_weight * bm25_sim) if bm25_sim > 0.0 else vector_sim,
+                        3,
+                    )
+
+                    hist_rec = history_map.get(cid) or live_map.get(cid)
+                    days_to_resolve = None
+                    citizen_feedback = None
+                    priority = "MEDIUM"
+                    hist_category_id = None
+                    hist_sensitive = False
+
+                    if hist_rec:
+                        days_to_resolve = parse_days_to_resolve(hist_rec.submission_date, hist_rec.resolution_date)
+                        citizen_feedback = hist_rec.citizen_feedback
+                        priority = hist_rec.priority or "MEDIUM"
+                        hist_category_id = hist_rec.category_id
+                        hist_sensitive = bool(hist_rec.sensitive)
+
+                    failed = (citizen_feedback == "Not satisfied")
+
+                    ranked_output.append({
+                        "grievance_id": cid,
+                        "text": doc,
+                        "category_id": hist_category_id or meta.get("category_id"),
+                        "category": meta.get("category"),
+                        "subcategory": meta.get("subcategory"),
+                        "taluka": meta.get("taluka"),
+                        "locality": meta.get("locality"),
+                        "status": meta.get("status"),
+                        "resolution_text": meta.get("resolution_text"),
+                        "resolution_actor": meta.get("resolution_actor"),
+                        "similarity": hybrid_sim,
+                        "vector_similarity": round(vector_sim, 3),
+                        "bm25_score": bm25_sim,
+                        "retrieval_mode": "hybrid",
+                        "days_to_resolve": days_to_resolve,
+                        "citizen_feedback": citizen_feedback,
+                        "priority": priority,
+                        "failed": failed,
+                        "sensitive": hist_sensitive
+                    })
+
+                ranked_output.sort(
+                    key=lambda item: (item["similarity"], item["bm25_score"], item["vector_similarity"]),
+                    reverse=True,
                 )
-                output = []
-                if results and "ids" in results and results["ids"]:
-                    retrieved_ids = results["ids"][0]
-                    retrieved_docs = results["documents"][0] if "documents" in results else []
-                    retrieved_metas = results["metadatas"][0] if "metadatas" in results else []
-                    distances = results["distances"][0] if "distances" in results else [0.2] * len(retrieved_ids)
-
-                    # Enrich with SQLite historical details (days_to_resolve, citizen_feedback, priority, failed)
-                    history_map = {}
-                    close_session = False
-                    active_db = db
-                    if active_db is None:
-                        try:
-                            from database import SessionLocal
-                            active_db = SessionLocal()
-                            close_session = True
-                        except Exception:
-                            active_db = None
-
-                    if active_db and retrieved_ids:
-                        try:
-                            records = active_db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id.in_(retrieved_ids)).all()
-                            history_map = {r.grievance_id: r for r in records}
-                        except Exception as e:
-                            print(f"[RAGDuplicateAgent] History query note: {e}")
-                        finally:
-                            if close_session and active_db:
-                                active_db.close()
-
-                    for i, cid in enumerate(retrieved_ids):
-                        doc = retrieved_docs[i] if i < len(retrieved_docs) else ""
-                        meta = retrieved_metas[i] if i < len(retrieved_metas) else {}
-                        dist = distances[i] if i < len(distances) else 0.2
-                        similarity = max(0.0, min(1.0, 1.0 - dist))
-
-                        hist_rec = history_map.get(cid)
-                        days_to_resolve = None
-                        citizen_feedback = None
-                        priority = "MEDIUM"
-                        hist_category_id = None
-                        hist_sensitive = False
-
-                        if hist_rec:
-                            days_to_resolve = parse_days_to_resolve(hist_rec.submission_date, hist_rec.resolution_date)
-                            citizen_feedback = hist_rec.citizen_feedback
-                            priority = hist_rec.priority or "MEDIUM"
-                            hist_category_id = hist_rec.category_id
-                            hist_sensitive = bool(hist_rec.sensitive)
-
-                        failed = (citizen_feedback == "Not satisfied")
-
-                        output.append({
-                            "grievance_id": cid,
-                            "text": doc,
-                            "category_id": hist_category_id or meta.get("category_id"),
-                            "category": meta.get("category"),
-                            "subcategory": meta.get("subcategory"),
-                            "taluka": meta.get("taluka"),
-                            "status": meta.get("status"),
-                            "resolution_text": meta.get("resolution_text"),
-                            "resolution_actor": meta.get("resolution_actor"),
-                            "similarity": round(similarity, 3),
-                            "days_to_resolve": days_to_resolve,
-                            "citizen_feedback": citizen_feedback,
-                            "priority": priority,
-                            "failed": failed,
-                            "sensitive": hist_sensitive
-                        })
-                    return output
-            except Exception as e:
-                print(f"[RAGDuplicateAgent] Query error: {e}")
+                return ranked_output[:n_results]
+        except Exception as e:
+            print(f"[RAGDuplicateAgent] Query error: {e}")
         return []
 
     def compute_evidence(self, cases: List[Dict[str, Any]], suggested_category_id: Optional[str]) -> Dict[str, Any]:

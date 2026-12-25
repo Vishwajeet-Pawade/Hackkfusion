@@ -166,6 +166,7 @@ def _auto_close_expired_confirmations(db: Session) -> None:
             act_agent.ensure_tables()
             for t in closed_tickets:
                 db.refresh(t)
+                rag_agent.index_resolved_ticket(t, db=db)
                 dept_obj = db.query(Department).filter(Department.department_id == t.department_id).first()
                 cat_obj = db.query(Category).filter(Category.category_id == t.category_id).first()
                 assignee_name = (
@@ -1936,6 +1937,8 @@ def create_grievance_internal(
 
         # Initial Complaint Lifecycle History (refresh status/dept after ActionAgent executes)
         db.refresh(live_ticket)
+        if live_ticket.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
+            rag_agent.index_resolved_ticket(live_ticket, db=db)
         try:
             is_protected = bool(sensitive or identity_hiding)
             t1 = ComplaintStatusHistory(
@@ -2242,6 +2245,7 @@ def update_status(
             reasoning=f"Citizen confirmed resolution and closed grievance. Feedback: {ticket.citizen_feedback}.",
             confidence=1.0
         )
+        rag_agent.index_resolved_ticket(ticket, db=db)
         return ticket
 
     # Officer close goes to "Proposed Resolved" awaiting citizen confirmation (72h auto-close)
@@ -2369,6 +2373,8 @@ def update_status(
         reasoning=f"Status set to {payload.status}. Resolution: {ticket.resolution_text or 'In progress'}.",
         confidence=1.0
     )
+    if ticket.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
+        rag_agent.index_resolved_ticket(ticket, db=db)
 
     return ticket
 
