@@ -402,3 +402,195 @@ def test_run_scheduler_endpoint_respects_db_lock(db_session, officer_headers):
         assert body["status"] == "SKIPPED_LOCKED"
     finally:
         sla_worker.release_scheduler_lock(db_session, owner, lock_name=sla_worker.DEFAULT_LOCK_NAME)
+
+
+def test_get_grievances_is_read_only_and_never_commits(db_session, officer_headers):
+    """GET /api/grievances must not auto-close tickets, recompute SLA rows, or call db.commit()."""
+    from main import get_db
+
+    now = datetime.now()
+    stale_ticket = LiveGrievance(
+        grievance_id="TEST-GET-RO-001",
+        complaint_text="Pothole waiting on read-only check",
+        category_id="C001",
+        category="Roads and Infrastructure",
+        department_id="D001",
+        broad_location_taluka="Nanded",
+        submission_date=(now - timedelta(days=6)).strftime("%Y-%m-%d %H:%M:%S"),
+        status="In Progress",
+        sla_days=5,
+        sla_risk_score=0.11,
+        sla_alert_tier="GREEN",
+        sla_breach_risk=False,
+        is_overdue=False,
+        sla_premortem_explanation="[ESTIMATE] Stale note",
+        priority="HIGH",
+        data_origin="LIVE_PORTAL",
+    )
+    expired_ticket = LiveGrievance(
+        grievance_id="TEST-GET-RO-002",
+        complaint_text="Awaiting confirmation over 72h",
+        category_id="C001",
+        category="Roads and Infrastructure",
+        department_id="D001",
+        broad_location_taluka="Nanded",
+        submission_date=(now - timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S"),
+        status="Proposed Resolved",
+        awaiting_confirmation_since=(now - timedelta(hours=80)).strftime("%Y-%m-%d %H:%M:%S"),
+        sla_days=5,
+        priority="MEDIUM",
+        data_origin="LIVE_PORTAL",
+    )
+    db_session.add_all([stale_ticket, expired_ticket])
+    db_session.commit()
+
+    commit_calls = 0
+    orig_commit = db_session.commit
+    def spy_commit():
+        nonlocal commit_calls
+        commit_calls += 1
+        return orig_commit()
+    db_session.commit = spy_commit
+
+    app.dependency_overrides[get_db] = lambda: db_session
+    client = TestClient(app)
+    try:
+        resp = client.get("/api/grievances?limit=100&offset=0", headers=officer_headers)
+        assert resp.status_code == 200, resp.text
+        rows = resp.json()
+        by_id = {r["grievance_id"]: r for r in rows}
+        assert "TEST-GET-RO-001" in by_id
+        assert "TEST-GET-RO-002" in by_id
+        assert "sla_risk_score" in by_id["TEST-GET-RO-001"]
+        assert "sla_alert_tier" in by_id["TEST-GET-RO-001"]
+        assert "sla_premortem_explanation" in by_id["TEST-GET-RO-001"]
+        assert commit_calls == 0, f"GET /api/grievances called db.commit() {commit_calls} time(s)!"
+    finally:
+        db_session.commit = orig_commit
+        app.dependency_overrides.pop(get_db, None)
+
+    db_session.expire_all()
+    t1 = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-GET-RO-001").first()
+    t2 = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-GET-RO-002").first()
+    assert t1.sla_risk_score == 0.11
+    assert t1.sla_alert_tier == "GREEN"
+    assert t1.is_overdue is False
+    assert t1.sla_premortem_explanation == "[ESTIMATE] Stale note"
+    assert t2.status == "Proposed Resolved"
+    assert t2.awaiting_confirmation_since is not None
+
+
+def test_sweep_updates_sla_fields_clears_premortem_and_autoclose_skips_sensitive(db_session):
+    """Worker sweep updates all SLA fields, clears stale pre-mortem on GREEN/YELLOW, auto-closes expired normal tickets, and never auto-closes sensitive ones."""
+    now = datetime.now()
+    # C025 / Mudkhed / D015 has L1 base risk 2/5 = 0.4000 -> GREEN on Day 0
+    green_ticket = LiveGrievance(
+        grievance_id="TEST-SWEEP-CLR-001",
+        complaint_text="Ration shop service ticket",
+        category_id="C025",
+        category="Food and Civil Supplies",
+        department_id="D015",
+        broad_location_taluka="Mudkhed",
+        submission_date=now.strftime("%Y-%m-%d %H:%M:%S"),
+        status="In Progress",
+        sla_days=7,
+        sla_risk_score=0.95,
+        sla_alert_tier="RED",
+        sla_breach_risk=None,
+        sla_premortem_explanation="[ESTIMATE] Stale pre-mortem",
+        sla_premortem_actor="Template Fallback",
+        sla_premortem_risk=0.95,
+        sla_premortem_sample_size=10,
+        sla_premortem_breach_count=9,
+        sla_premortem_days_elapsed=6.0,
+        priority="MEDIUM",
+        data_origin="LIVE_PORTAL",
+    )
+    normal_expired = LiveGrievance(
+        grievance_id="TEST-SWEEP-AC-NORM",
+        complaint_text="Normal ticket awaiting confirm",
+        category_id="C001",
+        category="Roads and Infrastructure",
+        department_id="D001",
+        broad_location_taluka="Nanded",
+        submission_date=(now - timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S"),
+        status="Proposed Resolved",
+        awaiting_confirmation_since=(now - timedelta(hours=80)).strftime("%Y-%m-%d %H:%M:%S"),
+        sensitive=False,
+        identity_hiding=False,
+        sla_days=5,
+        priority="MEDIUM",
+        data_origin="LIVE_PORTAL",
+    )
+    sensitive_expired = LiveGrievance(
+        grievance_id="TEST-SWEEP-AC-SENS",
+        complaint_text="Confidential safety complaint",
+        category_id="C017",
+        category="Women and Child Welfare",
+        department_id="D017",
+        broad_location_taluka="Nanded",
+        submission_date=(now - timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S"),
+        status="Proposed Resolved",
+        awaiting_confirmation_since=(now - timedelta(hours=80)).strftime("%Y-%m-%d %H:%M:%S"),
+        sensitive=True,
+        identity_hiding=False,
+        sla_days=1,
+        priority="CRITICAL",
+        data_origin="LIVE_PORTAL",
+    )
+    identity_expired = LiveGrievance(
+        grievance_id="TEST-SWEEP-AC-IDH",
+        complaint_text="Identity protected complaint",
+        category_id="C030",
+        category="Public Health Services",
+        department_id="D004",
+        broad_location_taluka="Nanded",
+        submission_date=(now - timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S"),
+        status="Resolved - awaiting citizen confirmation",
+        awaiting_confirmation_since=(now - timedelta(hours=80)).strftime("%Y-%m-%d %H:%M:%S"),
+        sensitive=False,
+        identity_hiding=True,
+        sla_days=3,
+        priority="HIGH",
+        data_origin="LIVE_PORTAL",
+    )
+    db_session.add_all([green_ticket, normal_expired, sensitive_expired, identity_expired])
+    db_session.commit()
+
+    predictor = SLAPredictor(db=db_session)
+    res = sla_worker.run_sla_sweep_with_lock(
+        session_factory=database.SessionLocal,
+        predictor=predictor,
+        webhook_dispatcher=lambda wo, db=None: {"status": "DISPATCHED"},
+        auto_close_fn=main._auto_close_expired_confirmations,
+        lock_name="test_sweep_fields_lock",
+        as_of=now,
+    )
+    assert res["status"] == "COMPLETED"
+
+    db_session.expire_all()
+    g = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-SWEEP-CLR-001").first()
+    assert g.sla_alert_tier == "GREEN"
+    assert g.sla_risk_score == 0.4
+    assert g.sla_fallback_level == "L1_category_taluka_department"
+    assert g.sla_sample_size == 5
+    assert g.sla_breach_count == 2
+    assert g.elapsed_ratio == 0.0
+    assert g.is_overdue is False
+    assert g.sla_breach_risk is False
+    assert g.sla_premortem_explanation is None
+    assert g.sla_premortem_actor is None
+    assert g.sla_premortem_risk is None
+    assert g.sla_premortem_sample_size is None
+    assert g.sla_premortem_breach_count is None
+    assert g.sla_premortem_days_elapsed is None
+
+    n = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-SWEEP-AC-NORM").first()
+    s = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-SWEEP-AC-SENS").first()
+    i = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-SWEEP-AC-IDH").first()
+    assert n.status == "Resolved"
+    assert n.awaiting_confirmation_since is None
+    assert s.status == "Proposed Resolved"
+    assert s.awaiting_confirmation_since is not None
+    assert i.status == "Resolved - awaiting citizen confirmation"
+    assert i.awaiting_confirmation_since is not None

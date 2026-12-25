@@ -125,6 +125,8 @@ def _auto_close_expired_confirmations(db: Session) -> None:
         .filter(
             LiveGrievance.status.in_(["Resolved - awaiting citizen confirmation", "Proposed Resolved"]),
             LiveGrievance.awaiting_confirmation_since.isnot(None),
+            LiveGrievance.sensitive.isnot(True),
+            LiveGrievance.identity_hiding.isnot(True),
         )
         .all()
     )
@@ -132,6 +134,8 @@ def _auto_close_expired_confirmations(db: Session) -> None:
     now_str = now.strftime("%Y-%m-%d %H:%M:%S")
     closed_tickets: List[LiveGrievance] = []
     for t in pending:
+        if bool(t.sensitive or t.identity_hiding):
+            continue
         awaiting_dt = _parse_dt(t.awaiting_confirmation_since)
         if awaiting_dt and (now - awaiting_dt).total_seconds() >= 72 * 3600:
             prev_status = t.status
@@ -465,8 +469,7 @@ def get_live_grievances(
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "developer"))
 ):
-    """Retrieves live grievances scoped strictly by role with pagination."""
-    _auto_close_expired_confirmations(db)
+    """Retrieves live grievances scoped strictly by role with pagination (read-only; SLA updates run in worker sweep)."""
     query = filter_tickets_for_user(db.query(LiveGrievance), current_user)
     if status:
         query = query.filter(LiveGrievance.status.ilike(status))
@@ -490,37 +493,6 @@ def get_live_grievances(
         .all()
     )
     
-    # Recalculate live SLA breach risks on read with empirical fallback features
-    for r in records:
-        if r.status not in ["Resolved", "Closed"]:
-            sla_info = sla_predictor.calculate_sla(
-                submission_date_str=r.submission_date,
-                sla_days=r.sla_days,
-                category_id=r.category_id,
-                taluka=r.broad_location_taluka,
-                department_id=r.department_id,
-                sensitive=bool(r.sensitive or r.identity_hiding)
-            )
-            # Elapsed-time breach can trigger alarm; never erase a True flag set by creation/5-star alarm
-            if sla_info["sla_breach_risk"]:
-                r.sla_breach_risk = True
-            elif r.sla_breach_risk is None:
-                r.sla_breach_risk = False
-            r.sla_risk_score = sla_info["risk"]
-            r.sla_alert_tier = sla_info["alert_tier"]
-            r.sla_fallback_level = sla_info["fallback_level_used"]
-            r.sla_sample_size = sla_info["sample_size"]
-            r.sla_breach_count = sla_info["breach_count"]
-            r.elapsed_ratio = sla_info["elapsed_ratio"]
-            r.is_overdue = sla_info["is_already_breached"]
-            if r.sla_alert_tier in ("GREEN", "YELLOW") and not sla_info["is_already_breached"]:
-                r.sla_premortem_explanation = None
-                r.sla_premortem_actor = None
-                r.sla_premortem_risk = None
-                r.sla_premortem_sample_size = None
-                r.sla_premortem_breach_count = None
-                r.sla_premortem_days_elapsed = None
-    db.commit()
     _attach_open_info_request_counts(db, records)
     if current_user.role == "developer":
         return [mask_ticket_for_developer(GrievanceOut.model_validate(r).model_dump()) for r in records]
