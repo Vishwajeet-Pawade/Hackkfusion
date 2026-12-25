@@ -1725,7 +1725,14 @@ def create_grievance_internal(
             final_gps_lon = None
             final_gps_addr = None
         else:
-            final_photo_url = payload.photo_url
+            from storage import store_photo_url
+            final_photo_url = store_photo_url(
+                payload.photo_url,
+                grievance_id=new_id,
+                sensitive=False,
+                strip_exif=False,
+                scope="citizen",
+            )
             final_gps_lat = payload.gps_latitude
             final_gps_lon = payload.gps_longitude
             final_gps_addr = payload.gps_address
@@ -2891,7 +2898,14 @@ def respond_to_info_request(
         if not payload.photo_url:
             raise HTTPException(status_code=400, detail="Photo upload is required for PHOTO information request.")
         _validate_photo_size_or_400(payload.photo_url)
-        ticket.photo_url = payload.photo_url
+        from storage import store_photo_url
+        ticket.photo_url = store_photo_url(
+            payload.photo_url,
+            grievance_id=grievance_id,
+            sensitive=is_protected,
+            strip_exif=is_protected,
+            scope="info_request",
+        )
         answer_summary = "Attached photo evidence"
     elif info_req.type == "GPS":
         if payload.gps_latitude is None or payload.gps_longitude is None:

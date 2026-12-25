@@ -200,6 +200,18 @@ def append_timeline_event(
         else:
             ticket.status = payload.new_status
 
+    is_protected = bool(ticket.sensitive or ticket.identity_hiding)
+    stored_supporting_photo = payload.supporting_photo_url
+    if stored_supporting_photo:
+        from storage import store_photo_url
+        stored_supporting_photo = store_photo_url(
+            stored_supporting_photo,
+            grievance_id=grievance_id,
+            sensitive=is_protected,
+            strip_exif=is_protected,
+            scope="timeline",
+        )
+
     ev = ComplaintStatusHistory(
         grievance_id=grievance_id,
         previous_status=prev_status,
@@ -212,7 +224,7 @@ def append_timeline_event(
         department_id=ticket.department_id,
         timestamp=now_str,
         is_public=payload.is_public,
-        supporting_photo_url=payload.supporting_photo_url
+        supporting_photo_url=stored_supporting_photo
     )
     db.add(ev)
     db.commit()
