@@ -600,6 +600,87 @@ def test_developer_get_sla_risk_never_generates_clears_or_commits(db_session):
     assert db_session.query(AuditLog).filter(AuditLog.grievance_id.in_(["TEST-DEV-RO-RED", "TEST-DEV-RO-GRN"])).count() == 0
 
 
+def test_escalate_sla_breaches_batches_select_queries_and_preserves_output(db_session):
+    """escalate_sla_breaches uses constant SELECT query count (no N+1) and preserves output & DB writes."""
+    from sqlalchemy import event
+    from agents.action_agent import ActionAgent
+    from action_models import ActionWebhookLog, ActionNotificationLog
+
+    agent = ActionAgent()
+    agent.ensure_tables()
+
+    def _seed(prefix, count):
+        ids = []
+        for idx in range(count):
+            gid = f"TEST-N1-{prefix}-{idx:02d}"
+            ids.append(gid)
+            db_session.add(
+                LiveGrievance(
+                    grievance_id=gid,
+                    complaint_text=f"Escalation test issue {prefix}-{idx}",
+                    category_id="C001" if idx % 2 == 0 else "C003",
+                    category="Roads and Infrastructure" if idx % 2 == 0 else "Water Supply",
+                    department_id="D001" if idx % 2 == 0 else "D002",
+                    broad_location_taluka="Nanded",
+                    submission_date="2026-11-20 10:00:00",
+                    sla_days=5,
+                    status="In Progress",
+                    priority="HIGH",
+                    sla_breach_risk=True,
+                    data_origin="LIVE_PORTAL",
+                )
+            )
+        db_session.commit()
+        return ids
+
+    def _count_selects(fn):
+        lookup_selects = []
+        refresh_selects = []
+        def _listener(conn, cursor, statement, parameters, context, executemany):
+            sql = statement.lstrip().upper()
+            if not sql.startswith("SELECT"):
+                return
+            if any(tbl in sql for tbl in ("FROM ACTION_WEBHOOK_LOGS", "FROM ACTION_NOTIFICATION_LOGS", "FROM AUDIT_LOGS")):
+                refresh_selects.append(statement)
+            else:
+                lookup_selects.append(statement)
+        event.listen(database.engine, "before_cursor_execute", _listener)
+        try:
+            out = fn()
+        finally:
+            event.remove(database.engine, "before_cursor_execute", _listener)
+        return out, len(lookup_selects), len(refresh_selects)
+
+    try:
+        # 2 tickets (2 departments, 2 categories)
+        ids_2 = _seed("A", 2)
+        out_2, sel_2, ref_2 = _count_selects(lambda: agent.escalate_sla_breaches(db_session))
+        assert set(ids_2).issubset(set(out_2["escalated_grievance_ids"]))
+        assert out_2["escalated_count"] == len(out_2["escalated_grievance_ids"])
+
+        # Add 4 more tickets (total 6 at-risk tickets) -> lookup SELECT count must NOT grow
+        ids_4 = _seed("B", 4)
+        out_6, sel_6, ref_6 = _count_selects(lambda: agent.escalate_sla_breaches(db_session))
+        assert set(ids_2 + ids_4).issubset(set(out_6["escalated_grievance_ids"]))
+        assert out_6["escalated_count"] == len(out_6["escalated_grievance_ids"])
+        # Expected: 1 (LiveGrievance) + 1 (Department IN) + 1 (Category IN) = 3 lookup SELECTs regardless of ticket count!
+        assert sel_2 == 3, f"Expected 3 lookup SELECTs for 2 tickets, got {sel_2}"
+        assert sel_6 == 3, f"Expected 3 lookup SELECTs for 6 tickets, got {sel_6}"
+        # Per-ticket db.refresh() on newly inserted log rows: 5 per ticket (webhook, audit, wa, email, audit)
+        assert ref_2 == 5 * out_2["escalated_count"]
+        assert ref_6 == 5 * out_6["escalated_count"]
+
+        # Verify expected webhook, notification, and audit writes occurred for each ticket
+        for gid in ids_2 + ids_4:
+            assert db_session.query(ActionWebhookLog).filter(ActionWebhookLog.grievance_id == gid).count() >= 1
+            assert db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == gid).count() >= 2
+            assert db_session.query(AuditLog).filter(AuditLog.grievance_id == gid).count() >= 2
+    finally:
+        db_session.query(ActionWebhookLog).filter(ActionWebhookLog.grievance_id.like("TEST-N1-%")).delete(synchronize_session=False)
+        db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id.like("TEST-N1-%")).delete(synchronize_session=False)
+        db_session.commit()
+
+
 def test_get_grievances_is_read_only_and_never_commits(db_session, officer_headers):
     """GET /api/grievances must not auto-close tickets, recompute SLA rows, or call db.commit()."""
     from main import get_db
