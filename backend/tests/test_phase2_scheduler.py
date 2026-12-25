@@ -384,8 +384,10 @@ def test_expired_scheduler_lock_is_reclaimed(db_session):
     assert db_session.query(SchedulerLock).filter(SchedulerLock.lock_name == lock_name).first() is None
 
 
-def test_run_scheduler_endpoint_respects_db_lock(db_session, officer_headers):
-    """POST /api/sla/run-scheduler skips with SKIPPED_LOCKED when another worker holds the lock."""
+def test_run_scheduler_endpoint_respects_db_lock(db_session):
+    """POST /api/sla/run-scheduler (supervisor/admin) skips with SKIPPED_LOCKED when another worker holds the lock."""
+    from auth import create_auth_session, AuthPrincipal
+
     sla_worker.ensure_scheduler_lock_table(database.engine)
     owner = sla_worker.try_acquire_scheduler_lock(
         db_session,
@@ -394,14 +396,131 @@ def test_run_scheduler_endpoint_respects_db_lock(db_session, officer_headers):
         lease_seconds=60.0,
     )
     assert owner == "external-worker-test"
+    sup_tok = create_auth_session(
+        db_session,
+        AuthPrincipal(user_id="USR-TEST-SUP-LOCK", role="supervisor", name="Test Supervisor", username="test_sup_lock"),
+    )
     client = TestClient(app)
     try:
-        resp = client.post("/api/sla/run-scheduler", headers=officer_headers)
+        resp = client.post("/api/sla/run-scheduler", headers={"Authorization": f"Bearer {sup_tok}"})
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["status"] == "SKIPPED_LOCKED"
     finally:
         sla_worker.release_scheduler_lock(db_session, owner, lock_name=sla_worker.DEFAULT_LOCK_NAME)
+
+
+def test_sla_endpoints_rbac_and_no_write_on_403(db_session, citizen_session):
+    """Per-role RBAC checks on /api/sla/risk, /api/sla/premortem, and /api/sla/run-scheduler (including 403 before any write)."""
+    from auth import create_auth_session, AuthPrincipal, hash_contact
+    from main import get_db
+
+    now = datetime.now()
+    # D002 elevated-risk ticket with NO pre-mortem yet (so any unauthorized access that ran generation would write it)
+    d2_ticket = LiveGrievance(
+        grievance_id="TEST-RBAC-D2-001",
+        complaint_text="Water pipeline leak in Nanded",
+        category_id="C003",
+        category="Water Supply",
+        department_id="D002",
+        broad_location_taluka="Nanded",
+        submission_date=(now - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S"),
+        status="In Progress",
+        sla_days=3,
+        priority="HIGH",
+        citizen_user_id=citizen_session["user"]["user_id"],
+        citizen_contact_hash=hash_contact(citizen_session["phone"]),
+        data_origin="LIVE_PORTAL",
+    )
+    db_session.add(d2_ticket)
+    db_session.commit()
+
+    def _tok(uid, role, dept=None):
+        from models import User
+        from auth import hash_password
+        if role in ("officer", "field_worker", "citizen"):
+            db_session.merge(
+                User(
+                    user_id=uid,
+                    role=role,
+                    name=f"Test {role}",
+                    username=f"u_{uid.lower()}",
+                    department_id=dept,
+                    password_hash=hash_password("TempPass#123"),
+                    is_active=True,
+                    created_by="PYTEST",
+                    created_at=now.strftime("%Y-%m-%d %H:%M:%S"),
+                )
+            )
+            db_session.commit()
+        return {
+            "Authorization": "Bearer " + create_auth_session(
+                db_session,
+                AuthPrincipal(user_id=uid, role=role, name=f"Test {role}", username=f"u_{uid.lower()}", department_id=dept),
+            )
+        }
+
+    off_d1 = _tok("USR-RBAC-D1", "officer", dept="D001")
+    off_d2 = _tok("USR-RBAC-D2", "officer", dept="D002")
+    off_none = _tok("USR-RBAC-NONE", "officer", dept=None)
+    sup = _tok("USR-RBAC-SUP", "supervisor")
+    adm = _tok("USR-RBAC-ADM", "admin")
+    dev = _tok("USR-RBAC-DEV", "developer")
+    cit_other = _tok("USR-RBAC-CIT2", "citizen")
+    cit_owner = citizen_session["headers"]
+    guest = _tok("USR-RBAC-GUEST", "guest")
+    fw = _tok("USR-RBAC-FW", "field_worker", dept="D002")
+
+    app.dependency_overrides[get_db] = lambda: db_session
+    client = TestClient(app)
+    try:
+        # --- /api/sla/risk/{id}: 403 cases checked BEFORE any generation or DB write ---
+        for bad_hdr in (off_d1, off_none, cit_other, guest, fw):
+            r = client.get("/api/sla/risk/TEST-RBAC-D2-001", headers=bad_hdr)
+            assert r.status_code == 403, f"Expected 403 for risk, got {r.status_code}: {r.text}"
+
+        # Confirm NO pre-mortem was generated or persisted by the rejected calls
+        db_session.expire_all()
+        t_check = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-RBAC-D2-001").first()
+        assert t_check.sla_premortem_explanation is None
+
+        # --- /api/sla/premortem/{id}: 403 cases checked BEFORE any generation or DB write ---
+        for bad_hdr in (off_d1, off_none, cit_owner, cit_other, dev, guest, fw):
+            r = client.post("/api/sla/premortem/TEST-RBAC-D2-001", headers=bad_hdr)
+            assert r.status_code == 403, f"Expected 403 for premortem, got {r.status_code}: {r.text}"
+
+        db_session.expire_all()
+        t_check = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-RBAC-D2-001").first()
+        assert t_check.sla_premortem_explanation is None
+
+        # --- Allowed roles on /api/sla/risk/{id} ---
+        assert client.get("/api/sla/risk/TEST-RBAC-D2-001", headers=cit_owner).status_code == 200
+        assert client.get("/api/sla/risk/TEST-RBAC-D2-001", headers=off_d2).status_code == 200
+        assert client.get("/api/sla/risk/TEST-RBAC-D2-001", headers=sup).status_code == 200
+        assert client.get("/api/sla/risk/TEST-RBAC-D2-001", headers=adm).status_code == 200
+        assert client.get("/api/sla/risk/TEST-RBAC-D2-001", headers=dev).status_code == 200
+
+        # --- Allowed roles on /api/sla/premortem/{id} ---
+        assert client.post("/api/sla/premortem/TEST-RBAC-D2-001", headers=off_d2).status_code == 200
+        assert client.post("/api/sla/premortem/TEST-RBAC-D2-001", headers=sup).status_code == 200
+        assert client.post("/api/sla/premortem/TEST-RBAC-D2-001", headers=adm).status_code == 200
+
+        # --- POST /api/sla/run-scheduler: supervisor/admin only ---
+        for bad_hdr in (off_d1, off_d2, off_none, cit_owner, dev, guest, fw):
+            r = client.post("/api/sla/run-scheduler", headers=bad_hdr)
+            assert r.status_code == 403, f"Expected 403 for run-scheduler, got {r.status_code}: {r.text}"
+
+        # Supervisor & admin allowed (hold lock so we don't mutate unrelated rows)
+        lock_owner = sla_worker.try_acquire_scheduler_lock(
+            db_session, lock_name=sla_worker.DEFAULT_LOCK_NAME, owner_id="rbac-test-lock", lease_seconds=60.0
+        )
+        try:
+            assert client.post("/api/sla/run-scheduler", headers=sup).status_code == 200
+            assert client.post("/api/sla/run-scheduler", headers=adm).status_code == 200
+        finally:
+            sla_worker.release_scheduler_lock(db_session, lock_owner, lock_name=sla_worker.DEFAULT_LOCK_NAME)
+    finally:
+        app.dependency_overrides.pop(get_db, None)
 
 
 def test_get_grievances_is_read_only_and_never_commits(db_session, officer_headers):

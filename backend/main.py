@@ -46,6 +46,7 @@ from auth import (
     create_guest_session,
 )
 from access import (
+    SUPERVISOR_ROLES,
     ensure_ticket_access,
     ensure_department_access,
     filter_tickets_for_user,
@@ -3030,7 +3031,7 @@ def dispatch_work_order(
 def get_sla_risk_by_id(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "developer"))
 ):
     """
     Returns real-time predictive SLA delay risk, dynamic alert tier (Green/Yellow/Orange/Red),
@@ -3044,11 +3045,9 @@ def get_sla_risk_by_id(
         ticket = db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id == grievance_id).first()
         if not ticket:
             raise HTTPException(status_code=404, detail="Grievance not found")
-    elif current_user.role == "citizen":
-        ch = hash_contact(current_user.phone)
-        owns = (ticket.citizen_user_id == current_user.user_id) or (ch and ticket.citizen_contact_hash == ch)
-        if not owns:
-            raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
+        ensure_department_access(current_user, ticket.department_id, write=False)
+    else:
+        ensure_ticket_access(current_user, ticket, write=False)
 
     is_sensitive = bool(getattr(ticket, "sensitive", False) or getattr(ticket, "identity_hiding", False))
 
@@ -3160,7 +3159,7 @@ def get_sla_risk_by_id(
 def get_or_generate_premortem(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "developer"))
 ):
     """
     Phase 4: Pre-Mortem Explanation Generation Endpoint
@@ -3175,6 +3174,9 @@ def get_or_generate_premortem(
         ticket = db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id == grievance_id).first()
         if not ticket:
             raise HTTPException(status_code=404, detail="Grievance not found")
+        ensure_department_access(current_user, ticket.department_id, write=True)
+    else:
+        ensure_ticket_access(current_user, ticket, write=True)
 
     is_sensitive = bool(getattr(ticket, "sensitive", False) or getattr(ticket, "identity_hiding", False))
 
@@ -3272,7 +3274,7 @@ def get_or_generate_premortem(
 
 @app.post("/api/sla/run-scheduler")
 def run_sla_scheduler(
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin"))
+    current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
     """
     Manual SLA sweep trigger sharing the database lease lock with backend/sla_worker.py.
