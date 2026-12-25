@@ -627,6 +627,7 @@ class ActionAgent:
                 assignee=assignee,
                 event_type="SLA_ESCALATION",
                 language=getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en",
+                allow_llm=False,
             )
             escalated_ids.append(ticket.grievance_id)
 
