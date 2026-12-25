@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  ArrowLeft, CheckCircle2, ClipboardList, MapPin, MessageSquarePlus,
-  RefreshCw, Search, ShieldAlert, Wrench, Clock
+  ArrowLeft, Camera, CheckCircle2, ClipboardList, MapPin, MessageSquarePlus,
+  RefreshCw, Search, ShieldAlert, Wrench, Clock, X
 } from 'lucide-react';
 import {
   fetchLiveGrievances,
   updateGrievanceStatus,
   addTimelineMilestone,
 } from '../api';
+import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 
 // Backend PATCH /api/grievances/{id}/status accepts any non-citizen status string
 // and maps "Resolved" / "Proposed Resolved" to "Proposed Resolved" (awaiting citizen confirmation).
@@ -65,6 +66,8 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
   // Status update form
   const [nextStatus, setNextStatus] = useState('In Progress');
   const [resolutionText, setResolutionText] = useState('');
+  const [afterFixPhoto, setAfterFixPhoto] = useState('');
+  const [afterFixPhotoName, setAfterFixPhotoName] = useState('');
   const [statusSaving, setStatusSaving] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState('');
   const [statusError, setStatusError] = useState('');
@@ -106,12 +109,33 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
     [tickets, selectedId]
   );
 
+  const clearAfterFixPhoto = () => {
+    setAfterFixPhoto('');
+    setAfterFixPhotoName('');
+  };
+
+  const handleAfterFixPhotoChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setStatusError('');
+    try {
+      const dataUrl = await readAfterFixPhoto(file);
+      setAfterFixPhoto(dataUrl);
+      setAfterFixPhotoName(file.name);
+    } catch (err) {
+      clearAfterFixPhoto();
+      setStatusError(err?.message || 'Invalid image file.');
+    }
+  };
+
   const openTicket = (ticket) => {
     setSelectedId(ticket.grievance_id);
     setNextStatus(
       ticket.status === 'Proposed Resolved' ? 'Proposed Resolved' : 'In Progress'
     );
     setResolutionText('');
+    clearAfterFixPhoto();
     setStatusFeedback('');
     setStatusError('');
     setStageName('Site Inspection');
@@ -123,6 +147,7 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
 
   const closeTicket = () => {
     setSelectedId(null);
+    clearAfterFixPhoto();
     setStatusFeedback('');
     setStatusError('');
     setNoteFeedback('');
@@ -160,14 +185,47 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
     setStatusError('');
     setStatusFeedback('');
     try {
+      const noteText = resolutionText.trim();
       const updated = await updateGrievanceStatus(selectedTicket.grievance_id, {
         status: nextStatus,
         actor: 'HUMAN_OFFICER',
-        resolution_text: resolutionText.trim() || undefined,
+        resolution_text: noteText || undefined,
       });
+      let photoLogged = false;
+      let photoError = '';
+      if (nextStatus === 'Proposed Resolved' && afterFixPhoto) {
+        try {
+          const ev = await addTimelineMilestone(selectedTicket.grievance_id, {
+            new_status: 'Proposed Resolved',
+            stage_name: 'After-Fix Photo (Proposed Resolved)',
+            description: noteText || 'After-fix photo attached for proposed resolution.',
+            supporting_photo_url: afterFixPhoto,
+            updated_by: currentUser?.name || 'Field Worker',
+            updated_by_role: 'FIELD_WORKER',
+            is_public: true,
+          });
+          const gid = selectedTicket.grievance_id;
+          setSubmittedNotesById(prev => ({
+            ...prev,
+            [gid]: [ev, ...(prev[gid] || [])],
+          }));
+          photoLogged = true;
+        } catch (err) {
+          photoError = err?.message || 'Status updated, but failed to attach after-fix photo.';
+        }
+      }
       setTickets(prev => prev.map(t => (t.grievance_id === updated.grievance_id ? updated : t)));
       setResolutionText('');
-      setStatusFeedback(`Status updated to "${updated.status}".`);
+      clearAfterFixPhoto();
+      if (photoError) {
+        setStatusError(photoError);
+      } else {
+        setStatusFeedback(
+          photoLogged
+            ? `Status updated to "${updated.status}" and after-fix photo saved.`
+            : `Status updated to "${updated.status}".`
+        );
+      }
     } catch (err) {
       setStatusError(err?.message || 'Could not update status.');
     } finally {
@@ -338,6 +396,47 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
             />
           </div>
 
+          {nextStatus === 'Proposed Resolved' && (
+            <div className="space-y-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Camera size={14} className="text-teal-700" />
+                  <span>After-Fix Photo (optional · image only, max 6 MB)</span>
+                </label>
+                {afterFixPhoto && (
+                  <button
+                    type="button"
+                    onClick={clearAfterFixPhoto}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 hover:text-rose-900 cursor-pointer"
+                  >
+                    <X size={12} /> Remove
+                  </button>
+                )}
+              </div>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleAfterFixPhotoChange}
+                className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-white file:text-slate-800 hover:file:bg-slate-100 cursor-pointer"
+              />
+              {afterFixPhoto && (
+                <div className="space-y-1">
+                  <img
+                    src={afterFixPhoto}
+                    alt="After-fix preview"
+                    className="w-full max-h-56 object-contain rounded-lg border border-slate-200 bg-white"
+                  />
+                  {afterFixPhotoName && (
+                    <div className="text-[11px] text-slate-500 truncate">Selected: {afterFixPhotoName}</div>
+                  )}
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500">
+                Stored separately on the complaint timeline; never overwrites the citizen&apos;s original photo.
+              </p>
+            </div>
+          )}
+
           {statusError && (
             <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
               {statusError}
@@ -451,6 +550,13 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
                   </div>
                   <p className="text-slate-700">{ev.description}</p>
                   {ev.remarks && <p className="text-[11px] text-slate-500">Remarks: {ev.remarks}</p>}
+                  {ev.supporting_photo_url && (
+                    <img
+                      src={ev.supporting_photo_url}
+                      alt="Posted after-fix photo"
+                      className="mt-1.5 max-h-48 rounded-lg border border-slate-200 object-contain bg-white"
+                    />
+                  )}
                 </div>
               ))}
             </div>

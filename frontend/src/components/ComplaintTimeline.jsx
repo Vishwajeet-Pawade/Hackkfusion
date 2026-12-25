@@ -291,6 +291,20 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', onMil
                     </div>
                   )}
 
+                  {/* Supporting / After-Fix Photo */}
+                  {event.supporting_photo_url && (
+                    <div className="mt-2.5 space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">
+                        After-Fix / Supporting Photo
+                      </div>
+                      <img
+                        src={event.supporting_photo_url}
+                        alt="After-fix supporting evidence"
+                        className="max-h-56 rounded-lg border border-slate-200 object-contain bg-slate-50"
+                      />
+                    </div>
+                  )}
+
                   {/* Officer meta info */}
                   <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-500">
                     <span>Recorded by: <strong className="text-slate-700">{event.updated_by || 'System'}</strong></span>

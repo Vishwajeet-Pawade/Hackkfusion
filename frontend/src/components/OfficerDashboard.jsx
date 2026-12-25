@@ -18,8 +18,10 @@ import {
   fetchLiveGrievances, fetchGrievanceById, fetchInfoRequests, createInfoRequest,
   confirmIncidentGroup, assignGrievance,
   updateGrievanceStatus, fetchAuditLogs, fetchClusterReport, fetchClusterMembers,
-  downloadWeeklyReport, downloadAllDepartmentsWeeklyReport, releaseFlaggedGrievance
+  downloadWeeklyReport, downloadAllDepartmentsWeeklyReport, releaseFlaggedGrievance,
+  addTimelineMilestone
 } from '../api';
+import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import EvidenceCard from './EvidenceCard';
 import SLABacktestProof from './SLABacktestProof';
 
@@ -1630,6 +1632,9 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const [officerNotes, setOfficerNotes]         = useState('');
   const [resolveModal, setResolveModal]         = useState(null);
   const [resolutionText, setResolutionText]     = useState('');
+  const [afterFixPhoto, setAfterFixPhoto]       = useState('');
+  const [afterFixPhotoName, setAfterFixPhotoName] = useState('');
+  const [afterFixPhotoError, setAfterFixPhotoError] = useState('');
   const [downloadingReport, setDownloadingReport] = useState(false);
   const [selectedLocationTicket, setSelectedLocationTicket] = useState(null);
   const [showOfficerDossier, setShowOfficerDossier]         = useState(false);
@@ -1771,16 +1776,54 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
     }
   };
 
+  const clearAfterFixPhoto = () => {
+    setAfterFixPhoto('');
+    setAfterFixPhotoName('');
+    setAfterFixPhotoError('');
+  };
+
+  const handleAfterFixPhotoChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAfterFixPhotoError('');
+    try {
+      const dataUrl = await readAfterFixPhoto(file);
+      setAfterFixPhoto(dataUrl);
+      setAfterFixPhotoName(file.name);
+    } catch (err) {
+      setAfterFixPhoto('');
+      setAfterFixPhotoName('');
+      setAfterFixPhotoError(err?.message || 'Invalid image file.');
+    }
+  };
+
   const handleResolveSubmit = async () => {
     if (!resolveModal || !resolutionText.trim()) return;
     try {
+      const noteText = resolutionText.trim();
       const updated = await updateGrievanceStatus(resolveModal.grievance_id, {
-        status: 'Resolved', actor: 'HUMAN_OFFICER', resolution_text: resolutionText
+        status: 'Resolved', actor: 'HUMAN_OFFICER', resolution_text: noteText
       });
+      if (afterFixPhoto) {
+        try {
+          await addTimelineMilestone(resolveModal.grievance_id, {
+            new_status: 'Proposed Resolved',
+            stage_name: 'After-Fix Photo (Proposed Resolved)',
+            description: noteText || 'After-fix photo attached for proposed resolution.',
+            supporting_photo_url: afterFixPhoto,
+            updated_by: currentUser?.name || 'Duty Officer',
+            updated_by_role: (currentUser?.role || 'officer').toUpperCase(),
+            is_public: true,
+          });
+        } catch (photoErr) {
+          alert(`Status updated to Proposed Resolved, but failed to attach after-fix photo: ${photoErr.message || 'Unknown error'}`);
+        }
+      }
       if (selectedTicketDetail && selectedTicketDetail.grievance_id === resolveModal.grievance_id) {
         setSelectedTicketDetail(updated);
       }
-      setResolveModal(null); setResolutionText('');
+      setResolveModal(null); setResolutionText(''); clearAfterFixPhoto();
       loadTickets();
     } catch (err) {
       alert(err.message || 'Failed to resolve.');
@@ -2823,8 +2866,8 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       {/* ── Resolve Modal ── */}
       {resolveModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-xs" onClick={() => setResolveModal(null)} />
-          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 border border-slate-200">
+          <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-xs" onClick={() => { setResolveModal(null); clearAfterFixPhoto(); }} />
+          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 border border-slate-200 max-h-[90vh] overflow-y-auto">
             <h2 className="font-bold text-slate-900 text-base">Complete Grievance Resolution</h2>
             <p className="text-xs text-slate-500 mt-0.5 mb-4">
               Case ID: <strong className="font-mono text-slate-800">{resolveModal.grievance_id}</strong>
@@ -2834,11 +2877,54 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               onChange={e => setResolutionText(e.target.value)}
               placeholder="Record official department action taken for redressal..."
               rows={4}
-              className="w-full border border-slate-200 rounded-lg p-2.5 text-xs text-slate-800 mb-4 outline-none focus:ring-2 focus:ring-emerald-600 resize-none font-medium"
+              className="w-full border border-slate-200 rounded-lg p-2.5 text-xs text-slate-800 mb-3 outline-none focus:ring-2 focus:ring-emerald-600 resize-none font-medium"
             />
+            <div className="mb-4 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Camera size={14} className="text-emerald-700" />
+                  <span>After-Fix Photo (optional · max 6 MB)</span>
+                </label>
+                {afterFixPhoto && (
+                  <button
+                    type="button"
+                    onClick={clearAfterFixPhoto}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 hover:text-rose-900 cursor-pointer"
+                  >
+                    <X size={12} /> Remove
+                  </button>
+                )}
+              </div>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleAfterFixPhotoChange}
+                className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-white file:text-slate-800 hover:file:bg-slate-100 cursor-pointer"
+              />
+              {afterFixPhotoError && (
+                <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold">
+                  {afterFixPhotoError}
+                </div>
+              )}
+              {afterFixPhoto && (
+                <div className="space-y-1">
+                  <img
+                    src={afterFixPhoto}
+                    alt="After-fix preview"
+                    className="w-full max-h-48 object-contain rounded-lg border border-slate-200 bg-white"
+                  />
+                  {afterFixPhotoName && (
+                    <div className="text-[11px] text-slate-500 truncate">Selected: {afterFixPhotoName}</div>
+                  )}
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500">
+                Stored on the timeline only; never overwrites the citizen&apos;s original photo.
+              </p>
+            </div>
             <div className="flex gap-2 justify-end">
               <button
-                onClick={() => setResolveModal(null)}
+                onClick={() => { setResolveModal(null); clearAfterFixPhoto(); }}
                 className="px-4 py-2 text-xs font-semibold border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer"
               >
                 Cancel
