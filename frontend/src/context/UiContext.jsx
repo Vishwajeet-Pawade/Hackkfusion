@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { WifiOff, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 
 const LANG_STORAGE_KEY = 'samadhan_ui_lang';
+const THEME_STORAGE_KEY = 'samadhan_ui_theme';
 
 const UI_STRINGS = {
   en: {
@@ -115,6 +116,16 @@ const UI_STRINGS = {
     hideAiEvidence: 'Hide AI Evidence',
     viewBtn: 'View',
     fixBtn: 'Fix',
+    reopenCase: 'Reopen Complaint',
+    complaintInfoHeading: 'Complaint Record',
+    locationInfoHeading: 'Location & Jurisdiction',
+    classificationAssignmentHeading: 'Classification & Assignment',
+    officerActionsHeading: 'Officer Actions',
+    slaTimelineHeading: 'SLA & Lifecycle Timeline',
+    aiAdvisoryNotice: 'AI advisory only — verify against submitted facts before final action.',
+    backToQueue: 'Back to Queue',
+    lightMode: 'Light',
+    darkMode: 'Dark',
     // Admin & Developer
     adminConsoleTitle: 'Admin Control Console',
     adminHome: 'Admin Home',
@@ -255,6 +266,16 @@ const UI_STRINGS = {
     hideAiEvidence: 'AI पुरावा लपवा',
     viewBtn: 'पहा',
     fixBtn: 'पूर्ण',
+    reopenCase: 'तक्रार पुन्हा उघडा',
+    complaintInfoHeading: 'तक्रारीचा तपशील',
+    locationInfoHeading: 'ठिकाण व कार्यक्षेत्र',
+    classificationAssignmentHeading: 'वर्गीकरण व नेमणूक',
+    officerActionsHeading: 'अधिकारी कार्यवाही',
+    slaTimelineHeading: 'SLA व टप्पे इतिहास',
+    aiAdvisoryNotice: 'केवळ AI शिफारस — अंतिम कारवाईपूर्वी तथ्ये तपासा.',
+    backToQueue: 'यादीकडे परत जा',
+    lightMode: 'लाइट',
+    darkMode: 'डार्क',
     // Admin & Developer
     adminConsoleTitle: 'प्रशासन नियंत्रण कक्ष',
     adminHome: 'प्रशासन आढावा',
@@ -395,6 +416,16 @@ const UI_STRINGS = {
     hideAiEvidence: 'AI साक्ष्य छिपाएं',
     viewBtn: 'देखें',
     fixBtn: 'हल करें',
+    reopenCase: 'शिकायत पुनः खोलें',
+    complaintInfoHeading: 'शिकायत विवरण',
+    locationInfoHeading: 'स्थान व क्षेत्राधिकार',
+    classificationAssignmentHeading: 'वर्गीकरण व आवंटन',
+    officerActionsHeading: 'अधिकारी कार्रवाई',
+    slaTimelineHeading: 'SLA व प्रगति इतिहास',
+    aiAdvisoryNotice: 'केवल AI सुझाव — अंतिम निर्णय से पहले तथ्यों की पुष्टि करें।',
+    backToQueue: 'सूची पर वापस जाएं',
+    lightMode: 'लाइट',
+    darkMode: 'डार्क',
     // Admin & Developer
     adminConsoleTitle: 'प्रशासन नियंत्रण कक्ष',
     adminHome: 'प्रशासन सारांश',
@@ -437,6 +468,14 @@ export function UiProvider({ children, onSessionExpired }) {
     return 'mr';
   });
 
+  const [theme, setThemeState] = useState(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch {}
+    return 'light';
+  });
+
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
   const [sessionNotice, setSessionNotice] = useState('');
   const [toasts, setToasts] = useState([]);
@@ -453,11 +492,36 @@ export function UiProvider({ children, onSessionExpired }) {
     } catch {}
   }, []);
 
+  const setTheme = useCallback((nextTheme) => {
+    const valid = nextTheme === 'dark' ? 'dark' : 'light';
+    setThemeState(valid);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, valid);
+    } catch {}
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setThemeState((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch {}
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.lang = lang;
     }
   }, [lang]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+  }, [theme]);
 
   const t = useCallback(
     (key) => UI_STRINGS[lang]?.[key] || UI_STRINGS.en[key] || key,
@@ -551,6 +615,9 @@ export function UiProvider({ children, onSessionExpired }) {
       value={{
         lang,
         setLang,
+        theme,
+        setTheme,
+        toggleTheme,
         t,
         isOffline,
         sessionNotice,

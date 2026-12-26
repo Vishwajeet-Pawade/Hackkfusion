@@ -4,6 +4,7 @@ import {
   BarChart2, Calendar, Target, Zap, Layers
 } from 'lucide-react';
 import { fetchSLABacktest } from '../api';
+import { SectionPanel, LoadingState, ErrorState } from './officer/OfficerUi';
 
 export default function SLABacktestProof() {
   const [data, setData] = useState(null);
@@ -31,25 +32,17 @@ export default function SLABacktestProof() {
 
   if (loading && !data) {
     return (
-      <div className="bg-white p-12 rounded-xl border border-slate-200 text-center shadow-2xs">
-        <RefreshCw className="w-7 h-7 text-blue-700 animate-spin mx-auto mb-3" />
-        <h3 className="text-sm font-bold text-slate-800">Computing Time-Split Backtest Proof...</h3>
-        <p className="text-xs text-slate-500 mt-1">Replaying unseen test cases on train-fitted lookup tables (zero leakage).</p>
-      </div>
+      <LoadingState message="Computing time-split backtest proof on unseen cases (zero leakage)..." />
     );
   }
 
   if (error || !data) {
     return (
-      <div className="bg-rose-50 p-6 rounded-xl border border-rose-200 text-rose-800 text-xs space-y-3">
-        <p className="font-semibold">{error || 'Unable to load backtest results.'}</p>
-        <button
-          onClick={() => loadData(useSmoothing)}
-          className="px-3 py-1.5 bg-rose-600 text-white text-xs font-semibold rounded-lg hover:bg-rose-700 transition cursor-pointer"
-        >
-          Retry
-        </button>
-      </div>
+      <ErrorState
+        title="Unable to Load Backtest Proof"
+        message={error || 'Backtest metrics unavailable.'}
+        onRetry={() => loadData(useSmoothing)}
+      />
     );
   }
 
@@ -79,54 +72,52 @@ export default function SLABacktestProof() {
   return (
     <div className="space-y-5">
       {/* Synthetic Notice */}
-      <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2">
-        <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
-        <span>Synthetic demo data — validates the time-split methodology, not real-world accuracy.</span>
+      <div className="bg-amber-50 border border-amber-200 text-amber-950 px-4 py-3 rounded-lg text-xs font-semibold flex items-center gap-2">
+        <AlertTriangle className="w-4 h-4 text-amber-700 flex-shrink-0" />
+        <span>Synthetic demo data — validates the time-split evaluation methodology, not production empirical accuracy.</span>
       </div>
 
       {/* Header Card */}
-      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1.5">
+      <SectionPanel
+        title="SLA Weather Forecast: Time-Split Backtest & Validation"
+        subtitle="Chronological evaluation on unseen test cases at ticket intake (Day 0, u = 0); lookup tables fitted exclusively on oldest 75% history."
+        icon={ShieldCheck}
+        headerRight={
           <div className="flex flex-wrap items-center gap-2">
-            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              CAPABILITY 05 PROOF
-            </span>
-            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-              LABEL: ESTIMATE
-            </span>
-            <span className="text-[11px] text-slate-500 font-mono">
-              {data.disclaimer || 'Estimate based on 124 test cases from synthetic data; not a guarantee.'}
-            </span>
+            <button
+              type="button"
+              onClick={() => setUseSmoothing(!useSmoothing)}
+              className={`min-h-[44px] px-3.5 py-2 rounded-md text-xs font-semibold transition border cursor-pointer ${
+                useSmoothing
+                  ? 'bg-blue-700 text-white border-blue-700'
+                  : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              Bayesian Smoothing (k=5): {useSmoothing ? 'ON' : 'OFF'}
+            </button>
+            <button
+              type="button"
+              onClick={() => loadData(useSmoothing)}
+              aria-label="Recompute backtest"
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center bg-white hover:bg-slate-50 border border-slate-300 rounded-md text-slate-800 transition cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
           </div>
-          <h2 className="text-lg font-bold text-slate-900">
-            SLA Weather Forecast: Time-Split Backtest & Validation
-          </h2>
-          <p className="text-xs text-slate-500 max-w-3xl leading-relaxed">
-            Strict chronological evaluation on unseen test cases at ticket creation (Day 0, u = 0).
-            Lookup tables and percentile thresholds fitted exclusively on the oldest 75% history (zero leakage).
-          </p>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="px-2 py-0.5 rounded font-bold bg-emerald-50 text-emerald-900 border border-emerald-200">
+            DAY-0 VALIDATION PROOF
+          </span>
+          <span className="px-2 py-0.5 rounded font-bold bg-amber-50 text-amber-900 border border-amber-300">
+            LABEL: ESTIMATE
+          </span>
+          <span className="text-slate-700 font-mono">
+            {data.disclaimer || 'Estimate based on historical synthetic dataset; not a guarantee.'}
+          </span>
         </div>
-
-        <div className="flex items-center gap-2 flex-shrink-0">
-          <button
-            onClick={() => setUseSmoothing(!useSmoothing)}
-            className={`px-3 py-2 rounded-lg text-xs font-semibold transition border cursor-pointer ${
-              useSmoothing
-                ? 'bg-blue-700 text-white border-blue-700'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            Bayesian Smoothing (k=5): {useSmoothing ? 'ON' : 'OFF'}
-          </button>
-          <button
-            onClick={() => loadData(useSmoothing)}
-            className="p-2 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-slate-600 transition cursor-pointer"
-            title="Recompute Backtest"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
+      </SectionPanel>
 
       {/* Dataset Split Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

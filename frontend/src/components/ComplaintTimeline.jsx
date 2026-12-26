@@ -68,7 +68,8 @@ function computeStageIndex(timeline = [], currentStatus = '') {
   return stageIdx;
 }
 
-export default function ComplaintTimeline({ grievanceId, role = 'citizen', currentStatus = '', onMilestoneAdded }) {
+export default function ComplaintTimeline({ grievanceId, role = 'citizen', variant = 'citizen', currentStatus = '', onMilestoneAdded }) {
+  const isOfficerVariant = variant === 'officer';
   const { notify } = useUi();
   const [timeline, setTimeline] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -188,11 +189,11 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', curre
       {/* Header bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
         <div className="flex items-center gap-2">
-          <Clock className="w-4 h-4 text-blue-900" />
+          <Clock className={`w-4 h-4 ${isOfficerVariant ? 'text-blue-700' : 'text-blue-900'}`} />
           <h4 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
             Complaint Timeline
           </h4>
-          <span className="text-xs px-2 py-0.5 rounded-md bg-slate-200 text-slate-800 font-bold font-mono">
+          <span className={`text-xs px-2 py-0.5 rounded font-bold font-mono ${isOfficerVariant ? 'bg-slate-100 text-slate-800 border border-slate-300' : 'bg-slate-200 text-slate-800'}`}>
             {timeline.length}
           </span>
         </div>
@@ -201,7 +202,9 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', curre
           <button
             type="button"
             onClick={() => setShowAddForm(!showAddForm)}
-            className="min-h-[44px] flex items-center space-x-1 px-3 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
+            className={`min-h-[44px] flex items-center space-x-1.5 px-3.5 py-2 text-white text-xs font-semibold transition cursor-pointer ${
+              isOfficerVariant ? 'bg-slate-900 hover:bg-slate-800 rounded-md' : 'bg-blue-900 hover:bg-blue-800 rounded-xl shadow-xs'
+            }`}
           >
             <Plus className="w-4 h-4" />
             <span>{showAddForm ? 'Cancel Entry' : 'Log Milestone'}</span>
@@ -213,9 +216,11 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', curre
       {(() => {
         const activeIdx = computeStageIndex(timeline, currentStatus);
         const isConfirmed = activeIdx === 4;
-        const plainLabels = ['Received', 'Triaged', 'Being Worked On', 'Fixed - Confirm', 'Confirmed'];
+        const plainLabels = isOfficerVariant
+          ? ['Filed', 'Triaged', 'In Progress', 'Work Done', 'Closed']
+          : ['Received', 'Triaged', 'Being Worked On', 'Fixed - Confirm', 'Confirmed'];
         return (
-          <div className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 sm:px-4 py-3.5">
+          <div className={`bg-slate-50 border border-slate-200 px-2.5 sm:px-4 py-3.5 ${isOfficerVariant ? 'rounded-md' : 'rounded-xl'}`}>
             <div className="flex items-center justify-between">
               {PROGRESS_STAGES.map((stage, idx) => {
                 const done = isConfirmed ? true : idx < activeIdx;
@@ -371,10 +376,10 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', curre
                 </div>
 
                 {/* Event Card */}
-                <div className={`p-3.5 rounded-xl border transition-all ${
+                <div className={`p-3.5 border transition-all ${isOfficerVariant ? 'rounded-md' : 'rounded-xl'} ${
                   isLast 
-                    ? 'bg-white border-blue-300 shadow-md ring-1 ring-blue-100' 
-                    : 'bg-white/80 border-slate-200 hover:border-slate-300'
+                    ? (isOfficerVariant ? 'bg-white border-blue-300 shadow-2xs ring-1 ring-blue-100' : 'bg-white border-blue-300 shadow-md ring-1 ring-blue-100')
+                    : 'bg-white border-slate-200 hover:border-slate-300'
                 }`}>
                   <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
                     <div className="flex items-center gap-2">

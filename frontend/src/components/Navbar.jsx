@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Landmark, User, ShieldCheck, LogOut, ChevronDown, Globe } from 'lucide-react';
+import { Landmark, User, ShieldCheck, LogOut, ChevronDown, Globe, Sun, Moon } from 'lucide-react';
 import CitizenAccountModal from './CitizenAccountModal';
 import OfficerAccountModal from './OfficerAccountModal';
 import { useUi } from '../context/UiContext';
@@ -7,7 +7,7 @@ import { useUi } from '../context/UiContext';
 export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
   const [showCitizenModal, setShowCitizenModal] = useState(false);
   const [showOfficerModal, setShowOfficerModal] = useState(false);
-  const { lang, setLang, t } = useUi();
+  const { lang, setLang, theme, toggleTheme, t } = useUi();
 
   const roleColors = {
     citizen: 'bg-blue-100 text-blue-900 border-blue-300',
@@ -88,6 +88,18 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            aria-pressed={theme === 'dark'}
+            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs sm:text-sm font-bold transition cursor-pointer"
+          >
+            {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-700" />}
+            <span className="hidden sm:inline">{theme === 'dark' ? t('lightMode') : t('darkMode')}</span>
+          </button>
 
           {currentUser && (
             <div className="flex items-center gap-2">
