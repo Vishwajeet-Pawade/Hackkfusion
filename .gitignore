@@ -7,7 +7,12 @@ backend/.pytest_cache/
 *$py.class
 *.sqlite3
 *.db
+*.db-wal
+*.db-shm
 backend/grievance.db
+backend/grievance.db-wal
+backend/grievance.db-shm
+backend/backtest_results.json
 chroma_db/
 backend/chroma_db/
 backend/models_cache/

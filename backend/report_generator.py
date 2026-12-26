@@ -83,63 +83,78 @@ def generate_weekly_pdf_report(
         textColor=colors.HexColor('#0f172a')
     )
 
-    # 1. Fetch data
-    live_q = db.query(LiveGrievance)
-    hist_q = db.query(GrievanceHistory)
-    if department_id:
-        live_q = live_q.filter(LiveGrievance.department_id == department_id)
-        hist_q = hist_q.filter(GrievanceHistory.department_id == department_id)
-    live_tickets = live_q.all()
-    hist_tickets = hist_q.all()
-    all_tickets = list(live_tickets) + list(hist_tickets)
+    # 1. Fetch pre-aggregated KPI, category, hotspot area & department metrics via SQL GROUP BY
+    from sqlalchemy import case, false, func
+    from performance_router import sql_days_diff
 
-    total_count = len(all_tickets)
-    resolved_count = sum(1 for t in all_tickets if t.status in ("Resolved", "Closed", "AUTO_RESOLVED"))
-    open_count = total_count - resolved_count
-    
-    # Calculate average resolution days
-    resolution_durations = []
-    for t in all_tickets:
-        if t.status in ("Resolved", "Closed", "AUTO_RESOLVED") and t.submission_date and t.resolution_date:
-            try:
-                sub_dt = datetime.strptime(t.submission_date.split('.')[0], "%Y-%m-%d %H:%M:%S")
-                res_dt = datetime.strptime(t.resolution_date.split('.')[0], "%Y-%m-%d %H:%M:%S")
-                days = (res_dt - sub_dt).total_seconds() / (24 * 3600)
-                if days >= 0:
-                    resolution_durations.append(days)
-            except Exception:
-                pass
-    avg_resolution_days = round(sum(resolution_durations) / len(resolution_durations), 1) if resolution_durations else 0.0
+    resolved_statuses = ("Resolved", "Closed", "AUTO_RESOLVED")
+    total_count = 0
+    resolved_count = 0
+    total_res_days = 0.0
+    res_days_count = 0
+    cat_counts: Dict[str, int] = {}
+    area_counts: Dict[str, int] = {}
 
-    # Category counts
-    cat_counts = {}
-    for t in all_tickets:
-        cat = t.category or "General"
-        cat_counts[cat] = cat_counts.get(cat, 0) + 1
-    sorted_cats = sorted(cat_counts.items(), key=lambda x: x[1], reverse=True)
-
-    # Top problem areas
-    area_counts = {}
-    for t in all_tickets:
-        area = t.broad_location_taluka or t.broad_location_locality or "District Center"
-        area_counts[area] = area_counts.get(area, 0) + 1
-    top_areas = sorted(area_counts.items(), key=lambda x: x[1], reverse=True)[:5]
-
-    # Department performance
     depts = db.query(Department).all()
-    dept_map = {d.department_id: d.department_name for d in depts}
-    dept_stats = {}
-    for d_id, d_name in dept_map.items():
-        dept_stats[d_id] = {"name": d_name, "assigned": 0, "resolved": 0, "breached": 0}
+    dept_stats = {
+        d.department_id: {"name": d.department_name, "assigned": 0, "resolved": 0, "breached": 0}
+        for d in depts
+    }
 
-    for t in all_tickets:
-        d_id = t.department_id
-        if d_id and d_id in dept_stats:
-            dept_stats[d_id]["assigned"] += 1
-            if t.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
-                dept_stats[d_id]["resolved"] += 1
-            if getattr(t, "sla_breach_risk", False):
-                dept_stats[d_id]["breached"] += 1
+    for model in (LiveGrievance, GrievanceHistory):
+        is_resolved = model.status.in_(resolved_statuses)
+        raw_days = sql_days_diff(db, model.submission_date, model.resolution_date)
+        kpi_row = (
+            db.query(
+                func.count().label("total"),
+                func.sum(case((is_resolved, 1), else_=0)).label("resolved"),
+                func.coalesce(
+                    func.sum(case((is_resolved & raw_days.isnot(None) & (raw_days >= 0), raw_days), else_=0.0)),
+                    0.0,
+                ).label("sum_days"),
+                func.sum(case((is_resolved & raw_days.isnot(None) & (raw_days >= 0), 1), else_=0)).label("cnt_days"),
+            )
+            .one()
+        )
+        total_count += int(kpi_row.total or 0)
+        resolved_count += int(kpi_row.resolved or 0)
+        total_res_days += float(kpi_row.sum_days or 0.0)
+        res_days_count += int(kpi_row.cnt_days or 0)
+
+        cat_expr = func.coalesce(func.nullif(model.category, ""), "General")
+        for cat_name, cnt in db.query(cat_expr, func.count()).group_by(cat_expr).all():
+            cat_counts[cat_name] = cat_counts.get(cat_name, 0) + int(cnt or 0)
+
+        area_expr = func.coalesce(
+            func.nullif(model.broad_location_taluka, ""),
+            func.nullif(model.broad_location_locality, ""),
+            "District Center",
+        )
+        for area_name, cnt in db.query(area_expr, func.count()).group_by(area_expr).all():
+            area_counts[area_name] = area_counts.get(area_name, 0) + int(cnt or 0)
+
+        breach_expr = (model.sla_breach_risk == True) if hasattr(model, "sla_breach_risk") else false()  # noqa: E712
+        dept_rows = (
+            db.query(
+                model.department_id,
+                func.count().label("assigned"),
+                func.sum(case((is_resolved, 1), else_=0)).label("resolved"),
+                func.sum(case((breach_expr, 1), else_=0)).label("breached"),
+            )
+            .filter(model.department_id.isnot(None))
+            .group_by(model.department_id)
+            .all()
+        )
+        for d_id, assigned_n, resolved_n, breached_n in dept_rows:
+            if d_id in dept_stats:
+                dept_stats[d_id]["assigned"] += int(assigned_n or 0)
+                dept_stats[d_id]["resolved"] += int(resolved_n or 0)
+                dept_stats[d_id]["breached"] += int(breached_n or 0)
+
+    open_count = total_count - resolved_count
+    avg_resolution_days = round(total_res_days / res_days_count, 1) if res_days_count > 0 else 0.0
+    sorted_cats = sorted(cat_counts.items(), key=lambda x: x[1], reverse=True)
+    top_areas = sorted(area_counts.items(), key=lambda x: x[1], reverse=True)[:5]
 
     story = []
 

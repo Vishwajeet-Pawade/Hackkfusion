@@ -85,6 +85,9 @@ def init_and_seed_database(db_path: Path, fresh_db: bool = True) -> None:
 
     seed_demo(str(db_path))
 
+    # Recreate SLA backtest summary JSON cleanly on fresh initialization
+    main.sla_predictor.run_backtest(train_ratio=0.75, save_results=True)
+
     check_db = database.SessionLocal()
     try:
         print(
@@ -94,6 +97,11 @@ def init_and_seed_database(db_path: Path, fresh_db: bool = True) -> None:
         )
     finally:
         check_db.close()
+
+    try:
+        database.engine.dispose()
+    except Exception:
+        pass
 
 
 def main_cli():
