@@ -2,13 +2,13 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   ShieldCheck, Users, FileText, Eye, RefreshCw, UserPlus,
   CheckCircle2, Ban, AlertTriangle, Building2, Edit3, KeyRound, X,
-  BarChart2, Trophy, Clock, Search
+  ArrowLeft, Download, BarChart2, Trophy, Clock, Search
 } from 'lucide-react';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchAuditLogs, fetchAdminOfficers,
   createOfficerAccount, toggleOfficerStatus, updateOfficerAccount, resetOfficerPassword,
   assignGrievance, updateGrievanceStatus, confirmIncidentGroup, releaseFlaggedGrievance,
-  fetchPerformanceLeaderboard, fetchSupervisorBottlenecks
+  downloadAllDepartmentsWeeklyReport, fetchPerformanceLeaderboard, fetchSupervisorBottlenecks
 } from '../api';
 import { useUi } from '../context/UiContext';
 import { TicketReportCard } from './OfficerDashboard';
@@ -25,6 +25,7 @@ export default function AdminDashboard({ departments = [] }) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [msg, setMsg] = useState('');
+  const [downloadingReport, setDownloadingReport] = useState(false);
 
   // Create officer form
   const [offName, setOffName] = useState('');
@@ -220,6 +221,18 @@ export default function AdminDashboard({ departments = [] }) {
       setOffDept(departments[0].department_id);
     }
   }, [departments, offDept]);
+
+  const handleDownloadAllWeeklyReport = async () => {
+    setDownloadingReport(true);
+    setMsg('');
+    try {
+      await downloadAllDepartmentsWeeklyReport('Nanded District');
+    } catch (err) {
+      setMsg(err?.message || 'Failed to generate all-department weekly report.');
+    } finally {
+      setDownloadingReport(false);
+    }
+  };
 
   const loadAll = async () => {
     setLoading(true);
@@ -428,13 +441,25 @@ export default function AdminDashboard({ departments = [] }) {
             SLA oversight, department bottlenecks, officer account provisioning, and full governance audit trail.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={loadAll}
-          className="min-h-[44px] flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
-        >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {t('refresh')}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleDownloadAllWeeklyReport}
+            disabled={downloadingReport}
+            className="min-h-[44px] flex items-center gap-2 px-4 py-2 bg-blue-700 hover:bg-blue-800 disabled:bg-slate-600 rounded-xl text-xs font-bold cursor-pointer"
+            title="Download All-Departments Weekly PDF Report"
+          >
+            {downloadingReport ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
+            <span>{downloadingReport ? 'Generating...' : 'Weekly PDF (All Depts)'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={loadAll}
+            className="min-h-[44px] flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {t('refresh')}
+          </button>
+        </div>
       </div>
 
       {msg && (
@@ -444,29 +469,40 @@ export default function AdminDashboard({ departments = [] }) {
       )}
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-1.5 border-b border-slate-300 bg-white px-3 py-1.5 rounded-t-xl" role="tablist" aria-label="Admin sections">
-        {[
-          ['overview', t('adminHome'), BarChart2],
-          ['tickets', `${t('allTicketsTab')} (${tickets.length})`, FileText],
-          ['officers', `${t('officerAccountsTab')} (${officers.length})`, Users],
-          ['audit', `${t('auditLog')} (${auditLogs.length})`, Eye],
-        ].map(([id, label, Icon]) => (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-300 bg-white px-3 py-1.5 rounded-t-xl">
+        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Admin sections">
+          {[
+            ['overview', t('adminHome'), BarChart2],
+            ['tickets', `${t('allTicketsTab')} (${tickets.length})`, FileText],
+            ['officers', `${t('officerAccountsTab')} (${officers.length})`, Users],
+            ['audit', `${t('auditLog')} (${auditLogs.length})`, Eye],
+          ].map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => { closeTicketDetail(); setTab(id); }}
+              className={`min-h-[44px] flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-lg border-b-2 transition cursor-pointer ${
+                tab === id
+                  ? 'border-blue-700 text-blue-900 bg-blue-50'
+                  : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+              }`}
+            >
+              <Icon size={15} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+        {tab !== 'tickets' && !(selectedTicketDetail || detailTargetId || detailError || detailLoading) && (
           <button
-            key={id}
             type="button"
-            role="tab"
-            aria-selected={tab === id}
-            onClick={() => { closeTicketDetail(); setTab(id); }}
-            className={`min-h-[44px] flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-lg border-b-2 transition cursor-pointer ${
-              tab === id
-                ? 'border-blue-700 text-blue-900 bg-blue-50'
-                : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-            }`}
+            onClick={() => setTab('tickets')}
+            className="min-h-[44px] my-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
           >
-            <Icon size={15} />
-            <span>{label}</span>
+            <ArrowLeft size={13} /> Back to All Tickets
           </button>
-        ))}
+        )}
       </div>
 
       {loadError ? (

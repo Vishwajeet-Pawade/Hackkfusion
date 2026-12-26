@@ -291,6 +291,7 @@ class ActionAgent:
             grievance_id=ticket.grievance_id,
             ref_id=log_row.webhook_log_id,
             payload={"external_webhook_url": self.external_webhook_url or ""},
+            commit=False,
         )
 
         possible_dup = ticket.incident_group_id or ticket.suggested_incident_id
@@ -639,6 +640,8 @@ class ActionAgent:
     @trace_step(run_type="tool", name="ActionAgent_EscalateSLA")
     def escalate_sla_breaches(self, db: Session, department_id: Optional[str] = None) -> Dict[str, Any]:
         """Scans open live tickets with sla_breach_risk == True and triggers escalations."""
+        from types import SimpleNamespace
+
         self.ensure_tables()
         q = db.query(LiveGrievance).filter(
             LiveGrievance.sla_breach_risk == True,
@@ -647,10 +650,63 @@ class ActionAgent:
         if department_id:
             q = q.filter(LiveGrievance.department_id == department_id)
         at_risk = q.all()
+
+        # Snapshot ticket/dept/category fields before loop commits expire ORM instances,
+        # preventing per-ticket N+1 SELECT and lazy-refresh queries.
+        dept_ids = {t.department_id for t in at_risk if t.department_id}
+        cat_ids = {t.category_id for t in at_risk if t.category_id}
+
+        dept_map: Dict[str, Any] = {}
+        if dept_ids:
+            for d in db.query(Department).filter(Department.department_id.in_(dept_ids)).all():
+                dept_map[d.department_id] = SimpleNamespace(
+                    department_id=d.department_id,
+                    department_name=d.department_name,
+                    mock_webhook_id=d.mock_webhook_id,
+                    contact_email_demo=d.contact_email_demo,
+                )
+
+        cat_map: Dict[str, Any] = {}
+        if cat_ids:
+            for c in db.query(Category).filter(Category.category_id.in_(cat_ids)).all():
+                cat_map[c.category_id] = SimpleNamespace(
+                    category_id=c.category_id,
+                    default_assignee=c.default_assignee,
+                )
+
+        ticket_snapshots = [
+            SimpleNamespace(
+                grievance_id=t.grievance_id,
+                department_id=t.department_id,
+                category_id=t.category_id,
+                category=t.category,
+                priority=t.priority,
+                broad_location_taluka=t.broad_location_taluka,
+                broad_location_locality=t.broad_location_locality,
+                ai_summary=t.ai_summary,
+                complaint_text=t.complaint_text,
+                policy_gate_status=t.policy_gate_status,
+                sla_days=t.sla_days,
+                sla_due_date=t.sla_due_date,
+                sla_breach_risk=t.sla_breach_risk,
+                incident_group_id=t.incident_group_id,
+                suggested_incident_id=t.suggested_incident_id,
+                sensitive=t.sensitive,
+                identity_hiding=t.identity_hiding,
+                citizen_contact=t.citizen_contact,
+                citizen_name=t.citizen_name,
+                status=t.status,
+                resolution_text=t.resolution_text,
+                detected_language=getattr(t, "detected_language", None),
+                original_language=getattr(t, "original_language", None),
+            )
+            for t in at_risk
+        ]
+
         escalated_ids: List[str] = []
-        for ticket in at_risk:
-            dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()
-            cat_obj = db.query(Category).filter(Category.category_id == ticket.category_id).first()
+        for ticket in ticket_snapshots:
+            dept_obj = dept_map.get(ticket.department_id)
+            cat_obj = cat_map.get(ticket.category_id)
             assignee = (cat_obj.default_assignee if cat_obj and cat_obj.default_assignee else "Department Supervisor")
             self.dispatch_department_webhook(
                 db, ticket, dept_obj, action_type="SLA_ESCALATION_DISPATCH", assignee=assignee
@@ -662,6 +718,7 @@ class ActionAgent:
                 assignee=assignee,
                 event_type="SLA_ESCALATION",
                 language=getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en",
+                allow_llm=False,
             )
             escalated_ids.append(ticket.grievance_id)
 

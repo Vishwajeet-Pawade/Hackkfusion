@@ -278,7 +278,7 @@ Official dynamic category choices from the district database:
 Perform the following:
 1. Listen carefully to the voice recording and TRANSCRIBE the spoken speech VERBATIM in its original language (Devanagari Marathi/Hindi, or English) into "original_text".
 2. Accurately detect if the spoken language is Marathi ('mr'), Hindi ('hi'), or English ('en').
-3. ALWAYS translate and normalize the spoken complaint into a clear, professional ENGLISH description ("description") for government administrative officers, while preserving all facts, locations, and urgency.
+3. ALWAYS translate and normalize the spoken complaint into a clear, professional ENGLISH description ("description") for government administrative officers, while preserving all facts, locations, and urgency. Do not include the complainant's own personal name if the complaint is sensitive or anonymous.
 4. Identify the Taluka and locality if explicitly mentioned (e.g. Nanded, Mukhed, Degloor, Biloli, Kandhar, Bhokar, Loha, Hadgaon, Kinwat, Mudkhed, Ardhapur, etc.). DO NOT default or guess "broad_location_taluka" to "Nanded" if no taluka was stated — set "broad_location_taluka": null and include "Taluka name" in "missing_details".
 5. Check if key details are missing (e.g. taluka, landmark, exact pole/house number, road name).
 6. Pick the best matching category_id from the official choices.
@@ -310,7 +310,7 @@ Here are the official dynamic category choices from the district database:
 
 Perform the following:
 1. Detect if the language is Marathi ('mr'), Hindi ('hi'), or English ('en').
-2. ALWAYS translate and normalize the complaint into a clear, professional ENGLISH description for government administrative officers, while preserving all facts.
+2. ALWAYS translate and normalize the complaint into a clear, professional ENGLISH description for government administrative officers, while preserving all facts. Do not include the complainant's own personal name if the complaint is sensitive or anonymous.
 3. Keep the verbatim original text as "original_text".
 4. Identify Taluka and locality if explicitly mentioned (e.g. Nanded, Bhokar, Kandhar, Degloor, Mudkhed, Biloli, Kinwat, Mukhed, Loha, Ardhapur, etc.). DO NOT default or guess "broad_location_taluka" to "Nanded" if no taluka is stated — set "broad_location_taluka": null and include "Taluka name" in "missing_details".
 5. Check if key details are missing (e.g. taluka, landmark, exact house/pole number, contact).

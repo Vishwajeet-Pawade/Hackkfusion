@@ -570,6 +570,25 @@ export async function downloadWeeklyReport(district = 'Nanded District') {
   return true;
 }
 
+export async function downloadAllDepartmentsWeeklyReport(district = 'Nanded District') {
+  const url = `${API_BASE}/reports/weekly/all?district=${encodeURIComponent(district)}`;
+  const res = await fetch(url, { headers: authHeaders() });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to generate all-department weekly report');
+  }
+  const blob = await res.blob();
+  const downloadUrl = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = downloadUrl;
+  a.download = `weekly_grievance_report_all_${new Date().toISOString().slice(0, 10)}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.URL.revokeObjectURL(downloadUrl);
+  return true;
+}
+
 export async function fetchSLABacktest(params = {}) {
   const query = new URLSearchParams(params).toString();
   const res = await fetch(`${API_BASE}/sla/backtest${query ? `?${query}` : ''}`, {

@@ -51,6 +51,7 @@ from auth import (
     create_guest_session,
 )
 from access import (
+    SUPERVISOR_ROLES,
     ensure_ticket_access,
     ensure_department_access,
     filter_tickets_for_user,
@@ -67,6 +68,7 @@ from agents.priority_scorer import PriorityScorer, compute_priority, resolve_rul
 from agents.sensitivity_guard import assess_sensitivity, has_bribery_signal, resolve_corruption_category
 from agents.spam_guard import evaluate_spam_and_abuse
 from agents.incident_extractor import extract_structured_incident
+from agents.policy_gate_agent import extract_self_intro_names
 from agents.incident_matcher import count_other_group_reporters
 from access import (
     filter_tickets_for_user,
@@ -136,6 +138,8 @@ def _auto_close_expired_confirmations(db: Session) -> None:
         .filter(
             LiveGrievance.status.in_(["Resolved - awaiting citizen confirmation", "Proposed Resolved"]),
             LiveGrievance.awaiting_confirmation_since.isnot(None),
+            LiveGrievance.sensitive.isnot(True),
+            LiveGrievance.identity_hiding.isnot(True),
         )
         .all()
     )
@@ -143,6 +147,8 @@ def _auto_close_expired_confirmations(db: Session) -> None:
     now_str = now.strftime("%Y-%m-%d %H:%M:%S")
     closed_tickets: List[LiveGrievance] = []
     for t in pending:
+        if bool(t.sensitive or t.identity_hiding):
+            continue
         awaiting_dt = _parse_dt(t.awaiting_confirmation_since)
         if awaiting_dt and (now - awaiting_dt).total_seconds() >= 72 * 3600:
             prev_status = t.status
@@ -276,9 +282,6 @@ def ensure_schema_migrations():
     except Exception as e:
         print(f"[Migration] Note: {e}")
 
-_scheduler_task: Optional[asyncio.Task] = None
-_is_scheduler_loop_active = False
-
 def dispatch_sla_escalation_via_action_agent(request: WorkOrderRequest, db: Session) -> Dict[str, Any]:
     """Routes 15-minute SLA scheduler escalations through ActionAgent so webhook and notification logs are written."""
     from agents.action_agent import ActionAgent
@@ -319,52 +322,8 @@ def dispatch_sla_escalation_via_action_agent(request: WorkOrderRequest, db: Sess
     }
 
 
-async def periodic_sla_scheduler():
-    """
-    Background task: re-evaluates all open live tickets every 15 minutes.
-    Protected by a singleton active-loop guard so uvicorn reload or duplicate
-    invocations can never spawn parallel scheduler loops.
-    """
-    global _is_scheduler_loop_active
-    if _is_scheduler_loop_active:
-        print("[SLAScheduler] Singleton guard: Loop already active in another task, ignoring duplicate spawn.")
-        return
-
-    _is_scheduler_loop_active = True
-    print("[SLAScheduler] 15-minute background SLA scheduler loop started.")
-    try:
-        while True:
-            try:
-                await asyncio.sleep(900) # 15 minutes
-                with SessionLocal() as db:
-                    _auto_close_expired_confirmations(db)
-                    sla_predictor.evaluate_and_escalate_live_tickets(
-                        db=db,
-                        webhook_dispatcher=dispatch_sla_escalation_via_action_agent
-                    )
-                    try:
-                        from agents.action_agent import ActionAgent as _SchedActionAgent
-                        _SchedActionAgent().realert_unassigned_department_tickets(db)
-                    except Exception as _no_off_err:
-                        print(f"[SLAScheduler] No-officer realert note: {_no_off_err}")
-                    try:
-                        from notifications import process_background_queue
-                        process_background_queue(db)
-                    except Exception as _bg_err:
-                        print(f"[SLAScheduler] Background queue note: {_bg_err}")
-            except asyncio.CancelledError:
-                print("[SLAScheduler] Background SLA scheduler received cancellation signal.")
-                break
-            except Exception as e:
-                print(f"[SLAScheduler] Unexpected error: {e}")
-                await asyncio.sleep(60)
-    finally:
-        _is_scheduler_loop_active = False
-        print("[SLAScheduler] Background SLA scheduler loop exited.")
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _scheduler_task
     # Startup: create tables, ingest CSV data dynamically, index RAG
     print("[Startup] Initializing SQLite database tables...")
     Base.metadata.create_all(bind=engine)
@@ -385,26 +344,9 @@ async def lifespan(app: FastAPI):
     if not os.getenv("PYTEST_CURRENT_TEST"):
         get_llm_gateway().verify_models_on_startup(timeout_seconds=5.0)
 
-    # Launch 15-minute background SLA scheduler (unless offloaded to dedicated worker container)
-    disable_embedded_sched = os.getenv("DISABLE_EMBEDDED_SCHEDULER", "false").strip().lower() in ("1", "true", "yes", "on")
-    if disable_embedded_sched:
-        print("[Startup] Embedded SLA scheduler disabled (DISABLE_EMBEDDED_SCHEDULER=true).")
-    elif _scheduler_task is None or _scheduler_task.done():
-        print("[Startup] Launching 15-minute background SLA scheduler singleton task...")
-        _scheduler_task = asyncio.create_task(periodic_sla_scheduler(), name="sla_periodic_scheduler")
-    else:
-        print("[Startup] SLA scheduler task already active, skipping duplicate task creation.")
-
+    # SLA scheduler runs in the standalone worker process (backend/sla_worker.py), not inside the API process.
     yield
 
-    print("[Shutdown] Stopping background SLA scheduler...")
-    if _scheduler_task and not _scheduler_task.done():
-        _scheduler_task.cancel()
-        try:
-            await _scheduler_task
-        except asyncio.CancelledError:
-            pass
-        _scheduler_task = None
     print("[Shutdown] Application stopping...")
 
 app = FastAPI(
@@ -502,6 +444,68 @@ def get_grievance_history(
         "items": items
     }
 
+def _load_protected_user_names(db: Session, records: List[Any]) -> Dict[str, str]:
+    """Batch-load real User.name values for protected tickets (read-only, single IN query)."""
+    user_ids = {
+        r.citizen_user_id
+        for r in records
+        if r is not None
+        and (getattr(r, "sensitive", False) or getattr(r, "identity_hiding", False))
+        and getattr(r, "citizen_user_id", None)
+    }
+    if not user_ids:
+        return {}
+    rows = db.query(User.user_id, User.name).filter(User.user_id.in_(user_ids)).all()
+    return {uid: name for uid, name in rows if uid and name}
+
+
+def _sanitize_protected_ticket_for_display(record: Any, user_name_map: Dict[str, str]) -> Dict[str, Any]:
+    """Return a GrievanceOut dict with cross-script name masking applied for sensitive/anonymous tickets (no DB write)."""
+    data = GrievanceOut.model_validate(record).model_dump()
+    if not (data.get("sensitive") or data.get("identity_hiding")):
+        return data
+
+    # Gather every known name alias (stored citizen_name, linked User.name, and self-intros across all text fields)
+    alias_sources = [
+        data.get("citizen_name"),
+        user_name_map.get(data.get("citizen_user_id") or ""),
+    ]
+    extracted = extract_self_intro_names(
+        data.get("original_text"),
+        data.get("original_complaint_text"),
+        data.get("complaint_text"),
+        data.get("ai_summary"),
+    )
+    extra_names = [n for n in (*alias_sources, *extracted) if n]
+    loc = data.get("broad_location_locality")
+    contact = data.get("citizen_contact")
+
+    for field_name in ("complaint_text", "original_text", "original_complaint_text"):
+        val = data.get(field_name)
+        if val:
+            data[field_name] = policy_agent.mask_pii(
+                val,
+                citizen_name=None,
+                citizen_contact=contact,
+                locality=loc,
+                extra_names=extra_names,
+            )["masked_text"]
+
+    summary_val = data.get("ai_summary")
+    if summary_val and not summary_val.startswith("Confidential "):
+        data["ai_summary"] = policy_agent.mask_pii(
+            summary_val,
+            citizen_name=None,
+            citizen_contact=contact,
+            locality=loc,
+            extra_names=extra_names,
+        )["masked_text"]
+
+    data["citizen_name"] = "[ANONYMOUS_CITIZEN]"
+    data["citizen_contact"] = "[CONFIDENTIAL_PROTECTED]"
+    return data
+
+
 @app.get("/api/grievances", response_model=List[GrievanceOut])
 def get_live_grievances(
     status: Optional[str] = None,
@@ -514,8 +518,7 @@ def get_live_grievances(
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "developer"))
 ):
-    """Retrieves live grievances scoped strictly by role with optional pagination (citizen sees all own tickets; developer sees protected masked)."""
-    _auto_close_expired_confirmations(db)
+    """Retrieves live grievances scoped strictly by role with pagination (read-only; citizen sees all own tickets; developer/protected masked)."""
     query = filter_tickets_for_user(db.query(LiveGrievance), current_user)
     if status:
         query = query.filter(LiveGrievance.status.ilike(status))
@@ -538,43 +541,14 @@ def get_live_grievances(
         query = query.limit(limit)
     records = query.all()
     
-    # Recalculate live SLA breach risks on read with empirical fallback features
-    for r in records:
-        if r.status not in ["Resolved", "Closed"]:
-            sla_info = sla_predictor.calculate_sla(
-                submission_date_str=r.submission_date,
-                sla_days=r.sla_days,
-                category_id=r.category_id,
-                taluka=r.broad_location_taluka,
-                department_id=r.department_id,
-                sensitive=bool(r.sensitive or r.identity_hiding)
-            )
-            # Elapsed-time breach can trigger alarm; never erase a True flag set by creation/5-star alarm
-            if sla_info["sla_breach_risk"]:
-                r.sla_breach_risk = True
-            elif r.sla_breach_risk is None:
-                r.sla_breach_risk = False
-            r.sla_risk_score = sla_info["risk"]
-            r.sla_alert_tier = sla_info["alert_tier"]
-            r.sla_fallback_level = sla_info["fallback_level_used"]
-            r.sla_sample_size = sla_info["sample_size"]
-            r.sla_breach_count = sla_info["breach_count"]
-            r.elapsed_ratio = sla_info["elapsed_ratio"]
-            r.is_overdue = sla_info["is_already_breached"]
-            if r.sla_alert_tier in ("GREEN", "YELLOW") and not sla_info["is_already_breached"]:
-                r.sla_premortem_explanation = None
-                r.sla_premortem_actor = None
-                r.sla_premortem_risk = None
-                r.sla_premortem_sample_size = None
-                r.sla_premortem_breach_count = None
-                r.sla_premortem_days_elapsed = None
-    db.commit()
     _attach_open_info_request_counts(db, records)
     _attach_other_reporters_counts(db, records, current_user)
     _attach_citizen_update_hints(db, records)
+    user_name_map = _load_protected_user_names(db, records)
+    sanitized = [_sanitize_protected_ticket_for_display(r, user_name_map) for r in records]
     if current_user.role == "developer":
-        return [mask_ticket_for_developer(GrievanceOut.model_validate(r).model_dump()) for r in records]
-    return records
+        return [mask_ticket_for_developer(d) for d in sanitized]
+    return sanitized
 
 @app.get("/api/grievances/community-feed", response_model=List[GrievanceOut])
 def get_community_feed(
@@ -705,9 +679,11 @@ def get_grievance_by_id(
     _attach_open_info_request_counts(db, [record])
     _attach_other_reporters_counts(db, [record], current_user)
     _attach_citizen_update_hints(db, [record])
+    user_name_map = _load_protected_user_names(db, [record])
+    sanitized = _sanitize_protected_ticket_for_display(record, user_name_map)
     if current_user.role == "developer":
-        return mask_ticket_for_developer(GrievanceOut.model_validate(record).model_dump())
-    return record
+        return mask_ticket_for_developer(sanitized)
+    return sanitized
 
 @app.get("/api/grievances/{grievance_id}/evidence")
 def get_grievance_evidence(
@@ -1803,7 +1779,11 @@ def create_grievance_internal(
             })
             return JSONResponse(status_code=200, content=out_data)
 
-        # Step 4: Policy Gate Enforcement
+        # Step 4: Policy Gate Enforcement (cross-script name aliases from both original & English translation)
+        cross_script_name_aliases = extract_self_intro_names(original_raw, complaint_raw, english_text)
+        if isinstance(current_user, AuthPrincipal) and current_user.name:
+            cross_script_name_aliases.append(current_user.name)
+
         policy_res = policy_agent.evaluate(
             category_id=category_id,
             ai_confidence=confidence,
@@ -1815,7 +1795,8 @@ def create_grievance_internal(
             guard_triggered=guard_res.get("triggered"),
             guard_signals=guard_res.get("signals"),
             force_identity_hiding=pre_identity_hiding,
-            locality=locality
+            locality=locality,
+            extra_names=cross_script_name_aliases,
         )
 
         policy_status = policy_res["policy_gate_status"]
@@ -1842,6 +1823,7 @@ def create_grievance_internal(
                 citizen_name=eff_citizen_name,
                 citizen_contact=eff_citizen_contact,
                 locality=locality,
+                extra_names=cross_script_name_aliases,
             )
             masked_original_text = orig_pii["masked_text"]
         else:
@@ -2713,6 +2695,14 @@ def _reprocess_released_ticket(db: Session, ticket: LiveGrievance) -> LiveGrieva
     confidence = float(intake_data.get("ai_confidence") or 0.90)
     taluka = (ticket.broad_location_taluka if ticket.broad_location_taluka not in (None, "", "Unspecified") else None) or intake_data.get("broad_location_taluka") or "Nanded"
     locality = (ticket.broad_location_locality if ticket.broad_location_locality not in (None, "", "Unspecified") else None) or intake_data.get("broad_location_locality") or "District Area"
+    owner_name_row = (
+        db.query(User.name).filter(User.user_id == ticket.citizen_user_id).first()
+        if ticket.citizen_user_id else None
+    )
+    resubmit_extra_names = (
+        extract_self_intro_names(raw_txt, english_text)
+        + ([owner_name_row[0]] if owner_name_row and owner_name_row[0] else [])
+    )
     policy_res = policy_agent.evaluate(
         category_id=cat_id,
         ai_confidence=confidence,
@@ -2725,6 +2715,7 @@ def _reprocess_released_ticket(db: Session, ticket: LiveGrievance) -> LiveGrieva
         guard_signals=guard_res.get("signals"),
         force_identity_hiding=bool(guard_res.get("triggered")),
         locality=locality,
+        extra_names=resubmit_extra_names,
     )
     is_vague = is_vague_or_nonsense_text(raw_txt, category_id=cat_id, sensitive=policy_res["sensitive"])
     eff_urgency = resolve_rule_based_urgency(raw_txt, model_urgency=intake_data.get("urgency"), category_id=cat_id, sensitive=policy_res["sensitive"])
@@ -2744,7 +2735,13 @@ def _reprocess_released_ticket(db: Session, ticket: LiveGrievance) -> LiveGrieva
     )
 
     ticket.complaint_text = policy_res["masked_text"]
-    ticket.original_text = policy_agent.mask_pii(raw_txt, citizen_name=ticket.citizen_name, citizen_contact=ticket.citizen_contact, locality=locality)["masked_text"] if policy_res["identity_hiding"] else raw_txt
+    ticket.original_text = policy_agent.mask_pii(
+        raw_txt,
+        citizen_name=ticket.citizen_name,
+        citizen_contact=ticket.citizen_contact,
+        locality=locality,
+        extra_names=resubmit_extra_names,
+    )["masked_text"] if policy_res["identity_hiding"] else raw_txt
     ticket.original_complaint_text = ticket.original_text
     ticket.detected_language = detected_lang
     ticket.original_language = detected_lang
@@ -3578,8 +3575,17 @@ def respond_to_info_request(
         if not raw_loc:
             raise HTTPException(status_code=400, detail="Location text is required.")
         raw_text_answer = raw_loc
+        info_extra_names = (
+            extract_self_intro_names(ticket.original_text, ticket.complaint_text, raw_loc)
+            + ([current_user.name] if isinstance(current_user, AuthPrincipal) and current_user.name else [])
+        )
         safe_loc = (
-            policy_agent.mask_pii(raw_loc, citizen_name=ticket.citizen_name, citizen_contact=ticket.citizen_contact)["masked_text"]
+            policy_agent.mask_pii(
+                raw_loc,
+                citizen_name=ticket.citizen_name,
+                citizen_contact=ticket.citizen_contact,
+                extra_names=info_extra_names,
+            )["masked_text"]
             if is_protected
             else raw_loc
         )
@@ -3594,12 +3600,17 @@ def respond_to_info_request(
         if not raw_det:
             raise HTTPException(status_code=400, detail="Details text is required.")
         raw_text_answer = raw_det
+        info_extra_names = (
+            extract_self_intro_names(ticket.original_text, ticket.complaint_text, raw_det)
+            + ([current_user.name] if isinstance(current_user, AuthPrincipal) and current_user.name else [])
+        )
         safe_det = (
             policy_agent.mask_pii(
                 raw_det,
                 citizen_name=ticket.citizen_name,
                 citizen_contact=ticket.citizen_contact,
                 locality=ticket.broad_location_locality,
+                extra_names=info_extra_names,
             )["masked_text"]
             if is_protected
             else raw_det
@@ -3634,11 +3645,16 @@ def respond_to_info_request(
             ticket.gps_latitude = None
             ticket.gps_longitude = None
             ticket.gps_address = None
+            late_extra_names = (
+                extract_self_intro_names(ticket.original_text, ticket.complaint_text, raw_text_answer)
+                + ([current_user.name] if isinstance(current_user, AuthPrincipal) and current_user.name else [])
+            )
             pii_m = policy_agent.mask_pii(
                 ticket.complaint_text or "",
                 citizen_name=ticket.citizen_name,
                 citizen_contact=ticket.citizen_contact,
                 locality=ticket.broad_location_locality,
+                extra_names=late_extra_names,
             )
             ticket.complaint_text = pii_m["masked_text"]
             orig_m = policy_agent.mask_pii(
@@ -3646,9 +3662,11 @@ def respond_to_info_request(
                 citizen_name=ticket.citizen_name,
                 citizen_contact=ticket.citizen_contact,
                 locality=ticket.broad_location_locality,
+                extra_names=late_extra_names,
             )
             ticket.original_text = orig_m["masked_text"]
             ticket.original_complaint_text = orig_m["masked_text"]
+            ticket.ai_summary = f"Confidential {ticket.category} grievance held for mandatory human review."
             ticket.citizen_name = pii_m["masked_name"] or "[ANONYMOUS_CITIZEN]"
             ticket.citizen_contact = pii_m["masked_contact"] or "[CONFIDENTIAL_PROTECTED]"
 
@@ -3779,7 +3797,7 @@ def dispatch_work_order(
 def get_sla_risk_by_id(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "developer"))
 ):
     """
     Returns real-time predictive SLA delay risk, dynamic alert tier (Green/Yellow/Orange/Red),
@@ -3793,11 +3811,9 @@ def get_sla_risk_by_id(
         ticket = db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id == grievance_id).first()
         if not ticket:
             raise HTTPException(status_code=404, detail="Grievance not found")
-    elif current_user.role == "citizen":
-        ch = hash_contact(current_user.phone)
-        owns = (ticket.citizen_user_id == current_user.user_id) or (ch and ticket.citizen_contact_hash == ch)
-        if not owns:
-            raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
+        ensure_department_access(current_user, ticket.department_id, write=False)
+    else:
+        ensure_ticket_access(current_user, ticket, write=False)
 
     is_sensitive = bool(getattr(ticket, "sensitive", False) or getattr(ticket, "identity_hiding", False))
 
@@ -3824,7 +3840,8 @@ def get_sla_risk_by_id(
     target_tier = "OVERDUE" if sla_calc["is_already_breached"] else sla_calc["alert_tier"]
 
     # Verify if stored pre-mortem matches current computed facts, or regenerate if stale
-    if isinstance(ticket, LiveGrievance):
+    # Read-only developer role: never generate, clear, or commit anything.
+    if isinstance(ticket, LiveGrievance) and current_user.role != "developer":
         if target_tier in ("ORANGE", "RED", "OVERDUE"):
             facts_match = sla_predictor.premortem_matches_facts(
                 stored_tier=getattr(ticket, "sla_alert_tier", None),
@@ -3909,7 +3926,7 @@ def get_sla_risk_by_id(
 def get_or_generate_premortem(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "developer"))
 ):
     """
     Phase 4: Pre-Mortem Explanation Generation Endpoint
@@ -3924,6 +3941,9 @@ def get_or_generate_premortem(
         ticket = db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id == grievance_id).first()
         if not ticket:
             raise HTTPException(status_code=404, detail="Grievance not found")
+        ensure_department_access(current_user, ticket.department_id, write=True)
+    else:
+        ensure_ticket_access(current_user, ticket, write=True)
 
     is_sensitive = bool(getattr(ticket, "sensitive", False) or getattr(ticket, "identity_hiding", False))
 
@@ -4021,27 +4041,20 @@ def get_or_generate_premortem(
 
 @app.post("/api/sla/run-scheduler")
 def run_sla_scheduler(
-    db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor"))
+    current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
     """
-    Direct Python scheduler invocation:
+    Manual SLA sweep trigger sharing the database lease lock with backend/sla_worker.py.
     Processes ONLY live open grievances in live_grievances.
     De-duplicates alerts (only fires when tier gets worse).
-    Fires mock webhooks via /api/work-orders and logs AI_SYSTEM audit events.
     """
-    _auto_close_expired_confirmations(db)
-    result = sla_predictor.evaluate_and_escalate_live_tickets(
-        db=db,
-        webhook_dispatcher=dispatch_sla_escalation_via_action_agent
+    from sla_worker import run_sla_sweep_with_lock
+    return run_sla_sweep_with_lock(
+        session_factory=SessionLocal,
+        predictor=sla_predictor,
+        webhook_dispatcher=dispatch_sla_escalation_via_action_agent,
+        auto_close_fn=_auto_close_expired_confirmations,
     )
-    try:
-        from agents.action_agent import ActionAgent as _SchedActionAgent
-        no_off_res = _SchedActionAgent().realert_unassigned_department_tickets(db)
-        result["no_officer_realerted_count"] = no_off_res.get("realerted_count", 0)
-    except Exception as _no_off_err:
-        print(f"[SLAScheduler] No-officer realert note: {_no_off_err}")
-    return result
 
 @app.get("/api/sla/backtest")
 def get_sla_backtest(
@@ -4062,7 +4075,8 @@ def get_sla_backtest(
     return sla_predictor.run_backtest(
         train_ratio=train_ratio,
         enable_smoothing=enable_smoothing,
-        save_results=True
+        save_results=True,
+        force_recompute=force_recompute,
     )
 
 @app.get("/api/audit-logs", response_model=List[AuditLogOut])
