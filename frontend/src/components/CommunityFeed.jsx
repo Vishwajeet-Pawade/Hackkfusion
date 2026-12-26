@@ -4,7 +4,7 @@ import { fetchCommunityFeed, upvoteGrievance } from '../api';
 import { useUi } from '../context/UiContext';
 
 export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false }) {
-  const { notify } = useUi();
+  const { notify, t } = useUi();
   const [feed, setFeed] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -64,10 +64,10 @@ export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false 
         <div>
           <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
             <Users className="text-blue-800" size={20} />
-            <span>Community Civic Feed</span>
+            <span>{t('communityFeed')}</span>
           </h2>
           <p className="text-sm text-slate-600 mt-0.5 leading-relaxed">
-            Public civic problems in your district (all personal details hidden). Tap &ldquo;I have this problem too&rdquo; to raise priority.
+            {t('communityFeedDesc')}
           </p>
         </div>
 
@@ -203,7 +203,7 @@ export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false 
                       className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-bold bg-blue-800 hover:bg-blue-900 text-white transition cursor-pointer disabled:bg-slate-400"
                     >
                       <ThumbsUp size={15} />
-                      <span>{isSubmittingVote ? 'Saving...' : 'I have this problem too'}</span>
+                      <span>{isSubmittingVote ? 'Saving...' : t('iHaveThisProblemToo')}</span>
                     </button>
                   )}
                 </div>

@@ -10,7 +10,7 @@ import {
 import { useUi } from '../context/UiContext';
 
 export default function DeveloperConsole() {
-  const { notify, confirmAction } = useUi();
+  const { notify, confirmAction, t } = useUi();
   const [health, setHealth] = useState(null);
   const [logs, setLogs] = useState([]);
   const [tickets, setTickets] = useState([]);
@@ -87,7 +87,7 @@ export default function DeveloperConsole() {
             <Terminal size={16} />
             <span>Developer Diagnostics & Demo Controls</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">System Health, Logs & Demo Tools</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{t('devConsoleTitle')}</h1>
           <p className="text-xs text-slate-300 mt-1">
             Protected citizen grievances remain strictly masked in developer views.
           </p>
@@ -97,7 +97,7 @@ export default function DeveloperConsole() {
           onClick={loadData}
           className="min-h-[44px] flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
         >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {t('refresh')}
         </button>
       </div>
 
@@ -126,7 +126,7 @@ export default function DeveloperConsole() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-2 text-xs shadow-xs min-w-0">
             <div className="font-bold text-slate-900 flex items-center gap-2 border-b border-slate-200 pb-2">
-              <Activity size={15} className="text-emerald-600" /> Runtime Status
+              <Activity size={15} className="text-emerald-600" /> {t('runtimeStatus')}
             </div>
             <div>Status: <strong className="text-emerald-700 uppercase">{health.status}</strong></div>
             <div>Gemini Key Configured: <strong>{String(health.flags?.gemini_api_configured)}</strong></div>
@@ -136,7 +136,7 @@ export default function DeveloperConsole() {
 
           <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-2 text-xs shadow-xs min-w-0">
             <div className="font-bold text-slate-900 flex items-center gap-2 border-b border-slate-200 pb-2">
-              <Database size={15} className="text-blue-600" /> SQLite & Vector Counts
+              <Database size={15} className="text-blue-600" /> {t('sqliteVectorCounts')}
             </div>
             <div>Categories / Depts: <strong>{health.counts?.categories} / {health.counts?.departments}</strong></div>
             <div>History Rows / Chroma Vectors: <strong>{health.counts?.grievance_history} / {health.rag?.indexed_vectors}</strong></div>
@@ -146,7 +146,7 @@ export default function DeveloperConsole() {
 
           <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-3 text-xs shadow-xs min-w-0">
             <div className="font-bold text-slate-900 flex items-center gap-2 border-b border-slate-200 pb-2">
-              <Shield size={15} className="text-amber-600" /> Demo Tools
+              <Shield size={15} className="text-amber-600" /> {t('demoTools')}
             </div>
             <div className="flex flex-col sm:flex-row gap-2 min-w-0">
               <input
@@ -162,7 +162,7 @@ export default function DeveloperConsole() {
                 onClick={handleExpireSla}
                 className="min-h-[44px] px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg flex items-center justify-center gap-1 cursor-pointer flex-shrink-0"
               >
-                <Clock size={12} /> Expire SLA
+                <Clock size={12} /> {t('expireSla')}
               </button>
             </div>
             <button
@@ -170,7 +170,7 @@ export default function DeveloperConsole() {
               onClick={handleResetDb}
               className="w-full min-h-[44px] py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Trash2 size={13} /> Reset Live Database
+              <Trash2 size={13} /> {t('resetLiveDb')}
             </button>
           </div>
         </div>
@@ -180,7 +180,7 @@ export default function DeveloperConsole() {
       <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-3 shadow-xs">
         <div className="flex items-center justify-between border-b border-slate-200 pb-2">
           <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-            <Lock size={14} className="text-amber-700" /> Live Tickets (Protected Citizens Masked)
+            <Lock size={14} className="text-amber-700" /> {t('liveTicketsMasked')}
           </h3>
           <span className="text-xs text-slate-500">{tickets.length} ticket(s)</span>
         </div>

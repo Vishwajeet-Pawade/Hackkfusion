@@ -15,7 +15,7 @@ import { TicketReportCard } from './OfficerDashboard';
 import LocationDetailsModal from './LocationDetailsModal';
 
 export default function AdminDashboard({ departments = [] }) {
-  const { notify, confirmAction } = useUi();
+  const { notify, confirmAction, t } = useUi();
   const [tab, setTab] = useState('overview'); // 'overview' | 'tickets' | 'officers' | 'audit'
   const [tickets, setTickets] = useState([]);
   const [officers, setOfficers] = useState([]);
@@ -423,7 +423,7 @@ export default function AdminDashboard({ departments = [] }) {
             <ShieldCheck size={16} />
             <span>District System Administration</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Admin Control Console</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{t('adminConsoleTitle')}</h1>
           <p className="text-xs text-slate-300 mt-1">
             SLA oversight, department bottlenecks, officer account provisioning, and full governance audit trail.
           </p>
@@ -433,7 +433,7 @@ export default function AdminDashboard({ departments = [] }) {
           onClick={loadAll}
           className="min-h-[44px] flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
         >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {t('refresh')}
         </button>
       </div>
 
@@ -446,10 +446,10 @@ export default function AdminDashboard({ departments = [] }) {
       {/* Tabs */}
       <div className="flex flex-wrap gap-1.5 border-b border-slate-300 bg-white px-3 py-1.5 rounded-t-xl" role="tablist" aria-label="Admin sections">
         {[
-          ['overview', 'Admin Home', BarChart2],
-          ['tickets', `All Tickets (${tickets.length})`, FileText],
-          ['officers', `Officer Accounts (${officers.length})`, Users],
-          ['audit', `Audit Log (${auditLogs.length})`, Eye],
+          ['overview', t('adminHome'), BarChart2],
+          ['tickets', `${t('allTicketsTab')} (${tickets.length})`, FileText],
+          ['officers', `${t('officerAccountsTab')} (${officers.length})`, Users],
+          ['audit', `${t('auditLog')} (${auditLogs.length})`, Eye],
         ].map(([id, label, Icon]) => (
           <button
             key={id}
@@ -516,24 +516,24 @@ export default function AdminDashboard({ departments = [] }) {
           {/* 4 Summary KPI Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs">
-              <div className="text-xs font-semibold text-slate-500">Open Tickets</div>
-              <div className="text-2xl font-extrabold text-slate-900 mt-1.5 officer-tabular">{adminStats.open}</div>
-              <div className="text-[11px] text-slate-500 mt-1">Across all district departments</div>
+              <div className="text-xs font-semibold text-slate-700">{t('openTicketsKpi')}</div>
+              <div className="text-2xl font-extrabold text-slate-950 mt-1.5 officer-tabular">{adminStats.open}</div>
+              <div className="text-xs text-slate-600 mt-1">Across all district departments</div>
             </div>
             <div className="bg-white rounded-xl border border-rose-200 p-4 shadow-2xs">
-              <div className="text-xs font-semibold text-rose-700">Overdue</div>
+              <div className="text-xs font-semibold text-rose-800">{t('overdueKpi')}</div>
               <div className="text-2xl font-extrabold text-rose-700 mt-1.5 officer-tabular">{adminStats.overdue}</div>
-              <div className="text-[11px] text-slate-500 mt-1">Past target SLA deadline</div>
+              <div className="text-xs text-slate-600 mt-1">Past target SLA deadline</div>
             </div>
             <div className="bg-white rounded-xl border border-emerald-200 p-4 shadow-2xs">
-              <div className="text-xs font-semibold text-emerald-700">Resolved This Week</div>
+              <div className="text-xs font-semibold text-emerald-800">{t('resolvedWeekKpi')}</div>
               <div className="text-2xl font-extrabold text-emerald-800 mt-1.5 officer-tabular">{adminStats.resolvedWeek}</div>
-              <div className="text-[11px] text-slate-500 mt-1">Closed or proposed in last 7 days</div>
+              <div className="text-xs text-slate-600 mt-1">Closed or proposed in last 7 days</div>
             </div>
             <div className="bg-white rounded-xl border border-amber-200 p-4 shadow-2xs">
-              <div className="text-xs font-semibold text-amber-800">High SLA Risk</div>
-              <div className="text-2xl font-extrabold text-amber-700 mt-1.5 officer-tabular">{adminStats.slaRisk}</div>
-              <div className="text-[11px] text-slate-500 mt-1">Overdue, RED, or ORANGE risk</div>
+              <div className="text-xs font-semibold text-amber-900">{t('highSlaRiskKpi')}</div>
+              <div className="text-2xl font-extrabold text-amber-800 mt-1.5 officer-tabular">{adminStats.slaRisk}</div>
+              <div className="text-xs text-slate-600 mt-1">Overdue, RED, or ORANGE risk</div>
             </div>
           </div>
 
@@ -542,7 +542,7 @@ export default function AdminDashboard({ departments = [] }) {
             <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <Trophy size={15} className="text-amber-600" />
-                <span>Department Performance</span>
+                <span>{t('deptPerformanceTitle')}</span>
               </h2>
               <span className="text-xs text-slate-500">{leaderboard.length} departments</span>
             </div>
@@ -606,7 +606,7 @@ export default function AdminDashboard({ departments = [] }) {
             <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <AlertTriangle size={15} className="text-rose-600" />
-                <span>Taluka × Category Bottlenecks</span>
+                <span>{t('bottlenecksTitle')}</span>
               </h2>
               <span className="text-xs text-slate-500">{bottlenecks.length} hotspots</span>
             </div>
@@ -775,7 +775,7 @@ export default function AdminDashboard({ departments = [] }) {
           <form onSubmit={handleCreateOfficer} className="bg-white rounded-xl border border-slate-300 p-5 space-y-4 shadow-xs">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-200 pb-2">
               <UserPlus size={16} className="text-emerald-700" />
-              <span>Create Officer Account</span>
+              <span>{t('createOfficerTitle')}</span>
             </h3>
             <div>
               <label htmlFor="admin-off-name" className="block text-xs font-bold text-slate-700 mb-1">Officer Full Name</label>
@@ -846,7 +846,7 @@ export default function AdminDashboard({ departments = [] }) {
               disabled={creatingOfficer}
               className="w-full min-h-[44px] py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white rounded-lg text-xs font-bold cursor-pointer"
             >
-              {creatingOfficer ? 'Provisioning...' : 'Provision Officer'}
+              {creatingOfficer ? 'Provisioning...' : t('provisionOfficerBtn')}
             </button>
           </form>
 

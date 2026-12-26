@@ -283,6 +283,11 @@ with database.SessionLocal() as db:
                         det_btn.click()
                 page.wait_for_timeout(500)
                 capture(page, "officer_ticket_detail", vp_name, errs)
+                # Verify Back arrow cleanly closes dossier and does not reopen
+                back_btn = page.get_by_role("button", name="Back to queue")
+                back_btn.click()
+                page.wait_for_timeout(700)
+                assert "Case Dossier" not in page.inner_text("body"), f"Back arrow failed to close dossier at {vp_name}"
                 ctx.close()
 
                 # 4. Admin Screens
@@ -366,6 +371,14 @@ with database.SessionLocal() as db:
                 page.wait_for_timeout(900)
 
                 # Guided File flow (Step 1 -> 2 -> 3 -> Submit)
+                # Quick verification that switching language updates entire page (MR/HI/EN)
+                mr_nav = page.get_by_role("button", name="Switch interface language to Marathi")
+                if mr_nav.count() > 0 and mr_nav.first.is_visible():
+                    mr_nav.first.click()
+                    page.wait_for_timeout(150)
+                    assert "तक्रार नोंदवा" in page.inner_text("body")
+                    switch_english(page)
+                    page.wait_for_timeout(150)
                 page.get_by_role("button", name="File a Complaint").first.click()
                 page.wait_for_timeout(300)
                 page.locator("textarea").first.fill(f"Damaged culvert Slab and sunken road shoulder near Mukhed College Gate {suffix}")
@@ -441,7 +454,8 @@ with database.SessionLocal() as db:
                 fix_btn = page.get_by_role("button", name="Mark as Fixed").first
                 if fix_btn.count() == 0:
                     fix_btn = page.get_by_role("button", name="Mark Fixed").first
-                was_ai_closed = "AI-closed" in page.inner_text("body")
+                body_snap = page.inner_text("body")
+                was_ai_closed = ("awaiting citizen confirmation" in body_snap) or ("Proposed Resolved" in body_snap)
                 if fix_btn.count() > 0:
                     fix_btn.scroll_into_view_if_needed()
                     fix_btn.click()

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ShieldAlert, AlertTriangle, Users, RefreshCw, CheckCircle, CheckCircle2, Eye,
   X, ChevronRight, ChevronDown, Layers, Lock, UserCheck, Sparkles,
@@ -202,7 +202,7 @@ export function TicketReportCard({
   onRejectSpam,
   onAddNote,
 }) {
-  const { notify, confirmAction } = useUi();
+  const { t, notify, confirmAction } = useUi();
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [showAiEvidence, setShowAiEvidence] = useState(false);
   const [addingNote, setAddingNote] = useState(false);
@@ -392,26 +392,25 @@ export function TicketReportCard({
         <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
+              type="button"
               onClick={onBack}
-              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer"
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-950 transition-colors cursor-pointer"
               title="Back to queue"
               aria-label="Back to queue"
             >
-              <ArrowLeft size={16} />
+              <ArrowLeft size={18} />
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-mono font-bold text-slate-900 text-base tracking-tight">{ticket.grievance_id}</span>
-                <span className="text-xs text-slate-400">·</span>
-                <span className="text-xs font-medium text-slate-500">Case Dossier</span>
+                <span className="font-mono font-bold text-slate-950 text-lg tracking-tight">{ticket.grievance_id}</span>
                 {isProtected && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold">
-                    <Lock size={11} /> Protected / Masked
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-300 text-xs font-bold">
+                    <Lock size={12} /> Protected
                   </span>
                 )}
               </div>
-              <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5 officer-tabular">
-                <Calendar size={12} />
+              <div className="text-sm text-slate-800 flex items-center gap-2 mt-0.5 officer-tabular">
+                <Calendar size={14} className="text-slate-700" />
                 <span>Submitted {ticket.submission_date}</span>
               </div>
             </div>
@@ -419,35 +418,24 @@ export function TicketReportCard({
 
           <div className="flex items-center gap-2 flex-wrap">
             <LangBadge lang={lang} />
-            <StarsBadge stars={ticket.stars} />
             <SlaDaysBadge ticket={ticket} />
-            {openInfoCount > 0 && (
-              <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                Awaiting citizen
-              </span>
-            )}
-            {ticket.ai_auto_closed && (
-              <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-teal-50 text-teal-700 border border-teal-200">
-                AI-closed
-              </span>
-            )}
             <StatusBadge status={ticket.status} />
             <PriorityBadge priority={ticket.priority} />
             <button
               type="button"
               onClick={() => setShowReceiptModal(true)}
-              className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-sm font-semibold transition cursor-pointer"
             >
-              <FileText size={13} />
-              <span>Receipt & QR</span>
+              <FileText size={15} />
+              <span>{t('receiptQr')}</span>
             </button>
           </div>
         </div>
         {/* Administrative Action Bar */}
         {(onResolve || onReassign || onAudit || onStatusChange || onReleaseSpam || onRejectSpam) && (
-          <div className="px-4 sm:px-6 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              Officer Actions {isSensitive ? '· Human decision required' : ''}
+          <div className="px-4 sm:px-6 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+            <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              Actions {isSensitive ? '· Human decision required' : ''}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               {onStatusChange && ticket.status !== 'In Progress' && !isTicketResolved(ticket) && (
@@ -463,27 +451,27 @@ export function TicketReportCard({
                 <button
                   type="button"
                   onClick={() => onResolve(ticket)}
-                  className="min-h-[44px] px-3.5 py-2 text-xs bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition shadow-2xs"
+                  className="min-h-[44px] px-3.5 py-2 text-sm bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition shadow-2xs"
                 >
-                  <CheckCircle size={14} /> Mark as Fixed
+                  <CheckCircle size={15} /> {t('markAsFixed')}
                 </button>
               )}
               {onReassign && (
                 <button
                   type="button"
                   onClick={() => onReassign(ticket)}
-                  className="min-h-[44px] px-3.5 py-2 text-xs bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                  className="min-h-[44px] px-3.5 py-2 text-sm bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition"
                 >
-                  <UserCheck size={14} /> Reassign
+                  <UserCheck size={15} /> {t('reassign')}
                 </button>
               )}
               <button
                 type="button"
                 disabled={addingNote}
                 onClick={handleInternalAddNote}
-                className="min-h-[44px] px-3.5 py-2 text-xs bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-700 border border-slate-300 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                className="min-h-[44px] px-3.5 py-2 text-sm bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-900 border border-slate-300 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition"
               >
-                <MessageSquare size={14} /> {addingNote ? 'Saving...' : 'Add Update Note'}
+                <MessageSquare size={15} /> {addingNote ? 'Saving...' : t('addUpdateNote')}
               </button>
               {onConfirmGroup && ticket.suggested_incident_id && !ticket.incident_group_id && (
                 <button
@@ -516,9 +504,9 @@ export function TicketReportCard({
                 <button
                   type="button"
                   onClick={() => onAudit(ticket.grievance_id)}
-                  className="min-h-[44px] px-3.5 py-2 text-xs bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                  className="min-h-[44px] px-3.5 py-2 text-sm bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition"
                 >
-                  <Eye size={14} /> Audit Trail
+                  <Eye size={15} /> {t('auditTrail')}
                 </button>
               )}
               <button
@@ -530,9 +518,9 @@ export function TicketReportCard({
                   }
                   setShowInfoReqForm(v => !v);
                 }}
-                className="min-h-[44px] px-3.5 py-2 text-xs bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                className="min-h-[44px] px-3.5 py-2 text-sm bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition"
               >
-                <MessageSquare size={14} /> Request Info
+                <MessageSquare size={15} /> {t('requestInfo')}
               </button>
             </div>
           </div>
@@ -581,32 +569,32 @@ export function TicketReportCard({
         )}
 
         {/* Two-Column Core Dossier */}
-        <div className="p-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Citizen & Deadline Metadata */}
           <div className="space-y-3">
-            <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-              <User size={14} className="text-blue-700" /> Citizen & Deadline Summary
+            <h3 className="text-sm font-bold text-slate-950 uppercase tracking-wide flex items-center gap-2">
+              <User size={16} className="text-blue-700" /> {t('citizenDeadlineHeading')}
             </h3>
-            <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-sm">
               <div className="grid grid-cols-3 gap-2">
-                <span className="text-slate-500 font-medium">Citizen Name</span>
-                <span className="col-span-2 font-bold text-slate-900 text-sm">
+                <span className="text-slate-700 font-semibold">Citizen Name</span>
+                <span className="col-span-2 font-bold text-slate-950 text-base">
                   {isProtected ? '[ANONYMOUS_CITIZEN]' : (ticket.citizen_name || `Citizen (${ticket.grievance_id?.slice(-4) || 'DEMO'})`)}
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2">
-                <span className="text-slate-500 font-medium">Contact</span>
-                <span className="col-span-2 font-semibold text-slate-800 officer-tabular">
+                <span className="text-slate-700 font-semibold">Contact</span>
+                <span className="col-span-2 font-bold text-slate-950 officer-tabular">
                   {isProtected ? '[CONFIDENTIAL_PROTECTED]' : (ticket.citizen_contact || 'Not provided')}
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2">
-                <span className="text-slate-500 font-medium">Jurisdiction</span>
-                <span className="col-span-2 font-medium text-slate-800">{locationDisplay}</span>
+                <span className="text-slate-700 font-semibold">Jurisdiction</span>
+                <span className="col-span-2 font-semibold text-slate-950">{locationDisplay}</span>
               </div>
               <div className="grid grid-cols-3 gap-2">
-                <span className="text-slate-500 font-medium">SLA Deadline</span>
-                <span className="col-span-2 font-semibold text-slate-900 officer-tabular flex flex-wrap items-center gap-2">
+                <span className="text-slate-700 font-semibold">SLA Deadline</span>
+                <span className="col-span-2 font-bold text-slate-950 officer-tabular flex flex-wrap items-center gap-2">
                   <span>{ticket.sla_due_date || 'Standard Target SLA'}</span>
                   <SlaDaysBadge ticket={ticket} />
                 </span>
@@ -617,46 +605,33 @@ export function TicketReportCard({
                   <button
                     type="button"
                     onClick={() => onViewLocation && onViewLocation(ticket)}
-                    className="min-h-[44px] text-blue-700 hover:text-blue-900 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer text-left"
+                    className="min-h-[44px] text-blue-800 hover:text-blue-950 font-bold text-sm inline-flex items-center gap-1.5 cursor-pointer text-left"
                     title="Click to view detailed location name & interactive map"
                   >
-                    <MapPin size={13} className="text-rose-600 flex-shrink-0" />
+                    <MapPin size={15} className="text-rose-600 flex-shrink-0" />
                     <span className="underline">{resolveLocationName(ticket)}</span>
-                    <span className="text-slate-500 font-mono text-[11px] no-underline">
-                      ({Number(ticket.gps_latitude).toFixed(4)}, {Number(ticket.gps_longitude).toFixed(4)})
-                    </span>
-                    <ExternalLink size={11} />
+                    <ExternalLink size={13} />
                   </button>
                 </div>
               )}
 
-              {(ticket.sla_breach_risk || ticket.is_overdue || ticket.sla_alert_tier || ticket.sla_premortem_explanation) && (
-                <div className={`p-3 rounded-lg border text-xs space-y-1 ${
+              {(ticket.sla_breach_risk || ticket.is_overdue || ticket.sla_alert_tier) && (
+                <div className={`px-3 py-2.5 rounded-lg border text-sm font-bold flex items-center justify-between gap-2 ${
                   ticket.sla_breach_risk || ticket.is_overdue || ticket.sla_alert_tier === 'RED'
-                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                    ? 'bg-rose-50 border-rose-200 text-rose-950'
                     : ticket.sla_alert_tier === 'ORANGE'
-                      ? 'bg-amber-50 border-amber-200 text-amber-900'
-                      : 'bg-white border-slate-200 text-slate-700'
+                      ? 'bg-amber-50 border-amber-200 text-amber-950'
+                      : 'bg-white border-slate-200 text-slate-950'
                 }`}>
-                  <div className="font-bold flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="flex items-center gap-1.5">
-                      <AlertTriangle size={13} />
-                      <span>
-                        SLA Risk: {ticket.is_overdue ? 'OVERDUE' : (ticket.sla_alert_tier || (ticket.sla_breach_risk ? 'ELEVATED' : 'NORMAL'))}
-                        {ticket.sla_risk_score !== null && ticket.sla_risk_score !== undefined
-                          ? ` (${(Number(ticket.sla_risk_score) * 100).toFixed(1)}%)`
-                          : ''}
-                      </span>
+                  <span className="flex items-center gap-2">
+                    <AlertTriangle size={15} />
+                    <span>
+                      SLA Risk: {ticket.is_overdue ? 'OVERDUE' : (ticket.sla_alert_tier || (ticket.sla_breach_risk ? 'ELEVATED' : 'NORMAL'))}
+                      {ticket.sla_risk_score !== null && ticket.sla_risk_score !== undefined
+                        ? ` (${(Number(ticket.sla_risk_score) * 100).toFixed(0)}%)`
+                        : ''}
                     </span>
-                    {ticket.sla_sample_size !== null && ticket.sla_sample_size !== undefined && (
-                      <span className="font-mono text-[11px] opacity-75">
-                        n={ticket.sla_sample_size} · {ticket.sla_fallback_level || 'L3_category'}
-                      </span>
-                    )}
-                  </div>
-                  {ticket.sla_premortem_explanation && (
-                    <p className="text-[11px] leading-relaxed">{ticket.sla_premortem_explanation}</p>
-                  )}
+                  </span>
                 </div>
               )}
             </div>
@@ -664,35 +639,35 @@ export function TicketReportCard({
 
           {/* Case Classification & Department Summary */}
           <div className="space-y-3">
-            <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-              <FileText size={14} className="text-blue-700" /> Summary & Assignment
+            <h3 className="text-sm font-bold text-slate-950 uppercase tracking-wide flex items-center gap-2">
+              <FileText size={16} className="text-blue-700" /> {t('summaryAssignmentHeading')}
             </h3>
-            <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-sm">
               <div>
-                <span className="text-slate-500 block text-[11px]">Category & Subcategory</span>
-                <span className="font-bold text-slate-900 text-sm">
+                <span className="text-slate-700 font-semibold block text-xs">Category &amp; Subcategory</span>
+                <span className="font-bold text-slate-950 text-base">
                   {ticket.category} → {ticket.subcategory}
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 block text-[11px]">Assigned Department</span>
-                <span className="font-semibold text-slate-800">{deptDisplay}</span>
+                <span className="text-slate-700 font-semibold block text-xs">Assigned Department</span>
+                <span className="font-bold text-slate-950">{deptDisplay}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-4 pt-1">
                 <div>
-                  <span className="text-slate-500 block text-[11px]">Current Status</span>
+                  <span className="text-slate-700 font-semibold block text-xs">Status</span>
                   <div className="mt-1"><StatusBadge status={ticket.status} /></div>
                 </div>
                 <div>
-                  <span className="text-slate-500 block text-[11px]">Priority</span>
+                  <span className="text-slate-700 font-semibold block text-xs">Priority</span>
                   <div className="mt-1"><PriorityBadge priority={ticket.priority} /></div>
                 </div>
               </div>
               {ticket.incident_group_id && (
                 <div>
-                  <span className="text-slate-500 block text-[11px]">Incident Cluster</span>
-                  <span className="inline-flex items-center gap-1.5 mt-1 font-mono font-semibold text-blue-800 text-xs bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200">
-                    <Layers size={12} /> {ticket.incident_group_id}
+                  <span className="text-slate-700 font-semibold block text-xs">Incident Cluster</span>
+                  <span className="inline-flex items-center gap-1.5 mt-1 font-mono font-bold text-blue-900 text-sm bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200">
+                    <Layers size={14} /> {ticket.incident_group_id}
                   </span>
                 </div>
               )}
@@ -700,79 +675,57 @@ export function TicketReportCard({
           </div>
 
           {/* Collapsed-by-Default AI Evidence & Routing Rationale Section */}
-          <div className="lg:col-span-2 bg-slate-50/70 border border-slate-200 rounded-xl overflow-hidden">
+          <div className="lg:col-span-2 bg-slate-50 border border-slate-200 rounded-xl overflow-hidden">
             <button
               type="button"
               aria-expanded={showAiEvidence}
               onClick={() => setShowAiEvidence(v => !v)}
-              className="w-full min-h-[48px] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition cursor-pointer"
+              className="w-full min-h-[48px] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-slate-100/80 transition cursor-pointer"
             >
-              <div className="flex items-center gap-2 min-w-0">
-                <Building2 size={15} className="text-blue-700 flex-shrink-0" />
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Building2 size={16} className="text-blue-700 flex-shrink-0" />
                 <div>
-                  <div className="text-xs font-bold text-slate-900">
-                    AI Evidence & Routing Rationale
+                  <div className="text-sm font-bold text-slate-950">
+                    {t('aiEvidenceHeading')}
                   </div>
-                  <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2">
-                    <span>Category: {ticket.category} → {ticket.subcategory}</span>
-                    <span>·</span>
+                  <div className="text-xs font-medium text-slate-700 flex flex-wrap items-center gap-2">
                     <span>Confidence: {confidencePct}</span>
                     <span>·</span>
                     <span>Gate: {ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' ? 'Officer Review' : (ticket.policy_gate_status || 'Automated')}</span>
                   </div>
                 </div>
               </div>
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700">
-                {showAiEvidence ? 'Hide AI Evidence' : 'Inspect AI Evidence'}
-                <ChevronDown size={14} className={`transition-transform ${showAiEvidence ? 'rotate-180' : ''}`} />
+              <span className="inline-flex items-center gap-1 text-sm font-bold text-blue-800">
+                {showAiEvidence ? t('hideAiEvidence') : t('inspectAiEvidence')}
+                <ChevronDown size={15} className={`transition-transform ${showAiEvidence ? 'rotate-180' : ''}`} />
               </span>
             </button>
 
             {showAiEvidence && (
               <div className="p-4 border-t border-slate-200 bg-white space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs bg-slate-50 border border-slate-200 rounded-xl p-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm bg-slate-50 border border-slate-200 rounded-xl p-4">
                   <div>
-                    <span className="text-slate-500 block text-[11px]">Category & Subcategory</span>
-                    <span className="font-bold text-slate-900 text-sm">
-                      {ticket.category} → {ticket.subcategory}
-                      {ticket.category_id ? ` (${ticket.category_id})` : ''}
-                    </span>
+                    <span className="text-slate-700 font-semibold block text-xs">Policy Gate</span>
+                    <span className="font-bold text-slate-950">{ticket.policy_gate_status || 'Automated Route'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-500 block text-[11px]">Assigned Department</span>
-                    <span className="font-semibold text-slate-800">{deptDisplay}</span>
+                    <span className="text-slate-700 font-semibold block text-xs">AI Confidence</span>
+                    <span className="font-bold text-slate-950 officer-tabular">{confidencePct}</span>
                   </div>
-                  <div>
-                    <span className="text-slate-500 block text-[11px]">Policy Gate</span>
-                    <span className={`inline-block mt-0.5 px-2.5 py-0.5 rounded-md text-[11px] font-semibold border ${
-                      ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED'
-                        ? 'bg-amber-50 text-amber-800 border-amber-200'
-                        : 'bg-white text-slate-700 border-slate-200'
-                    }`}>
-                      {ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' ? 'Officer Review Mandated' : (ticket.policy_gate_status || 'Automated Route')}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block text-[11px]">AI Confidence</span>
-                    <span className="inline-block mt-0.5 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-blue-50 text-blue-800 border border-blue-200 officer-tabular">
-                      {confidencePct}
-                    </span>
-                  </div>
-                  {ticket.policy_gate_reason && (
+                  {ticket.sla_premortem_explanation && (
                     <div className="md:col-span-2">
-                      <span className="text-slate-500 block text-[11px] mb-1">Reason for Routing Decision</span>
-                      <p className="text-xs text-slate-700 leading-relaxed bg-white border border-slate-200 rounded-lg p-2.5">
-                        {ticket.policy_gate_reason}
+                      <span className="text-slate-700 font-semibold block text-xs mb-1">SLA Risk Pre-Mortem</span>
+                      <p className="text-sm text-slate-950 leading-relaxed bg-white border border-slate-200 rounded-lg p-3">
+                        {ticket.sla_premortem_explanation}
                       </p>
                     </div>
                   )}
-                  {(ticket.incident_group_id || ticket.suggested_incident_id) && (
+                  {ticket.policy_gate_reason && (
                     <div className="md:col-span-2">
-                      <span className="text-slate-500 block text-[11px]">Incident Cluster</span>
-                      <span className="inline-flex items-center gap-1.5 mt-0.5 font-mono font-semibold text-blue-800 text-xs bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200">
-                        <Layers size={12} />
-                        {ticket.incident_group_id || `Suggested: ${ticket.suggested_incident_id}`}
-                      </span>
+                      <span className="text-slate-700 font-semibold block text-xs mb-1">Reason for Routing Decision</span>
+                      <p className="text-sm text-slate-950 leading-relaxed bg-white border border-slate-200 rounded-lg p-3">
+                        {ticket.policy_gate_reason}
+                      </p>
                     </div>
                   )}
                 </div>
@@ -784,44 +737,34 @@ export function TicketReportCard({
           </div>
 
           {/* Citizen Submission & Translation */}
-          <div className="lg:col-span-2 space-y-2.5">
-            <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-              <MessageSquare size={14} className="text-blue-700" />
-              <span>Citizen Submission ({cfg.label} · {String(lang).toUpperCase()})</span>
+          <div className="lg:col-span-2 space-y-3">
+            <h3 className="text-sm font-bold text-slate-950 uppercase tracking-wide flex items-center gap-2">
+              <MessageSquare size={16} className="text-blue-700" />
+              <span>{t('citizenSubmissionHeading')} ({cfg.label})</span>
             </h3>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-sm text-slate-900 leading-relaxed">
-                <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1">
-                  Original Verbatim Text
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="bg-slate-50 border border-slate-300 rounded-xl p-4 text-slate-950 leading-relaxed">
+                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1.5">
+                  {t('originalTextLabel')} ({cfg.label})
                 </span>
-                <p className="font-medium">"{origText || ticket.complaint_text || 'No text provided'}"</p>
+                <p className="text-base font-semibold text-slate-950">"{origText || ticket.complaint_text || 'No text provided'}"</p>
               </div>
-              <div className="bg-blue-50/40 border border-blue-200/80 rounded-xl p-4 text-sm text-slate-900 leading-relaxed">
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="text-[11px] font-semibold text-slate-600 uppercase tracking-wider">English Normalization</span>
+              <div className="bg-blue-50/50 border border-blue-200 rounded-xl p-4 text-slate-950 leading-relaxed">
+                <div className="flex items-center gap-2 mb-1.5">
+                  <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">{t('englishTranslationLabel')}</span>
                   {isTranslated && (
-                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-semibold">
+                    <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold">
                       AI-translated
                     </span>
                   )}
                 </div>
-                <p className="text-xs sm:text-sm font-medium">"{ticket.complaint_text || 'No text provided'}"</p>
+                <p className="text-base font-medium text-slate-950">"{ticket.complaint_text || 'No text provided'}"</p>
               </div>
             </div>
 
-            {ticket.ai_summary && (
-              <div className="bg-white border border-slate-200 rounded-xl p-3.5 text-xs text-slate-700 leading-relaxed flex items-start gap-2">
-                <FileText size={14} className="text-blue-700 flex-shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold text-slate-900">Standardized Summary: </span>
-                  {ticket.ai_summary}
-                </div>
-              </div>
-            )}
-
             {ticket.resolution_text && (
-              <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5 text-xs text-emerald-950 leading-relaxed">
-                <span className="font-bold text-emerald-900 block mb-0.5">
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 text-sm text-slate-950 leading-relaxed">
+                <span className="font-bold text-emerald-950 block mb-1">
                   Resolution Note ({ticket.resolution_actor || 'SYSTEM'}):
                 </span>
                 {ticket.resolution_text}
@@ -829,10 +772,10 @@ export function TicketReportCard({
             )}
 
             {ticket.latest_citizen_update_summary && (
-              <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3.5 text-xs text-blue-950 leading-relaxed flex items-start gap-2">
-                <Bell size={14} className="text-blue-700 flex-shrink-0 mt-0.5" />
+              <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-4 text-sm text-slate-950 leading-relaxed flex items-start gap-2">
+                <Bell size={16} className="text-blue-700 flex-shrink-0 mt-0.5" />
                 <div>
-                  <span className="font-bold text-blue-900 block mb-0.5">
+                  <span className="font-bold text-blue-950 block mb-0.5">
                     Latest Citizen Activity {ticket.latest_citizen_update_at ? `(${ticket.latest_citizen_update_at})` : ''}
                   </span>
                   <span>{ticket.latest_citizen_update_summary}</span>
@@ -933,16 +876,16 @@ export function TicketReportCard({
               onClick={() => onResolve(ticket)}
               className="flex-1 min-h-[44px] px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <CheckCircle size={14} /> Mark Fixed
+              <CheckCircle size={14} /> {t('markFixedShort')}
             </button>
           )}
           {onReassign && (
             <button
               type="button"
               onClick={() => onReassign(ticket)}
-              className="flex-1 min-h-[44px] px-3 py-2 bg-white border border-slate-300 text-slate-800 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              className="flex-1 min-h-[44px] px-3 py-2 bg-white border border-slate-300 text-slate-900 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <UserCheck size={14} /> Reassign
+              <UserCheck size={14} /> {t('reassign')}
             </button>
           )}
           <button
@@ -951,7 +894,7 @@ export function TicketReportCard({
             onClick={handleInternalAddNote}
             className="min-h-[44px] px-3 py-2 bg-slate-900 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
           >
-            <MessageSquare size={14} /> Note
+            <MessageSquare size={14} /> {t('noteShort')}
           </button>
         </div>
       )}
@@ -1453,39 +1396,21 @@ function TicketCard({
       className={`bg-white border border-slate-200 rounded-lg overflow-hidden transition-colors ${onSelectTicket ? 'cursor-pointer hover:border-slate-300' : ''}`}
     >
       {/* SECTION 1: CITIZEN INFORMATION */}
-      <header className="px-5 pt-3.5 pb-2.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+      <header className="px-5 pt-4 pb-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-[16px] font-semibold tracking-[-0.01em] text-slate-900 leading-tight">
+            <h3 className="text-base font-bold tracking-[-0.01em] text-slate-950 leading-tight">
               {citizenDisplayName}
             </h3>
-            <span className="font-mono text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded">
+            <span className="font-mono text-xs font-bold text-slate-900 bg-slate-100 border border-slate-300 px-2 py-0.5 rounded">
               {ticket.grievance_id}
             </span>
-            {(ticket.open_info_requests_count || 0) > 0 && (
-              <span className="px-2 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-800 text-[11px] font-medium">
-                Awaiting citizen
-              </span>
-            )}
-            {ticket.latest_citizen_update_summary && (
-              <span
-                title={ticket.latest_citizen_update_summary}
-                className="px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-blue-800 text-[11px] font-medium"
-              >
-                Citizen updated
-              </span>
-            )}
-            {ticket.ai_auto_closed && (
-              <span className="px-2 py-0.5 rounded border border-teal-200 bg-teal-50 text-teal-800 text-[11px] font-medium">
-                AI-closed
-              </span>
-            )}
           </div>
           {metaParts.length > 0 && (
-            <p className="mt-1 text-[12px] text-slate-600 leading-snug officer-tabular">
+            <p className="mt-1 text-sm text-slate-800 leading-snug officer-tabular">
               {metaParts.map((part, idx) => (
                 <React.Fragment key={`${part}-${idx}`}>
-                  {idx > 0 && <span className="text-slate-300 mx-1.5">•</span>}
+                  {idx > 0 && <span className="text-slate-400 mx-1.5">•</span>}
                   <span>{part}</span>
                 </React.Fragment>
               ))}
@@ -1494,27 +1419,27 @@ function TicketCard({
         </div>
 
         <div className="flex items-center gap-2 flex-shrink-0 pt-0.5">
-          <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border text-[11.5px] font-medium ${statusStyle.chip}`}>
+          <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border text-xs font-semibold ${statusStyle.chip}`}>
             <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`} aria-hidden="true" />
             <span>{currentStatus}</span>
           </span>
-          <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold uppercase tracking-wide ${priorityStyle.chip}`}>
+          <span className={`px-2 py-0.5 rounded border text-xs font-bold uppercase tracking-wide ${priorityStyle.chip}`}>
             {priorityUpper}
           </span>
         </div>
       </header>
 
       {/* SECTIONS 2 & 3: ORIGINAL COMPLAINT + ENGLISH TRANSLATION */}
-      <div className="px-5 space-y-2">
+      <div className="px-5 space-y-2.5">
         {/* SECTION 2: ORIGINAL COMPLAINT (Primary Visual Focus) */}
-        <section className="bg-slate-50/90 border border-slate-200/80 border-l-[3px] border-l-blue-700 rounded-md px-4 py-3">
-          <div className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-500 flex items-center gap-1.5">
+        <section className="bg-slate-50 border border-slate-300 border-l-[3px] border-l-blue-700 rounded-md px-4 py-3">
+          <div className="text-xs font-bold uppercase tracking-[0.06em] text-slate-800 flex items-center gap-1.5">
             <span>ORIGINAL COMPLAINT</span>
-            <span className="text-slate-300">|</span>
+            <span className="text-slate-400">|</span>
             <span className="text-blue-800">{langLabel.toUpperCase()}</span>
           </div>
           <p
-            className="mt-1.5 text-[15px] leading-[1.65] text-slate-950 font-normal whitespace-pre-wrap"
+            className="mt-1.5 text-base leading-[1.6] text-slate-950 font-medium whitespace-pre-wrap"
             style={{ fontFamily: "'Noto Sans Devanagari', 'Nirmala UI', 'Mangal', system-ui, -apple-system, sans-serif" }}
           >
             {originalSubmission}
@@ -1523,28 +1448,28 @@ function TicketCard({
 
         {/* SECTION 3: ENGLISH TRANSLATION */}
         {isEnglishOriginal ? (
-          <section className="px-1 py-0.5 text-[11px] text-slate-500 flex items-center gap-1.5">
-            <span className="font-semibold uppercase tracking-[0.06em] text-slate-500">ENGLISH TRANSLATION</span>
-            <span className="text-slate-300">|</span>
-            <span>Submitted in English — no translation needed</span>
+          <section className="px-1 py-0.5 text-xs text-slate-700 flex items-center gap-1.5">
+            <span className="font-bold uppercase tracking-[0.05em] text-slate-700">ENGLISH TRANSLATION</span>
+            <span className="text-slate-400">|</span>
+            <span>Submitted in English</span>
           </section>
         ) : (
-          <section className="bg-[#fafbfd] border border-slate-200/75 rounded-md px-4 py-2.5">
-            <div className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-slate-500 flex items-center gap-1.5">
+          <section className="bg-white border border-slate-300 rounded-md px-4 py-2.5">
+            <div className="text-xs font-bold uppercase tracking-[0.06em] text-slate-800 flex items-center gap-1.5">
               <span>ENGLISH TRANSLATION</span>
               {hasValidTranslation && (
                 <>
-                  <span className="text-slate-300">|</span>
-                  <span className="text-slate-500">AI-GENERATED</span>
+                  <span className="text-slate-400">|</span>
+                  <span className="text-slate-700">AI-GENERATED</span>
                 </>
               )}
             </div>
             {hasValidTranslation ? (
-              <p className="mt-1 text-[13.5px] leading-[1.55] text-slate-800 whitespace-pre-wrap">
+              <p className="mt-1 text-[15px] leading-[1.55] text-slate-950 whitespace-pre-wrap">
                 {engText}
               </p>
             ) : (
-              <p className="mt-1 text-xs italic text-slate-500">
+              <p className="mt-1 text-sm italic text-slate-700">
                 English translation unavailable.
               </p>
             )}
@@ -1553,67 +1478,49 @@ function TicketCard({
       </div>
 
       {/* SECTION 4: ADMINISTRATIVE DETAILS (Balanced Two-Column Information Grid) */}
-      <section className="px-5 pt-3 pb-2.5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2">
+      <section className="px-5 pt-3 pb-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2.5">
           <div>
-            <div className="text-[10.5px] font-medium uppercase tracking-[0.05em] text-slate-400">
+            <div className="text-xs font-semibold uppercase tracking-[0.04em] text-slate-700">
               Complaint Category
             </div>
-            <div className="mt-0.5 text-[13px] font-medium text-slate-900">
+            <div className="mt-0.5 text-sm font-semibold text-slate-950">
               {ticket.category || 'General'}{ticket.subcategory ? ` (${ticket.subcategory})` : ''}
             </div>
           </div>
 
           <div>
-            <div className="text-[10.5px] font-medium uppercase tracking-[0.05em] text-slate-400">
+            <div className="text-xs font-semibold uppercase tracking-[0.04em] text-slate-700">
               Responsible Department
             </div>
-            <div className="mt-0.5 text-[13px] font-medium text-slate-900">
+            <div className="mt-0.5 text-sm font-semibold text-slate-950">
               {deptName}
             </div>
           </div>
 
           <div className="sm:col-span-2">
-            <div className="text-[10.5px] font-medium uppercase tracking-[0.05em] text-slate-400">
+            <div className="text-xs font-semibold uppercase tracking-[0.04em] text-slate-700">
               Incident Location
             </div>
-            <div className="mt-0.5 text-[13px] font-medium text-slate-900">
+            <div className="mt-0.5 text-sm font-semibold text-slate-950">
               {locationDisplay}
             </div>
           </div>
 
           <div>
-            <div className="text-[10.5px] font-medium uppercase tracking-[0.05em] text-slate-400">
-              Current Status
-            </div>
-            <div className={`mt-0.5 text-[13px] font-medium ${statusStyle.text}`}>
-              {currentStatus}
-            </div>
-          </div>
-
-          <div>
-            <div className="text-[10.5px] font-medium uppercase tracking-[0.05em] text-slate-400">
-              Priority
-            </div>
-            <div className={`mt-0.5 text-[13px] font-semibold ${priorityStyle.text}`}>
-              {priorityUpper}
-            </div>
-          </div>
-
-          <div>
-            <div className="text-[10.5px] font-medium uppercase tracking-[0.05em] text-slate-400">
+            <div className="text-xs font-semibold uppercase tracking-[0.04em] text-slate-700">
               SLA Deadline
             </div>
-            <div className="mt-0.5 text-[13px] font-medium text-slate-900 officer-tabular">
+            <div className="mt-0.5 text-sm font-semibold text-slate-950 officer-tabular">
               {slaDeadlineText}
             </div>
           </div>
 
           <div>
-            <div className="text-[10.5px] font-medium uppercase tracking-[0.05em] text-slate-400">
+            <div className="text-xs font-semibold uppercase tracking-[0.04em] text-slate-700">
               SLA Risk
             </div>
-            <div className={`mt-0.5 text-[13px] font-semibold officer-tabular ${slaRiskTone}`}>
+            <div className={`mt-0.5 text-sm font-bold officer-tabular ${slaRiskTone}`}>
               {slaRiskText}
             </div>
           </div>
@@ -1621,17 +1528,17 @@ function TicketCard({
       </section>
 
       {/* SECTION 5: ADDITIONAL INFORMATION */}
-      <section className="px-5 py-2 border-t border-slate-100" onClick={(e) => e.stopPropagation()}>
+      <section className="px-5 py-2 border-t border-slate-200" onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
           onClick={() => setShowAdditional(prev => !prev)}
           aria-expanded={showAdditional}
-          className="w-full flex items-center justify-between py-0.5 text-left text-xs font-medium text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+          className="w-full min-h-[44px] flex items-center justify-between py-1 text-left text-sm font-semibold text-slate-800 hover:text-slate-950 transition-colors cursor-pointer"
         >
           <span>Additional Information</span>
           <ChevronDown
-            size={14}
-            className={`text-slate-400 transition-transform duration-150 ${showAdditional ? 'rotate-180' : ''}`}
+            size={15}
+            className={`text-slate-700 transition-transform duration-150 ${showAdditional ? 'rotate-180' : ''}`}
           />
         </button>
 
@@ -1877,6 +1784,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const [detailTargetId, setDetailTargetId]             = useState(null);
   const [detailLoading, setDetailLoading]               = useState(false);
   const [detailError, setDetailError]                   = useState(null);
+  const activeDetailIdRef                               = useRef(null);
 
   // Audit Drawer
   const [showAuditDrawer, setShowAuditDrawer]   = useState(false);
@@ -1917,11 +1825,13 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const openTicketDetail = async (ticketOrId) => {
     const gid = typeof ticketOrId === 'string' ? ticketOrId : ticketOrId?.grievance_id;
     if (!gid) {
+      activeDetailIdRef.current = null;
       setDetailError('Missing grievance ID for detail view.');
       setSelectedTicketDetail(null);
       setDetailTargetId('__error__');
       return;
     }
+    activeDetailIdRef.current = gid;
     setDetailTargetId(gid);
     setDetailError(null);
     setDetailLoading(true);
@@ -1932,15 +1842,22 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
     }
     try {
       const fresh = await fetchGrievanceById(gid);
-      setSelectedTicketDetail(fresh);
+      if (activeDetailIdRef.current === gid) {
+        setSelectedTicketDetail(fresh);
+      }
     } catch (err) {
-      setDetailError(err?.message || `Failed to load details for ${gid}.`);
+      if (activeDetailIdRef.current === gid) {
+        setDetailError(err?.message || `Failed to load details for ${gid}.`);
+      }
     } finally {
-      setDetailLoading(false);
+      if (activeDetailIdRef.current === gid) {
+        setDetailLoading(false);
+      }
     }
   };
 
   const closeTicketDetail = () => {
+    activeDetailIdRef.current = null;
     setSelectedTicketDetail(null);
     setDetailTargetId(null);
     setDetailError(null);
@@ -1975,8 +1892,9 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       const list = Array.isArray(data) ? data : [];
       setTickets(list);
       setClustersPreview(Array.isArray(clusterRes?.clusters) ? clusterRes.clusters : []);
-      if (selectedTicketDetail) {
-        const refreshed = list.find(t => t.grievance_id === selectedTicketDetail.grievance_id);
+      const activeGid = activeDetailIdRef.current;
+      if (activeGid) {
+        const refreshed = list.find(t => t.grievance_id === activeGid);
         if (refreshed) setSelectedTicketDetail(refreshed);
       }
     } catch (err) {
@@ -2348,25 +2266,25 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   }, [departments, currentUser]);
 
   const navItems = [
-    { id: 'overview',    label: 'Dashboard',           icon: LayoutDashboard },
-    { id: 'all',         label: 'All Complaints',      icon: FileText,        badge: total },
-    { id: 'similar',     label: 'Incident Clusters',   icon: Layers,          badge: pendingGroupsCount },
-    { id: 'map',         label: 'GIS Hotspot Map',     icon: MapPin },
-    { id: 'actions',     label: 'Action Center',       icon: Zap },
-    { id: 'performance', label: 'Performance',         icon: Trophy },
-    { id: 'backtest',    label: 'SLA Backtest Proof',  icon: Sparkles },
-    { id: 'reports',     label: 'Reports & Audit',     icon: FileBarChart2 },
+    { id: 'overview',    label: t('dashboardTab'),         icon: LayoutDashboard },
+    { id: 'all',         label: t('allComplaintsTab'),     icon: FileText,        badge: total },
+    { id: 'similar',     label: t('incidentClustersTab'),  icon: Layers,          badge: pendingGroupsCount },
+    { id: 'map',         label: t('hotspotMapTab'),        icon: MapPin },
+    { id: 'actions',     label: t('actionCenterTab'),      icon: Zap },
+    { id: 'performance', label: t('performanceTab'),       icon: Trophy },
+    { id: 'backtest',    label: t('backtestTab'),          icon: Sparkles },
+    { id: 'reports',     label: t('reportsAuditTab'),      icon: FileBarChart2 },
   ];
 
   const pageMeta = {
-    overview:    { title: 'Officer Dashboard', sub: 'Situational awareness, urgent triage, and active incident monitoring' },
-    all:         { title: 'All Complaints Queue', sub: 'Filter, inspect, assign, and resolve department grievances' },
-    similar:     { title: 'Consolidated Incident Groups', sub: 'Multilingual duplicate clusters linked without erasing citizen records' },
-    map:         { title: 'GIS Hotspot Map', sub: 'Geospatial distribution and high-density complaint zones across Nanded District' },
-    actions:     { title: 'Autonomous Action Center', sub: 'Departmental webhook dispatches, notifications, and SLA escalation' },
-    performance: { title: 'Performance Dashboard', sub: 'Departmental SLA rankings and Taluka × Category bottleneck matrix' },
-    backtest:    { title: 'SLA Backtest Proof', sub: 'Zero-leakage Day-0 historical validation and risk-tier discrimination' },
-    reports:     { title: 'Reports & Audit Log', sub: 'Weekly AI PDF reports and verifiable governance audit trail' },
+    overview:    { title: t('dashboardTab'), sub: 'Situational awareness, urgent triage, and active incident monitoring' },
+    all:         { title: t('allComplaintsTab'), sub: 'Filter, inspect, assign, and resolve department grievances' },
+    similar:     { title: t('incidentClustersTab'), sub: 'Multilingual duplicate clusters linked without erasing citizen records' },
+    map:         { title: t('hotspotMapTab'), sub: 'Geospatial distribution and high-density complaint zones across Nanded District' },
+    actions:     { title: t('actionCenterTab'), sub: 'Departmental webhook dispatches, notifications, and SLA escalation' },
+    performance: { title: t('performanceTab'), sub: 'Departmental SLA rankings and Taluka × Category bottleneck matrix' },
+    backtest:    { title: t('backtestTab'), sub: 'Zero-leakage Day-0 historical validation and risk-tier discrimination' },
+    reports:     { title: t('reportsAuditTab'), sub: 'Weekly AI PDF reports and verifiable governance audit trail' },
   };
 
   const activeMeta = (selectedTicketDetail || detailTargetId || detailError || detailLoading)
@@ -2390,15 +2308,15 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
             <Landmark size={18} />
           </div>
           <div className="min-w-0">
-            <div className="font-bold text-sm text-slate-900 truncate">Civic Operations</div>
-            <div className="text-[11px] text-slate-500 truncate">Nanded Officer Console</div>
+            <div className="font-bold text-sm text-slate-950 truncate">{t('civicOperations')}</div>
+            <div className="text-xs text-slate-700 truncate">{t('officerConsoleSub')}</div>
           </div>
         </div>
 
         {/* Navigation Links */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          <div className="px-2.5 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Operations Workspace
+          <div className="px-2.5 pb-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+            {t('operationsWorkspace')}
           </div>
           {navItems.map(item => {
             const active = viewTab === item.id && !(selectedTicketDetail || detailTargetId);
@@ -2407,10 +2325,10 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 key={item.id}
                 type="button"
                 onClick={() => switchTab(item.id)}
-                className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-semibold transition cursor-pointer ${
                   active
-                    ? 'bg-blue-50 text-blue-900 border border-blue-200/80'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent'
+                    ? 'bg-blue-50 text-blue-950 border border-blue-200/80'
+                    : 'text-slate-800 hover:bg-slate-50 hover:text-slate-950 border border-transparent'
                 }`}
               >
                 <span className="flex items-center gap-2.5 truncate">
@@ -2445,8 +2363,8 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
             <div className="text-[11px] text-slate-500 truncate mt-0.5">
               {officerDeptName || 'All Departments'}
             </div>
-            <div className="text-[10px] font-semibold text-blue-700 mt-1 flex items-center gap-1">
-              <ShieldCheck size={11} /> View Account Dossier
+            <div className="text-xs font-semibold text-blue-800 mt-1 flex items-center gap-1">
+              <ShieldCheck size={12} /> {t('viewAccountDossier')}
             </div>
           </button>
 
@@ -2454,9 +2372,9 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
             <button
               type="button"
               onClick={onLogout}
-              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition cursor-pointer"
+              className="w-full min-h-[44px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-slate-900 bg-white border border-slate-300 hover:bg-slate-100 transition cursor-pointer"
             >
-              <LogOut size={13} /> Sign Out
+              <LogOut size={14} /> {t('signOut')}
             </button>
           )}
         </div>
@@ -2596,8 +2514,8 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   title="Alerts, SLA Warnings & Citizen Updates"
                   aria-label="Open alerts and notifications"
                 >
-                  <Bell size={14} className={combinedAlerts.length > 0 ? 'text-blue-700' : 'text-slate-500'} />
-                  <span className="hidden md:inline">Alerts</span>
+                  <Bell size={14} className={combinedAlerts.length > 0 ? 'text-blue-700' : 'text-slate-700'} />
+                  <span className="hidden md:inline">{t('alerts')}</span>
                   {combinedAlerts.length > 0 && (
                     <span className="px-1.5 py-0.5 rounded-full bg-blue-700 text-white text-[10px] font-bold leading-none officer-tabular">
                       {combinedAlerts.length}
@@ -2659,18 +2577,18 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 title="Download Weekly PDF Report"
               >
                 {downloadingReport ? <RefreshCw size={13} className="animate-spin" /> : <Download size={13} />}
-                <span className="hidden sm:inline">{downloadingReport ? 'Generating...' : 'Weekly PDF'}</span>
+                <span className="hidden sm:inline">{downloadingReport ? 'Generating...' : t('weeklyPdf')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={loadTickets}
                 aria-label="Refresh tickets"
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 rounded-lg text-sm font-semibold transition cursor-pointer"
                 title="Refresh Data"
               >
-                <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-                <span className="hidden md:inline">Refresh</span>
+                <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+                <span className="hidden md:inline">{t('refresh')}</span>
               </button>
 
               {onLogout && (
@@ -2732,70 +2650,70 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   >
                     Account Dossier
                   </button>
+                    <button
+                      type="button"
+                      onClick={() => switchTab('all')}
+                      className="min-h-[44px] px-3.5 py-2 text-sm font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer inline-flex items-center gap-1"
+                    >
+                      {t('openFullQueue')} <ArrowUpRight size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* 4 KPI Summary Cards */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                   <button
                     type="button"
-                    onClick={() => switchTab('all')}
-                    className="px-3 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer inline-flex items-center gap-1"
+                    onClick={() => { setQueueTab('all'); setPolicyFilter(''); setStatusFilter(''); setPriorityFilter(''); switchTab('all'); }}
+                    className="min-h-[44px] bg-white rounded-xl border border-slate-200 hover:border-blue-300 p-4 text-left transition cursor-pointer shadow-2xs"
                   >
-                    Open Full Queue <ArrowUpRight size={13} />
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                      <span>{t('totalComplaints')}</span>
+                      <FileText size={15} className="text-blue-700" />
+                    </div>
+                    <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{total}</div>
+                    <div className="text-xs text-slate-700 mt-1">{resolvedCount} {t('resolved').toLowerCase()}</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => { setQueueTab('needs_action'); setPolicyFilter(''); switchTab('all'); }}
+                    className="min-h-[44px] bg-white rounded-xl border border-slate-200 hover:border-amber-300 p-4 text-left transition cursor-pointer shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                      <span>{t('needsActionQueue')}</span>
+                      <ShieldAlert size={15} className="text-amber-600" />
+                    </div>
+                    <div className="text-2xl font-extrabold text-amber-800 mt-2 officer-tabular">{queueCounts.needs_action}</div>
+                    <div className="text-xs text-slate-700 mt-1">{humanReview} policy-gated / reopened</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => { setQueueTab('due_soon'); setPolicyFilter(''); switchTab('all'); }}
+                    className="min-h-[44px] bg-white rounded-xl border border-slate-200 hover:border-rose-300 p-4 text-left transition cursor-pointer shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                      <span>{t('dueSoonOverdue')}</span>
+                      <AlertTriangle size={15} className="text-rose-600" />
+                    </div>
+                    <div className="text-2xl font-extrabold text-rose-700 mt-2 officer-tabular">{queueCounts.due_soon}</div>
+                    <div className="text-xs text-slate-700 mt-1">{breachRisk} SLA risk alerts</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => switchTab('similar')}
+                    className="min-h-[44px] bg-white rounded-xl border border-slate-200 hover:border-blue-300 p-4 text-left transition cursor-pointer shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                      <span>{t('incidentClustersTab')}</span>
+                      <Layers size={15} className="text-blue-700" />
+                    </div>
+                    <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{pendingGroupsCount}</div>
+                    <div className="text-xs text-slate-700 mt-1">Grouped civic reports</div>
                   </button>
                 </div>
-              </div>
-
-              {/* 4 KPI Summary Cards */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <button
-                  type="button"
-                  onClick={() => { setQueueTab('all'); setPolicyFilter(''); setStatusFilter(''); setPriorityFilter(''); switchTab('all'); }}
-                  className="min-h-[44px] bg-white rounded-xl border border-slate-200 hover:border-blue-300 p-4 text-left transition cursor-pointer shadow-2xs"
-                >
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-                    <span>Total Complaints</span>
-                    <FileText size={15} className="text-blue-700" />
-                  </div>
-                  <div className="text-2xl font-extrabold text-slate-900 mt-2 officer-tabular">{total}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">{resolvedCount} resolved / awaiting confirmation</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => { setQueueTab('needs_action'); setPolicyFilter(''); switchTab('all'); }}
-                  className="min-h-[44px] bg-white rounded-xl border border-slate-200 hover:border-amber-300 p-4 text-left transition cursor-pointer shadow-2xs"
-                >
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-                    <span>Needs Action Queue</span>
-                    <ShieldAlert size={15} className="text-amber-600" />
-                  </div>
-                  <div className="text-2xl font-extrabold text-amber-700 mt-2 officer-tabular">{queueCounts.needs_action}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">{humanReview} policy-gated, spam, or reopened</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => { setQueueTab('due_soon'); setPolicyFilter(''); switchTab('all'); }}
-                  className="min-h-[44px] bg-white rounded-xl border border-slate-200 hover:border-rose-300 p-4 text-left transition cursor-pointer shadow-2xs"
-                >
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-                    <span>Due Soon / Overdue</span>
-                    <AlertTriangle size={15} className="text-rose-600" />
-                  </div>
-                  <div className="text-2xl font-extrabold text-rose-700 mt-2 officer-tabular">{queueCounts.due_soon}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">{breachRisk} overdue, RED, or ORANGE alerts</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => switchTab('similar')}
-                  className="min-h-[44px] bg-white rounded-xl border border-slate-200 hover:border-blue-300 p-4 text-left transition cursor-pointer shadow-2xs"
-                >
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-                    <span>Incident Clusters</span>
-                    <Layers size={15} className="text-blue-700" />
-                  </div>
-                  <div className="text-2xl font-extrabold text-slate-900 mt-2 officer-tabular">{pendingGroupsCount}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">Grouped duplicate civic reports</div>
-                </button>
-              </div>
 
               {/* Overview Split: Urgent Triage + Incident Clusters */}
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
@@ -3066,11 +2984,11 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               {/* Workflow Queue Tabs */}
               <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-2xs flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Queue categories">
                 {[
-                  { id: 'all',          label: 'All',          count: queueCounts.all,          tone: 'slate' },
-                  { id: 'needs_action', label: 'Needs Action', count: queueCounts.needs_action, tone: 'amber' },
-                  { id: 'due_soon',     label: 'Due Soon',     count: queueCounts.due_soon,     tone: 'rose' },
-                  { id: 'in_progress',  label: 'In Progress',  count: queueCounts.in_progress,  tone: 'blue' },
-                  { id: 'resolved',     label: 'Resolved',     count: queueCounts.resolved,     tone: 'emerald' },
+                  { id: 'all',          label: t('allTab'),       count: queueCounts.all,          tone: 'slate' },
+                  { id: 'needs_action', label: t('needsAction'),  count: queueCounts.needs_action, tone: 'amber' },
+                  { id: 'due_soon',     label: t('dueSoon'),      count: queueCounts.due_soon,     tone: 'rose' },
+                  { id: 'in_progress',  label: t('inProgress'),   count: queueCounts.in_progress,  tone: 'blue' },
+                  { id: 'resolved',     label: t('resolved'),     count: queueCounts.resolved,     tone: 'emerald' },
                 ].map(tab => {
                   const active = queueTab === tab.id;
                   return (
@@ -3289,73 +3207,73 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     <div className="hidden lg:block bg-white rounded-xl border border-slate-200 shadow-2xs overflow-x-auto">
                       <table className="w-full text-left border-collapse">
                         <thead>
-                          <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                            <th className="py-3 px-4">ID & Lang</th>
-                            <th className="py-3 px-4">One-Line Summary & Citizen</th>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-800">
+                            <th className="py-3 px-4">ID</th>
+                            <th className="py-3 px-4">Summary &amp; Citizen</th>
                             <th className="py-3 px-4">Category</th>
                             <th className="py-3 px-4">Location</th>
-                            <th className="py-3 px-4">Priority & Status</th>
+                            <th className="py-3 px-4">Priority &amp; Status</th>
                             <th className="py-3 px-4">SLA</th>
                             <th className="py-3 px-4 text-right">Actions</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 text-xs">
-                          {filteredTickets.map(t => {
-                            const isProt = Boolean(t.sensitive || t.identity_hiding);
+                        <tbody className="divide-y divide-slate-200 text-sm">
+                          {filteredTickets.map(row => {
+                            const isProt = Boolean(row.sensitive || row.identity_hiding);
                             const locLabel = isProt
-                              ? [t.broad_location_taluka, '[REDACTED]'].filter(Boolean).join(', ')
-                              : ([t.broad_location_locality, t.broad_location_taluka].filter(Boolean).join(', ') || t.district || 'Nanded');
-                            const summaryLine = t.ai_summary || t.complaint_text || t.original_text || 'Complaint recorded';
+                              ? [row.broad_location_taluka, '[REDACTED]'].filter(Boolean).join(', ')
+                              : ([row.broad_location_locality, row.broad_location_taluka].filter(Boolean).join(', ') || row.district || 'Nanded');
+                            const summaryLine = row.ai_summary || row.complaint_text || row.original_text || 'Complaint recorded';
                             return (
                               <tr
-                                key={t.grievance_id}
-                                onClick={() => openTicketDetail(t)}
-                                className={`hover:bg-slate-50/90 transition-colors cursor-pointer border-l-4 ${getUrgencyBorderClass(t)}`}
+                                key={row.grievance_id}
+                                onClick={() => openTicketDetail(row)}
+                                className={`hover:bg-slate-50 transition-colors cursor-pointer border-l-4 ${getUrgencyBorderClass(row)}`}
                               >
-                                <td className="py-3 px-4 align-top whitespace-nowrap">
-                                  <div className="font-mono font-bold text-blue-800">{t.grievance_id}</div>
+                                <td className="py-3.5 px-4 align-top whitespace-nowrap">
+                                  <div className="font-mono font-bold text-slate-950">{row.grievance_id}</div>
                                   <div className="flex items-center gap-1 mt-1">
-                                    <LangBadge lang={t.detected_language || t.original_language || t.language || 'en'} />
+                                    <LangBadge lang={row.detected_language || row.original_language || row.language || 'en'} />
                                     {isProt && <Lock size={12} className="text-amber-700" title="Sensitive / Masked" />}
                                   </div>
                                 </td>
-                                <td className="py-3 px-4 align-top max-w-md">
-                                  <p className="font-semibold text-slate-900 line-clamp-2">{summaryLine}</p>
-                                  <p className="text-[11px] text-slate-500 mt-1">
-                                    {isProt ? '[ANONYMOUS_CITIZEN]' : (t.citizen_name || `Citizen (${t.grievance_id?.slice(-4)})`)}
+                                <td className="py-3.5 px-4 align-top max-w-md">
+                                  <p className="font-semibold text-slate-950 line-clamp-2">{summaryLine}</p>
+                                  <p className="text-xs font-medium text-slate-700 mt-1">
+                                    {isProt ? '[ANONYMOUS_CITIZEN]' : (row.citizen_name || `Citizen (${row.grievance_id?.slice(-4)})`)}
                                   </p>
                                 </td>
-                                <td className="py-3 px-4 align-top text-slate-700 font-medium">
-                                  {t.category || 'Civic Issue'}
+                                <td className="py-3.5 px-4 align-top text-slate-900 font-semibold">
+                                  {row.category || 'Civic Issue'}
                                 </td>
-                                <td className="py-3 px-4 align-top text-slate-600">
+                                <td className="py-3.5 px-4 align-top text-slate-800">
                                   {locLabel}
                                 </td>
-                                <td className="py-3 px-4 align-top">
+                                <td className="py-3.5 px-4 align-top">
                                   <div className="flex flex-col items-start gap-1">
-                                    <PriorityBadge priority={t.priority} />
-                                    <StatusBadge status={t.status} />
+                                    <PriorityBadge priority={row.priority} />
+                                    <StatusBadge status={row.status} />
                                   </div>
                                 </td>
-                                <td className="py-3 px-4 align-top whitespace-nowrap">
-                                  <SlaDaysBadge ticket={t} />
+                                <td className="py-3.5 px-4 align-top whitespace-nowrap">
+                                  <SlaDaysBadge ticket={row} />
                                 </td>
-                                <td className="py-3 px-4 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                <td className="py-3.5 px-4 align-top text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                                   <div className="inline-flex items-center gap-1.5">
                                     <button
                                       type="button"
-                                      onClick={() => openTicketDetail(t)}
-                                      className="min-h-[40px] px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                                      onClick={() => openTicketDetail(row)}
+                                      className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-sm font-semibold cursor-pointer"
                                     >
-                                      View
+                                      {t('viewBtn')}
                                     </button>
-                                    {!isTicketResolved(t) && (
+                                    {!isTicketResolved(row) && (
                                       <button
                                         type="button"
-                                        onClick={() => setResolveModal(t)}
-                                        className="min-h-[40px] px-2.5 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-semibold cursor-pointer"
+                                        onClick={() => setResolveModal(row)}
+                                        className="min-h-[44px] px-3 py-2 bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 rounded-lg text-sm font-semibold cursor-pointer"
                                       >
-                                        Fix
+                                        {t('fixBtn')}
                                       </button>
                                     )}
                                   </div>
