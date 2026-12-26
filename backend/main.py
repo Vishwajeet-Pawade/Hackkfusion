@@ -166,6 +166,7 @@ def _auto_close_expired_confirmations(db: Session) -> None:
             act_agent.ensure_tables()
             for t in closed_tickets:
                 db.refresh(t)
+                rag_agent.index_resolved_ticket(t, db=db)
                 dept_obj = db.query(Department).filter(Department.department_id == t.department_id).first()
                 cat_obj = db.query(Category).filter(Category.category_id == t.category_id).first()
                 assignee_name = (
@@ -186,87 +187,69 @@ def _auto_close_expired_confirmations(db: Session) -> None:
             print(f"[AutoClose] Notification note: {notif_err}")
 
 def ensure_schema_migrations():
-    """Safely adds Phase 2/3 SLA tracking columns to live_grievances and audit_logs if not already present."""
-    import sqlite3
-    from database import DB_PATH
+    """Safely adds additive columns/tables across SQLite and PostgreSQL if not already present."""
+    from sqlalchemy import inspect as sa_inspect, text
+    active_engine = database.engine
+    is_sqlite = database.is_sqlite_url(database.SQLALCHEMY_DATABASE_URL)
     try:
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        
-        # 1. Migrations for live_grievances
-        cursor.execute("PRAGMA table_info(live_grievances);")
-        existing_cols = [row[1] for row in cursor.fetchall()]
-        new_cols = [
-            ("sla_risk_score", "FLOAT"),
-            ("sla_alert_tier", "TEXT DEFAULT 'GREEN'"),
-            ("sla_last_alerted_tier", "TEXT"),
-            ("sla_fallback_level", "TEXT"),
-            ("sla_sample_size", "INTEGER"),
-            ("sla_breach_count", "INTEGER"),
-            ("elapsed_ratio", "FLOAT"),
-            ("sla_premortem_explanation", "TEXT"),
-            ("sla_premortem_actor", "TEXT"),
-            ("sla_premortem_risk", "FLOAT"),
-            ("sla_premortem_sample_size", "INTEGER"),
-            ("sla_premortem_breach_count", "INTEGER"),
-            ("sla_premortem_days_elapsed", "FLOAT"),
-            ("is_overdue", "BOOLEAN DEFAULT 0"),
-            ("vote_count", "INTEGER DEFAULT 0"),
-            ("original_text", "TEXT"),
-            ("detected_language", "VARCHAR"),
-            ("spam_flagged", "BOOLEAN DEFAULT 0"),
-            ("spam_reason", "TEXT"),
-            ("spam_rules", "TEXT"),
-            ("abusive_language_flag", "BOOLEAN DEFAULT 0"),
-        ]
-        for col_name, col_type in new_cols:
-            if col_name not in existing_cols:
-                cursor.execute(f"ALTER TABLE live_grievances ADD COLUMN {col_name} {col_type};")
+        Base.metadata.create_all(bind=active_engine, checkfirst=True)
+        from action_models import Base as ActionBase
+        ActionBase.metadata.create_all(bind=active_engine, checkfirst=True)
 
-        # 2. Migrations for audit_logs
-        cursor.execute("PRAGMA table_info(audit_logs);")
-        existing_audit_cols = [row[1] for row in cursor.fetchall()]
-        new_audit_cols = [
-            ("risk_score", "FLOAT"),
-            ("sample_size", "INTEGER")
-        ]
-        for col_name, col_type in new_audit_cols:
-            if col_name not in existing_audit_cols:
-                cursor.execute(f"ALTER TABLE audit_logs ADD COLUMN {col_name} {col_type};")
+        inspector = sa_inspect(active_engine)
+        bool_default_false = "0" if is_sqlite else "FALSE"
 
-        # 3. Additive columns for timeline photos and chat ownership
-        for tbl_name, col_name, col_type in (
-            ("complaint_status_history", "supporting_photo_url", "TEXT"),
-            ("chat_sessions", "citizen_user_id", "VARCHAR"),
-        ):
-            cursor.execute(f"PRAGMA table_info({tbl_name});")
-            tbl_cols = [row[1] for row in cursor.fetchall()]
-            if col_name not in tbl_cols:
-                cursor.execute(f"ALTER TABLE {tbl_name} ADD COLUMN {col_name} {col_type};")
+        def _add_missing_columns(table_name: str, cols_spec: List[tuple]):
+            if not inspector.has_table(table_name):
+                return
+            existing = {c["name"] for c in inspector.get_columns(table_name)}
+            with active_engine.begin() as conn:
+                for col_name, sqlite_t, pg_t in cols_spec:
+                    if col_name not in existing:
+                        col_type = sqlite_t if is_sqlite else pg_t
+                        conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type};"))
 
-        # 4. Concurrency-safe ID counter table
-        cursor.execute(
-            "CREATE TABLE IF NOT EXISTS id_counters (counter_name TEXT PRIMARY KEY, next_val INTEGER NOT NULL);"
+        _add_missing_columns(
+            "live_grievances",
+            [
+                ("sla_risk_score", "FLOAT", "DOUBLE PRECISION"),
+                ("sla_alert_tier", "TEXT DEFAULT 'GREEN'", "VARCHAR DEFAULT 'GREEN'"),
+                ("sla_last_alerted_tier", "TEXT", "VARCHAR"),
+                ("sla_fallback_level", "TEXT", "VARCHAR"),
+                ("sla_sample_size", "INTEGER", "INTEGER"),
+                ("sla_breach_count", "INTEGER", "INTEGER"),
+                ("elapsed_ratio", "FLOAT", "DOUBLE PRECISION"),
+                ("sla_premortem_explanation", "TEXT", "TEXT"),
+                ("sla_premortem_actor", "TEXT", "VARCHAR"),
+                ("sla_premortem_risk", "FLOAT", "DOUBLE PRECISION"),
+                ("sla_premortem_sample_size", "INTEGER", "INTEGER"),
+                ("sla_premortem_breach_count", "INTEGER", "INTEGER"),
+                ("sla_premortem_days_elapsed", "FLOAT", "DOUBLE PRECISION"),
+                ("is_overdue", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
+                ("vote_count", "INTEGER DEFAULT 0", "INTEGER DEFAULT 0"),
+                ("original_text", "TEXT", "TEXT"),
+                ("detected_language", "VARCHAR", "VARCHAR"),
+                ("spam_flagged", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
+                ("spam_reason", "TEXT", "TEXT"),
+                ("spam_rules", "TEXT", "TEXT"),
+                ("abusive_language_flag", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
+            ],
         )
-
-        # 5. Citizen information requests table
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS info_requests (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                grievance_id VARCHAR NOT NULL,
-                requested_by VARCHAR NOT NULL,
-                type VARCHAR NOT NULL,
-                note TEXT,
-                status VARCHAR NOT NULL DEFAULT 'OPEN',
-                created_at VARCHAR NOT NULL,
-                answered_at VARCHAR
-            );
-            """
+        _add_missing_columns(
+            "audit_logs",
+            [
+                ("risk_score", "FLOAT", "DOUBLE PRECISION"),
+                ("sample_size", "INTEGER", "INTEGER"),
+            ],
         )
-
-        conn.commit()
-        conn.close()
+        _add_missing_columns(
+            "complaint_status_history",
+            [("supporting_photo_url", "TEXT", "TEXT")],
+        )
+        _add_missing_columns(
+            "chat_sessions",
+            [("citizen_user_id", "VARCHAR", "VARCHAR")],
+        )
     except Exception as e:
         print(f"[Migration] Note: {e}")
 
@@ -369,8 +352,11 @@ async def lifespan(app: FastAPI):
     if not os.getenv("PYTEST_CURRENT_TEST"):
         get_llm_gateway().verify_models_on_startup(timeout_seconds=5.0)
 
-    # Launch 15-minute background SLA scheduler (singleton protected)
-    if _scheduler_task is None or _scheduler_task.done():
+    # Launch 15-minute background SLA scheduler (unless offloaded to dedicated worker container)
+    disable_embedded_sched = os.getenv("DISABLE_EMBEDDED_SCHEDULER", "false").strip().lower() in ("1", "true", "yes", "on")
+    if disable_embedded_sched:
+        print("[Startup] Embedded SLA scheduler disabled (DISABLE_EMBEDDED_SCHEDULER=true).")
+    elif _scheduler_task is None or _scheduler_task.done():
         print("[Startup] Launching 15-minute background SLA scheduler singleton task...")
         _scheduler_task = asyncio.create_task(periodic_sla_scheduler(), name="sla_periodic_scheduler")
     else:
@@ -797,9 +783,43 @@ def create_grievance(
 
 def allocate_next_grievance_id() -> str:
     """
-    Concurrency-safe grievance ID allocator using SQLite BEGIN IMMEDIATE + id_counters table
-    with retry on transient lock contention. Guarantees unique GRV-LIVE-XXXX across threads.
+    Concurrency-safe grievance ID allocator supporting both SQLite (BEGIN IMMEDIATE)
+    and PostgreSQL (transactional table lock + UPSERT) via id_counters table.
     """
+    if not database.is_sqlite_url(database.SQLALCHEMY_DATABASE_URL):
+        from sqlalchemy import text
+        with database.engine.begin() as conn:
+            conn.execute(
+                text("CREATE TABLE IF NOT EXISTS id_counters (counter_name VARCHAR PRIMARY KEY, next_val INTEGER NOT NULL);")
+            )
+            conn.execute(text("LOCK TABLE id_counters IN EXCLUSIVE MODE;"))
+            row = conn.execute(
+                text("SELECT next_val FROM id_counters WHERE counter_name = 'live_grievance';")
+            ).fetchone()
+            counter_next = int(row[0]) if row else 1
+
+            gids = conn.execute(
+                text("SELECT grievance_id FROM live_grievances WHERE grievance_id LIKE 'GRV-LIVE-%';")
+            ).fetchall()
+            max_existing = 0
+            for (gid,) in gids:
+                try:
+                    num = int(str(gid).split("-")[-1])
+                    if num > max_existing:
+                        max_existing = num
+                except (ValueError, IndexError):
+                    pass
+
+            allocated = max(counter_next, max_existing + 1)
+            conn.execute(
+                text(
+                    "INSERT INTO id_counters (counter_name, next_val) VALUES ('live_grievance', :nxt) "
+                    "ON CONFLICT (counter_name) DO UPDATE SET next_val = EXCLUDED.next_val;"
+                ),
+                {"nxt": allocated + 1},
+            )
+            return f"GRV-LIVE-{allocated:04d}"
+
     db_file = database.DB_PATH
     for attempt in range(10):
         conn = None
@@ -1705,7 +1725,14 @@ def create_grievance_internal(
             final_gps_lon = None
             final_gps_addr = None
         else:
-            final_photo_url = payload.photo_url
+            from storage import store_photo_url
+            final_photo_url = store_photo_url(
+                payload.photo_url,
+                grievance_id=new_id,
+                sensitive=False,
+                strip_exif=False,
+                scope="citizen",
+            )
             final_gps_lat = payload.gps_latitude
             final_gps_lon = payload.gps_longitude
             final_gps_addr = payload.gps_address
@@ -1936,6 +1963,8 @@ def create_grievance_internal(
 
         # Initial Complaint Lifecycle History (refresh status/dept after ActionAgent executes)
         db.refresh(live_ticket)
+        if live_ticket.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
+            rag_agent.index_resolved_ticket(live_ticket, db=db)
         try:
             is_protected = bool(sensitive or identity_hiding)
             t1 = ComplaintStatusHistory(
@@ -2242,6 +2271,7 @@ def update_status(
             reasoning=f"Citizen confirmed resolution and closed grievance. Feedback: {ticket.citizen_feedback}.",
             confidence=1.0
         )
+        rag_agent.index_resolved_ticket(ticket, db=db)
         return ticket
 
     # Officer close goes to "Proposed Resolved" awaiting citizen confirmation (72h auto-close)
@@ -2369,6 +2399,8 @@ def update_status(
         reasoning=f"Status set to {payload.status}. Resolution: {ticket.resolution_text or 'In progress'}.",
         confidence=1.0
     )
+    if ticket.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
+        rag_agent.index_resolved_ticket(ticket, db=db)
 
     return ticket
 
@@ -2866,7 +2898,14 @@ def respond_to_info_request(
         if not payload.photo_url:
             raise HTTPException(status_code=400, detail="Photo upload is required for PHOTO information request.")
         _validate_photo_size_or_400(payload.photo_url)
-        ticket.photo_url = payload.photo_url
+        from storage import store_photo_url
+        ticket.photo_url = store_photo_url(
+            payload.photo_url,
+            grievance_id=grievance_id,
+            sensitive=is_protected,
+            strip_exif=is_protected,
+            scope="info_request",
+        )
         answer_summary = "Attached photo evidence"
     elif info_req.type == "GPS":
         if payload.gps_latitude is None or payload.gps_longitude is None:
