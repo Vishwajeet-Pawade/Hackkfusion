@@ -2407,7 +2407,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 key={item.id}
                 type="button"
                 onClick={() => switchTab(item.id)}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   active
                     ? 'bg-blue-50 text-blue-900 border border-blue-200/80'
                     : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent'
@@ -2576,7 +2576,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     type="button"
                     onClick={() => setLang(item.id)}
                     aria-pressed={lang === item.id}
-                    className={`min-h-[40px] px-2.5 rounded-md text-xs font-bold transition cursor-pointer ${
+                    className={`min-h-[44px] min-w-[44px] px-2.5 rounded-md text-xs font-bold transition cursor-pointer ${
                       lang === item.id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -2654,7 +2654,8 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 type="button"
                 onClick={handleDownloadReport}
                 disabled={downloadingReport}
-                className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 text-white rounded-lg text-xs font-semibold transition cursor-pointer"
+                aria-label="Download Weekly PDF Report"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 text-white rounded-lg text-xs font-semibold transition cursor-pointer"
                 title="Download Weekly PDF Report"
               >
                 {downloadingReport ? <RefreshCw size={13} className="animate-spin" /> : <Download size={13} />}
@@ -2670,15 +2671,6 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               >
                 <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
                 <span className="hidden md:inline">Refresh</span>
-              </button>
-
-              <button
-                type="button"
-                aria-label="Officer Account Dossier"
-                onClick={() => setShowOfficerDossier(true)}
-                className="lg:hidden min-h-[44px] min-w-[44px] inline-flex items-center justify-center bg-slate-100 text-slate-800 rounded-lg text-xs font-semibold cursor-pointer"
-              >
-                <User size={14} />
               </button>
 
               {onLogout && (
