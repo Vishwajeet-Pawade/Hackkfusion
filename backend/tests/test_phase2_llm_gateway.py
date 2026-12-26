@@ -230,14 +230,16 @@ def test_circuit_breaker_opens_after_3_failures_and_templates_used_immediately(d
 
 
 def test_prompt_cache_and_startup_model_verification(monkeypatch):
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash")
     gw = get_llm_gateway()
     mock_client = MagicMock()
     mock_client.models.generate_content.return_value = MagicMock(text="Cached OK response")
     mock_client.models.list.return_value = [
         MagicMock(name="models/gemini-3.5-flash-lite"),
-        MagicMock(name="models/gemini-2.5-flash-lite"),
+        MagicMock(name="models/gemini-3.5-flash"),
     ]
-    for m, nm in zip(mock_client.models.list.return_value, ("models/gemini-3.5-flash-lite", "models/gemini-2.5-flash-lite")):
+    for m, nm in zip(mock_client.models.list.return_value, ("models/gemini-3.5-flash-lite", "models/gemini-3.5-flash")):
         m.name = nm
 
     r1 = gw.generate_text("Identical prompt test", purpose="unit_cache", client_override=mock_client)
