@@ -5,6 +5,7 @@ import CitizenPortal from './components/CitizenPortal';
 import OfficerDashboard from './components/OfficerDashboard';
 import AdminDashboard from './components/AdminDashboard';
 import DeveloperConsole from './components/DeveloperConsole';
+import FieldWorkerView from './components/FieldWorkerView';
 import Footer from './components/Footer';
 import { UiProvider, useUi } from './context/UiContext';
 import {
@@ -50,6 +51,24 @@ class ErrorBoundary extends React.Component {
   }
 }
 
+function normalizePath(rawPath = '/') {
+  const cleaned = String(rawPath || '/').replace(/\/+$/, '');
+  return cleaned || '/';
+}
+
+function getInitialPortalForPath(pathname) {
+  const p = normalizePath(pathname);
+  if (p === '/officer/login') return 'officer';
+  if (p === '/admin/login') return 'other';
+  return 'citizen';
+}
+
+function getPathForPortal(portal) {
+  if (portal === 'officer') return '/officer/login';
+  if (portal === 'other') return '/admin/login';
+  return '/';
+}
+
 function AppShell() {
   const { setSessionNotice, t } = useUi();
   const [currentUser, setCurrentUser] = useState(null);
@@ -58,6 +77,24 @@ function AppShell() {
   const [liveTickets, setLiveTickets] = useState([]);
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [bootError, setBootError] = useState('');
+  const [pathname, setPathname] = useState(() => normalizePath(window.location.pathname));
+
+  const navigate = (nextPath, { replace = false } = {}) => {
+    const target = normalizePath(nextPath);
+    if (normalizePath(window.location.pathname) !== target) {
+      if (replace) window.history.replaceState({}, '', target);
+      else window.history.pushState({}, '', target);
+    }
+    setPathname(target);
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      setPathname(normalizePath(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const loadMasterAndSession = useCallback(async () => {
     setLoadingInitial(true);
@@ -101,6 +138,9 @@ function AppShell() {
   const handleAuthenticated = async (user) => {
     setSessionNotice('');
     setCurrentUser(user);
+    if (pathname === '/officer/login' || pathname === '/admin/login') {
+      navigate('/', { replace: true });
+    }
     if (user?.role === 'guest') {
       setLiveTickets([]);
       return;
@@ -117,6 +157,7 @@ function AppShell() {
     await logoutUser();
     setCurrentUser(null);
     setLiveTickets([]);
+    navigate('/', { replace: true });
   };
 
   const handleTicketSubmitted = (newTicket) => {
@@ -131,9 +172,17 @@ function AppShell() {
     });
   };
 
+  const renderLoginScreen = () => (
+    <LoginScreen
+      onAuthenticated={handleAuthenticated}
+      initialPortal={getInitialPortalForPath(pathname)}
+      onPortalChange={(portal) => navigate(getPathForPortal(portal))}
+    />
+  );
+
   const renderRoleView = () => {
     if (!currentUser) {
-      return <LoginScreen onAuthenticated={handleAuthenticated} />;
+      return renderLoginScreen();
     }
     if (currentUser.role === 'citizen' || currentUser.role === 'guest') {
       return (
@@ -145,7 +194,7 @@ function AppShell() {
         />
       );
     }
-    if (currentUser.role === 'officer') {
+    if (currentUser.role === 'officer' || currentUser.role === 'supervisor') {
       return (
         <OfficerDashboard
           departments={departments}
@@ -161,10 +210,18 @@ function AppShell() {
     if (currentUser.role === 'developer') {
       return <DeveloperConsole />;
     }
-    return <LoginScreen onAuthenticated={handleAuthenticated} />;
+    if (currentUser.role === 'field_worker') {
+      return (
+        <FieldWorkerView
+          currentUser={currentUser}
+          departments={departments}
+        />
+      );
+    }
+    return renderLoginScreen();
   };
 
-  const isOfficerSession = !loadingInitial && currentUser?.role === 'officer';
+  const isOfficerSession = !loadingInitial && (currentUser?.role === 'officer' || currentUser?.role === 'supervisor');
 
   if (isOfficerSession) {
     return (

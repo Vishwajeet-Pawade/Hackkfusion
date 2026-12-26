@@ -2,7 +2,6 @@ import os
 import sys
 import uuid
 import secrets
-import shutil
 import hashlib
 import tempfile
 from datetime import datetime
@@ -22,14 +21,19 @@ REAL_DB_PATH = (backend_dir / "grievance.db").resolve()
 # Dedicated isolated temporary database file for the test session
 _TEST_DB_NAME = f"test_grievance_{os.getpid()}_{uuid.uuid4().hex[:8]}.db"
 TEST_DB_PATH = (Path(tempfile.gettempdir()) / _TEST_DB_NAME).resolve()
+TEST_BACKTEST_JSON_PATH = (Path(tempfile.gettempdir()) / f"test_backtest_{os.getpid()}_{uuid.uuid4().hex[:8]}.json").resolve()
 
 # Set environment variables BEFORE importing database or main
 os.environ["DB_PATH"] = str(TEST_DB_PATH)
+os.environ["BACKTEST_RESULTS_PATH"] = str(TEST_BACKTEST_JSON_PATH)
 os.environ["PYTEST_CURRENT_TEST"] = "1"
-
-# Copy real database to temp database if it exists, so tests have initial seed data in isolation
-if REAL_DB_PATH.exists():
-    shutil.copyfile(str(REAL_DB_PATH), str(TEST_DB_PATH))
+# Block live Gemini calls during tests even if backend/.env has a real key
+os.environ["GEMINI_API_KEY"] = ""
+# Disable LangSmith tracing during tests (do not edit .env)
+os.environ["LANGCHAIN_TRACING_V2"] = "false"
+os.environ["LANGSMITH_TRACING"] = "false"
+os.environ["LANGCHAIN_API_KEY"] = ""
+os.environ["LANGSMITH_API_KEY"] = ""
 
 # Now import database and configure it to strictly bind to the temporary test database
 import database
@@ -42,6 +46,12 @@ from auth import hash_password
 import main
 from main import ensure_schema_migrations
 
+# Also lock LLMGateway.get_client to None so tests cannot make live Gemini calls
+# even if a test or helper calls load_dotenv(override=True)
+import llm_gateway as _llm_gateway_mod
+_llm_gateway_mod.LLMGateway.get_client = lambda self, force_reinit=False: None
+_llm_gateway_mod.get_llm_gateway()._client = None
+
 # Ensure main module references point directly to the isolated test database
 main.engine = database.engine
 main.SessionLocal = database.SessionLocal
@@ -52,11 +62,10 @@ Base.metadata.create_all(bind=database.engine)
 ActionBase.metadata.create_all(bind=database.engine)
 ensure_schema_migrations()
 
-# If real DB did not exist, ingest CSV data dynamically into the temporary DB
-if not REAL_DB_PATH.exists():
-    from ingestion import ingest_csv_data
-    with database.SessionLocal() as init_db:
-        ingest_csv_data(init_db, force_reload=True)
+# Always seed the fresh isolated temp database from CSV data (never copy grievance.db)
+from ingestion import ingest_csv_data
+with database.SessionLocal() as init_db:
+    ingest_csv_data(init_db, force_reload=True)
 
 # Record initial hash of real grievance.db (if it exists) to verify zero writes
 _REAL_DB_INITIAL_HASH = None
@@ -92,10 +101,15 @@ def isolated_test_database_session():
     except Exception:
         pass
     
-    # 3. Clean up temporary test database
+    # 3. Clean up temporary test database and backtest JSON
     if TEST_DB_PATH.exists():
         try:
             TEST_DB_PATH.unlink()
+        except Exception:
+            pass
+    if TEST_BACKTEST_JSON_PATH.exists():
+        try:
+            TEST_BACKTEST_JSON_PATH.unlink()
         except Exception:
             pass
 

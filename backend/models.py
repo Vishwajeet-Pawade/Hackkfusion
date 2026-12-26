@@ -255,6 +255,16 @@ class IdCounter(Base):
     next_val = Column(Integer, nullable=False, default=1)
 
 
+class SchedulerLock(Base):
+    """Database lease lock ensuring only one SLA scheduler sweep runs at a time."""
+    __tablename__ = "scheduler_locks"
+
+    lock_name = Column(String, primary_key=True)
+    owner_id = Column(String, nullable=False)
+    acquired_at = Column(Float, nullable=False)
+    expires_at = Column(Float, nullable=False)
+
+
 class CitizenOTP(Base):
     """Stores short-lived hashed OTP challenges for Citizen Phone + OTP sign-in."""
     __tablename__ = "otp_challenges"
