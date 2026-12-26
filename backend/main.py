@@ -63,6 +63,7 @@ from agents.priority_scorer import PriorityScorer, compute_priority, resolve_rul
 from agents.sensitivity_guard import assess_sensitivity, has_bribery_signal, resolve_corruption_category
 from agents.spam_guard import evaluate_spam_and_abuse
 from agents.incident_extractor import extract_structured_incident
+from agents.policy_gate_agent import extract_self_intro_names
 from agents.tracer import get_tracer
 from agents.gemini_config import get_gemini_model
 from llm_gateway import get_llm_gateway, FALLBACK_MODEL_TAG
@@ -458,6 +459,68 @@ def get_grievance_history(
         "items": items
     }
 
+def _load_protected_user_names(db: Session, records: List[Any]) -> Dict[str, str]:
+    """Batch-load real User.name values for protected tickets (read-only, single IN query)."""
+    user_ids = {
+        r.citizen_user_id
+        for r in records
+        if r is not None
+        and (getattr(r, "sensitive", False) or getattr(r, "identity_hiding", False))
+        and getattr(r, "citizen_user_id", None)
+    }
+    if not user_ids:
+        return {}
+    rows = db.query(User.user_id, User.name).filter(User.user_id.in_(user_ids)).all()
+    return {uid: name for uid, name in rows if uid and name}
+
+
+def _sanitize_protected_ticket_for_display(record: Any, user_name_map: Dict[str, str]) -> Dict[str, Any]:
+    """Return a GrievanceOut dict with cross-script name masking applied for sensitive/anonymous tickets (no DB write)."""
+    data = GrievanceOut.model_validate(record).model_dump()
+    if not (data.get("sensitive") or data.get("identity_hiding")):
+        return data
+
+    # Gather every known name alias (stored citizen_name, linked User.name, and self-intros across all text fields)
+    alias_sources = [
+        data.get("citizen_name"),
+        user_name_map.get(data.get("citizen_user_id") or ""),
+    ]
+    extracted = extract_self_intro_names(
+        data.get("original_text"),
+        data.get("original_complaint_text"),
+        data.get("complaint_text"),
+        data.get("ai_summary"),
+    )
+    extra_names = [n for n in (*alias_sources, *extracted) if n]
+    loc = data.get("broad_location_locality")
+    contact = data.get("citizen_contact")
+
+    for field_name in ("complaint_text", "original_text", "original_complaint_text"):
+        val = data.get(field_name)
+        if val:
+            data[field_name] = policy_agent.mask_pii(
+                val,
+                citizen_name=None,
+                citizen_contact=contact,
+                locality=loc,
+                extra_names=extra_names,
+            )["masked_text"]
+
+    summary_val = data.get("ai_summary")
+    if summary_val and not summary_val.startswith("Confidential "):
+        data["ai_summary"] = policy_agent.mask_pii(
+            summary_val,
+            citizen_name=None,
+            citizen_contact=contact,
+            locality=loc,
+            extra_names=extra_names,
+        )["masked_text"]
+
+    data["citizen_name"] = "[ANONYMOUS_CITIZEN]"
+    data["citizen_contact"] = "[CONFIDENTIAL_PROTECTED]"
+    return data
+
+
 @app.get("/api/grievances", response_model=List[GrievanceOut])
 def get_live_grievances(
     status: Optional[str] = None,
@@ -495,9 +558,11 @@ def get_live_grievances(
     )
     
     _attach_open_info_request_counts(db, records)
+    user_name_map = _load_protected_user_names(db, records)
+    sanitized = [_sanitize_protected_ticket_for_display(r, user_name_map) for r in records]
     if current_user.role == "developer":
-        return [mask_ticket_for_developer(GrievanceOut.model_validate(r).model_dump()) for r in records]
-    return records
+        return [mask_ticket_for_developer(d) for d in sanitized]
+    return sanitized
 
 @app.get("/api/grievances/community-feed", response_model=List[GrievanceOut])
 def get_community_feed(
@@ -591,9 +656,11 @@ def get_grievance_by_id(
         if isinstance(record, LiveGrievance) and (not current_user.department_id or record.department_id != current_user.department_id):
             raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
     _attach_open_info_request_counts(db, [record])
+    user_name_map = _load_protected_user_names(db, [record])
+    sanitized = _sanitize_protected_ticket_for_display(record, user_name_map)
     if current_user.role == "developer":
-        return mask_ticket_for_developer(GrievanceOut.model_validate(record).model_dump())
-    return record
+        return mask_ticket_for_developer(sanitized)
+    return sanitized
 
 @app.get("/api/grievances/{grievance_id}/evidence")
 def get_grievance_evidence(
@@ -1517,7 +1584,11 @@ def create_grievance_internal(
             })
             return JSONResponse(status_code=200, content=out_data)
 
-        # Step 4: Policy Gate Enforcement
+        # Step 4: Policy Gate Enforcement (cross-script name aliases from both original & English translation)
+        cross_script_name_aliases = extract_self_intro_names(original_raw, complaint_raw, english_text)
+        if isinstance(current_user, AuthPrincipal) and current_user.name:
+            cross_script_name_aliases.append(current_user.name)
+
         policy_res = policy_agent.evaluate(
             category_id=category_id,
             ai_confidence=confidence,
@@ -1529,7 +1600,8 @@ def create_grievance_internal(
             guard_triggered=guard_res.get("triggered"),
             guard_signals=guard_res.get("signals"),
             force_identity_hiding=pre_identity_hiding,
-            locality=locality
+            locality=locality,
+            extra_names=cross_script_name_aliases,
         )
 
         policy_status = policy_res["policy_gate_status"]
@@ -1556,6 +1628,7 @@ def create_grievance_internal(
                 citizen_name=eff_citizen_name,
                 citizen_contact=eff_citizen_contact,
                 locality=locality,
+                extra_names=cross_script_name_aliases,
             )
             masked_original_text = orig_pii["masked_text"]
         else:
@@ -2379,6 +2452,14 @@ def _reprocess_released_ticket(db: Session, ticket: LiveGrievance) -> LiveGrieva
     confidence = float(intake_data.get("ai_confidence") or 0.90)
     taluka = (ticket.broad_location_taluka if ticket.broad_location_taluka not in (None, "", "Unspecified") else None) or intake_data.get("broad_location_taluka") or "Nanded"
     locality = (ticket.broad_location_locality if ticket.broad_location_locality not in (None, "", "Unspecified") else None) or intake_data.get("broad_location_locality") or "District Area"
+    owner_name_row = (
+        db.query(User.name).filter(User.user_id == ticket.citizen_user_id).first()
+        if ticket.citizen_user_id else None
+    )
+    resubmit_extra_names = (
+        extract_self_intro_names(raw_txt, english_text)
+        + ([owner_name_row[0]] if owner_name_row and owner_name_row[0] else [])
+    )
     policy_res = policy_agent.evaluate(
         category_id=cat_id,
         ai_confidence=confidence,
@@ -2391,6 +2472,7 @@ def _reprocess_released_ticket(db: Session, ticket: LiveGrievance) -> LiveGrieva
         guard_signals=guard_res.get("signals"),
         force_identity_hiding=bool(guard_res.get("triggered")),
         locality=locality,
+        extra_names=resubmit_extra_names,
     )
     is_vague = is_vague_or_nonsense_text(raw_txt, category_id=cat_id, sensitive=policy_res["sensitive"])
     eff_urgency = resolve_rule_based_urgency(raw_txt, model_urgency=intake_data.get("urgency"), category_id=cat_id, sensitive=policy_res["sensitive"])
@@ -2410,7 +2492,13 @@ def _reprocess_released_ticket(db: Session, ticket: LiveGrievance) -> LiveGrieva
     )
 
     ticket.complaint_text = policy_res["masked_text"]
-    ticket.original_text = policy_agent.mask_pii(raw_txt, citizen_name=ticket.citizen_name, citizen_contact=ticket.citizen_contact, locality=locality)["masked_text"] if policy_res["identity_hiding"] else raw_txt
+    ticket.original_text = policy_agent.mask_pii(
+        raw_txt,
+        citizen_name=ticket.citizen_name,
+        citizen_contact=ticket.citizen_contact,
+        locality=locality,
+        extra_names=resubmit_extra_names,
+    )["masked_text"] if policy_res["identity_hiding"] else raw_txt
     ticket.original_complaint_text = ticket.original_text
     ticket.detected_language = detected_lang
     ticket.original_language = detected_lang
@@ -2854,8 +2942,17 @@ def respond_to_info_request(
         if not raw_loc:
             raise HTTPException(status_code=400, detail="Location text is required.")
         raw_text_answer = raw_loc
+        info_extra_names = (
+            extract_self_intro_names(ticket.original_text, ticket.complaint_text, raw_loc)
+            + ([current_user.name] if isinstance(current_user, AuthPrincipal) and current_user.name else [])
+        )
         safe_loc = (
-            policy_agent.mask_pii(raw_loc, citizen_name=ticket.citizen_name, citizen_contact=ticket.citizen_contact)["masked_text"]
+            policy_agent.mask_pii(
+                raw_loc,
+                citizen_name=ticket.citizen_name,
+                citizen_contact=ticket.citizen_contact,
+                extra_names=info_extra_names,
+            )["masked_text"]
             if is_protected
             else raw_loc
         )
@@ -2870,12 +2967,17 @@ def respond_to_info_request(
         if not raw_det:
             raise HTTPException(status_code=400, detail="Details text is required.")
         raw_text_answer = raw_det
+        info_extra_names = (
+            extract_self_intro_names(ticket.original_text, ticket.complaint_text, raw_det)
+            + ([current_user.name] if isinstance(current_user, AuthPrincipal) and current_user.name else [])
+        )
         safe_det = (
             policy_agent.mask_pii(
                 raw_det,
                 citizen_name=ticket.citizen_name,
                 citizen_contact=ticket.citizen_contact,
                 locality=ticket.broad_location_locality,
+                extra_names=info_extra_names,
             )["masked_text"]
             if is_protected
             else raw_det
@@ -2910,11 +3012,16 @@ def respond_to_info_request(
             ticket.gps_latitude = None
             ticket.gps_longitude = None
             ticket.gps_address = None
+            late_extra_names = (
+                extract_self_intro_names(ticket.original_text, ticket.complaint_text, raw_text_answer)
+                + ([current_user.name] if isinstance(current_user, AuthPrincipal) and current_user.name else [])
+            )
             pii_m = policy_agent.mask_pii(
                 ticket.complaint_text or "",
                 citizen_name=ticket.citizen_name,
                 citizen_contact=ticket.citizen_contact,
                 locality=ticket.broad_location_locality,
+                extra_names=late_extra_names,
             )
             ticket.complaint_text = pii_m["masked_text"]
             orig_m = policy_agent.mask_pii(
@@ -2922,9 +3029,11 @@ def respond_to_info_request(
                 citizen_name=ticket.citizen_name,
                 citizen_contact=ticket.citizen_contact,
                 locality=ticket.broad_location_locality,
+                extra_names=late_extra_names,
             )
             ticket.original_text = orig_m["masked_text"]
             ticket.original_complaint_text = orig_m["masked_text"]
+            ticket.ai_summary = f"Confidential {ticket.category} grievance held for mandatory human review."
             ticket.citizen_name = pii_m["masked_name"] or "[ANONYMOUS_CITIZEN]"
             ticket.citizen_contact = pii_m["masked_contact"] or "[CONFIDENTIAL_PROTECTED]"
 

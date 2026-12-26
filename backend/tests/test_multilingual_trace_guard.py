@@ -440,3 +440,162 @@ def test_bug6_bribery_complaints_map_to_sensitive_category_held_masked_generic(d
         assert "Confidential" in (data["ai_summary"] or "")
         assert "Suresh Deshmukh" not in (data["ai_summary"] or "")
         assert "9876543210" not in (data["complaint_text"] or "")
+
+
+def test_cross_script_name_masking_hindi_and_english_translation(db_session, citizen_session, officer_headers):
+    """
+    Sensitive/anonymous tickets must mask the complainant's name across scripts:
+    - Hindi/Devanagari account name hides its English transliteration in translations.
+    - Self-introduced Hindi name hides its transliterated English name even when account name is anonymous/different.
+    - English/Latin account name hides its Devanagari transliteration while keeping unrelated accused names intact.
+    - Existing DB rows with leaked translated names are masked at display time without altering the DB row.
+    """
+    from agents.policy_gate_agent import PolicyGateAgent, extract_self_intro_names
+    from auth import AuthPrincipal, create_auth_session
+    from models import User
+    from schemas import GrievanceCreate
+
+    pa = PolicyGateAgent()
+
+    # 1. Hindi citizen_name -> masks both Hindi original and English transliteration
+    hi_name = "सुनीता वर्मा"
+    hi_orig = "मेरा नाम सुनीता वर्मा है। अधिकारी मुझसे रिश्वत मांग रहा है।"
+    en_trans = "My name is Sunita Verma. An officer is demanding a bribe from me."
+    en_third_person = "Sunita Varma reports that an officer is demanding a bribe."
+
+    masked_hi = pa.mask_pii(hi_orig, citizen_name=hi_name)["masked_text"]
+    masked_en = pa.mask_pii(en_trans, citizen_name=hi_name)["masked_text"]
+    masked_en_var = pa.mask_pii(en_third_person, citizen_name=hi_name)["masked_text"]
+    assert "सुनीता" not in masked_hi and "वर्मा" not in masked_hi
+    assert "[REDACTED_NAME]" in masked_hi
+    assert "Sunita" not in masked_en and "Verma" not in masked_en
+    assert "[REDACTED_NAME]" in masked_en
+    assert "Sunita" not in masked_en_var and "Varma" not in masked_en_var
+    assert "[REDACTED_NAME]" in masked_en_var
+
+    # 2. Self-intro extraction bridges Hindi original -> third-person English translation even without citizen_name
+    extracted = extract_self_intro_names("मेरा नाम कविता जोशी है। मुझे रिश्वत मांगी गई।")
+    assert any("कविता" in n for n in extracted)
+    masked_bridge = pa.mask_pii(
+        "Kavita Joshi reported that a bribe was demanded.",
+        citizen_name="[ANONYMOUS_CITIZEN]",
+        extra_names=extracted,
+    )["masked_text"]
+    assert "Kavita" not in masked_bridge and "Joshi" not in masked_bridge
+    assert "[REDACTED_NAME]" in masked_bridge
+
+    # 3. Stopwords / common English phrases and unrelated accused names must not be over-redacted
+    safe_txt = "I am afraid to report this bribe. This is urgent. Rameshwar Patil sent a message."
+    masked_safe = pa.mask_pii(safe_txt, citizen_name="सुरेश देशमुख")["masked_text"]
+    assert "I am afraid" in masked_safe
+    assert "This is urgent" in masked_safe
+    assert "Rameshwar Patil" in masked_safe
+    assert "sent" in masked_safe
+
+    # 4. Latin citizen_name masks Devanagari transliteration
+    masked_dev = pa.mask_pii("मैं सुरेश देशमुख बोल रहा हूँ, मुझे धमकी मिली।", citizen_name="Suresh Deshmukh")["masked_text"]
+    assert "सुरेश" not in masked_dev and "देशमुख" not in masked_dev
+    assert "[REDACTED_NAME]" in masked_dev
+
+    # 5. End-to-end NEW sensitive ticket: Hindi original + English translation containing transliterated name
+    auth_user = AuthPrincipal(
+        user_id=citizen_session["user"]["user_id"],
+        role="citizen",
+        name=hi_name,
+        username=citizen_session["phone"],
+        phone=citizen_session["phone"],
+    )
+    created = main.create_grievance_internal(
+        payload=GrievanceCreate(
+            complaint_text="मेरा नाम सुनीता वर्मा है। क्लर्क रिश्वत मांग रहा है।",
+            citizen_name=hi_name,
+            citizen_contact=citizen_session["phone"],
+            category_id="C018",
+            broad_location_taluka="Nanded",
+            broad_location_locality="Private Lane 9",
+        ),
+        db=db_session,
+        current_user=auth_user,
+        detected_lang_override="hi",
+        original_text_override="मेरा नाम सुनीता वर्मा है। क्लर्क रिश्वत मांग रहा है।",
+        english_description_override="Sunita Verma reports that a clerk demanded a bribe in Private Lane 9.",
+    )
+    for field_name in ("complaint_text", "original_text", "original_complaint_text", "ai_summary"):
+        val = getattr(created, field_name) or ""
+        assert "सुनीता" not in val, f"Hindi first name leaked in {field_name}: {val}"
+        assert "वर्मा" not in val, f"Hindi last name leaked in {field_name}: {val}"
+        assert "Sunita" not in val, f"English first name leaked in {field_name}: {val}"
+        assert "Verma" not in val, f"English last name leaked in {field_name}: {val}"
+    assert "[REDACTED_NAME]" in created.complaint_text
+    assert "[REDACTED_NAME]" in created.original_text
+    assert created.citizen_name == "[ANONYMOUS_CITIZEN]"
+
+    # 6. End-to-end EXISTING leaked DB row: GET /api/grievances & GET /api/grievances/{id} mask at display time without DB write
+    leaked_uid = "USR-HI-LEAK-01"
+    if not db_session.query(User).filter(User.user_id == leaked_uid).first():
+        db_session.add(User(
+            user_id=leaked_uid,
+            role="citizen",
+            name="सुनीता वर्मा",
+            username="sunita_leak_test",
+            phone="9900112233",
+            password_hash="hashed_pw_unused",
+            is_active=True,
+            created_at="2026-01-01 00:00:00",
+        ))
+    leaked_gid = "GRV-LEAK-DISPLAY-01"
+    existing = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == leaked_gid).first()
+    if existing:
+        db_session.delete(existing)
+        db_session.commit()
+    db_session.add(LiveGrievance(
+        grievance_id=leaked_gid,
+        complaint_text="Sunita Verma reports that a clerk demanded a bribe.",
+        original_text="मेरा नाम सुनीता वर्मा है। क्लर्क रिश्वत मांग रहा है।",
+        original_complaint_text="मेरा नाम सुनीता वर्मा है। क्लर्क रिश्वत मांग रहा है।",
+        ai_summary="Sunita Verma bribery complaint.",
+        category_id="C018",
+        category="Corruption & Bribery",
+        subcategory="Bribe Demand",
+        department_id="D001",
+        district="Nanded",
+        broad_location_taluka="Nanded",
+        broad_location_locality="District Area",
+        submission_date="2026-12-20 10:00:00",
+        status="Pending Review",
+        priority="CRITICAL",
+        sla_days=3,
+        sensitive=True,
+        identity_hiding=True,
+        ai_auto_closed=False,
+        citizen_name="[ANONYMOUS_CITIZEN]",
+        citizen_contact="[CONFIDENTIAL_PROTECTED]",
+        citizen_user_id=leaked_uid,
+        original_language="hi",
+        detected_language="hi",
+        policy_gate_status="HUMAN_REVIEW_REQUIRED",
+    ))
+    db_session.commit()
+
+    client = TestClient(main.app)
+    r_list = client.get("/api/grievances", headers=officer_headers)
+    assert r_list.status_code == 200, r_list.text
+    row_list = next(t for t in r_list.json() if t["grievance_id"] == leaked_gid)
+    for field_name in ("complaint_text", "original_text", "original_complaint_text", "ai_summary"):
+        val = row_list[field_name] or ""
+        assert "Sunita" not in val and "Verma" not in val, f"Leaked English name in list {field_name}: {val}"
+        assert "सुनीता" not in val and "वर्मा" not in val, f"Leaked Hindi name in list {field_name}: {val}"
+
+    r_detail = client.get(f"/api/grievances/{leaked_gid}", headers=officer_headers)
+    assert r_detail.status_code == 200, r_detail.text
+    row_detail = r_detail.json()
+    for field_name in ("complaint_text", "original_text", "original_complaint_text", "ai_summary"):
+        val = row_detail[field_name] or ""
+        assert "Sunita" not in val and "Verma" not in val, f"Leaked English name in detail {field_name}: {val}"
+        assert "सुनीता" not in val and "वर्मा" not in val, f"Leaked Hindi name in detail {field_name}: {val}"
+
+    # Verify DB row itself was NOT modified by GET requests
+    db_session.expire_all()
+    raw_row = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == leaked_gid).first()
+    assert "Sunita Verma" in raw_row.complaint_text
+    assert "सुनीता वर्मा" in raw_row.original_text
