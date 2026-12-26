@@ -31,8 +31,6 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from agents.gemini_config import get_gemini_candidate_models, get_gemini_fallback_model, get_gemini_model
-
 logger = logging.getLogger("samadhanai.llm_gateway")
 
 FALLBACK_MODEL_TAG = "rule-based-fallback"
@@ -622,3 +620,12 @@ def get_llm_gateway() -> LLMGateway:
             if _SHARED_GATEWAY is None:
                 _SHARED_GATEWAY = LLMGateway()
     return _SHARED_GATEWAY
+
+
+# Imported after get_llm_gateway/FALLBACK_MODEL_TAG are defined to avoid a circular import
+# when callers import llm_gateway before agents/__init__.py (which imports intake_agent -> llm_gateway).
+from agents.gemini_config import (  # noqa: E402
+    get_gemini_candidate_models,
+    get_gemini_fallback_model,
+    get_gemini_model,
+)
