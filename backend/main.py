@@ -838,7 +838,10 @@ def analyze_intake(
             text=request.text,
             audio_base64=request.audio_base64,
             language_hint=request.language,
-            db=db
+            db=db,
+            photo_url=request.photo_url,
+            sensitive=request.sensitive,
+            identity_hiding=request.identity_hiding,
         )
         if res.get("_fallback_reason"):
             get_llm_gateway().record_fallback_audit(

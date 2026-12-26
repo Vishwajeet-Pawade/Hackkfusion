@@ -12,7 +12,7 @@ if _backend_dir not in sys.path:
 
 from models import Category
 from .tracer import trace_step
-from .sensitivity_guard import has_bribery_signal, resolve_corruption_category
+from .sensitivity_guard import has_bribery_signal, resolve_corruption_category, assess_sensitivity
 from .gemini_config import get_gemini_model, get_gemini_candidate_models
 from llm_gateway import get_llm_gateway, FALLBACK_MODEL_TAG
 
@@ -57,20 +57,182 @@ class IntakeAgent:
             for c in cats
         ]
 
+    def suggest_category_from_photo(
+        self,
+        photo_url: Optional[str],
+        categories: List[Dict[str, Any]],
+        text: Optional[str] = None,
+        sensitive: bool = False,
+        identity_hiding: bool = False,
+    ) -> Optional[Dict[str, str]]:
+        """
+        Inspects an uploaded intake photo via Gemini Vision to produce a
+        confirmation-only category hint (`photo_category_hint_*`).
+        Never auto-applies `category_id_suggestion`.
+        Skips silently (returns None) if:
+        - ticket is sensitive / identity-hiding / matches sensitivity or bribery guard
+        - attachment is absent, not a valid image (e.g. PDF), or invalid base64
+        - Gemini client is unconfigured or the Vision call fails
+        """
+        try:
+            if not photo_url or not str(photo_url).strip() or not self.client or not categories:
+                return None
+
+            if sensitive or identity_hiding:
+                return None
+            if text:
+                if has_bribery_signal(text):
+                    return None
+                if assess_sensitivity(
+                    text,
+                    category_sensitive=bool(sensitive),
+                    intake_sensitive=bool(identity_hiding),
+                ).get("triggered"):
+                    return None
+
+            from storage import decode_media_payload
+            img_bytes, real_mime, _ = decode_media_payload(photo_url)
+            if not real_mime.startswith("image/") or not img_bytes:
+                return None
+
+            safe_cats = [
+                c for c in categories
+                if not c.get("sensitive") and not c.get("identity_hiding")
+            ]
+            if not safe_cats:
+                return None
+
+            category_context = "\n".join([
+                f"- ID: {c['category_id']}, Category: {c['category']}, Subcategory: {c['subcategory']}"
+                for c in safe_cats[:30]
+            ])
+
+            from google.genai import types
+            image_part = types.Part.from_bytes(data=img_bytes, mime_type=real_mime)
+            vision_prompt = f"""You are assisting Nanded District civic grievance intake.
+Inspect this attached citizen photo ONLY to suggest a best matching official grievance category hint for the citizen to review and confirm manually.
+If the image is unclear or does not clearly depict a civic grievance category, return null.
+
+Official non-sensitive categories:
+{category_context}
+
+Return ONLY valid JSON:
+{{
+  "category_id": "Matching category_id (e.g. C001) or null",
+  "reason": "Brief 1-sentence reason explaining what is visible in the photo"
+}}"""
+
+            gw = get_llm_gateway()
+            gw_res = gw.generate_text(
+                contents=[image_part, vision_prompt],
+                purpose="intake_vision_category_hint",
+                primary_model=self.model_name,
+                client_override=self.client,
+                expect_json=True,
+                use_cache=False,
+            )
+            if not gw_res.ok or not isinstance(gw_res.parsed_json, dict):
+                return None
+
+            cid = str(gw_res.parsed_json.get("category_id") or "").strip()
+            if not cid:
+                return None
+
+            matched_cat = next((c for c in safe_cats if c.get("category_id") == cid), None)
+            if not matched_cat:
+                return None
+
+            reason = str(
+                gw_res.parsed_json.get("reason")
+                or f"Photo appears to show {matched_cat['category']} ({matched_cat['subcategory']})."
+            ).strip()
+            return {
+                "photo_category_hint_id": matched_cat["category_id"],
+                "photo_category_hint_name": f"{matched_cat['category']} - {matched_cat['subcategory']}",
+                "photo_category_hint_reason": reason[:200],
+            }
+        except Exception:
+            return None
+
+    def _attach_photo_hint(
+        self,
+        res: Dict[str, Any],
+        photo_url: Optional[str],
+        categories: List[Dict[str, Any]],
+        raw_input: str,
+        sensitive: Optional[bool],
+        identity_hiding: Optional[bool],
+    ) -> Dict[str, Any]:
+        is_sensitive = (
+            bool(sensitive)
+            or bool(identity_hiding)
+            or bool(res.get("sensitive_flag"))
+            or bool(res.get("identity_hiding_flag"))
+        )
+        hint = self.suggest_category_from_photo(
+            photo_url=photo_url,
+            categories=categories,
+            text=raw_input or res.get("original_text") or res.get("description") or "",
+            sensitive=is_sensitive,
+            identity_hiding=bool(identity_hiding),
+        )
+        if hint and not is_sensitive:
+            res["photo_category_hint_id"] = hint["photo_category_hint_id"]
+            res["photo_category_hint_name"] = hint["photo_category_hint_name"]
+            res["photo_category_hint_reason"] = hint["photo_category_hint_reason"]
+        else:
+            res.setdefault("photo_category_hint_id", None)
+            res.setdefault("photo_category_hint_name", None)
+            res.setdefault("photo_category_hint_reason", None)
+        return res
+
     @trace_step(run_type="llm", name="IntakeAgent_Process")
     def process_intake(
         self,
         text: Optional[str] = None,
         audio_base64: Optional[str] = None,
         language_hint: Optional[str] = "auto",
-        db: Optional[Session] = None
+        db: Optional[Session] = None,
+        photo_url: Optional[str] = None,
+        sensitive: Optional[bool] = None,
+        identity_hiding: Optional[bool] = None,
     ) -> Dict[str, Any]:
         session = db or self.db
         categories = self.get_dynamic_categories(session) if session else []
 
         raw_input = (text or "").strip()
         has_audio = bool(audio_base64 and len(str(audio_base64).strip()) > 50)
+        has_photo = bool(photo_url and str(photo_url).strip())
         fallback_reason: Optional[str] = None
+
+        if has_photo and not raw_input and not has_audio:
+            lang_norm = str(language_hint or "en").lower()
+            if lang_norm not in ("en", "hi", "mr"):
+                lang_norm = "en"
+            photo_only_res: Dict[str, Any] = {
+                "description": "",
+                "original_text": "",
+                "translation_note": None,
+                "category_id_suggestion": None,
+                "category_name_suggestion": None,
+                "broad_location_taluka": None,
+                "broad_location_locality": None,
+                "urgency": "MEDIUM",
+                "missing_details": [],
+                "detected_language": lang_norm,
+                "ai_confidence": 0.90,
+                "sensitive_flag": bool(sensitive),
+                "identity_hiding_flag": bool(identity_hiding),
+                "_fallback_reason": None,
+            }
+            return self._attach_photo_hint(
+                photo_only_res,
+                photo_url=photo_url,
+                categories=categories,
+                raw_input="",
+                sensitive=sensitive,
+                identity_hiding=identity_hiding,
+            )
 
         # If Gemini client is configured, route through centralized LLM Gateway
         if self.client and (raw_input or has_audio):
@@ -236,7 +398,14 @@ Return ONLY a valid JSON object with the following fields:
                     parsed["_model_used"] = gw_res.model_used
                     parsed["_fallback_reason"] = None
                     if parsed["original_text"]:
-                        return parsed
+                        return self._attach_photo_hint(
+                            parsed,
+                            photo_url=photo_url,
+                            categories=categories,
+                            raw_input=raw_input,
+                            sensitive=sensitive,
+                            identity_hiding=identity_hiding,
+                        )
                     fallback_reason = "empty_original_text_from_llm"
                 else:
                     fallback_reason = gw_res.fallback_reason or "llm_gateway_fallback"
@@ -258,7 +427,14 @@ Return ONLY a valid JSON object with the following fields:
         res = self._heuristic_intake(raw_input, categories)
         res["_model_used"] = FALLBACK_MODEL_TAG
         res["_fallback_reason"] = fallback_reason or "rule_based_intake"
-        return res
+        return self._attach_photo_hint(
+            res,
+            photo_url=photo_url,
+            categories=categories,
+            raw_input=raw_input,
+            sensitive=sensitive,
+            identity_hiding=identity_hiding,
+        )
 
     def _heuristic_intake(self, text: str, categories: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
