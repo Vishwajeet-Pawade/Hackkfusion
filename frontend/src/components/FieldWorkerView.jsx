@@ -176,7 +176,7 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
 
   const handleStatusSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedTicket) return;
+    if (!selectedTicket || statusSaving) return;
     if (nextStatus === 'Proposed Resolved' && !resolutionText.trim()) {
       setStatusError('Please add a brief note describing the on-site work completed.');
       return;
@@ -453,7 +453,7 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
             disabled={statusSaving}
             className="w-full py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-sm font-bold cursor-pointer"
           >
-            {statusSaving ? 'Updating...' : `Save Status: ${nextStatus}`}
+            {statusSaving ? 'Saving...' : `Save Status: ${nextStatus}`}
           </button>
         </form>
 

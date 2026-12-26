@@ -1632,6 +1632,9 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const [officerNotes, setOfficerNotes]         = useState('');
   const [resolveModal, setResolveModal]         = useState(null);
   const [resolutionText, setResolutionText]     = useState('');
+  const [resolveSaving, setResolveSaving]       = useState(false);
+  const [resolveError, setResolveError]         = useState('');
+  const [resolveFeedback, setResolveFeedback]   = useState('');
   const [afterFixPhoto, setAfterFixPhoto]       = useState('');
   const [afterFixPhotoName, setAfterFixPhotoName] = useState('');
   const [afterFixPhotoError, setAfterFixPhotoError] = useState('');
@@ -1799,15 +1802,25 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   };
 
   const handleResolveSubmit = async () => {
-    if (!resolveModal || !resolutionText.trim()) return;
+    if (!resolveModal || resolveSaving) return;
+    if (!resolutionText.trim()) {
+      setResolveError('Please enter a resolution note before confirming.');
+      return;
+    }
+    setResolveSaving(true);
+    setResolveError('');
+    setResolveFeedback('');
     try {
       const noteText = resolutionText.trim();
-      const updated = await updateGrievanceStatus(resolveModal.grievance_id, {
+      const targetId = resolveModal.grievance_id;
+      const updated = await updateGrievanceStatus(targetId, {
         status: 'Resolved', actor: 'HUMAN_OFFICER', resolution_text: noteText
       });
+      let photoLogged = false;
+      let photoErrMsg = '';
       if (afterFixPhoto) {
         try {
-          await addTimelineMilestone(resolveModal.grievance_id, {
+          await addTimelineMilestone(targetId, {
             new_status: 'Proposed Resolved',
             stage_name: 'After-Fix Photo (Proposed Resolved)',
             description: noteText || 'After-fix photo attached for proposed resolution.',
@@ -1816,17 +1829,31 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
             updated_by_role: (currentUser?.role || 'officer').toUpperCase(),
             is_public: true,
           });
+          photoLogged = true;
         } catch (photoErr) {
-          alert(`Status updated to Proposed Resolved, but failed to attach after-fix photo: ${photoErr.message || 'Unknown error'}`);
+          photoErrMsg = photoErr?.message || 'Unknown error';
         }
       }
-      if (selectedTicketDetail && selectedTicketDetail.grievance_id === resolveModal.grievance_id) {
+      if (selectedTicketDetail && selectedTicketDetail.grievance_id === targetId) {
         setSelectedTicketDetail(updated);
       }
-      setResolveModal(null); setResolutionText(''); clearAfterFixPhoto();
+      setResolveModal(null);
+      setResolutionText('');
+      clearAfterFixPhoto();
+      if (photoErrMsg) {
+        setResolveFeedback(`Status updated for ${targetId} (${updated.status}), but after-fix photo failed: ${photoErrMsg}`);
+      } else {
+        setResolveFeedback(
+          photoLogged
+            ? `Status updated for ${targetId} (${updated.status}) and after-fix photo saved.`
+            : `Status updated for ${targetId} (${updated.status}).`
+        );
+      }
       loadTickets();
     } catch (err) {
-      alert(err.message || 'Failed to resolve.');
+      setResolveError(err?.message || 'Failed to update status.');
+    } finally {
+      setResolveSaving(false);
     }
   };
 
@@ -2212,6 +2239,22 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
         {/* Main Workspace Body */}
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1380px] w-full mx-auto">
+          {resolveFeedback && (
+            <div className="mb-4 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-3">
+              <span className="flex items-center gap-2">
+                <CheckCircle2 size={15} className="text-emerald-700 flex-shrink-0" />
+                <span>{resolveFeedback}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setResolveFeedback('')}
+                className="p-1 rounded hover:bg-emerald-100 text-emerald-800 cursor-pointer"
+                aria-label="Dismiss message"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
           {(selectedTicketDetail || detailTargetId || detailError || detailLoading) ? (
             <TicketReportCard
               ticket={selectedTicketDetail}
@@ -2866,7 +2909,10 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       {/* ── Resolve Modal ── */}
       {resolveModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-xs" onClick={() => { setResolveModal(null); clearAfterFixPhoto(); }} />
+          <div
+            className="absolute inset-0 bg-slate-900/50 backdrop-blur-xs"
+            onClick={() => { if (!resolveSaving) { setResolveModal(null); setResolveError(''); clearAfterFixPhoto(); } }}
+          />
           <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 border border-slate-200 max-h-[90vh] overflow-y-auto">
             <h2 className="font-bold text-slate-900 text-base">Complete Grievance Resolution</h2>
             <p className="text-xs text-slate-500 mt-0.5 mb-4">
@@ -2875,9 +2921,10 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
             <textarea
               value={resolutionText}
               onChange={e => setResolutionText(e.target.value)}
+              disabled={resolveSaving}
               placeholder="Record official department action taken for redressal..."
               rows={4}
-              className="w-full border border-slate-200 rounded-lg p-2.5 text-xs text-slate-800 mb-3 outline-none focus:ring-2 focus:ring-emerald-600 resize-none font-medium"
+              className="w-full border border-slate-200 rounded-lg p-2.5 text-xs text-slate-800 mb-3 outline-none focus:ring-2 focus:ring-emerald-600 resize-none font-medium disabled:bg-slate-50"
             />
             <div className="mb-4 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -2888,8 +2935,9 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 {afterFixPhoto && (
                   <button
                     type="button"
+                    disabled={resolveSaving}
                     onClick={clearAfterFixPhoto}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 hover:text-rose-900 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 hover:text-rose-900 disabled:opacity-50 cursor-pointer"
                   >
                     <X size={12} /> Remove
                   </button>
@@ -2898,8 +2946,9 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               <input
                 type="file"
                 accept="image/*"
+                disabled={resolveSaving}
                 onChange={handleAfterFixPhotoChange}
-                className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-white file:text-slate-800 hover:file:bg-slate-100 cursor-pointer"
+                className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-white file:text-slate-800 hover:file:bg-slate-100 disabled:opacity-50 cursor-pointer"
               />
               {afterFixPhotoError && (
                 <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold">
@@ -2922,18 +2971,27 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 Stored on the timeline only; never overwrites the citizen&apos;s original photo.
               </p>
             </div>
+            {resolveError && (
+              <div className="mb-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+                {resolveError}
+              </div>
+            )}
             <div className="flex gap-2 justify-end">
               <button
-                onClick={() => { setResolveModal(null); clearAfterFixPhoto(); }}
-                className="px-4 py-2 text-xs font-semibold border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer"
+                type="button"
+                disabled={resolveSaving}
+                onClick={() => { setResolveModal(null); setResolveError(''); clearAfterFixPhoto(); }}
+                className="px-4 py-2 text-xs font-semibold border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 Cancel
               </button>
               <button
+                type="button"
+                disabled={resolveSaving}
                 onClick={handleResolveSubmit}
-                className="px-4 py-2 text-xs bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-semibold cursor-pointer"
+                className="px-4 py-2 text-xs bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 disabled:cursor-not-allowed text-white rounded-lg font-semibold cursor-pointer"
               >
-                Confirm Resolution
+                {resolveSaving ? 'Saving...' : 'Confirm Resolution'}
               </button>
             </div>
           </div>
