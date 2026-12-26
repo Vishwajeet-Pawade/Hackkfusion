@@ -1,5 +1,32 @@
 const API_BASE = '/api';
 const TOKEN_KEY = 'grievance_auth_token';
+const DEFAULT_TIMEOUT_MS = 25000;
+
+const _nativeFetch = typeof window !== 'undefined' && window.fetch ? window.fetch.bind(window) : globalThis.fetch;
+
+async function fetch(url, options = {}) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('You appear to be offline. Please check your internet connection and retry.');
+  }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutMs = Number(options.timeoutMs || DEFAULT_TIMEOUT_MS);
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const fetchOpts = { ...options };
+    delete fetchOpts.timeoutMs;
+    if (controller && !fetchOpts.signal) {
+      fetchOpts.signal = controller.signal;
+    }
+    return await _nativeFetch(url, fetchOpts);
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error('The server took too long to respond. Please retry.');
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export function getAuthToken() {
   try {
@@ -30,6 +57,15 @@ export function authHeaders(extra = {}) {
 async function parseJsonOrThrow(res, fallbackMsg = 'Request failed') {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    const hadToken = Boolean(getAuthToken());
+    const urlStr = String(res.url || '');
+    const isAuthAttempt = urlStr.includes('/auth/login') || urlStr.includes('/auth/signup') || urlStr.includes('/auth/citizen/otp');
+    if (res.status === 401 && hadToken && !isAuthAttempt && typeof window !== 'undefined') {
+      setAuthToken('');
+      window.dispatchEvent(new CustomEvent('samadhan:session-expired', {
+        detail: { message: data.detail || 'Your session has expired. Please sign in again.' },
+      }));
+    }
     throw new Error(data.detail || `${fallbackMsg} (${res.status})`);
   }
   return data;
@@ -56,6 +92,46 @@ export async function loginUser(payload) {
   const data = await parseJsonOrThrow(res, 'Login failed');
   if (data.token) setAuthToken(data.token);
   return data;
+}
+
+export async function requestCitizenOtp(phone, name) {
+  const res = await fetch(`${API_BASE}/auth/citizen/otp/request`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone, name: name || undefined }),
+  });
+  return parseJsonOrThrow(res, 'Failed to send OTP');
+}
+
+export async function verifyCitizenOtp(payload) {
+  const res = await fetch(`${API_BASE}/auth/citizen/otp/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJsonOrThrow(res, 'OTP verification failed');
+  if (data.token) setAuthToken(data.token);
+  return data;
+}
+
+export async function guestLogin() {
+  const res = await fetch(`${API_BASE}/auth/guest`, {
+    method: 'POST',
+  });
+  const data = await parseJsonOrThrow(res, 'Guest sign-in failed');
+  if (data.token) setAuthToken(data.token);
+  return data;
+}
+
+export async function trackGuestGrievance(grievanceId, phoneLast4) {
+  const query = new URLSearchParams({
+    grievance_id: (grievanceId || '').trim(),
+    phone_last4: (phoneLast4 || '').trim(),
+  }).toString();
+  const res = await fetch(`${API_BASE}/grievances/guest-track?${query}`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Unable to verify ticket tracking details');
 }
 
 export async function logoutUser() {
@@ -419,6 +495,16 @@ export async function confirmChatbotComplaint(payload) {
   return parseJsonOrThrow(res, 'Confirmation failed');
 }
 
+export async function fetchChatbotTts(text, language = 'mr') {
+  const res = await fetch(`${API_BASE}/chatbot/tts`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ text, language }),
+  });
+  if (!res.ok) return { available: false };
+  return res.json().catch(() => ({ available: false }));
+}
+
 export async function fetchComplaintTimeline(grievanceId, role = 'citizen') {
   const res = await fetch(
     `${API_BASE}/complaints/${encodeURIComponent(grievanceId)}/timeline?role=${encodeURIComponent(role)}`,
@@ -505,4 +591,20 @@ export async function fetchSLAPreMortem(id) {
     headers: authHeaders(),
   });
   return parseJsonOrThrow(res, 'Failed to fetch SLA pre-mortem');
+}
+
+export async function fetchNotifications() {
+  const res = await fetch(`${API_BASE}/notifications`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch notifications');
+}
+
+export async function editCitizenGrievance(id, payload) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(id)}/edit`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to update grievance report');
 }

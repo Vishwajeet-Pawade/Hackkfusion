@@ -3,8 +3,8 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapPin, AlertTriangle, RefreshCw } from 'lucide-react';
 import { fetchLiveGrievances } from '../api';
+import { SectionPanel, ErrorState } from './officer/OfficerUi';
 
-// ── Canonical Taluka Centers (Fallback when GPS is not provided) ─────────────
 const TALUKA_COORDINATES = {
   nanded:      [19.1383, 77.3210],
   mukhed:      [18.1234, 77.6789],
@@ -82,6 +82,7 @@ export default function HotspotMap({ onViewDetails }) {
 
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const onViewDetailsRef = useRef(onViewDetails);
@@ -92,11 +93,13 @@ export default function HotspotMap({ onViewDetails }) {
 
   const loadGrievances = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const data = await fetchLiveGrievances();
       setTickets(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Failed to load tickets for map:', err);
+      setLoadError(err?.message || 'Unable to load spatial grievance data.');
     } finally {
       setLoading(false);
     }
@@ -145,18 +148,18 @@ export default function HotspotMap({ onViewDetails }) {
 
   const uniqueCategories = useMemo(() => {
     const set = new Set();
-    tickets.forEach(t => { if (t.category) set.add(t.category); });
+    tickets.forEach((t) => { if (t.category) set.add(t.category); });
     return Array.from(set).sort();
   }, [tickets]);
 
   const uniqueStatuses = useMemo(() => {
     const set = new Set();
-    tickets.forEach(t => { if (t.status) set.add(t.status); });
+    tickets.forEach((t) => { if (t.status) set.add(t.status); });
     return Array.from(set).sort();
   }, [tickets]);
 
   const filteredTickets = useMemo(() => {
-    return tickets.filter(t => {
+    return tickets.filter((t) => {
       if (t.sensitive || t.identity_hiding || t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED') {
         return false;
       }
@@ -213,11 +216,11 @@ export default function HotspotMap({ onViewDetails }) {
 
     layerGroup.clearLayers();
 
-    hotspots.forEach(hs => {
+    hotspots.forEach((hs) => {
       const circle = L.circle([hs.lat, hs.lng], {
         color: '#dc2626',
         fillColor: '#ef4444',
-        fillOpacity: 0.18,
+        fillOpacity: 0.16,
         radius: 2800,
         weight: 2,
         dashArray: '4, 6'
@@ -227,7 +230,7 @@ export default function HotspotMap({ onViewDetails }) {
         <div style="font-family:system-ui,sans-serif;font-size:12px;line-height:1.45;">
           <div style="font-weight:700;color:#991b1b;">Civic Hotspot Zone</div>
           <div style="margin-top:4px;color:#0f172a;"><strong>${hs.count} Active Grievances</strong> within 3.5 km</div>
-          <div style="color:#64748b;font-size:11px;margin-top:2px;">${hs.taluka} · ${hs.locality}</div>
+          <div style="color:#475569;font-size:11px;margin-top:2px;">${hs.taluka} · ${hs.locality}</div>
         </div>
       `);
       circle.addTo(layerGroup);
@@ -253,15 +256,15 @@ export default function HotspotMap({ onViewDetails }) {
             <strong style="color:#0f172a;font-size:13px;font-family:monospace;">${ticket.grievance_id}</strong>
             <span style="font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;background-color:${priorityColor}15;color:${priorityColor};border:1px solid ${priorityColor}40;">${priority}</span>
           </div>
-          <div style="margin-bottom:3px;"><span style="color:#64748b;">Category:</span> <strong style="color:#1e293b;">${category}</strong></div>
-          <div style="margin-bottom:3px;"><span style="color:#64748b;">Status:</span> <span style="color:#334155;font-weight:600;">${status}</span></div>
-          <div style="margin-bottom:3px;"><span style="color:#64748b;">Citizen:</span> <strong style="color:#1e293b;">${citizenName}</strong></div>
-          <div style="margin-bottom:3px;"><span style="color:#64748b;">Date:</span> <span style="color:#334155;">${submissionDate}</span></div>
+          <div style="margin-bottom:3px;"><span style="color:#475569;">Category:</span> <strong style="color:#0f172a;">${category}</strong></div>
+          <div style="margin-bottom:3px;"><span style="color:#475569;">Status:</span> <span style="color:#1e293b;font-weight:600;">${status}</span></div>
+          <div style="margin-bottom:3px;"><span style="color:#475569;">Citizen:</span> <strong style="color:#0f172a;">${citizenName}</strong></div>
+          <div style="margin-bottom:3px;"><span style="color:#475569;">Date:</span> <span style="color:#334155;">${submissionDate}</span></div>
           <div style="margin-top:6px;padding-top:6px;border-top:1px solid #f1f5f9;font-size:11px;color:#475569;">
             ${ticket.broad_location_taluka || 'Nanded'} · ${ticket.broad_location_locality || 'District Area'}
           </div>
           ${onViewDetailsRef.current ? `
-            <button type="button" data-view-ticket="${ticket.grievance_id}" style="margin-top:8px;width:100%;padding:6px 10px;background-color:#0f172a;color:#ffffff;border:none;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer;">View Case Dossier</button>
+            <button type="button" data-view-ticket="${ticket.grievance_id}" style="margin-top:8px;width:100%;padding:8px 10px;background-color:#0f172a;color:#ffffff;border:none;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;">View Case Dossier</button>
           ` : ''}
         </div>
       `;
@@ -274,89 +277,84 @@ export default function HotspotMap({ onViewDetails }) {
 
   return (
     <div className="space-y-4">
-      {/* Controls & Legend */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-blue-50 border border-blue-200 rounded-lg text-blue-700">
-              <MapPin size={16} />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">District Spatial View</h2>
-              <p className="text-xs text-slate-500">Protected / sensitive cases are excluded from map pins</p>
-            </div>
-          </div>
+      <SectionPanel
+        title="District Spatial Distribution & Hotspot Zones"
+        subtitle="Protected / sensitive complaints are omitted from map markers; tickets without GPS plot to their reported taluka center"
+        icon={MapPin}
+        headerRight={
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter map by category"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-md outline-none focus:bg-white focus:ring-2 focus:ring-blue-700 text-slate-900 cursor-pointer"
+            >
+              <option value="ALL">All Categories ({tickets.length})</option>
+              {uniqueCategories.map((cat) => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
 
-          <div className="flex flex-wrap items-center gap-3 pl-0 sm:pl-4 sm:border-l border-slate-200 text-xs text-slate-600">
-            <span className="flex items-center gap-1.5 font-medium">
+            <select
+              aria-label="Filter map by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-md outline-none focus:bg-white focus:ring-2 focus:ring-blue-700 text-slate-900 cursor-pointer"
+            >
+              <option value="ALL">All Statuses</option>
+              {uniqueStatuses.map((st) => (
+                <option key={st} value={st}>{st}</option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={loadGrievances}
+              disabled={loading}
+              className="min-h-[44px] px-3.5 py-2 text-slate-900 bg-white hover:bg-slate-50 border border-slate-300 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
+            </button>
+          </div>
+        }
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="inline-flex items-center gap-1.5 font-semibold">
               <span className="w-2.5 h-2.5 rounded-full bg-red-600 inline-block" /> High / Critical
             </span>
-            <span className="flex items-center gap-1.5 font-medium">
+            <span className="inline-flex items-center gap-1.5 font-semibold">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block" /> Medium
             </span>
-            <span className="flex items-center gap-1.5 font-medium">
+            <span className="inline-flex items-center gap-1.5 font-semibold">
               <span className="w-2.5 h-2.5 rounded-full bg-green-600 inline-block" /> Low
             </span>
-            <span className="flex items-center gap-1.5 font-semibold text-rose-700">
-              <span className="w-3 h-3 rounded-full border-2 border-dashed border-red-500 bg-red-100 inline-block" /> 3+ Hotspot
+            <span className="inline-flex items-center gap-1.5 font-bold text-rose-800">
+              <span className="w-3 h-3 rounded-full border-2 border-dashed border-red-600 bg-red-100 inline-block" /> 3+ Cluster Zone
             </span>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={categoryFilter}
-            onChange={e => setCategoryFilter(e.target.value)}
-            className="px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:ring-2 focus:ring-blue-500 text-slate-800 cursor-pointer"
-          >
-            <option value="ALL">All Categories ({tickets.length})</option>
-            {uniqueCategories.map(cat => (
-              <option key={cat} value={cat}>{cat}</option>
-            ))}
-          </select>
-
-          <select
-            value={statusFilter}
-            onChange={e => setStatusFilter(e.target.value)}
-            className="px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:ring-2 focus:ring-blue-500 text-slate-800 cursor-pointer"
-          >
-            <option value="ALL">All Statuses</option>
-            {uniqueStatuses.map(st => (
-              <option key={st} value={st}>{st}</option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={loadGrievances}
-            disabled={loading}
-            className="px-3 py-1.5 text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh
-          </button>
-        </div>
-      </div>
-
-      {/* Status Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1 text-slate-500 officer-tabular">
-        <div>
-          Showing <strong className="text-slate-800">{filteredTickets.length}</strong> of <strong className="text-slate-800">{tickets.length}</strong> non-sensitive grievances
-        </div>
-        <div>
-          {hotspots.length > 0 ? (
-            <span className="inline-flex items-center gap-1.5 text-rose-700 font-semibold bg-rose-50 px-2.5 py-0.5 rounded-md border border-rose-200">
-              <AlertTriangle size={12} /> {hotspots.length} Concentrated Hotspot Zone(s) Detected
+          <div className="flex flex-wrap items-center gap-3 officer-tabular">
+            <span>
+              Showing <strong className="text-slate-900">{filteredTickets.length}</strong> of <strong className="text-slate-900">{tickets.length}</strong> public markers
             </span>
-          ) : (
-            <span>No dense 3+ hotspot clusters under current filters</span>
-          )}
+            {hotspots.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 text-rose-900 font-bold bg-rose-50 px-2.5 py-0.5 rounded border border-rose-300">
+                <AlertTriangle size={12} /> {hotspots.length} Hotspot Zone(s)
+              </span>
+            )}
+          </div>
         </div>
-      </div>
+      </SectionPanel>
+
+      {loadError && (
+        <ErrorState title="Unable to Load Map Records" message={loadError} onRetry={loadGrievances} />
+      )}
 
       {/* Map Canvas */}
-      <div className="relative bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden h-[560px]">
+      <div className="relative bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden h-[560px]">
         {loading && (
-          <div className="absolute inset-0 bg-white/75 z-[1000] flex items-center justify-center text-slate-600 text-xs font-semibold">
+          <div className="absolute inset-0 bg-white/80 z-[1000] flex items-center justify-center text-slate-800 text-xs font-semibold">
             <RefreshCw size={16} className="animate-spin mr-2 text-blue-700" />
             Loading geospatial complaint markers...
           </div>

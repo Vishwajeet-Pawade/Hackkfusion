@@ -333,26 +333,27 @@ class ActionAgent:
             or "en"
         ).strip().lower()
 
-        # 1. WhatsApp to Citizen (respects PII hiding & citizen's language)
-        wa_body = self._format_whatsapp_message(ticket, event_type, assignee, language=eff_lang, allow_llm=allow_llm)
-        wa_subject = (
-            f"तक्रार {ticket.grievance_id} स्थिती अद्यतन" if eff_lang == "mr"
-            else f"शिकायत {ticket.grievance_id} स्थिति अपडेट" if eff_lang == "hi"
-            else f"Grievance {ticket.grievance_id} Update"
-        )
-        wa_row = ActionNotificationLog(
-            grievance_id=ticket.grievance_id,
-            channel="WHATSAPP",
-            recipient_role="CITIZEN",
-            recipient_address=self._safe_recipient_contact(ticket),
-            language=eff_lang,
-            subject=wa_subject,
-            message_body=wa_body,
-            delivery_status="SIMULATED_DELIVERED",
-            created_at=now_str,
-        )
-        db.add(wa_row)
-        created.append(wa_row)
+        # 1. WhatsApp to Citizen (respects PII hiding, SMS/WhatsApp opt-in, & citizen's language)
+        if getattr(ticket, "sms_whatsapp_opt_in", True):
+            wa_body = self._format_whatsapp_message(ticket, event_type, assignee, language=eff_lang, allow_llm=allow_llm)
+            wa_subject = (
+                f"तक्रार {ticket.grievance_id} स्थिती अद्यतन" if eff_lang == "mr"
+                else f"शिकायत {ticket.grievance_id} स्थिति अपडेट" if eff_lang == "hi"
+                else f"Grievance {ticket.grievance_id} Update"
+            )
+            wa_row = ActionNotificationLog(
+                grievance_id=ticket.grievance_id,
+                channel="WHATSAPP",
+                recipient_role="CITIZEN",
+                recipient_address=self._safe_recipient_contact(ticket),
+                language=eff_lang,
+                subject=wa_subject,
+                message_body=wa_body,
+                delivery_status="SIMULATED_DELIVERED",
+                created_at=now_str,
+            )
+            db.add(wa_row)
+            created.append(wa_row)
 
         # 2. Email Notification (localized to citizen's detected language with fallback to English)
         is_protected = bool(ticket.sensitive or ticket.identity_hiding)
@@ -464,17 +465,21 @@ class ActionAgent:
             wa_subject = f"Grievance {ticket.grievance_id}: Information Request ({req_type})"
             wa_body = f"Hello {safe_name}, additional information is requested for {ticket.grievance_id} ({req_type}): {localized_note}"
 
-        wa_row = ActionNotificationLog(
-            grievance_id=ticket.grievance_id,
-            channel="WHATSAPP",
-            recipient_role="CITIZEN",
-            recipient_address=safe_contact,
-            language=eff_lang,
-            subject=wa_subject,
-            message_body=wa_body,
-            delivery_status="SIMULATED_DELIVERED",
-            created_at=now_str,
-        )
+        out_rows = []
+        if getattr(ticket, "sms_whatsapp_opt_in", True):
+            wa_row = ActionNotificationLog(
+                grievance_id=ticket.grievance_id,
+                channel="WHATSAPP",
+                recipient_role="CITIZEN",
+                recipient_address=safe_contact,
+                language=eff_lang,
+                subject=wa_subject,
+                message_body=wa_body,
+                delivery_status="SIMULATED_DELIVERED",
+                created_at=now_str,
+            )
+            db.add(wa_row)
+            out_rows.append(wa_row)
         dept_email = dept_obj.contact_email_demo if dept_obj and dept_obj.contact_email_demo else "demo-dept@example.invalid"
         email_row = ActionNotificationLog(
             grievance_id=ticket.grievance_id,
@@ -487,12 +492,12 @@ class ActionAgent:
             delivery_status="SIMULATED_DELIVERED",
             created_at=now_str,
         )
-        db.add(wa_row)
         db.add(email_row)
+        out_rows.append(email_row)
         db.commit()
-        db.refresh(wa_row)
-        db.refresh(email_row)
-        return [wa_row, email_row]
+        for row in out_rows:
+            db.refresh(row)
+        return out_rows
 
     def _select_tools_with_gemini(self, ticket: LiveGrievance, allow_llm: bool = False) -> Dict[str, Any]:
         """Selects action tools deterministically during intake or via LLM Gateway when explicitly requested."""
@@ -602,17 +607,16 @@ class ActionAgent:
         }
 
     @trace_step(run_type="tool", name="ActionAgent_EscalateSLA")
-    def escalate_sla_breaches(self, db: Session) -> Dict[str, Any]:
+    def escalate_sla_breaches(self, db: Session, department_id: Optional[str] = None) -> Dict[str, Any]:
         """Scans open live tickets with sla_breach_risk == True and triggers escalations."""
         self.ensure_tables()
-        at_risk = (
-            db.query(LiveGrievance)
-            .filter(
-                LiveGrievance.sla_breach_risk == True,
-                LiveGrievance.status.notin_(["Resolved", "Closed"]),
-            )
-            .all()
+        q = db.query(LiveGrievance).filter(
+            LiveGrievance.sla_breach_risk == True,
+            LiveGrievance.status.notin_(["Resolved", "Closed"]),
         )
+        if department_id:
+            q = q.filter(LiveGrievance.department_id == department_id)
+        at_risk = q.all()
         escalated_ids: List[str] = []
         for ticket in at_risk:
             dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()

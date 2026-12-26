@@ -1,22 +1,29 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ShieldCheck, Users, FileText, Eye, RefreshCw, UserPlus,
-  CheckCircle2, Ban, AlertTriangle, Building2, Edit3, KeyRound, X
+  CheckCircle2, Ban, AlertTriangle, Building2, Edit3, KeyRound, X,
+  BarChart2, Trophy, Clock, Search
 } from 'lucide-react';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchAuditLogs, fetchAdminOfficers,
   createOfficerAccount, toggleOfficerStatus, updateOfficerAccount, resetOfficerPassword,
-  assignGrievance, updateGrievanceStatus, confirmIncidentGroup, releaseFlaggedGrievance
+  assignGrievance, updateGrievanceStatus, confirmIncidentGroup, releaseFlaggedGrievance,
+  fetchPerformanceLeaderboard, fetchSupervisorBottlenecks
 } from '../api';
+import { useUi } from '../context/UiContext';
 import { TicketReportCard } from './OfficerDashboard';
 import LocationDetailsModal from './LocationDetailsModal';
 
 export default function AdminDashboard({ departments = [] }) {
-  const [tab, setTab] = useState('tickets'); // 'tickets' | 'officers' | 'audit'
+  const { notify, confirmAction, t } = useUi();
+  const [tab, setTab] = useState('overview'); // 'overview' | 'tickets' | 'officers' | 'audit'
   const [tickets, setTickets] = useState([]);
   const [officers, setOfficers] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [bottlenecks, setBottlenecks] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [msg, setMsg] = useState('');
 
   // Create officer form
@@ -25,6 +32,12 @@ export default function AdminDashboard({ departments = [] }) {
   const [offUsername, setOffUsername] = useState('');
   const [offPhone, setOffPhone] = useState('');
   const [offTempPw, setOffTempPw] = useState('');
+  const [creatingOfficer, setCreatingOfficer] = useState(false);
+
+  // Audit Log filters
+  const [auditActorFilter, setAuditActorFilter] = useState('ALL');
+  const [auditTicketFilter, setAuditTicketFilter] = useState('');
+  const [auditDateFilter, setAuditDateFilter] = useState('');
 
   // Edit officer & Reset password modals
   const [editingOfficer, setEditingOfficer] = useState(null);
@@ -83,12 +96,13 @@ export default function AdminDashboard({ departments = [] }) {
       if (selectedTicketDetail?.grievance_id === reassignModal.grievance_id) {
         setSelectedTicketDetail(updated);
       }
+      notify({ type: 'success', message: `Ticket ${reassignModal.grievance_id} reassigned.` });
       setReassignModal(null);
       setTargetDept('');
       setOfficerNotes('');
       await loadAll();
     } catch (err) {
-      setMsg(err?.message || 'Failed to reassign ticket.');
+      notify({ type: 'error', message: err?.message || 'Failed to reassign ticket.' });
     }
   };
 
@@ -103,15 +117,22 @@ export default function AdminDashboard({ departments = [] }) {
       if (selectedTicketDetail?.grievance_id === resolveModal.grievance_id) {
         setSelectedTicketDetail(updated);
       }
+      notify({ type: 'success', message: `Resolution proposed for ${resolveModal.grievance_id}.` });
       setResolveModal(null);
       setResolutionText('');
       await loadAll();
     } catch (err) {
-      setMsg(err?.message || 'Failed to update status.');
+      notify({ type: 'error', message: err?.message || 'Failed to update status.' });
     }
   };
 
   const handleAdminStatusChange = async (ticket, newStatus) => {
+    const res = await confirmAction({
+      title: `Update Status · ${ticket.grievance_id}`,
+      message: `Change status to "${newStatus}"?`,
+      confirmLabel: `Mark ${newStatus}`,
+    });
+    if (!res?.confirmed) return;
     try {
       const updated = await updateGrievanceStatus(ticket.grievance_id, {
         status: newStatus,
@@ -120,36 +141,77 @@ export default function AdminDashboard({ departments = [] }) {
       if (selectedTicketDetail?.grievance_id === ticket.grievance_id) {
         setSelectedTicketDetail(updated);
       }
+      notify({ type: 'success', message: `${ticket.grievance_id} updated to ${newStatus}.` });
       await loadAll();
     } catch (err) {
-      setMsg(err?.message || 'Failed to update status.');
+      notify({ type: 'error', message: err?.message || 'Failed to update status.' });
     }
   };
 
   const handleAdminConfirmGroup = async (ticket) => {
+    const target = ticket.suggested_incident_id || `INC-${ticket.grievance_id}`;
+    const res = await confirmAction({
+      title: `Confirm Incident Group · ${target}`,
+      message: `Link ${ticket.grievance_id} into incident cluster ${target}?`,
+      confirmLabel: 'Confirm Group',
+    });
+    if (!res?.confirmed) return;
     try {
-      const target = ticket.suggested_incident_id || `INC-${ticket.grievance_id}`;
       const updated = await confirmIncidentGroup(ticket.grievance_id, { incident_group_id: target });
       if (selectedTicketDetail?.grievance_id === ticket.grievance_id) {
         setSelectedTicketDetail(updated);
       }
-      setMsg(`Incident group ${target} confirmed.`);
+      notify({ type: 'success', message: `Incident group ${target} confirmed.` });
       await loadAll();
     } catch (err) {
-      setMsg(err?.message || 'Failed to confirm incident group.');
+      notify({ type: 'error', message: err?.message || 'Failed to confirm incident group.' });
     }
   };
 
   const handleAdminReleaseSpam = async (ticket) => {
+    const res = await confirmAction({
+      title: `Release Spam Flag · ${ticket.grievance_id}`,
+      message: 'Approve this ticket and move it into active departmental handling?',
+      confirmLabel: 'Release Spam Flag',
+      tone: 'success',
+    });
+    if (!res?.confirmed) return;
     try {
       const updated = await releaseFlaggedGrievance(ticket.grievance_id);
       if (selectedTicketDetail?.grievance_id === ticket.grievance_id) {
         setSelectedTicketDetail(updated);
       }
-      setMsg(`Released ${ticket.grievance_id} from spam review.`);
+      notify({ type: 'success', message: `Released ${ticket.grievance_id} from spam review.` });
       await loadAll();
     } catch (err) {
-      setMsg(err?.message || 'Failed to release spam ticket.');
+      notify({ type: 'error', message: err?.message || 'Failed to release spam ticket.' });
+    }
+  };
+
+  const handleAdminRejectSpam = async (ticket) => {
+    const res = await confirmAction({
+      title: `Reject as Spam · ${ticket.grievance_id}`,
+      message: 'Reject this spam-flagged ticket after human review?',
+      confirmLabel: 'Reject Spam',
+      tone: 'danger',
+      requireReason: true,
+      reasonLabel: 'Rejection reason',
+      reasonPlaceholder: 'Explain why this submission is invalid/spam...',
+    });
+    if (!res?.confirmed) return;
+    try {
+      const updated = await updateGrievanceStatus(ticket.grievance_id, {
+        status: 'Rejected - Spam',
+        actor: 'HUMAN_OFFICER',
+        resolution_text: res.reason,
+      });
+      if (selectedTicketDetail?.grievance_id === ticket.grievance_id) {
+        setSelectedTicketDetail(updated);
+      }
+      notify({ type: 'success', message: `${ticket.grievance_id} rejected after spam review.` });
+      await loadAll();
+    } catch (err) {
+      notify({ type: 'error', message: err?.message || 'Failed to reject spam ticket.' });
     }
   };
 
@@ -161,20 +223,27 @@ export default function AdminDashboard({ departments = [] }) {
 
   const loadAll = async () => {
     setLoading(true);
+    setLoadError('');
     try {
-      const [tRes, oRes, aRes] = await Promise.all([
+      const [tRes, oRes, aRes, lbRes, bnRes] = await Promise.all([
         fetchLiveGrievances(),
         fetchAdminOfficers(),
         fetchAuditLogs({ limit: 150 }),
+        fetchPerformanceLeaderboard().catch(() => []),
+        fetchSupervisorBottlenecks(24).catch(() => []),
       ]);
       setTickets(tRes || []);
       setOfficers(oRes || []);
       setAuditLogs(aRes || []);
+      setLeaderboard(Array.isArray(lbRes) ? lbRes : (lbRes?.departments || lbRes?.leaderboard || []));
+      setBottlenecks(Array.isArray(bnRes) ? bnRes : (bnRes?.bottlenecks || []));
       if (!offDept && departments.length > 0) {
         setOffDept(departments[0].department_id);
       }
     } catch (err) {
-      setMsg(err.message || 'Failed to load admin data');
+      const m = err.message || 'Failed to load admin data';
+      setLoadError(m);
+      setMsg(m);
     } finally {
       setLoading(false);
     }
@@ -188,9 +257,21 @@ export default function AdminDashboard({ departments = [] }) {
     e.preventDefault();
     setMsg('');
     if (!offName.trim() || !offDept || !offTempPw) {
-      setMsg('Officer name, department, and temporary password are required.');
+      notify({ type: 'warning', message: 'Officer name, department, and temporary password are required.' });
       return;
     }
+    if (offTempPw.length < 6) {
+      notify({ type: 'warning', message: 'Temporary password must be at least 6 characters.' });
+      return;
+    }
+    const res = await confirmAction({
+      title: 'Confirm New Officer Account',
+      message: `Create officer account for "${offName.trim()}" assigned to department ${offDept}?`,
+      confirmLabel: 'Create Officer',
+      tone: 'success',
+    });
+    if (!res?.confirmed) return;
+    setCreatingOfficer(true);
     try {
       const created = await createOfficerAccount({
         name: offName.trim(),
@@ -199,14 +280,18 @@ export default function AdminDashboard({ departments = [] }) {
         username: offUsername.trim() || undefined,
         phone: offPhone.trim() || undefined,
       });
-      setMsg(`Created officer ${created.name} (username: ${created.username}, dept: ${created.department_id})`);
+      const text = `Created officer ${created.name} (username: ${created.username}, dept: ${created.department_id})`;
+      setMsg(text);
+      notify({ type: 'success', message: text });
       setOffName('');
       setOffUsername('');
       setOffPhone('');
       setOffTempPw('');
       await loadAll();
     } catch (err) {
-      setMsg(err.message || 'Failed to create officer');
+      notify({ type: 'error', message: err.message || 'Failed to create officer' });
+    } finally {
+      setCreatingOfficer(false);
     }
   };
 
@@ -231,11 +316,13 @@ export default function AdminDashboard({ departments = [] }) {
         phone: editForm.phone.trim(),
         username: editForm.username.trim(),
       });
-      setMsg(`Updated officer ${updated.name} (@${updated.username}, Dept: ${updated.department_id}).`);
+      const text = `Updated officer ${updated.name} (@${updated.username}, Dept: ${updated.department_id}).`;
+      setMsg(text);
+      notify({ type: 'success', message: text });
       setEditingOfficer(null);
       await loadAll();
     } catch (err) {
-      setMsg(err.message || 'Failed to update officer');
+      notify({ type: 'error', message: err.message || 'Failed to update officer' });
     }
   };
 
@@ -244,51 +331,109 @@ export default function AdminDashboard({ departments = [] }) {
     if (!resetPwOfficer) return;
     setMsg('');
     if (newPasswordInput.length < 6) {
-      setMsg('New password must be at least 6 characters.');
+      notify({ type: 'warning', message: 'New password must be at least 6 characters.' });
       return;
     }
     try {
       await resetOfficerPassword(resetPwOfficer.user_id, newPasswordInput);
-      setMsg(`Password reset for officer ${resetPwOfficer.username}. Existing sessions revoked.`);
+      const text = `Password reset for officer ${resetPwOfficer.username}. Existing sessions revoked.`;
+      setMsg(text);
+      notify({ type: 'success', message: text });
       setResetPwOfficer(null);
       setNewPasswordInput('');
       await loadAll();
     } catch (err) {
-      setMsg(err.message || 'Failed to reset officer password');
+      notify({ type: 'error', message: err.message || 'Failed to reset officer password' });
     }
   };
 
   const handleToggleOfficer = async (officer) => {
+    const nextActive = !officer.is_active;
+    const res = await confirmAction({
+      title: `${nextActive ? 'Enable' : 'Disable'} Officer · @${officer.username}`,
+      message: nextActive
+        ? `Re-enable login access for ${officer.name}?`
+        : `Disable login access for ${officer.name}? They will immediately lose active access.`,
+      confirmLabel: nextActive ? 'Enable Officer' : 'Disable Officer',
+      tone: nextActive ? 'success' : 'danger',
+    });
+    if (!res?.confirmed) return;
     setMsg('');
     try {
-      await toggleOfficerStatus(officer.user_id, !officer.is_active);
-      setMsg(`Officer ${officer.username} is now ${!officer.is_active ? 'ENABLED' : 'DISABLED'}.`);
+      await toggleOfficerStatus(officer.user_id, nextActive);
+      const text = `Officer ${officer.username} is now ${nextActive ? 'ENABLED' : 'DISABLED'}.`;
+      setMsg(text);
+      notify({ type: 'success', message: text });
       await loadAll();
     } catch (err) {
-      setMsg(err.message || 'Failed to update officer status');
+      notify({ type: 'error', message: err.message || 'Failed to update officer status' });
     }
   };
+
+  const adminStats = useMemo(() => {
+    const now = Date.now();
+    const weekAgo = now - 7 * 24 * 60 * 60 * 1000;
+    let open = 0;
+    let overdue = 0;
+    let resolvedWeek = 0;
+    let slaRisk = 0;
+    for (const t of tickets) {
+      if (!t) continue;
+      const st = String(t.status || '').toLowerCase();
+      const isClosed = st === 'resolved' || st === 'closed' || st.includes('awaiting') || st === 'proposed resolved' || st === 'auto_resolved' || st.startsWith('rejected');
+      if (!isClosed) open += 1;
+      if (t.is_overdue && !isClosed) overdue += 1;
+      if (!isClosed && (t.sla_breach_risk || t.is_overdue || t.sla_alert_tier === 'RED' || t.sla_alert_tier === 'ORANGE')) {
+        slaRisk += 1;
+      }
+      if (isClosed) {
+        const dtStr = t.resolution_date || t.awaiting_confirmation_since || t.submission_date;
+        const ts = dtStr ? new Date(String(dtStr).replace(' ', 'T')).getTime() : NaN;
+        if (!Number.isNaN(ts) && ts >= weekAgo) resolvedWeek += 1;
+      }
+    }
+    return { open, overdue, resolvedWeek, slaRisk };
+  }, [tickets]);
+
+  const filteredAuditLogs = useMemo(() => {
+    const tq = auditTicketFilter.trim().toLowerCase();
+    return auditLogs.filter(l => {
+      if (!l) return false;
+      if (auditActorFilter !== 'ALL') {
+        const actor = String(l.actor || '').toUpperCase();
+        if (actor !== auditActorFilter) return false;
+      }
+      if (auditDateFilter) {
+        if (!String(l.timestamp || '').startsWith(auditDateFilter)) return false;
+      }
+      if (tq) {
+        const hay = [l.grievance_id, l.tool_action, l.reasoning, l.actor].filter(Boolean).join(' ').toLowerCase();
+        if (!hay.includes(tq)) return false;
+      }
+      return true;
+    });
+  }, [auditLogs, auditActorFilter, auditTicketFilter, auditDateFilter]);
 
   return (
     <div className="space-y-6">
       {/* Banner */}
-      <div className="bg-slate-900 rounded-2xl p-6 text-white shadow-md border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="bg-slate-900 rounded-2xl p-5 sm:p-6 text-white shadow-md border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300 mb-1">
             <ShieldCheck size={16} />
             <span>District System Administration</span>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">Admin Control Console</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{t('adminConsoleTitle')}</h1>
           <p className="text-xs text-slate-300 mt-1">
-            All tickets, repeat urgency stars, full audit trail, and officer account provisioning.
+            SLA oversight, department bottlenecks, officer account provisioning, and full governance audit trail.
           </p>
         </div>
         <button
           type="button"
           onClick={loadAll}
-          className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+          className="min-h-[44px] flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
         >
-          <RefreshCw size={14} /> Refresh
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {t('refresh')}
         </button>
       </div>
 
@@ -299,20 +444,23 @@ export default function AdminDashboard({ departments = [] }) {
       )}
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-300 bg-white px-3 rounded-t-xl">
+      <div className="flex flex-wrap gap-1.5 border-b border-slate-300 bg-white px-3 py-1.5 rounded-t-xl" role="tablist" aria-label="Admin sections">
         {[
-          ['tickets', `All Tickets (${tickets.length})`, FileText],
-          ['officers', `Officer Accounts (${officers.length})`, Users],
-          ['audit', `Audit Trail (${auditLogs.length})`, Eye],
+          ['overview', t('adminHome'), BarChart2],
+          ['tickets', `${t('allTicketsTab')} (${tickets.length})`, FileText],
+          ['officers', `${t('officerAccountsTab')} (${officers.length})`, Users],
+          ['audit', `${t('auditLog')} (${auditLogs.length})`, Eye],
         ].map(([id, label, Icon]) => (
           <button
             key={id}
             type="button"
-            onClick={() => setTab(id)}
-            className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition cursor-pointer ${
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => { closeTicketDetail(); setTab(id); }}
+            className={`min-h-[44px] flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-lg border-b-2 transition cursor-pointer ${
               tab === id
-                ? 'border-blue-700 text-blue-900 bg-blue-50/50'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
+                ? 'border-blue-700 text-blue-900 bg-blue-50'
+                : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
             }`}
           >
             <Icon size={15} />
@@ -321,9 +469,20 @@ export default function AdminDashboard({ departments = [] }) {
         ))}
       </div>
 
-      {loading ? (
+      {loadError ? (
+        <div className="bg-rose-50 rounded-xl border border-rose-200 p-8 text-center space-y-3 text-xs text-rose-900">
+          <p className="font-bold text-sm">{loadError}</p>
+          <button
+            type="button"
+            onClick={loadAll}
+            className="min-h-[44px] px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-lg font-bold cursor-pointer"
+          >
+            Retry Loading Console
+          </button>
+        </div>
+      ) : loading ? (
         <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-xs text-slate-500">
-          Loading admin console...
+          <RefreshCw size={16} className="animate-spin inline mr-2 text-blue-700" /> Loading admin console...
         </div>
       ) : (selectedTicketDetail || detailTargetId || detailError || detailLoading) ? (
         <TicketReportCard
@@ -339,6 +498,7 @@ export default function AdminDashboard({ departments = [] }) {
           onAudit={async (gid) => {
             closeTicketDetail();
             setTab('audit');
+            setAuditTicketFilter(gid);
             try {
               const logs = await fetchAuditLogs({ grievance_id: gid, limit: 150 });
               setAuditLogs(logs || []);
@@ -349,79 +509,265 @@ export default function AdminDashboard({ departments = [] }) {
           onConfirmGroup={handleAdminConfirmGroup}
           onStatusChange={handleAdminStatusChange}
           onReleaseSpam={handleAdminReleaseSpam}
+          onRejectSpam={handleAdminRejectSpam}
         />
-      ) : tab === 'tickets' ? (
-        <div className="bg-white rounded-xl border border-slate-300 overflow-x-auto shadow-xs">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-100 text-slate-700 uppercase text-[11px]">
-              <tr>
-                <th className="px-4 py-3">Ticket ID</th>
-                <th className="px-4 py-3">Citizen / Lang</th>
-                <th className="px-4 py-3">Category</th>
-                <th className="px-4 py-3">Priority</th>
-                <th className="px-4 py-3">Stars</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">SLA Due / Risk</th>
-                <th className="px-4 py-3 text-right">Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {tickets.map((t) => (
-                <tr key={t.grievance_id} className="hover:bg-slate-50">
-                  <td className="px-4 py-3 font-mono font-bold text-blue-900">{t.grievance_id}</td>
-                  <td className="px-4 py-3">
-                    <div className="font-bold text-slate-900">{t.citizen_name || 'Citizen'}</div>
-                    <div className="text-[11px] text-slate-500">Lang: {(t.original_language || 'en').toUpperCase()}</div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="font-semibold text-slate-800">{t.category}</div>
-                    <div className="text-[11px] text-slate-500">{t.department_id}</div>
-                  </td>
-                  <td className="px-4 py-3 font-bold">{t.priority}</td>
-                  <td className="px-4 py-3">
-                    <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-900 font-bold">
-                      {'★'.repeat(t.stars || 1)}{'☆'.repeat(Math.max(0, 5 - (t.stars || 1)))} ({t.stars || 1}/5)
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="font-semibold text-slate-900">{t.status}</div>
-                    {t.spam_flagged && t.spam_reason && (
-                      <div className="text-[10px] text-amber-800 font-medium max-w-[200px] truncate" title={t.spam_reason}>
-                        {t.spam_reason}
+      ) : tab === 'overview' ? (
+        <div className="space-y-6">
+          {/* 4 Summary KPI Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs">
+              <div className="text-xs font-semibold text-slate-700">{t('openTicketsKpi')}</div>
+              <div className="text-2xl font-extrabold text-slate-950 mt-1.5 officer-tabular">{adminStats.open}</div>
+              <div className="text-xs text-slate-600 mt-1">Across all district departments</div>
+            </div>
+            <div className="bg-white rounded-xl border border-rose-200 p-4 shadow-2xs">
+              <div className="text-xs font-semibold text-rose-800">{t('overdueKpi')}</div>
+              <div className="text-2xl font-extrabold text-rose-700 mt-1.5 officer-tabular">{adminStats.overdue}</div>
+              <div className="text-xs text-slate-600 mt-1">Past target SLA deadline</div>
+            </div>
+            <div className="bg-white rounded-xl border border-emerald-200 p-4 shadow-2xs">
+              <div className="text-xs font-semibold text-emerald-800">{t('resolvedWeekKpi')}</div>
+              <div className="text-2xl font-extrabold text-emerald-800 mt-1.5 officer-tabular">{adminStats.resolvedWeek}</div>
+              <div className="text-xs text-slate-600 mt-1">Closed or proposed in last 7 days</div>
+            </div>
+            <div className="bg-white rounded-xl border border-amber-200 p-4 shadow-2xs">
+              <div className="text-xs font-semibold text-amber-900">{t('highSlaRiskKpi')}</div>
+              <div className="text-2xl font-extrabold text-amber-800 mt-1.5 officer-tabular">{adminStats.slaRisk}</div>
+              <div className="text-xs text-slate-600 mt-1">Overdue, RED, or ORANGE risk</div>
+            </div>
+          </div>
+
+          {/* Department Performance */}
+          <div className="bg-white rounded-xl border border-slate-300 shadow-xs overflow-hidden">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Trophy size={15} className="text-amber-600" />
+                <span>{t('deptPerformanceTitle')}</span>
+              </h2>
+              <span className="text-xs text-slate-500">{leaderboard.length} departments</span>
+            </div>
+
+            {leaderboard.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500">No department performance metrics available yet.</div>
+            ) : (
+              <>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 text-slate-600 uppercase text-[11px] border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-3">Rank</th>
+                        <th className="px-4 py-3">Department</th>
+                        <th className="px-4 py-3 text-center">Assigned</th>
+                        <th className="px-4 py-3 text-center">Resolved</th>
+                        <th className="px-4 py-3 text-center">Avg Days</th>
+                        <th className="px-4 py-3 text-center">SLA Breached</th>
+                        <th className="px-4 py-3 text-center">Rate</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 officer-tabular">
+                      {leaderboard.slice(0, 12).map((d, idx) => (
+                        <tr key={d.department_id || idx} className="hover:bg-slate-50">
+                          <td className="px-4 py-2.5 font-bold text-slate-700">#{d.rank || idx + 1}</td>
+                          <td className="px-4 py-2.5 font-semibold text-slate-900">
+                            {d.department_name || d.department_id}
+                            <span className="ml-1.5 text-[11px] font-mono text-slate-400">{d.department_id}</span>
+                          </td>
+                          <td className="px-4 py-2.5 text-center font-semibold">{d.total_assigned ?? 0}</td>
+                          <td className="px-4 py-2.5 text-center font-semibold text-emerald-700">{d.resolved ?? 0}</td>
+                          <td className="px-4 py-2.5 text-center text-slate-600">{d.avg_days ?? '—'}d</td>
+                          <td className="px-4 py-2.5 text-center text-rose-700 font-semibold">{d.sla_breached ?? 0}</td>
+                          <td className="px-4 py-2.5 text-center font-bold text-blue-800">{d.resolution_rate ?? 0}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="md:hidden divide-y divide-slate-200">
+                  {leaderboard.slice(0, 12).map((d, idx) => (
+                    <div key={d.department_id || idx} className="p-4 space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900">#{d.rank || idx + 1} {d.department_name || d.department_id}</span>
+                        <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 font-bold officer-tabular">{d.resolution_rate ?? 0}%</span>
                       </div>
-                    )}
-                    {t.ai_auto_closed && (
-                      <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-900 border border-teal-200">
-                        AI-closed
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <div>{t.sla_due_date}</div>
-                    {t.sla_breach_risk && (
-                      <span className="text-rose-700 font-bold flex items-center gap-1 text-[10px]">
-                        <AlertTriangle size={10} /> SLA Breach Risk
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-right">
+                      <div className="grid grid-cols-3 gap-2 text-[11px] text-slate-600 officer-tabular">
+                        <div>Assigned: <strong>{d.total_assigned ?? 0}</strong></div>
+                        <div>Resolved: <strong className="text-emerald-700">{d.resolved ?? 0}</strong></div>
+                        <div>Breached: <strong className="text-rose-700">{d.sla_breached ?? 0}</strong></div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Taluka x Category Bottleneck Matrix */}
+          <div className="bg-white rounded-xl border border-slate-300 shadow-xs overflow-hidden">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <AlertTriangle size={15} className="text-rose-600" />
+                <span>{t('bottlenecksTitle')}</span>
+              </h2>
+              <span className="text-xs text-slate-500">{bottlenecks.length} hotspots</span>
+            </div>
+
+            {bottlenecks.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500">No taluka-category bottlenecks reported.</div>
+            ) : (
+              <>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 text-slate-600 uppercase text-[11px] border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-3">Taluka</th>
+                        <th className="px-4 py-3">Category</th>
+                        <th className="px-4 py-3 text-center">Volume</th>
+                        <th className="px-4 py-3 text-center">Breaches</th>
+                        <th className="px-4 py-3 text-center">Avg Days</th>
+                        <th className="px-4 py-3 text-center">Breach Rate</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 officer-tabular">
+                      {bottlenecks.slice(0, 15).map((b, idx) => (
+                        <tr key={`${b.taluka}-${b.category}-${idx}`} className="hover:bg-slate-50">
+                          <td className="px-4 py-2.5 font-semibold text-slate-900">{b.taluka || 'Nanded'}</td>
+                          <td className="px-4 py-2.5 text-slate-700">{b.category || 'Civic Issue'}</td>
+                          <td className="px-4 py-2.5 text-center font-semibold">{b.total_cases ?? b.count ?? 0}</td>
+                          <td className="px-4 py-2.5 text-center text-rose-700 font-semibold">{b.sla_breaches ?? b.breaches ?? 0}</td>
+                          <td className="px-4 py-2.5 text-center text-slate-600">{b.avg_resolution_days ?? b.avg_days ?? '—'}d</td>
+                          <td className="px-4 py-2.5 text-center">
+                            <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                              Number(b.breach_rate || 0) >= 40 ? 'bg-rose-50 text-rose-800 border border-rose-200' : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}>
+                              {b.breach_rate ?? 0}%
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="md:hidden divide-y divide-slate-200">
+                  {bottlenecks.slice(0, 15).map((b, idx) => (
+                    <div key={`${b.taluka}-${b.category}-${idx}`} className="p-4 space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900">{b.taluka || 'Nanded'} · {b.category || 'Civic Issue'}</span>
+                        <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-bold officer-tabular">
+                          {b.breach_rate ?? 0}%
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-[11px] text-slate-600 officer-tabular">
+                        <div>Cases: <strong>{b.total_cases ?? b.count ?? 0}</strong></div>
+                        <div>Breaches: <strong className="text-rose-700">{b.sla_breaches ?? b.breaches ?? 0}</strong></div>
+                        <div>Avg: <strong>{b.avg_resolution_days ?? b.avg_days ?? '—'}d</strong></div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      ) : tab === 'tickets' ? (
+        <div className="bg-white rounded-xl border border-slate-300 shadow-xs overflow-hidden">
+          {tickets.length === 0 ? (
+            <div className="px-4 py-10 text-center text-xs text-slate-500">No live tickets yet.</div>
+          ) : (
+            <>
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-100 text-slate-700 uppercase text-[11px]">
+                    <tr>
+                      <th className="px-4 py-3">Ticket ID</th>
+                      <th className="px-4 py-3">Citizen / Lang</th>
+                      <th className="px-4 py-3">Category</th>
+                      <th className="px-4 py-3">Priority</th>
+                      <th className="px-4 py-3">Stars</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">SLA Due / Risk</th>
+                      <th className="px-4 py-3 text-right">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {tickets.map((t) => (
+                      <tr key={t.grievance_id} className="hover:bg-slate-50">
+                        <td className="px-4 py-3 font-mono font-bold text-blue-900">{t.grievance_id}</td>
+                        <td className="px-4 py-3">
+                          <div className="font-bold text-slate-900">{t.citizen_name || 'Citizen'}</div>
+                          <div className="text-[11px] text-slate-500">Lang: {(t.original_language || 'en').toUpperCase()}</div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-slate-800">{t.category}</div>
+                          <div className="text-[11px] text-slate-500">{t.department_id}</div>
+                        </td>
+                        <td className="px-4 py-3 font-bold">{t.priority}</td>
+                        <td className="px-4 py-3">
+                          <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-900 font-bold">
+                            {'★'.repeat(t.stars || 1)}{'☆'.repeat(Math.max(0, 5 - (t.stars || 1)))} ({t.stars || 1}/5)
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-slate-900">{t.status}</div>
+                          {t.spam_flagged && t.spam_reason && (
+                            <div className="text-[10px] text-amber-800 font-medium max-w-[200px] truncate" title={t.spam_reason}>
+                              {t.spam_reason}
+                            </div>
+                          )}
+                          {t.ai_auto_closed && (
+                            <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-900 border border-teal-200">
+                              AI-closed
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div>{t.sla_due_date}</div>
+                          {t.sla_breach_risk && (
+                            <span className="text-rose-700 font-bold flex items-center gap-1 text-[10px]">
+                              <AlertTriangle size={10} /> SLA Breach Risk
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openTicketDetail(t)}
+                            className="min-h-[44px] px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <FileText size={12} /> View in detail
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Stacked Cards (<768px) */}
+              <div className="md:hidden divide-y divide-slate-200">
+                {tickets.map((t) => (
+                  <div key={t.grievance_id} className="p-4 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-mono font-bold text-blue-900">{t.grievance_id}</span>
+                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-semibold">{t.priority}</span>
+                    </div>
+                    <div className="font-bold text-slate-900">{t.citizen_name || 'Citizen'} · {t.category}</div>
+                    <div className="text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
+                      <span>Status: <strong>{t.status}</strong></span>
+                      <span>Due: <strong>{t.sla_due_date || 'Standard SLA'}</strong></span>
+                    </div>
                     <button
                       type="button"
                       onClick={() => openTicketDetail(t)}
-                      className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      className="w-full min-h-[44px] px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <FileText size={12} /> View in detail
+                      <FileText size={13} /> View in detail
                     </button>
-                  </td>
-                </tr>
-              ))}
-              {tickets.length === 0 && (
-                <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-slate-500">No live tickets yet.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       ) : tab === 'officers' ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -429,27 +775,29 @@ export default function AdminDashboard({ departments = [] }) {
           <form onSubmit={handleCreateOfficer} className="bg-white rounded-xl border border-slate-300 p-5 space-y-4 shadow-xs">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2 border-b border-slate-200 pb-2">
               <UserPlus size={16} className="text-emerald-700" />
-              <span>Create Officer Account</span>
+              <span>{t('createOfficerTitle')}</span>
             </h3>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Officer Full Name</label>
+              <label htmlFor="admin-off-name" className="block text-xs font-bold text-slate-700 mb-1">Officer Full Name</label>
               <input
+                id="admin-off-name"
                 type="text"
                 value={offName}
                 onChange={(e) => setOffName(e.target.value)}
                 placeholder="Inspector Kulkarni"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 text-xs sm:text-sm outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Department</label>
+              <label htmlFor="admin-off-dept" className="block text-xs font-bold text-slate-700 mb-1">Department</label>
               <div className="relative flex items-center">
                 <Building2 size={14} className="text-slate-400 absolute left-2.5 pointer-events-none" />
                 <select
+                  id="admin-off-dept"
                   value={offDept}
                   onChange={(e) => setOffDept(e.target.value)}
                   required
-                  className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-300 text-xs outline-none bg-white"
+                  className="w-full min-h-[44px] pl-8 pr-3 py-2 rounded-lg border border-slate-300 text-xs sm:text-sm outline-none bg-white"
                 >
                   {departments.length === 0 && <option value="">Loading departments...</option>}
                   {departments.map((d) => (
@@ -461,134 +809,265 @@ export default function AdminDashboard({ departments = [] }) {
               </div>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Phone (optional)</label>
+              <label htmlFor="admin-off-phone" className="block text-xs font-bold text-slate-700 mb-1">Phone (optional)</label>
               <input
+                id="admin-off-phone"
                 type="text"
                 value={offPhone}
                 onChange={(e) => setOffPhone(e.target.value)}
                 placeholder="e.g. 9823012345"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 text-xs sm:text-sm outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Username (optional)</label>
+              <label htmlFor="admin-off-username" className="block text-xs font-bold text-slate-700 mb-1">Username (optional)</label>
               <input
+                id="admin-off-username"
                 type="text"
                 value={offUsername}
                 onChange={(e) => setOffUsername(e.target.value)}
                 placeholder="auto-generated if blank"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 text-xs sm:text-sm outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Temporary Password</label>
+              <label htmlFor="admin-off-pw" className="block text-xs font-bold text-slate-700 mb-1">Temporary Password</label>
               <input
+                id="admin-off-pw"
                 type="password"
                 value={offTempPw}
                 onChange={(e) => setOffTempPw(e.target.value)}
                 placeholder="min 6 characters"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 text-xs sm:text-sm outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
             <button
               type="submit"
-              className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+              disabled={creatingOfficer}
+              className="w-full min-h-[44px] py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white rounded-lg text-xs font-bold cursor-pointer"
             >
-              Provision Officer
+              {creatingOfficer ? 'Provisioning...' : t('provisionOfficerBtn')}
             </button>
           </form>
 
-          {/* Officer Table */}
-          <div className="lg:col-span-2 bg-white rounded-xl border border-slate-300 overflow-x-auto shadow-xs">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-100 text-slate-700 uppercase text-[11px]">
-                <tr>
-                  <th className="px-4 py-3">Officer</th>
-                  <th className="px-4 py-3">Username / Phone</th>
-                  <th className="px-4 py-3">Department</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {officers.map((o) => {
-                  const deptObj = departments.find((d) => d.department_id === o.department_id);
-                  return (
-                    <tr key={o.user_id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-bold text-slate-900">{o.name}</td>
-                      <td className="px-4 py-3">
-                        <div className="font-mono text-slate-800">{o.username}</div>
-                        <div className="text-[11px] text-slate-500">{o.phone || 'No phone'}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-800">{o.department_id || 'Unassigned'}</div>
-                        {deptObj && <div className="text-[11px] text-slate-500">{deptObj.department_name}</div>}
-                      </td>
-                      <td className="px-4 py-3">
-                        {o.is_active ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[11px]">
-                            <CheckCircle2 size={11} /> Active
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-bold text-[11px]">
-                            <Ban size={11} /> Disabled
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap gap-1.5">
+          {/* Officer Table (Desktop) + Stacked Cards (Mobile <768px) */}
+          <div className="lg:col-span-2 bg-white rounded-xl border border-slate-300 shadow-xs overflow-hidden">
+            {officers.length === 0 ? (
+              <div className="px-4 py-10 text-center text-xs text-slate-500">
+                No officer accounts provisioned yet. Create one using the form.
+              </div>
+            ) : (
+              <>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-100 text-slate-700 uppercase text-[11px]">
+                      <tr>
+                        <th className="px-4 py-3">Officer</th>
+                        <th className="px-4 py-3">Username / Phone</th>
+                        <th className="px-4 py-3">Department</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {officers.map((o) => {
+                        const deptObj = departments.find((d) => d.department_id === o.department_id);
+                        return (
+                          <tr key={o.user_id} className="hover:bg-slate-50">
+                            <td className="px-4 py-3 font-bold text-slate-900">{o.name}</td>
+                            <td className="px-4 py-3">
+                              <div className="font-mono text-slate-800">{o.username}</div>
+                              <div className="text-[11px] text-slate-500">{o.phone || 'No phone'}</div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="font-semibold text-slate-800">{o.department_id || 'Unassigned'}</div>
+                              {deptObj && <div className="text-[11px] text-slate-500">{deptObj.department_name}</div>}
+                            </td>
+                            <td className="px-4 py-3">
+                              {o.is_active ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[11px]">
+                                  <CheckCircle2 size={11} /> Active
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-bold text-[11px]">
+                                  <Ban size={11} /> Disabled
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(o)}
+                                  className="min-h-[44px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border bg-blue-50 text-blue-800 border-blue-300 hover:bg-blue-100 cursor-pointer"
+                                >
+                                  <Edit3 size={12} /> Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => { setResetPwOfficer(o); setNewPasswordInput(''); }}
+                                  className="min-h-[44px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100 cursor-pointer"
+                                >
+                                  <KeyRound size={12} /> Reset Password
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleOfficer(o)}
+                                  className={`min-h-[44px] px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                                    o.is_active
+                                      ? 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100'
+                                      : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                                  }`}
+                                >
+                                  {o.is_active ? 'Disable' : 'Enable'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Stacked Cards */}
+                <div className="md:hidden divide-y divide-slate-200">
+                  {officers.map((o) => {
+                    const deptObj = departments.find((d) => d.department_id === o.department_id);
+                    return (
+                      <div key={o.user_id} className="p-4 space-y-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-sm text-slate-900">{o.name}</div>
+                            <div className="font-mono text-slate-600">@{o.username} {o.phone ? `· ${o.phone}` : ''}</div>
+                          </div>
+                          {o.is_active ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[11px]">
+                              <CheckCircle2 size={11} /> Active
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-bold text-[11px]">
+                              <Ban size={11} /> Disabled
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-slate-700 font-medium">
+                          Department: {o.department_id || 'Unassigned'} {deptObj ? `— ${deptObj.department_name}` : ''}
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() => openEditModal(o)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold border bg-blue-50 text-blue-800 border-blue-300 hover:bg-blue-100 cursor-pointer"
+                            className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-xs font-bold border bg-blue-50 text-blue-800 border-blue-300 cursor-pointer"
                           >
-                            <Edit3 size={11} /> Edit
+                            <Edit3 size={12} /> Edit
                           </button>
                           <button
                             type="button"
                             onClick={() => { setResetPwOfficer(o); setNewPasswordInput(''); }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-bold border bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100 cursor-pointer"
+                            className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-xs font-bold border bg-amber-50 text-amber-900 border-amber-300 cursor-pointer"
                           >
-                            <KeyRound size={11} /> Reset Password
+                            <KeyRound size={12} /> Reset PW
                           </button>
                           <button
                             type="button"
                             onClick={() => handleToggleOfficer(o)}
-                            className={`px-2.5 py-1 rounded text-xs font-bold border cursor-pointer ${
+                            className={`min-h-[44px] px-2 py-2 rounded-lg text-xs font-bold border cursor-pointer ${
                               o.is_active
-                                ? 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100'
-                                : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                                ? 'bg-rose-50 text-rose-800 border-rose-300'
+                                : 'bg-emerald-50 text-emerald-800 border-emerald-300'
                             }`}
                           >
                             {o.is_active ? 'Disable' : 'Enable'}
                           </button>
                         </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-                {officers.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
-                      No officer accounts provisioned yet. Create one using the form.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </div>
         </div>
       ) : (
-        <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-2.5 max-h-[540px] overflow-y-auto shadow-xs">
-          {auditLogs.map((l) => (
-            <div key={l.log_id} className="p-3 rounded-lg border border-slate-200 bg-slate-50 text-xs">
-              <div className="flex items-center justify-between gap-2 font-bold text-slate-900">
-                <span>[{l.actor}] {l.tool_action} {l.grievance_id ? `· ${l.grievance_id}` : ''}</span>
-                <span className="text-[11px] font-normal text-slate-500">{l.timestamp}</span>
-              </div>
-              <p className="text-slate-700 mt-1">{l.reasoning}</p>
+        <div className="space-y-4">
+          {/* Audit Log Filters */}
+          <div className="bg-white rounded-xl border border-slate-300 p-4 shadow-xs grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+            <div>
+              <label htmlFor="audit-actor-filter" className="block font-bold text-slate-700 mb-1">Actor</label>
+              <select
+                id="audit-actor-filter"
+                value={auditActorFilter}
+                onChange={(e) => setAuditActorFilter(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg bg-slate-50 font-semibold outline-none"
+              >
+                <option value="ALL">All Actors</option>
+                <option value="HUMAN_OFFICER">HUMAN_OFFICER</option>
+                <option value="CITIZEN">CITIZEN</option>
+                <option value="AI_SYSTEM">AI_SYSTEM</option>
+                <option value="SYSTEM">SYSTEM</option>
+              </select>
             </div>
-          ))}
+            <div>
+              <label htmlFor="audit-ticket-filter" className="block font-bold text-slate-700 mb-1">Ticket ID / Action</label>
+              <div className="relative">
+                <Search size={13} className="absolute left-3 top-3.5 text-slate-400" />
+                <input
+                  id="audit-ticket-filter"
+                  type="text"
+                  value={auditTicketFilter}
+                  onChange={(e) => setAuditTicketFilter(e.target.value)}
+                  placeholder="e.g. GRV-LIVE-0001"
+                  className="w-full min-h-[44px] pl-8 pr-3 py-2 border border-slate-300 rounded-lg bg-slate-50 outline-none"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="audit-date-filter" className="block font-bold text-slate-700 mb-1">Date</label>
+              <input
+                id="audit-date-filter"
+                type="date"
+                value={auditDateFilter}
+                onChange={(e) => setAuditDateFilter(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg bg-slate-50 outline-none"
+              />
+            </div>
+            <div className="flex items-end gap-2">
+              <button
+                type="button"
+                onClick={() => { setAuditActorFilter('ALL'); setAuditTicketFilter(''); setAuditDateFilter(''); }}
+                className="w-full min-h-[44px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-lg border border-slate-300 cursor-pointer"
+              >
+                Reset ({filteredAuditLogs.length})
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-2.5 max-h-[540px] overflow-y-auto shadow-xs">
+            {filteredAuditLogs.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-500">No audit entries match your filters.</div>
+            ) : filteredAuditLogs.map((l) => (
+              <div key={l.log_id} className="p-3.5 rounded-lg border border-slate-200 bg-slate-50 text-xs space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-slate-900">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2 py-0.5 rounded bg-slate-900 text-white text-[10px]">{l.actor}</span>
+                    <span>{l.tool_action}</span>
+                    {l.grievance_id && (
+                      <button
+                        type="button"
+                        onClick={() => openTicketDetail(l.grievance_id)}
+                        className="font-mono text-blue-800 hover:underline cursor-pointer"
+                      >
+                        {l.grievance_id}
+                      </button>
+                    )}
+                  </div>
+                  <span className="text-[11px] font-mono font-normal text-slate-500 officer-tabular">{l.timestamp}</span>
+                </div>
+                <p className="text-slate-700 leading-relaxed">{l.reasoning}</p>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -650,10 +1129,10 @@ export default function AdminDashboard({ departments = [] }) {
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditingOfficer(null)} className="px-3.5 py-2 border border-slate-300 rounded-lg font-bold text-slate-700 cursor-pointer">
+              <button type="button" onClick={() => setEditingOfficer(null)} className="min-h-[44px] px-4 py-2 border border-slate-300 rounded-lg font-bold text-slate-700 cursor-pointer">
                 Cancel
               </button>
-              <button type="submit" className="px-4 py-2 bg-blue-800 hover:bg-blue-900 text-white rounded-lg font-bold cursor-pointer">
+              <button type="submit" className="min-h-[44px] px-4 py-2 bg-blue-800 hover:bg-blue-900 text-white rounded-lg font-bold cursor-pointer">
                 Save Changes
               </button>
             </div>
@@ -690,10 +1169,10 @@ export default function AdminDashboard({ departments = [] }) {
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setResetPwOfficer(null)} className="px-3.5 py-2 border border-slate-300 rounded-lg font-bold text-slate-700 cursor-pointer">
+              <button type="button" onClick={() => setResetPwOfficer(null)} className="min-h-[44px] px-4 py-2 border border-slate-300 rounded-lg font-bold text-slate-700 cursor-pointer">
                 Cancel
               </button>
-              <button type="submit" className="px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-lg font-bold cursor-pointer">
+              <button type="submit" className="min-h-[44px] px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-lg font-bold cursor-pointer">
                 Reset Password
               </button>
             </div>
@@ -720,9 +1199,9 @@ export default function AdminDashboard({ departments = [] }) {
               className="w-full border border-slate-300 rounded-lg p-2.5 text-xs text-slate-800 mb-4 outline-none focus:ring-2 focus:ring-blue-600 resize-none" />
             <div className="flex gap-2 justify-end">
               <button type="button" onClick={() => setReassignModal(null)}
-                className="px-4 py-2 text-xs font-bold border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer">Cancel</button>
+                className="min-h-[44px] px-4 py-2 text-xs font-bold border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer">Cancel</button>
               <button type="button" onClick={handleAdminAssignSubmit}
-                className="px-4 py-2 text-xs bg-blue-800 hover:bg-blue-900 text-white rounded-lg font-bold cursor-pointer shadow-xs">Confirm Transfer</button>
+                className="min-h-[44px] px-4 py-2 text-xs bg-blue-800 hover:bg-blue-900 text-white rounded-lg font-bold cursor-pointer shadow-xs">Confirm Transfer</button>
             </div>
           </div>
         </div>
@@ -740,9 +1219,9 @@ export default function AdminDashboard({ departments = [] }) {
               className="w-full border border-slate-300 rounded-lg p-2.5 text-xs text-slate-800 mb-4 outline-none focus:ring-2 focus:ring-emerald-600 resize-none font-medium" />
             <div className="flex gap-2 justify-end">
               <button type="button" onClick={() => setResolveModal(null)}
-                className="px-4 py-2 text-xs font-bold border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer">Cancel</button>
+                className="min-h-[44px] px-4 py-2 text-xs font-bold border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer">Cancel</button>
               <button type="button" onClick={handleAdminResolveSubmit}
-                className="px-4 py-2 text-xs bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold cursor-pointer shadow-xs">Confirm Resolution</button>
+                className="min-h-[44px] px-4 py-2 text-xs bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold cursor-pointer shadow-xs">Confirm Resolution</button>
             </div>
           </div>
         </div>

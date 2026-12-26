@@ -144,20 +144,30 @@ def compute_department_metrics(db: Session) -> List[Dict[str, Any]]:
 @router.get("/officers")
 def get_officer_performance(
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer")),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "developer")),
 ):
     """Returns department and officer resolution metrics and SLA breach statistics."""
     data = compute_department_metrics(db)
+    if current_user.role == "officer":
+        if not current_user.department_id:
+            return []
+        data = [d for d in data if d["department_id"] == current_user.department_id]
+    # Default sort by total assigned desc
     return sorted(data, key=lambda x: x["total_assigned"], reverse=True)
 
 
 @router.get("/leaderboard")
 def get_performance_leaderboard(
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer")),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "developer")),
 ):
     """Returns performance leaderboard ranked by fastest average resolution days and resolution rate."""
     data = compute_department_metrics(db)
+    if current_user.role == "officer":
+        if not current_user.department_id:
+            return []
+        data = [d for d in data if d["department_id"] == current_user.department_id]
+    # Filter departments that have at least 1 ticket assigned for meaningful ranking
     active_depts = [d for d in data if d["total_assigned"] > 0]
     inactive_depts = [d for d in data if d["total_assigned"] == 0]
     active_sorted = sorted(active_depts, key=lambda x: (-x["resolution_rate"], x["avg_days"]))

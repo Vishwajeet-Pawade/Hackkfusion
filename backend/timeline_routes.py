@@ -172,7 +172,7 @@ def append_timeline_event(
     grievance_id: str,
     payload: TimelineCreateRequest,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "field_worker", "admin", "supervisor"))
 ):
     """
     Appends a new milestone or action to the complaint timeline (officer/admin only).
@@ -184,7 +184,7 @@ def append_timeline_event(
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     prev_status = ticket.status
     auth_user = current_user if isinstance(current_user, AuthPrincipal) else None
-    if auth_user and auth_user.role == "officer":
+    if auth_user and auth_user.role in ("officer", "field_worker"):
         if not auth_user.department_id or ticket.department_id != auth_user.department_id:
             raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
     actor_name = auth_user.name if auth_user else payload.updated_by

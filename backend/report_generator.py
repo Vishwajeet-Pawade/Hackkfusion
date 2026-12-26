@@ -1,6 +1,6 @@
 import io
 from datetime import datetime, timedelta
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
@@ -14,7 +14,11 @@ from reportlab.platypus import (
 
 from models import LiveGrievance, GrievanceHistory, Department, Category
 
-def generate_weekly_pdf_report(db: Session, district_name: str = "Nanded District") -> bytes:
+def generate_weekly_pdf_report(
+    db: Session,
+    district_name: str = "Nanded District",
+    department_id: Optional[str] = None,
+) -> bytes:
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer,

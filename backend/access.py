@@ -1,0 +1,201 @@
+"""Centralized role-based access control and ticket/department scoping helpers."""
+
+import re
+from typing import Any, Dict, Iterable, List, Optional
+
+from fastapi import HTTPException, status
+from sqlalchemy import or_
+from sqlalchemy.orm import Query, Session
+
+from auth import AuthPrincipal, hash_contact
+from models import LiveGrievance, User
+
+SUPERVISOR_ROLES = {"admin", "supervisor"}
+DEPARTMENT_SCOPED_ROLES = {"officer", "field_worker"}
+READ_ONLY_ROLES = {"guest", "developer"}
+
+
+def is_supervisor(user: AuthPrincipal) -> bool:
+    """Return True if the principal has supervisor/admin cross-department privileges."""
+    return user.role in SUPERVISOR_ROLES
+
+
+def is_ticket_owner(user: AuthPrincipal, ticket: LiveGrievance) -> bool:
+    """Return True if the citizen principal owns the given LiveGrievance."""
+    if ticket.citizen_user_id and ticket.citizen_user_id == user.user_id:
+        return True
+    for candidate in (user.phone, user.username):
+        c_hash = hash_contact(candidate)
+        if c_hash and ticket.citizen_contact_hash and c_hash == ticket.citizen_contact_hash:
+            return True
+    return False
+
+
+def ensure_ticket_access(
+    user: AuthPrincipal,
+    ticket: LiveGrievance,
+    *,
+    write: bool = False,
+) -> None:
+    """
+    Enforce ticket-level RBAC:
+    - admin / supervisor: all tickets (read & write)
+    - officer / field_worker: same department_id only (else 403)
+    - developer: read-only (403 on write; caller must mask protected fields)
+    - citizen: owner only (else 403)
+    - guest: read-only via dedicated ticket+last4 endpoint (403 here)
+    - mcp_service: allowed
+    """
+    if user.role == "guest":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Guest access is read-only via ticket tracking.",
+        )
+
+    if write and user.role in READ_ONLY_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Role '{user.role}' has read-only access.",
+        )
+
+    if user.role in SUPERVISOR_ROLES or user.role == "mcp_service":
+        return
+
+    if user.role == "developer":
+        return
+
+    if user.role in DEPARTMENT_SCOPED_ROLES:
+        if not user.department_id or ticket.department_id != user.department_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: ticket belongs to another department.",
+            )
+        return
+
+    if user.role == "citizen":
+        if not is_ticket_owner(user, ticket):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: you can only access your own tickets.",
+            )
+        return
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"Role '{user.role}' is not authorized for this ticket.",
+    )
+
+
+def ensure_department_access(
+    user: AuthPrincipal,
+    department_id: Optional[str],
+    *,
+    write: bool = False,
+) -> None:
+    """Enforce department-level RBAC for department-scoped endpoints."""
+    if write and user.role in READ_ONLY_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Role '{user.role}' has read-only access.",
+        )
+
+    if user.role in SUPERVISOR_ROLES or user.role == "mcp_service":
+        return
+
+    if user.role == "developer":
+        return
+
+    if user.role in DEPARTMENT_SCOPED_ROLES:
+        if not user.department_id or not department_id or department_id != user.department_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: resource belongs to another department.",
+            )
+        return
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"Role '{user.role}' is not authorized for department resources.",
+    )
+
+
+def filter_tickets_for_user(query: Query, user: AuthPrincipal) -> Query:
+    """Scope a LiveGrievance SQLAlchemy query to what the principal is allowed to see."""
+    if user.role in SUPERVISOR_ROLES or user.role == "developer" or user.role == "mcp_service":
+        return query
+
+    if user.role in DEPARTMENT_SCOPED_ROLES:
+        if not user.department_id:
+            return query.filter(False)
+        return query.filter(LiveGrievance.department_id == user.department_id)
+
+    if user.role == "citizen":
+        conditions = [LiveGrievance.citizen_user_id == user.user_id]
+        for candidate in (user.phone, user.username):
+            c_hash = hash_contact(candidate)
+            if c_hash:
+                conditions.append(LiveGrievance.citizen_contact_hash == c_hash)
+        return query.filter(or_(*conditions))
+
+    return query.filter(False)
+
+
+def verify_guest_ticket_access(
+    ticket: LiveGrievance,
+    phone_last4: str,
+    db: Optional[Session] = None,
+) -> bool:
+    """
+    Verify guest tracking using exact 4-digit phone suffix.
+    Checks ticket.citizen_contact first, then linked User.phone if ticket contact was masked.
+    """
+    cleaned = re.sub(r"\D", "", (phone_last4 or "").strip())
+    if len(cleaned) != 4:
+        return False
+
+    raw_digits = re.sub(r"\D", "", ticket.citizen_contact or "")
+    if len(raw_digits) >= 4 and raw_digits[-4:] == cleaned:
+        return True
+
+    if db is not None and ticket.citizen_user_id:
+        user_row = db.query(User).filter(User.user_id == ticket.citizen_user_id).first()
+        if user_row and user_row.phone:
+            u_digits = re.sub(r"\D", "", user_row.phone)
+            if len(u_digits) >= 4 and u_digits[-4:] == cleaned:
+                return True
+
+    return False
+
+
+def format_guest_tracking_view(
+    ticket: LiveGrievance,
+    timeline_events: Iterable[Any] = (),
+) -> Dict[str, Any]:
+    """
+    Return strictly public status & timeline metadata for guest tracking.
+    Never exposes citizen_name, citizen_contact, complaint_text, original_text, photo_url, or GPS.
+    """
+    safe_timeline: List[Dict[str, Any]] = []
+    for ev in timeline_events:
+        safe_timeline.append(
+            {
+                "stage_name": getattr(ev, "stage_name", None),
+                "new_status": getattr(ev, "new_status", None),
+                "timestamp": getattr(ev, "timestamp", None),
+                "updated_by_role": getattr(ev, "updated_by_role", None),
+                "department_id": getattr(ev, "department_id", None),
+            }
+        )
+
+    return {
+        "grievance_id": ticket.grievance_id,
+        "status": ticket.status,
+        "category_id": ticket.category_id,
+        "department_id": ticket.department_id,
+        "priority": ticket.priority,
+        "broad_location_taluka": ticket.broad_location_taluka,
+        "submission_date": getattr(ticket, "submission_date", None),
+        "sla_deadline": getattr(ticket, "sla_deadline", None) or getattr(ticket, "sla_due_date", None),
+        "incident_group_id": ticket.incident_group_id,
+        "timeline": safe_timeline,
+    }

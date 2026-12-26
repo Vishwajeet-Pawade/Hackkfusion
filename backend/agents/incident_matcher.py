@@ -397,6 +397,32 @@ class IncidentMatchingPipeline:
                 "structured_incident": new_inc.model_dump()
             }
 
+        # Step 2b: Batch-load existing cluster members in ONE query to eliminate N+1 queries in Stage 8
+        group_ids = list({
+            getattr(cand, "incident_group_id", None)
+            for cand in candidates
+            if getattr(cand, "incident_group_id", None)
+        })
+        members_by_group: Dict[str, List[LiveGrievance]] = {}
+        if group_ids and hasattr(db, "query"):
+            try:
+                grouped_rows = (
+                    db.query(LiveGrievance)
+                    .filter(
+                        LiveGrievance.incident_group_id.in_(group_ids),
+                        LiveGrievance.sensitive.isnot(True),
+                        LiveGrievance.identity_hiding.isnot(True),
+                    )
+                    .order_by(LiveGrievance.submission_date.asc())
+                    .all()
+                )
+                for row in grouped_rows:
+                    gid = getattr(row, "incident_group_id", None)
+                    if gid and gid in group_ids and not getattr(row, "sensitive", False) and not getattr(row, "identity_hiding", False):
+                        members_by_group.setdefault(gid, []).append(row)
+            except Exception:
+                members_by_group = {}
+
         best_confidence = 0.0
         best_candidate: Optional[LiveGrievance] = None
         best_evidence: Dict[str, Any] = {}
@@ -442,11 +468,7 @@ class IncidentMatchingPipeline:
             # Step 8: Cluster Consistency Validation (if candidate is already grouped)
             cluster_consistency = 1.0
             if cand.incident_group_id:
-                cluster_members = (
-                    db.query(LiveGrievance)
-                    .filter(LiveGrievance.incident_group_id == cand.incident_group_id)
-                    .all()
-                )
+                cluster_members = members_by_group.get(cand.incident_group_id, [])
                 cc_score, rep_id = self.validate_cluster_consistency(new_inc, cluster_members)
                 if cc_score == 0.0:
                     # Chaining violation detected -> HARD REJECT
@@ -579,3 +601,47 @@ class IncidentMatchingPipeline:
                 "reason": "Distinct incident identified; does not match existing active incident clusters.",
                 "structured_incident": new_inc.model_dump()
             }
+
+
+def count_other_group_reporters(
+    db: Optional[Session],
+    incident_group_id: Optional[str],
+    exclude_grievance_id: Optional[str] = None,
+    exclude_user_id: Optional[str] = None,
+    exclude_contact_hash: Optional[str] = None,
+) -> int:
+    """
+    Return ONLY the integer count of other citizens in the same incident group.
+    Never fetches or returns citizen names, contacts, or complaint text.
+    Sensitive, identity-hiding, and spam-flagged tickets are always excluded.
+    """
+    if not db or not incident_group_id:
+        return 0
+    rows = (
+        db.query(
+            LiveGrievance.grievance_id,
+            LiveGrievance.citizen_user_id,
+            LiveGrievance.citizen_contact_hash,
+        )
+        .filter(
+            (LiveGrievance.incident_group_id == incident_group_id)
+            | (LiveGrievance.suggested_incident_id == incident_group_id),
+            LiveGrievance.sensitive.isnot(True),
+            LiveGrievance.identity_hiding.isnot(True),
+            LiveGrievance.status != "Flagged - Spam Review",
+            LiveGrievance.spam_flagged.isnot(True),
+        )
+        .all()
+    )
+    distinct_others = set()
+    for gid, uid, chash in rows:
+        if exclude_grievance_id and gid == exclude_grievance_id:
+            continue
+        if exclude_user_id and uid and uid == exclude_user_id:
+            continue
+        if exclude_contact_hash and chash and chash == exclude_contact_hash:
+            continue
+        reporter_key = uid or chash or gid
+        if reporter_key:
+            distinct_others.add(reporter_key)
+    return len(distinct_others)

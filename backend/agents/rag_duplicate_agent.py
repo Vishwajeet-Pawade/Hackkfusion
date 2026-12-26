@@ -683,6 +683,25 @@ class RAGDuplicateAgent:
         cosine = float(np.dot(v1, v2))
         return round(max(0.0, min(1.0, cosine)), 3)
 
+    def find_duplicate_candidates(
+        self,
+        taluka: str,
+        db: Session,
+        current_ticket_id: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> List[LiveGrievance]:
+        """Retrieves bounded active duplicate candidates within a taluka."""
+        eff_limit = int(limit or self.pipeline.MAX_CANDIDATE_TICKETS or 50)
+        query = db.query(LiveGrievance).filter(
+            LiveGrievance.broad_location_taluka.ilike(taluka),
+            LiveGrievance.status.notin_(["Resolved", "Closed"]),
+            LiveGrievance.sensitive == False,
+            LiveGrievance.identity_hiding == False
+        )
+        if current_ticket_id:
+            query = query.filter(LiveGrievance.grievance_id != current_ticket_id)
+        return query.order_by(LiveGrievance.submission_date.desc()).limit(eff_limit).all()
+
     def check_duplicate_clusters_detailed(
         self,
         new_complaint: str,
@@ -766,17 +785,8 @@ class RAGDuplicateAgent:
         window_hours = _get_env_float("DUPLICATE_WINDOW_HOURS", DUPLICATE_WINDOW_HOURS)
         locality_bonus = _get_env_float("DUPLICATE_LOCALITY_BONUS", DUPLICATE_LOCALITY_BONUS)
 
-        # 1. Filter candidates in DB: same taluka, open status, not sensitive/identity-hiding
-        query = db.query(LiveGrievance).filter(
-            LiveGrievance.broad_location_taluka.ilike(taluka),
-            LiveGrievance.status.notin_(["Resolved", "Closed"]),
-            LiveGrievance.sensitive == False,
-            LiveGrievance.identity_hiding == False
-        )
-        if current_ticket_id:
-            query = query.filter(LiveGrievance.grievance_id != current_ticket_id)
-
-        candidates = query.order_by(LiveGrievance.submission_date.desc()).all()
+        # 1. Filter bounded candidates in DB: same taluka, open status, not sensitive/identity-hiding
+        candidates = self.find_duplicate_candidates(taluka=taluka, db=db, current_ticket_id=current_ticket_id)
         if not candidates:
             return {
                 "suggested_incident_id": None,
