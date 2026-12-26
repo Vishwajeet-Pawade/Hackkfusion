@@ -58,6 +58,26 @@ export async function loginUser(payload) {
   return data;
 }
 
+export async function requestCitizenOtp(phone, name) {
+  const res = await fetch(`${API_BASE}/auth/citizen/otp/request`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone, name: name || undefined }),
+  });
+  return parseJsonOrThrow(res, 'Failed to send OTP');
+}
+
+export async function verifyCitizenOtp(payload) {
+  const res = await fetch(`${API_BASE}/auth/citizen/otp/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJsonOrThrow(res, 'OTP verification failed');
+  if (data.token) setAuthToken(data.token);
+  return data;
+}
+
 export async function guestLogin() {
   const res = await fetch(`${API_BASE}/auth/guest`, {
     method: 'POST',
@@ -439,6 +459,16 @@ export async function confirmChatbotComplaint(payload) {
   return parseJsonOrThrow(res, 'Confirmation failed');
 }
 
+export async function fetchChatbotTts(text, language = 'mr') {
+  const res = await fetch(`${API_BASE}/chatbot/tts`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ text, language }),
+  });
+  if (!res.ok) return { available: false };
+  return res.json().catch(() => ({ available: false }));
+}
+
 export async function fetchComplaintTimeline(grievanceId, role = 'citizen') {
   const res = await fetch(
     `${API_BASE}/complaints/${encodeURIComponent(grievanceId)}/timeline?role=${encodeURIComponent(role)}`,
@@ -525,4 +555,20 @@ export async function fetchSLAPreMortem(id) {
     headers: authHeaders(),
   });
   return parseJsonOrThrow(res, 'Failed to fetch SLA pre-mortem');
+}
+
+export async function fetchNotifications() {
+  const res = await fetch(`${API_BASE}/notifications`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch notifications');
+}
+
+export async function editCitizenGrievance(id, payload) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(id)}/edit`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to update grievance report');
 }

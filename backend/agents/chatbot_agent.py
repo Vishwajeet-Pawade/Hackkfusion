@@ -390,13 +390,28 @@ class ChatbotAgent:
         if duplicate_info and duplicate_info["notice"] not in bot_reply:
             bot_reply += f"\n\nℹ️ {duplicate_info['notice']}"
 
-        # If ready for submission, append confirmation prompt
+        # If ready for submission, prompt citizen to attach photo & tag GPS (for non-sensitive issues) before confirming
         if is_ready:
-            confirm_prompt = {
-                "mr": "\n\nआपल्या तक्रारीचा तपशील खालीलप्रमाणे तयार केला आहे. कृपया तपासा आणि तक्रार अधिकृतपणे दाखल करण्यासाठी 'तक्रार नोंदवा' वर क्लिक करा.",
-                "hi": "\n\nआपकी शिकायत का विवरण नीचे तैयार किया गया है। कृपया समीक्षा करें और आधिकारिक रूप से दर्ज करने के लिए 'शिकायत दर्ज करें' पर क्लिक करें।",
-                "en": "\n\nI have prepared your grievance summary card below. Please review it and click 'Confirm & Submit' to officially register your complaint."
-            }.get(active_lang, "Please review your complaint summary card below and click Confirm to submit.")
+            cat_id_final = merged_state.get("category_id")
+            cat_final_row = db.query(Category).filter(Category.category_id == cat_id_final).first() if cat_id_final else None
+            is_sens_final = bool(cat_final_row and (cat_final_row.sensitive or cat_final_row.identity_hiding)) or bool(
+                assess_sensitivity(
+                    text=merged_state.get("original_text") or user_message,
+                    category_sensitive=bool(cat_final_row and cat_final_row.sensitive),
+                ).get("triggered")
+            )
+            if is_sens_final:
+                confirm_prompt = {
+                    "mr": "\n\nआपल्या गोपनीय तक्रारीचा तपशील खालीलप्रमाणे तयार केला आहे. कृपया तपासा आणि नोंदणी करण्यासाठी 'Confirm & Register Grievance' वर क्लिक करा.",
+                    "hi": "\n\nआपकी गोपनीय शिकायत का विवरण नीचे तैयार किया गया है। कृपया जांचें और दर्ज करने के लिए 'Confirm & Register Grievance' पर क्लिक करें।",
+                    "en": "\n\nI have prepared your confidential summary card below. Please review it and click 'Confirm & Register Grievance' to submit."
+                }.get(active_lang, "Please review your summary card below and click Confirm to submit.")
+            else:
+                confirm_prompt = {
+                    "mr": "\n\nआपल्या तक्रारीचा तपशील खालीलप्रमाणे तयार केला आहे. शक्य असल्यास खालील 'Attach Photo Evidence' आणि 'Tag Live GPS' वापरून समस्येचा फोटो व GPS लोकेशन जोडा, आणि तक्रार नोंदवण्यासाठी 'Confirm & Register Grievance' वर क्लिक करा.",
+                    "hi": "\n\nआपकी शिकायत का विवरण नीचे तैयार किया गया है। यदि संभव हो तो नीचे 'Attach Photo Evidence' और 'Tag Live GPS' से समस्या की फोटो और GPS लोकेशन जोड़ें, और दर्ज करने के लिए 'Confirm & Register Grievance' पर क्लिक करें।",
+                    "en": "\n\nI have prepared your grievance summary card below. Please attach a photo of the issue and tag your live GPS location below if available, then click 'Confirm & Register Grievance' to officially register your complaint."
+                }.get(active_lang, "Please attach photo/GPS if available and review your summary card below to confirm.")
             if confirm_prompt.strip() not in bot_reply:
                 bot_reply += confirm_prompt
 

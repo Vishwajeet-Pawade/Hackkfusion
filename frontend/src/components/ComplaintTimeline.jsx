@@ -5,7 +5,69 @@ import {
 } from 'lucide-react';
 import { fetchComplaintTimeline, addTimelineMilestone } from '../api';
 
-export default function ComplaintTimeline({ grievanceId, role = 'citizen', onMilestoneAdded }) {
+const PROGRESS_STAGES = [
+  { key: 'filed', label: 'Filed' },
+  { key: 'triaged', label: 'Triaged' },
+  { key: 'assigned', label: 'Assigned' },
+  { key: 'work_done', label: 'Work Done' },
+  { key: 'confirmed', label: 'Confirmed' },
+];
+
+function computeStageIndex(timeline = [], currentStatus = '') {
+  if (!Array.isArray(timeline) || timeline.length === 0) {
+    const cs = (currentStatus || '').toLowerCase();
+    if (cs === 'resolved' || cs === 'closed') return 4;
+    if (cs.includes('awaiting') || cs === 'proposed resolved' || cs === 'auto_resolved') return 3;
+    if (cs === 'assigned' || cs === 'in progress') return 2;
+    return 0;
+  }
+
+  const latestStatus = (currentStatus || timeline[timeline.length - 1]?.new_status || '').toLowerCase();
+  let stageIdx = 0;
+
+  for (const ev of timeline) {
+    const st = (ev?.new_status || '').toLowerCase();
+    const name = (ev?.stage_name || '').toLowerCase();
+    if (name.includes('triage') || name.includes('review') || st.includes('review')) {
+      stageIdx = Math.max(stageIdx, 1);
+    }
+    if (
+      st === 'assigned' ||
+      st === 'in progress' ||
+      name.includes('allocat') ||
+      name.includes('inspection') ||
+      name.includes('work order') ||
+      name.includes('repair')
+    ) {
+      stageIdx = Math.max(stageIdx, 2);
+    }
+    if (
+      st.includes('awaiting') ||
+      st === 'proposed resolved' ||
+      st === 'auto_resolved' ||
+      name.includes('resolution proposed')
+    ) {
+      stageIdx = Math.max(stageIdx, 3);
+    }
+    if (st === 'resolved' || st === 'closed') {
+      stageIdx = 4;
+    }
+  }
+
+  if (latestStatus === 'resolved' || latestStatus === 'closed') return 4;
+  if (latestStatus.includes('awaiting') || latestStatus === 'proposed resolved' || latestStatus === 'auto_resolved') {
+    return Math.max(stageIdx, 3);
+  }
+  if (latestStatus.includes('dispute') || latestStatus.includes('reopen')) {
+    return 2;
+  }
+  if (timeline.length >= 2 && stageIdx < 1) {
+    return 1;
+  }
+  return stageIdx;
+}
+
+export default function ComplaintTimeline({ grievanceId, role = 'citizen', currentStatus = '', onMilestoneAdded }) {
   const [timeline, setTimeline] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -143,6 +205,57 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', onMil
           </button>
         )}
       </div>
+
+      {/* 5-Stage Horizontal Progress Stepper */}
+      {(() => {
+        const activeIdx = computeStageIndex(timeline, currentStatus);
+        const isConfirmed = activeIdx === 4;
+        return (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-3.5">
+            <div className="flex items-center justify-between">
+              {PROGRESS_STAGES.map((stage, idx) => {
+                const done = isConfirmed ? true : idx < activeIdx;
+                const current = !isConfirmed && idx === activeIdx;
+                return (
+                  <React.Fragment key={stage.key}>
+                    <div className="flex flex-col items-center text-center min-w-[54px] flex-shrink-0">
+                      <div
+                        className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold border-2 transition ${
+                          done
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : current
+                              ? 'bg-blue-800 border-blue-800 text-white ring-4 ring-blue-100'
+                              : 'bg-white border-slate-300 text-slate-400'
+                        }`}
+                      >
+                        {done ? <CheckCircle2 size={13} /> : idx + 1}
+                      </div>
+                      <span
+                        className={`mt-1.5 text-[10px] sm:text-[11px] leading-tight ${
+                          done
+                            ? 'font-bold text-emerald-800'
+                            : current
+                              ? 'font-bold text-blue-900'
+                              : 'font-medium text-slate-500'
+                        }`}
+                      >
+                        {stage.label}
+                      </span>
+                    </div>
+                    {idx < PROGRESS_STAGES.length - 1 && (
+                      <div
+                        className={`h-0.5 flex-1 mx-1 -mt-4 rounded ${
+                          idx < activeIdx ? 'bg-emerald-500' : 'bg-slate-300'
+                        }`}
+                      />
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Officer Manual Add Milestone Form */}
       {role === 'officer' && showAddForm && (

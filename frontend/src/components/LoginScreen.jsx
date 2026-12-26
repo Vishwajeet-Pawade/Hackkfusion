@@ -3,15 +3,23 @@ import {
   Landmark, User, Shield, Lock, Phone, KeyRound,
   LogIn, UserPlus, AlertCircle, RefreshCw, Settings
 } from 'lucide-react';
-import { loginUser, signupCitizen, guestLogin } from '../api';
+import { loginUser, signupCitizen, guestLogin, requestCitizenOtp, verifyCitizenOtp } from '../api';
 
 export default function LoginScreen({ onAuthenticated }) {
   // Three portal choices: Citizen, Officer, Other (Admin / Developer).
   const [portalChoice, setPortalChoice] = useState('citizen'); // 'citizen' | 'officer' | 'other'
   const [isSignup, setIsSignup] = useState(false);
+  const [citizenAuthMode, setCitizenAuthMode] = useState('password'); // 'password' | 'otp'
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+
+  // Citizen Phone + OTP fields
+  const [otpPhone, setOtpPhone] = useState('');
+  const [otpName, setOtpName] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [demoOtpHint, setDemoOtpHint] = useState('');
 
   // Citizen sign-up fields
   const [name, setName] = useState('');
@@ -26,6 +34,48 @@ export default function LoginScreen({ onAuthenticated }) {
     setErrorMsg('');
     if (choice !== 'citizen') {
       setIsSignup(false);
+      setCitizenAuthMode('password');
+    }
+  };
+
+  const handleRequestOtp = async (e) => {
+    if (e) e.preventDefault();
+    setErrorMsg('');
+    if (!otpPhone.trim()) {
+      setErrorMsg('Please enter your mobile phone number.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await requestCitizenOtp(otpPhone.trim(), otpName.trim());
+      setOtpSent(true);
+      setDemoOtpHint(res?.demo_otp || '');
+    } catch (err) {
+      setErrorMsg(err.message || 'Unable to send OTP.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+    if (!otpPhone.trim() || !otpCode.trim()) {
+      setErrorMsg('Please enter your phone number and 6-digit OTP.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await verifyCitizenOtp({
+        phone: otpPhone.trim(),
+        otp: otpCode.trim(),
+        name: otpName.trim() || undefined,
+      });
+      if (onAuthenticated) onAuthenticated(res.user);
+    } catch (err) {
+      setErrorMsg(err.message || 'OTP verification failed.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -230,11 +280,156 @@ export default function LoginScreen({ onAuthenticated }) {
               </button>
             </div>
           </form>
+        ) : portalChoice === 'citizen' && citizenAuthMode === 'otp' ? (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Phone className="w-4 h-4 text-blue-700" />
+                <span>Citizen Phone + OTP Sign In</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCitizenAuthMode('password');
+                  setErrorMsg('');
+                  setOtpSent(false);
+                  setDemoOtpHint('');
+                }}
+                className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
+              >
+                Use Password
+              </button>
+            </div>
+
+            {!otpSent ? (
+              <form onSubmit={handleRequestOtp} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Phone Number</label>
+                  <div className="relative flex items-center">
+                    <Phone className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={otpPhone}
+                      onChange={(e) => setOtpPhone(e.target.value)}
+                      placeholder="10-digit mobile number"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Full Name (optional for new citizens)</label>
+                  <div className="relative flex items-center">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={otpName}
+                      onChange={(e) => setOtpName(e.target.value)}
+                      placeholder="Enter name if first-time sign in"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-2.5 bg-blue-800 hover:bg-blue-900 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Phone className="w-4 h-4" />}
+                  <span>Send 6-Digit OTP</span>
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleVerifyOtp} className="space-y-3">
+                {demoOtpHint && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold">
+                    Demo OTP for testing: <span className="font-mono font-extrabold tracking-widest">{demoOtpHint}</span>
+                  </div>
+                )}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Enter 6-Digit OTP sent to {otpPhone}
+                  </label>
+                  <div className="relative flex items-center">
+                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value)}
+                      placeholder="6-digit OTP"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
+                  <span>Verify OTP &amp; Sign In</span>
+                </button>
+                <div className="flex items-center justify-between text-xs pt-1">
+                  <button
+                    type="button"
+                    onClick={() => { setOtpSent(false); setOtpCode(''); setDemoOtpHint(''); }}
+                    className="text-slate-600 hover:underline font-semibold cursor-pointer"
+                  >
+                    Change Number
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRequestOtp}
+                    disabled={loading}
+                    className="text-blue-800 hover:underline font-bold cursor-pointer"
+                  >
+                    Resend OTP
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="space-y-3 pt-2 border-t border-slate-200">
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => { setIsSignup(true); setErrorMsg(''); }}
+                  className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
+                >
+                  New citizen? Sign up
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handleGuestContinue}
+                disabled={loading}
+                className="w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                Continue as Guest (Read-Only: Feed, FAQ &amp; Track Ticket)
+              </button>
+            </div>
+          </div>
         ) : (
           <form onSubmit={handleLoginSubmit} className="space-y-4">
-            <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <LogIn className="w-4 h-4 text-slate-700" />
-              <span>{loginHeading}</span>
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <LogIn className="w-4 h-4 text-slate-700" />
+                <span>{loginHeading}</span>
+              </div>
+              {portalChoice === 'citizen' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCitizenAuthMode('otp');
+                    setErrorMsg('');
+                    setOtpSent(false);
+                    setDemoOtpHint('');
+                  }}
+                  className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
+                >
+                  Sign in with Phone + OTP
+                </button>
+              )}
             </div>
 
             <div>

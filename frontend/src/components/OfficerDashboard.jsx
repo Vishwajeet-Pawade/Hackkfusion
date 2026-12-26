@@ -4,7 +4,7 @@ import {
   X, ChevronRight, ChevronDown, Layers, Lock, UserCheck, Sparkles,
   MessageSquare, MapPin, Calendar, ArrowLeft, User, Phone, FileText, Filter,
   Camera, ExternalLink, Clock, Building2, Search, ShieldCheck, Zap, Trophy,
-  Download, Landmark, LayoutDashboard, LogOut, FileBarChart2, Menu, ArrowUpRight
+  Download, Landmark, LayoutDashboard, LogOut, FileBarChart2, Menu, ArrowUpRight, Bell
 } from 'lucide-react';
 import ActionCenter from './ActionCenter';
 import HotspotMap from './HotspotMap';
@@ -18,7 +18,7 @@ import {
   fetchLiveGrievances, fetchGrievanceById, fetchInfoRequests, createInfoRequest,
   confirmIncidentGroup, assignGrievance,
   updateGrievanceStatus, fetchAuditLogs, fetchClusterReport, fetchClusterMembers,
-  downloadWeeklyReport, releaseFlaggedGrievance
+  downloadWeeklyReport, releaseFlaggedGrievance, fetchNotifications
 } from '../api';
 import EvidenceCard from './EvidenceCard';
 import SLABacktestProof from './SLABacktestProof';
@@ -623,6 +623,18 @@ export function TicketReportCard({
                 {ticket.resolution_text}
               </div>
             )}
+
+            {ticket.latest_citizen_update_summary && (
+              <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3.5 text-xs text-blue-950 leading-relaxed flex items-start gap-2">
+                <Bell size={14} className="text-blue-700 flex-shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold text-blue-900 block mb-0.5">
+                    Latest Citizen Activity {ticket.latest_citizen_update_at ? `(${ticket.latest_citizen_update_at})` : ''}
+                  </span>
+                  <span>{ticket.latest_citizen_update_summary}</span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Attached Photo Evidence (never shown on protected tickets) */}
@@ -702,7 +714,11 @@ export function TicketReportCard({
 
           {/* Complaint lifecycle timeline (Officer View with Milestone Logging) */}
           <div className="lg:col-span-2 pt-4 border-t border-slate-200">
-            <ComplaintTimeline grievanceId={ticket.grievance_id} role="officer" />
+            <ComplaintTimeline
+              grievanceId={ticket.grievance_id}
+              role="officer"
+              currentStatus={ticket.status || ''}
+            />
           </div>
         </div>
       </div>
@@ -1218,6 +1234,14 @@ function TicketCard({
                 Awaiting citizen
               </span>
             )}
+            {ticket.latest_citizen_update_summary && (
+              <span
+                title={ticket.latest_citizen_update_summary}
+                className="px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-blue-800 text-[11px] font-medium"
+              >
+                Citizen updated
+              </span>
+            )}
             {ticket.ai_auto_closed && (
               <span className="px-2 py-0.5 rounded border border-teal-200 bg-teal-50 text-teal-800 text-[11px] font-medium">
                 AI-closed
@@ -1485,6 +1509,17 @@ function TicketCard({
               </div>
             )}
 
+            {ticket.latest_citizen_update_summary && (
+              <div className="sm:col-span-2">
+                <div className="text-[10.5px] font-medium uppercase tracking-[0.05em] text-blue-700">
+                  Latest Citizen Activity {ticket.latest_citizen_update_at ? `· ${ticket.latest_citizen_update_at}` : ''}
+                </div>
+                <div className="mt-0.5 text-slate-800 leading-relaxed">
+                  {ticket.latest_citizen_update_summary}
+                </div>
+              </div>
+            )}
+
             {(ticket.spam_flagged || ticket.status === 'Flagged - Spam Review') && ticket.spam_reason && (
               <div className="sm:col-span-2">
                 <div className="text-[10.5px] font-medium uppercase tracking-[0.05em] text-amber-700">
@@ -1616,6 +1651,23 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const [downloadingReport, setDownloadingReport] = useState(false);
   const [selectedLocationTicket, setSelectedLocationTicket] = useState(null);
   const [showOfficerDossier, setShowOfficerDossier]         = useState(false);
+  const [officerNotifs, setOfficerNotifs]                   = useState([]);
+  const [showNotifPopover, setShowNotifPopover]             = useState(false);
+
+  const loadOfficerNotifications = async () => {
+    try {
+      const res = await fetchNotifications();
+      setOfficerNotifs(Array.isArray(res?.notifications) ? res.notifications : []);
+    } catch {
+      // Non-fatal notification poll failure
+    }
+  };
+
+  useEffect(() => {
+    loadOfficerNotifications();
+    const timer = setInterval(loadOfficerNotifications, 15000);
+    return () => clearInterval(timer);
+  }, [currentUser?.user_id, currentUser?.department_id]);
 
   const openTicketDetail = async (ticketOrId) => {
     const gid = typeof ticketOrId === 'string' ? ticketOrId : ticketOrId?.grievance_id;
@@ -1672,6 +1724,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
         fetchLiveGrievances(params),
         fetchClusterReport(2).catch(() => ({ clusters: [] })),
       ]);
+      loadOfficerNotifications();
       const list = Array.isArray(data) ? data : [];
       setTickets(list);
       setClustersPreview(Array.isArray(clusterRes?.clusters) ? clusterRes.clusters : []);
@@ -2061,6 +2114,67 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
             </div>
 
             <div className="flex items-center gap-2 flex-shrink-0">
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNotifPopover((v) => !v);
+                    loadOfficerNotifications();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer"
+                  title="Citizen Update Notifications"
+                >
+                  <Bell size={13} className={officerNotifs.length > 0 ? 'text-blue-700' : 'text-slate-500'} />
+                  <span className="hidden md:inline">Updates</span>
+                  {officerNotifs.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-blue-700 text-white text-[10px] font-bold leading-none officer-tabular">
+                      {officerNotifs.length}
+                    </span>
+                  )}
+                </button>
+
+                {showNotifPopover && (
+                  <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-slate-200 rounded-xl shadow-lg z-40 overflow-hidden">
+                    <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-900">Citizen Modifications & Responses</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowNotifPopover(false)}
+                        className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                    <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                      {officerNotifs.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-slate-500">
+                          No recent citizen updates or edits in your department.
+                        </div>
+                      ) : (
+                        officerNotifs.slice(0, 12).map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => {
+                              setShowNotifPopover(false);
+                              openTicketDetail(n.grievance_id);
+                            }}
+                            className="w-full text-left px-3.5 py-2.5 hover:bg-blue-50/50 transition cursor-pointer block"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[11px] font-bold text-blue-800">{n.grievance_id}</span>
+                              <span className="text-[10px] text-slate-400 officer-tabular">{n.timestamp}</span>
+                            </div>
+                            <p className="text-xs font-semibold text-slate-900 mt-0.5">{n.title}</p>
+                            <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{n.message}</p>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={handleDownloadReport}

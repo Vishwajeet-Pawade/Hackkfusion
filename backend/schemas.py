@@ -50,6 +50,7 @@ class GrievanceCreate(BaseModel):
     gps_latitude: Optional[float] = None
     gps_longitude: Optional[float] = None
     gps_address: Optional[str] = None
+    sms_whatsapp_opt_in: bool = True
 
 class GrievanceOut(BaseModel):
     grievance_id: str
@@ -66,6 +67,7 @@ class GrievanceOut(BaseModel):
     gps_latitude: Optional[float] = None
     gps_longitude: Optional[float] = None
     gps_address: Optional[str] = None
+    sms_whatsapp_opt_in: bool = True
     submission_date: Optional[str] = None
     resolution_date: Optional[str] = None
     status: str
@@ -128,12 +130,15 @@ class GrievanceOut(BaseModel):
     message: Optional[str] = None
     open_info_requests_count: int = 0
     other_reporters_count: int = 0
+    latest_citizen_update_at: Optional[str] = None
+    latest_citizen_update_summary: Optional[str] = None
 
     # Spam & Abuse Detection (Phase 3)
     spam_flagged: bool = False
     spam_reason: Optional[str] = None
     spam_rules: Optional[str] = None
     abusive_language_flag: bool = False
+    sms_whatsapp_opt_in: bool = True
 
     class Config:
         from_attributes = True
@@ -151,6 +156,7 @@ class InfoRequestRespond(BaseModel):
     gps_latitude: Optional[float] = None
     gps_longitude: Optional[float] = None
     gps_address: Optional[str] = None
+    sms_whatsapp_opt_in: bool = True
     photo_url: Optional[str] = None
 
 
@@ -229,6 +235,16 @@ class SpamResubmitRequest(BaseModel):
     broad_location_locality: Optional[str] = None
     category_id: Optional[str] = None
 
+class CitizenEditReportRequest(BaseModel):
+    complaint_text: Optional[str] = None
+    broad_location_taluka: Optional[str] = None
+    broad_location_locality: Optional[str] = None
+    photo_url: Optional[str] = None
+    gps_latitude: Optional[float] = None
+    gps_longitude: Optional[float] = None
+    gps_address: Optional[str] = None
+    sms_whatsapp_opt_in: bool = True
+
 class WorkOrderRequest(BaseModel):
     grievance_id: str
     department_id: str
@@ -290,6 +306,17 @@ class LoginRequest(BaseModel):
     identifier: str
     password: str
     login_type: Optional[str] = None  # UI hint only ('citizen' | 'officer'); backend routes by true role
+
+
+class CitizenOTPRequest(BaseModel):
+    phone: str
+    name: Optional[str] = None
+
+
+class CitizenOTPVerifyRequest(BaseModel):
+    phone: str
+    otp: str
+    name: Optional[str] = None
 
 
 class AuthUserOut(BaseModel):

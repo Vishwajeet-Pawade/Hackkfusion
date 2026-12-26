@@ -4,12 +4,14 @@ import {
   Clock, RefreshCw, FileCheck, MapPin, Eye, MessageSquare,
   Globe, Users, Link2, Info, Camera, Navigation, Trash2, ExternalLink,
   User, Phone, Landmark, HelpCircle, ArrowRight, Volume2, VolumeX, ThumbsUp,
-  Square, Play, RotateCcw, Activity, FileAudio, Upload, Bot, FileText, Calendar, QrCode
+  Square, Play, RotateCcw, Activity, FileAudio, Upload, Bot, FileText, Calendar, QrCode,
+  Bell, Edit3
 } from 'lucide-react';
 import {
   analyzeIntake, cleanupVoiceTranscript, submitGrievance, fetchGrievanceById,
   fetchLiveGrievances, trackGuestGrievance,
-  updateGrievanceStatus, resubmitFlaggedGrievance, fetchInfoRequests, respondToInfoRequest
+  updateGrievanceStatus, resubmitFlaggedGrievance, fetchInfoRequests, respondToInfoRequest,
+  fetchNotifications, editCitizenGrievance
 } from '../api';
 import CommunityFeed from './CommunityFeed';
 import CitizenAccountModal from './CitizenAccountModal';
@@ -48,6 +50,8 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
   const [myTicketsError, setMyTicketsError] = useState('');
   const [myStatusFilter, setMyStatusFilter] = useState('ALL');
   const [mySearchQuery, setMySearchQuery] = useState('');
+  const [notifications, setNotifications] = useState([]);
+  const [notifUnreadCount, setNotifUnreadCount] = useState(0);
 
   // Guest read-only ticket tracker state
   const [guestTrackId, setGuestTrackId] = useState('');
@@ -79,9 +83,11 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
   const [citizenName, setCitizenName] = useState(currentUser?.name || '');
   const [citizenContact, setCitizenContact] = useState(currentUser?.phone || '');
 
-  // Feature C: Voice Response Settings
+  // Feature C: Voice Response Settings & Intake Toggles
   const [voiceResponseEnabled, setVoiceResponseEnabled] = useState(true);
   const [voiceVolume, setVoiceVolume] = useState(1.0);
+  const [fileAnonymously, setFileAnonymously] = useState(false);
+  const [smsWhatsappOptIn, setSmsWhatsappOptIn] = useState(true);
   
   // Location details
   const [district, setDistrict] = useState('Nanded');
@@ -119,14 +125,34 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
     }
   }, [liveTickets]);
 
+  const loadCitizenNotifications = async () => {
+    if (!currentUser || currentUser.role === 'guest') {
+      setNotifications([]);
+      setNotifUnreadCount(0);
+      return;
+    }
+    try {
+      const res = await fetchNotifications();
+      setNotifications(Array.isArray(res?.notifications) ? res.notifications : []);
+      setNotifUnreadCount(Number(res?.unread_count || 0));
+    } catch {
+      // Non-fatal notification polling failure
+    }
+  };
+
   useEffect(() => {
     if (isGuest) {
       if (!['community', 'track', 'faq'].includes(portalTab)) {
         setPortalTab('community');
       }
       setMyTickets([]);
+      setNotifications([]);
+      setNotifUnreadCount(0);
     } else if (currentUser) {
       loadMyComplaints();
+      loadCitizenNotifications();
+      const timer = setInterval(loadCitizenNotifications, 15000);
+      return () => clearInterval(timer);
     }
   }, [isGuest, currentUser?.user_id]);
 
@@ -180,6 +206,20 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
   const [infoSubmittingId, setInfoSubmittingId] = useState(null);
   const [infoActionMsg, setInfoActionMsg] = useState('');
 
+  // Direct Citizen Report Edit & Channel-Specific Manage State
+  const [isEditingReport, setIsEditingReport] = useState(false);
+  const [managedChatbotTicket, setManagedChatbotTicket] = useState(null);
+  const [managedFormTicket, setManagedFormTicket] = useState(null);
+  const [editText, setEditText] = useState('');
+  const [editTaluka, setEditTaluka] = useState('');
+  const [editLocality, setEditLocality] = useState('');
+  const [editPhoto, setEditPhoto] = useState(null);
+  const [editGps, setEditGps] = useState(null);
+  const [editGpsLoading, setEditGpsLoading] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editMsg, setEditMsg] = useState('');
+  const [editError, setEditError] = useState('');
+
   const loadTrackedInfoRequests = async (gid) => {
     if (!gid) {
       setInfoRequests([]);
@@ -204,8 +244,16 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
   const handleInfoPhotoSelect = (reqId, e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 6 * 1024 * 1024) {
-      alert('Photo size must be less than 6MB.');
+    const isPdf = file.type === 'application/pdf' || file.name?.toLowerCase().endsWith('.pdf');
+    const isImg = file.type?.startsWith('image/');
+    if (!isPdf && !isImg) {
+      alert('Only image files or PDF documents are supported.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size >= 6 * 1024 * 1024) {
+      alert('Attachment size must be strictly less than 6 MB.');
+      e.target.value = '';
       return;
     }
     const reader = new FileReader();
@@ -292,6 +340,8 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
       setInfoGpsAnswers(prev => { const n = { ...prev }; delete n[req.id]; return n; });
       setInfoActionMsg('Response submitted and attached to your grievance.');
       await loadTrackedInfoRequests(trackedTicket.grievance_id);
+      await loadCitizenNotifications();
+      await loadMyComplaints();
     } catch (err) {
       alert(err?.message || 'Failed to submit response.');
     } finally {
@@ -310,10 +360,165 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
       }
       setInfoActionMsg('Marked as unable to provide. Your ticket remains active.');
       await loadTrackedInfoRequests(trackedTicket.grievance_id);
+      await loadCitizenNotifications();
+      await loadMyComplaints();
     } catch (err) {
       alert(err?.message || 'Failed to update request.');
     } finally {
       setInfoSubmittingId(null);
+    }
+  };
+
+  const openReportEditor = (ticketArg = null) => {
+    const target = ticketArg || trackedTicket;
+    if (!target) return;
+    setEditText(target.original_text || target.original_complaint_text || target.complaint_text || '');
+    setEditTaluka(target.broad_location_taluka || '');
+    setEditLocality(target.broad_location_locality || '');
+    setEditPhoto(null);
+    setEditGps(
+      target.gps_latitude != null && target.gps_longitude != null
+        ? { lat: target.gps_latitude, lng: target.gps_longitude, address: target.gps_address || '' }
+        : null
+    );
+    setEditError('');
+    setEditMsg('');
+    setIsEditingReport(true);
+  };
+
+  const resolveTicketRecord = async (ticketOrId) => {
+    if (ticketOrId && typeof ticketOrId === 'object' && ticketOrId.grievance_id) {
+      return ticketOrId;
+    }
+    const gid = String(ticketOrId || '').trim();
+    if (!gid) return null;
+    const found = myTickets.find((t) => t.grievance_id === gid);
+    if (found) return found;
+    try {
+      return await fetchGrievanceById(gid);
+    } catch {
+      return null;
+    }
+  };
+
+  const openTicketTrack = async (ticketOrId) => {
+    const t = await resolveTicketRecord(ticketOrId);
+    if (!t) return;
+    setTrackingId(t.grievance_id);
+    setTrackedTicket(t);
+    setManagedFormTicket(null);
+    setIsEditingReport(false);
+    setPortalTab('citizen_track');
+  };
+
+  const openTicketManage = async (ticketOrId) => {
+    const t = await resolveTicketRecord(ticketOrId);
+    if (!t) return;
+    setTrackingId(t.grievance_id);
+    setTrackedTicket(t);
+    if (t.status === 'Flagged - Spam Review') {
+      setResubmitText(t.original_text || t.complaint_text || '');
+    }
+    if (t.data_origin === 'AI_CHATBOT') {
+      setManagedFormTicket(null);
+      setManagedChatbotTicket(t);
+      setPortalTab('chatbot');
+    } else {
+      setManagedChatbotTicket(null);
+      setManagedFormTicket(t);
+      openReportEditor(t);
+      setPortalTab('submit');
+    }
+  };
+
+  const handleEditPhotoSelect = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const isPdf = file.type === 'application/pdf' || file.name?.toLowerCase().endsWith('.pdf');
+    const isImg = file.type?.startsWith('image/');
+    if (!isPdf && !isImg) {
+      setEditError('Only image files or PDF documents are supported.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size >= 6 * 1024 * 1024) {
+      setEditError('Attachment size must be strictly less than 6 MB.');
+      e.target.value = '';
+      return;
+    }
+    setEditError('');
+    const reader = new FileReader();
+    reader.onload = (ev) => setEditPhoto(ev.target?.result || null);
+    reader.readAsDataURL(file);
+  };
+
+  const handleCaptureEditGPS = () => {
+    if (!navigator.geolocation) {
+      setEditError('Geolocation is not supported by your browser.');
+      return;
+    }
+    setEditError('');
+    setEditGpsLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setEditGps({ lat, lng, address: resolveNearestLandmark(lat, lng, editTaluka || 'Nanded', 'Nanded') || '' });
+        setEditGpsLoading(false);
+      },
+      (err) => {
+        setEditGpsLoading(false);
+        setEditError(`Could not capture GPS location (${err.message}).`);
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  };
+
+  const handleSaveCitizenEdit = async (e) => {
+    e.preventDefault();
+    if (!trackedTicket) return;
+    setEditError('');
+    setEditMsg('');
+    const payload = {};
+    const origExisting = (trackedTicket.original_text || trackedTicket.original_complaint_text || trackedTicket.complaint_text || '').trim();
+    if (editText.trim() && editText.trim() !== origExisting) {
+      payload.complaint_text = editText.trim();
+    }
+    if (editTaluka.trim() && editTaluka.trim() !== (trackedTicket.broad_location_taluka || '').trim()) {
+      payload.broad_location_taluka = editTaluka.trim();
+    }
+    if (editLocality.trim() && editLocality.trim() !== (trackedTicket.broad_location_locality || '').trim()) {
+      payload.broad_location_locality = editLocality.trim();
+    }
+    if (editPhoto) {
+      payload.photo_url = editPhoto;
+    }
+    if (
+      editGps &&
+      (editGps.lat !== trackedTicket.gps_latitude || editGps.lng !== trackedTicket.gps_longitude)
+    ) {
+      payload.gps_latitude = editGps.lat;
+      payload.gps_longitude = editGps.lng;
+      if (editGps.address) payload.gps_address = editGps.address;
+    }
+    if (Object.keys(payload).length === 0) {
+      setEditError('Modify description, location, photo, or GPS before saving.');
+      return;
+    }
+    setEditSaving(true);
+    try {
+      const updated = await editCitizenGrievance(trackedTicket.grievance_id, payload);
+      setTrackedTicket(updated);
+      setIsEditingReport(false);
+      setEditPhoto(null);
+      setEditMsg('Report updated! The department officer has been notified.');
+      if (onTicketSubmitted) onTicketSubmitted(updated);
+      await loadMyComplaints();
+      await loadCitizenNotifications();
+    } catch (err) {
+      setEditError(err?.message || 'Failed to update report.');
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -693,10 +898,19 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
   const handlePhotoChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 6 * 1024 * 1024) {
-      alert('Photo size must be less than 6MB.');
+    const isPdf = file.type === 'application/pdf' || file.name?.toLowerCase().endsWith('.pdf');
+    const isImg = file.type?.startsWith('image/');
+    if (!isPdf && !isImg) {
+      setIntakeError('Only image files or PDF documents are allowed.');
+      e.target.value = '';
       return;
     }
+    if (file.size >= 6 * 1024 * 1024) {
+      setIntakeError('Attachment size must be strictly less than 6 MB.');
+      e.target.value = '';
+      return;
+    }
+    setIntakeError(null);
     const reader = new FileReader();
     reader.onload = (event) => {
       setPhotoPreview(event.target?.result);
@@ -763,17 +977,19 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
     try {
       const payload = {
         complaint_text: extractedDraft.original_text || inputText.trim(),
-        citizen_name: citizenName,
-        citizen_contact: citizenContact,
+        citizen_name: fileAnonymously ? undefined : citizenName,
+        citizen_contact: fileAnonymously ? undefined : citizenContact,
         category_id: extractedDraft.category_id_suggestion,
         district: district.trim() || extractedDraft.district_suggestion || 'Nanded',
         broad_location_taluka: taluka.trim() || extractedDraft.broad_location_taluka || 'Unspecified',
         broad_location_locality: placeProblem.trim() || extractedDraft.broad_location_locality || 'District Area',
         priority: extractedDraft.urgency,
-        photo_url: photoPreview,
-        gps_latitude: gpsCoords?.lat || null,
-        gps_longitude: gpsCoords?.lng || null,
-        gps_address: gpsAddress || `${placeProblem || ''}, ${taluka || ''}, ${district || ''}`.replace(/^[\s,]+|[\s,]+$/g, '')
+        identity_hiding: fileAnonymously,
+        sms_whatsapp_opt_in: smsWhatsappOptIn,
+        photo_url: fileAnonymously ? null : photoPreview,
+        gps_latitude: fileAnonymously ? null : (gpsCoords?.lat || null),
+        gps_longitude: fileAnonymously ? null : (gpsCoords?.lng || null),
+        gps_address: fileAnonymously ? undefined : (gpsAddress || `${placeProblem || ''}, ${taluka || ''}, ${district || ''}`.replace(/^[\s,]+|[\s,]+$/g, ''))
       };
       const created = await submitGrievance(payload);
       setExtractedDraft(null);
@@ -782,6 +998,8 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
       setGpsCoords(null);
       setGpsAddress('');
       setPlaceProblem('');
+      setFileAnonymously(false);
+      setSmsWhatsappOptIn(true);
       setTrackingId(created.grievance_id);
       setTrackedTicket(created);
       setSubmittedTicket(created);
@@ -945,6 +1163,78 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
         </div>
       </div>
 
+      {/* ── Citizen Notifications Banner (Officer Questions & Ticket Updates) ── */}
+      {!isGuest && notifications.length > 0 && (
+        <div className={`rounded-xl border p-4 shadow-xs space-y-2.5 ${
+          notifUnreadCount > 0 ? 'bg-amber-50 border-amber-300' : 'bg-blue-50/70 border-blue-200'
+        }`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Bell size={16} className={notifUnreadCount > 0 ? 'text-amber-700' : 'text-blue-700'} />
+              <span className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                Notifications from Officers & System
+              </span>
+              {notifUnreadCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-bold">
+                  {notifUnreadCount} Action Needed
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={loadCitizenNotifications}
+              className="text-[11px] font-semibold text-blue-800 hover:underline cursor-pointer"
+            >
+              Refresh Alerts
+            </button>
+          </div>
+
+          <div className="space-y-1.5">
+            {notifications.slice(0, 4).map((n) => (
+              <div
+                key={n.id}
+                className={`p-2.5 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                  n.is_unread ? 'bg-white border-amber-300' : 'bg-white/80 border-slate-200'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono font-bold text-[11px] text-blue-900 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
+                      {n.grievance_id}
+                    </span>
+                    <span className={`font-bold ${n.is_unread ? 'text-amber-900' : 'text-slate-900'}`}>
+                      {n.title}
+                    </span>
+                    {n.is_unread && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                        OPEN REQUEST
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-slate-700 mt-0.5 line-clamp-2">{n.message}</p>
+                </div>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openTicketTrack(n.grievance_id)}
+                    className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-lg text-[11px] font-bold cursor-pointer"
+                  >
+                    Track
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openTicketManage(n.grievance_id)}
+                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                  >
+                    Manage / Respond
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* ── Sub-Navigation Tabs ── */}
       {isGuest && (
         <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
@@ -975,7 +1265,10 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
 
             <button
               type="button"
-              onClick={() => setPortalTab('submit')}
+              onClick={() => {
+                setManagedFormTicket(null);
+                setPortalTab('submit');
+              }}
               className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
                 portalTab === 'submit'
                   ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
@@ -1000,6 +1293,19 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
             >
               <FileText size={16} className="text-blue-700" />
               <span>My Complaints ({myTickets.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPortalTab('citizen_track')}
+              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+                portalTab === 'citizen_track'
+                  ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Clock size={16} className="text-blue-700" />
+              <span>Track Complaint</span>
             </button>
           </>
         )}
@@ -1051,6 +1357,17 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
           currentUser={currentUser}
           currentCitizen={{ name: citizenName, phone: citizenContact, taluka, district }}
           categories={categories}
+          managedTicket={managedChatbotTicket}
+          onClearManagedTicket={() => setManagedChatbotTicket(null)}
+          onTrackTicket={(t) => openTicketTrack(t)}
+          onTicketUpdated={(t) => {
+            if (!t) return;
+            setTrackedTicket(t);
+            setManagedChatbotTicket(t);
+            if (onTicketSubmitted) onTicketSubmitted(t);
+            loadMyComplaints();
+            loadCitizenNotifications();
+          }}
           onComplaintSubmitted={(t) => {
             if (onTicketSubmitted) onTicketSubmitted(t);
             setTrackedTicket(t);
@@ -1059,6 +1376,155 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
             loadMyComplaints();
           }}
         />
+      ) : !isGuest && portalTab === 'citizen_track' ? (
+        <div className="bg-white rounded-2xl border border-slate-300 p-6 shadow-xs space-y-5 max-w-4xl mx-auto">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
+            <div>
+              <h2 className="font-bold text-slate-900 text-base flex items-center gap-2">
+                <Clock className="w-5 h-5 text-blue-800" />
+                <span>Track Complaint Progress &amp; Tracing</span>
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Live status, 5-stage progress bar, assigned department, SLA timeline, and officer updates.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={trackingId}
+                onChange={(e) => setTrackingId(e.target.value)}
+                placeholder="Enter Grievance ID (e.g. GRV-LIVE-0001)"
+                className="px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono font-bold uppercase outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              <button
+                type="button"
+                onClick={() => handleTrackTicket(trackingId)}
+                disabled={trackingLoading}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+              >
+                {trackingLoading ? 'Loading...' : 'Track'}
+              </button>
+            </div>
+          </div>
+
+          {!trackedTicket ? (
+            <div className="py-12 text-center space-y-2 text-xs text-slate-500">
+              <p className="font-semibold text-slate-700">Select any complaint from &ldquo;My Complaints&rdquo; or enter a Grievance ID above to view its live tracing.</p>
+              <button
+                type="button"
+                onClick={() => { setPortalTab('my_complaints'); loadMyComplaints(); }}
+                className="px-3 py-1.5 bg-blue-50 text-blue-800 border border-blue-200 rounded-lg font-bold cursor-pointer"
+              >
+                Go to My Complaints
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-bold text-sm text-blue-950 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded">
+                    {trackedTicket.grievance_id}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px]">
+                    {'★'.repeat(trackedTicket.stars || 1)}{'☆'.repeat(Math.max(0, 5 - (trackedTicket.stars || 1)))} ({trackedTicket.stars || 1}/5)
+                  </span>
+                  <span className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-slate-700 font-semibold text-[11px]">
+                    Filed via: {trackedTicket.data_origin === 'AI_CHATBOT' ? 'AI Chatbot' : 'Standard Form'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={`px-2.5 py-1 rounded-full font-bold text-xs ${
+                    trackedTicket.status === 'Resolved' ? 'bg-emerald-100 text-emerald-900' :
+                    trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved' ? 'bg-teal-100 text-teal-900' :
+                    trackedTicket.status?.includes('Dispute') ? 'bg-rose-100 text-rose-900' :
+                    'bg-blue-100 text-blue-900'
+                  }`}>
+                    {trackedTicket.status}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openTicketManage(trackedTicket)}
+                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+                  >
+                    Manage Complaint
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                <div>
+                  <span className="text-slate-500 block">Category</span>
+                  <strong className="text-slate-900">{trackedTicket.category} {trackedTicket.subcategory ? `· ${trackedTicket.subcategory}` : ''}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Location</span>
+                  <strong className="text-slate-900">{trackedTicket.broad_location_taluka}{trackedTicket.broad_location_locality ? `, ${trackedTicket.broad_location_locality}` : ''}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Target SLA / Dept</span>
+                  <strong className="text-slate-900">{trackedTicket.sla_due_date || 'Active'} · {trackedTicket.department_id || 'Pending'}</strong>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1">Original Submitted Complaint</span>
+                <p className="text-slate-900 font-medium italic">
+                  &ldquo;{trackedTicket.original_text || trackedTicket.original_complaint_text || trackedTicket.complaint_text}&rdquo;
+                </p>
+              </div>
+
+              {(trackedTicket.incident_group_id || trackedTicket.suggested_incident_id) && (
+                <div className="bg-blue-50 p-3 rounded-xl border border-blue-200 flex items-center justify-between flex-wrap gap-2">
+                  <span className="text-blue-900 font-bold flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-blue-700" />
+                    <span>
+                      {Number(trackedTicket.other_reporters_count || 0) > 0
+                        ? `${trackedTicket.other_reporters_count} other ${Number(trackedTicket.other_reporters_count) === 1 ? 'citizen' : 'citizens'} reported the same issue; you are in the same group`
+                        : 'Consolidated Incident Group'}
+                    </span>
+                  </span>
+                  <span className="font-mono font-bold text-blue-950">{trackedTicket.incident_group_id || trackedTicket.suggested_incident_id}</span>
+                </div>
+              )}
+
+              {trackedTicket.resolution_text && (
+                <div className="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200">
+                  <span className="text-emerald-900 font-bold block mb-0.5">
+                    {trackedTicket.ai_auto_closed ? 'AI-Suggested Resolution:' : 'Official Department Resolution:'}
+                  </span>
+                  <p className="text-emerald-950 font-medium">{trackedTicket.resolution_text}</p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setReceiptGrievanceId(trackedTicket.grievance_id); setShowReceiptModal(true); }}
+                  className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-lg font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileText size={14} />
+                  <span>View Receipt &amp; QR Code</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openTicketManage(trackedTicket)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-900 rounded-lg font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Edit3 size={14} />
+                  <span>Open in {trackedTicket.data_origin === 'AI_CHATBOT' ? 'AI Chatbot' : 'Standard Form'} to Manage</span>
+                </button>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200">
+                <ComplaintTimeline
+                  grievanceId={trackedTicket.grievance_id}
+                  role="citizen"
+                  currentStatus={trackedTicket.status || ''}
+                />
+              </div>
+            </div>
+          )}
+        </div>
       ) : !isGuest && portalTab === 'my_complaints' ? (
         <div className="bg-white rounded-2xl border border-slate-300 p-6 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
@@ -1138,6 +1604,10 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                           <span className="font-mono font-bold text-xs text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
                             {t.grievance_id}
                           </span>
+                          <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-1">
+                            {t.data_origin === 'AI_CHATBOT' ? <Bot size={11} className="text-blue-700" /> : <FileCheck size={11} className="text-emerald-700" />}
+                            <span>{t.data_origin === 'AI_CHATBOT' ? 'AI Chatbot' : 'Standard Form'}</span>
+                          </span>
                           <span className="text-xs font-bold text-slate-900">{t.category || 'Civic Grievance'}</span>
                           <span className="text-[11px] text-slate-500">{t.broad_location_taluka || ''} {t.broad_location_locality ? `· ${t.broad_location_locality}` : ''}</span>
                         </div>
@@ -1147,17 +1617,19 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                           </span>
                           <button
                             type="button"
-                            onClick={() => {
-                              setTrackingId(t.grievance_id);
-                              setTrackedTicket(t);
-                              if (t.status === 'Flagged - Spam Review') {
-                                setResubmitText(t.original_text || t.complaint_text || '');
-                              }
-                              setPortalTab('submit');
-                            }}
-                            className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                            onClick={() => openTicketTrack(t)}
+                            className="px-3 py-1 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
                           >
-                            Track & Manage
+                            <Clock size={12} className="text-blue-700" />
+                            <span>Track</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openTicketManage(t)}
+                            className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <Edit3 size={12} />
+                            <span>Manage</span>
                           </button>
                         </div>
                       </div>
@@ -1350,9 +1822,42 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
       )}
 
       {/* ── Main Two-Column Layout ── */}
+      {managedFormTicket && trackedTicket && trackedTicket.grievance_id === managedFormTicket.grievance_id && (
+        <div className="bg-blue-50 border-2 border-blue-300 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs">
+            <span className="font-extrabold text-blue-950 block">
+              Managing Standard Form Complaint · <span className="font-mono">{managedFormTicket.grievance_id}</span>
+            </span>
+            <span className="text-blue-900">
+              Edit your description/evidence on the right panel or respond to any officer information requests below.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openTicketTrack(trackedTicket)}
+              className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-blue-300 text-blue-950 rounded-lg text-xs font-bold cursor-pointer"
+            >
+              View Tracing
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setManagedFormTicket(null);
+                setIsEditingReport(false);
+              }}
+              className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+            >
+              Switch to New Complaint Form
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         
-        {/* Left Column: Intake Form (2 spans) */}
+        {/* Left Column: Intake Form (2 spans; hidden while managing an existing Standard Form ticket so citizen doesn't see a blank new form) */}
+        {!(managedFormTicket && trackedTicket && trackedTicket.grievance_id === managedFormTicket.grievance_id) && (
         <div className="lg:col-span-2 space-y-6">
           <div className="bg-white rounded-2xl border border-slate-300 p-6 sm:p-7 shadow-xs">
             {/* Citizen Profile & Identity Banner */}
@@ -1647,6 +2152,42 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                     />
                   </div>
                 </div>
+                {/* Citizen Privacy & Notification Toggles */}
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100/70 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={fileAnonymously}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setFileAnonymously(checked);
+                        if (checked) {
+                          setPhotoPreview(null);
+                          setGpsCoords(null);
+                          setGpsAddress('');
+                        }
+                      }}
+                      className="mt-0.5 rounded text-blue-700"
+                    />
+                    <span className="text-xs">
+                      <strong className="text-slate-900 block">File Anonymously</strong>
+                      <span className="text-[11px] text-slate-600">Redact name, phone &amp; exact street spot from public/officer display</span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100/70 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={smsWhatsappOptIn}
+                      onChange={(e) => setSmsWhatsappOptIn(e.target.checked)}
+                      className="mt-0.5 rounded text-blue-700"
+                    />
+                    <span className="text-xs">
+                      <strong className="text-slate-900 block">SMS / WhatsApp Opt-In</strong>
+                      <span className="text-[11px] text-slate-600">Receive status updates and SLA milestone alerts on your phone</span>
+                    </span>
+                  </label>
+                </div>
               </div>
 
               {/* Step 2: Location & Incident Evidence Details */}
@@ -1698,25 +2239,25 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 <div className="pt-2 border-t border-slate-200 flex flex-wrap gap-2.5 items-center">
                   <input
                     type="file"
-                    accept="image/*"
-                    capture="environment"
+                    accept="image/*,.pdf"
                     ref={fileInputRef}
                     onChange={handlePhotoChange}
                     className="hidden"
                   />
                   <button
                     type="button"
+                    disabled={fileAnonymously}
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer shadow-xs"
+                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-800 text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer shadow-xs"
                   >
                     <Camera className="w-4 h-4 text-emerald-700" />
-                    <span>{photoPreview ? 'Change Photo Evidence' : '📸 Upload Photo Evidence'}</span>
+                    <span>{photoPreview ? 'Change Attachment' : 'Upload Photo / PDF (<6MB)'}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handleCaptureGPS}
-                    disabled={gpsLoading}
+                    disabled={gpsLoading || fileAnonymously}
                     className="px-3 py-2 rounded-lg border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer shadow-xs disabled:opacity-50"
                   >
                     {gpsLoading ? (
@@ -1733,16 +2274,23 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   <div className="pt-2 flex flex-wrap items-center gap-3">
                     {photoPreview && (
                       <div className="relative group inline-block">
-                        <img
-                          src={photoPreview}
-                          alt="Evidence preview"
-                          className="w-20 h-20 object-cover rounded-lg border border-slate-300 shadow-sm"
-                        />
+                        {photoPreview.startsWith('data:application/pdf') ? (
+                          <div className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 flex items-center gap-1.5 shadow-sm">
+                            <FileText className="w-4 h-4 text-rose-700" />
+                            <span>PDF Document Attached</span>
+                          </div>
+                        ) : (
+                          <img
+                            src={photoPreview}
+                            alt="Evidence preview"
+                            className="w-20 h-20 object-cover rounded-lg border border-slate-300 shadow-sm"
+                          />
+                        )}
                         <button
                           type="button"
                           onClick={() => setPhotoPreview(null)}
                           className="absolute -top-1.5 -right-1.5 p-1 bg-rose-600 text-white rounded-full hover:bg-rose-700 shadow"
-                          title="Remove photo"
+                          title="Remove attachment"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -1874,12 +2422,23 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 </div>
 
                 {/* Evidence preview in verification box */}
-                {(photoPreview || gpsCoords) && (
+                {(photoPreview || gpsCoords || fileAnonymously) && (
                   <div className="bg-white p-3 rounded-xl border border-amber-200 flex flex-wrap items-center gap-3">
+                    {fileAnonymously && (
+                      <span className="text-xs font-bold text-blue-900 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">
+                        Anonymous Filing Active (PII Redacted)
+                      </span>
+                    )}
                     {photoPreview && (
                       <div className="flex items-center space-x-2">
-                        <img src={photoPreview} alt="Evidence" className="w-12 h-12 object-cover rounded-lg border border-slate-300" />
-                        <span className="text-xs font-bold text-slate-800">📸 Photo Evidence Tagged</span>
+                        {photoPreview.startsWith('data:application/pdf') ? (
+                          <FileText className="w-5 h-5 text-rose-700" />
+                        ) : (
+                          <img src={photoPreview} alt="Evidence" className="w-12 h-12 object-cover rounded-lg border border-slate-300" />
+                        )}
+                        <span className="text-xs font-bold text-slate-800">
+                          {photoPreview.startsWith('data:application/pdf') ? 'PDF Evidence Attached' : 'Photo Evidence Tagged'}
+                        </span>
                       </div>
                     )}
                     {gpsCoords && (
@@ -1960,9 +2519,10 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
             </div>
           )}
         </div>
+        )}
 
-        {/* Right Column: Grievance Tracker Pass (1 span) */}
-        <div className="space-y-6">
+        {/* Right Column: Grievance Tracker / Manage Panel (1 span, or full-width when managing a Standard Form ticket) */}
+        <div className={`space-y-6 ${managedFormTicket && trackedTicket && trackedTicket.grievance_id === managedFormTicket.grievance_id ? 'lg:col-span-3 max-w-3xl mx-auto w-full' : ''}`}>
           <div className="bg-white rounded-2xl border border-slate-300 p-6 shadow-xs">
             <h2 className="font-bold text-slate-900 text-base flex items-center space-x-2 mb-2">
               <Clock className="w-5 h-5 text-blue-800" />
@@ -2087,6 +2647,107 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   </div>
                 )}
 
+                {/* Citizen Direct Report Edit (Same Ticket) */}
+                {editMsg && (
+                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
+                    {editMsg}
+                  </div>
+                )}
+                {!isGuest && !['Resolved', 'Closed', 'Flagged - Spam Review'].includes(trackedTicket.status) && (
+                  <div className="bg-white border border-slate-300 rounded-xl p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <Edit3 className="w-3.5 h-3.5 text-blue-700" />
+                        <span>Modify Your Report Details</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => (isEditingReport ? setIsEditingReport(false) : openReportEditor())}
+                        className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 rounded-lg text-[11px] font-bold cursor-pointer"
+                      >
+                        {isEditingReport ? 'Cancel Edit' : 'Edit Report'}
+                      </button>
+                    </div>
+
+                    {isEditingReport && (
+                      <form onSubmit={handleSaveCitizenEdit} className="space-y-2.5 pt-2 border-t border-slate-200">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Complaint Description (Original Language Preserved)
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={editText}
+                            onChange={(e) => setEditText(e.target.value)}
+                            className="w-full p-2.5 border border-slate-300 rounded-lg text-xs outline-none focus:ring-2 focus:ring-blue-600"
+                          />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">Taluka</label>
+                            <input
+                              type="text"
+                              value={editTaluka}
+                              onChange={(e) => setEditTaluka(e.target.value)}
+                              className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:ring-2 focus:ring-blue-600"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">Locality / Landmark</label>
+                            <input
+                              type="text"
+                              value={editLocality}
+                              onChange={(e) => setEditLocality(e.target.value)}
+                              className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:ring-2 focus:ring-blue-600"
+                            />
+                          </div>
+                        </div>
+
+                        {!(trackedTicket.sensitive || trackedTicket.identity_hiding) && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg text-[11px] font-bold text-slate-800 cursor-pointer">
+                              <Camera className="w-3.5 h-3.5 text-emerald-700" />
+                              <span>{editPhoto ? 'Change Attachment' : 'Attach Photo / PDF (<6MB)'}</span>
+                              <input type="file" accept="image/*,.pdf" className="hidden" onChange={handleEditPhotoSelect} />
+                            </label>
+                            <button
+                              type="button"
+                              disabled={editGpsLoading}
+                              onClick={handleCaptureEditGPS}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg text-[11px] font-bold text-blue-900 cursor-pointer"
+                            >
+                              {editGpsLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Navigation className="w-3.5 h-3.5" />}
+                              <span>{editGps ? 'Update Live GPS' : 'Tag Live GPS'}</span>
+                            </button>
+                            {editPhoto && (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-800 font-bold">
+                                ✓ New photo ready
+                                <button type="button" onClick={() => setEditPhoto(null)} className="text-rose-700 underline cursor-pointer">Remove</button>
+                              </span>
+                            )}
+                            {editGps && (
+                              <span className="text-[10px] font-mono text-blue-900 font-bold">
+                                📍 {Number(editGps.lat).toFixed(4)}, {Number(editGps.lng).toFixed(4)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {editError && (
+                          <p className="text-[11px] font-semibold text-rose-700">{editError}</p>
+                        )}
+                        <button
+                          type="submit"
+                          disabled={editSaving}
+                          className="w-full py-2 bg-blue-900 hover:bg-blue-800 disabled:bg-slate-400 text-white rounded-lg font-bold text-xs cursor-pointer"
+                        >
+                          {editSaving ? 'Saving Updates...' : 'Save Changes & Notify Officer'}
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                )}
+
                 {/* Open Information Requests on Same Ticket */}
                 {infoActionMsg && (
                   <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
@@ -2129,17 +2790,23 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                               <div className="space-y-2">
                                 <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg text-xs font-bold text-slate-800 cursor-pointer">
                                   <Camera className="w-3.5 h-3.5 text-emerald-700" />
-                                  <span>{ansPhoto ? 'Change Photo' : 'Upload Photo (max 6 MB)'}</span>
+                                  <span>{ansPhoto ? 'Change Attachment' : 'Upload Photo / PDF (< 6 MB)'}</span>
                                   <input
                                     type="file"
-                                    accept="image/*"
+                                    accept="image/*,.pdf"
                                     className="hidden"
                                     onChange={(e) => handleInfoPhotoSelect(req.id, e)}
                                   />
                                 </label>
                                 {ansPhoto && (
                                   <div className="relative inline-block ml-2 align-middle">
-                                    <img src={ansPhoto} alt="Response preview" className="w-12 h-12 object-cover rounded border border-slate-300" />
+                                    {ansPhoto.startsWith('data:application/pdf') ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 bg-slate-50 text-[11px] font-bold text-slate-800">
+                                        <FileText className="w-3.5 h-3.5 text-rose-700" /> PDF attached
+                                      </span>
+                                    ) : (
+                                      <img src={ansPhoto} alt="Response preview" className="w-12 h-12 object-cover rounded border border-slate-300" />
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => setInfoPhotoAnswers(prev => { const n = { ...prev }; delete n[req.id]; return n; })}
@@ -2253,7 +2920,11 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
 
                 {/* Embedded Live Lifecycle Timeline */}
                 <div className="pt-3 border-t border-slate-200">
-                  <ComplaintTimeline grievanceId={trackedTicket.grievance_id} role="citizen" />
+                  <ComplaintTimeline
+                    grievanceId={trackedTicket.grievance_id}
+                    role="citizen"
+                    currentStatus={trackedTicket.status || ''}
+                  />
                 </div>
               </div>
             )}

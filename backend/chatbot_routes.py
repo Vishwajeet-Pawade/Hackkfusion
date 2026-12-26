@@ -1,10 +1,13 @@
 import os
+import re
 import sys
 import json
 import uuid
+import base64
 import logging
 from datetime import datetime
 from typing import Optional, List, Dict, Any
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -51,6 +54,8 @@ class ChatConfirmRequest(BaseModel):
     gps_longitude: Optional[float] = None
     gps_address: Optional[str] = None
     incident_group_id: Optional[str] = None
+    identity_hiding: Optional[bool] = False
+    sms_whatsapp_opt_in: bool = True
 
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
@@ -189,6 +194,8 @@ def confirm_complaint(
         gps_latitude=payload.gps_latitude,
         gps_longitude=payload.gps_longitude,
         gps_address=payload.gps_address,
+        identity_hiding=bool(payload.identity_hiding),
+        sms_whatsapp_opt_in=bool(payload.sms_whatsapp_opt_in),
     )
 
     result = create_grievance_internal(
@@ -240,6 +247,7 @@ def confirm_complaint(
             "grievance_id": live_ticket.grievance_id,
             "status": live_ticket.status,
             "category": live_ticket.category,
+            "data_origin": live_ticket.data_origin,
             "taluka": live_ticket.broad_location_taluka,
             "submission_date": live_ticket.submission_date,
             "sla_due_date": live_ticket.sla_due_date,
@@ -248,4 +256,79 @@ def confirm_complaint(
             "suggested_incident_id": live_ticket.suggested_incident_id,
             "other_reporters_count": other_cnt,
         }
+    }
+
+
+class ChatTTSRequest(BaseModel):
+    text: str
+    language: Optional[str] = "mr"
+
+
+def _split_tts_chunks(text: str, max_len: int = 180) -> List[str]:
+    clean = re.sub(r"\s+", " ", (text or "").replace("*", "").replace("_", "").replace("#", "")).strip()
+    if not clean:
+        return []
+    parts = re.split(r"(?<=[।.!?])\s+", clean)
+    chunks: List[str] = []
+    cur = ""
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        while len(part) > max_len:
+            cut = part[:max_len].rfind(" ")
+            if cut < 40:
+                cut = max_len
+            if cur:
+                chunks.append(cur)
+                cur = ""
+            chunks.append(part[:cut].strip())
+            part = part[cut:].strip()
+        if not cur:
+            cur = part
+        elif len(cur) + 1 + len(part) <= max_len:
+            cur = f"{cur} {part}"
+        else:
+            chunks.append(cur)
+            cur = part
+    if cur:
+        chunks.append(cur)
+    return chunks[:8]
+
+
+@router.post("/tts")
+def synthesize_chatbot_tts(
+    payload: ChatTTSRequest,
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "guest", "officer", "admin", "developer")),
+):
+    """Generates MP3 audio for assistant replies in Marathi/Hindi/English with graceful fallback if offline."""
+    lang = (payload.language or "mr").strip().lower()
+    tl = lang if lang in ("mr", "hi", "en") else "en"
+    chunks = _split_tts_chunks(payload.text)
+    if not chunks:
+        return {"available": False, "audio_base64": None}
+
+    audio_bytes = bytearray()
+    try:
+        headers = {"User-Agent": "Mozilla/5.0"}
+        with httpx.Client(timeout=4.0, follow_redirects=True) as client:
+            for chunk in chunks:
+                resp = client.get(
+                    "https://translate.google.com/translate_tts",
+                    params={"ie": "UTF-8", "tl": tl, "client": "tw-ob", "q": chunk},
+                    headers=headers,
+                )
+                if resp.status_code != 200 or not resp.content:
+                    return {"available": False, "audio_base64": None}
+                audio_bytes.extend(resp.content)
+    except Exception:
+        return {"available": False, "audio_base64": None}
+
+    if not audio_bytes:
+        return {"available": False, "audio_base64": None}
+    return {
+        "available": True,
+        "mime_type": "audio/mpeg",
+        "language": tl,
+        "audio_base64": base64.b64encode(bytes(audio_bytes)).decode("ascii"),
     }
