@@ -4,9 +4,10 @@ import {
   LogIn, UserPlus, AlertCircle, RefreshCw, Settings
 } from 'lucide-react';
 import { loginUser, signupCitizen, guestLogin, requestCitizenOtp, verifyCitizenOtp } from '../api';
+import { useUi } from '../context/UiContext';
 
 export default function LoginScreen({ onAuthenticated }) {
-  // Three portal choices: Citizen, Officer, Other (Admin / Developer).
+  const { t, notify } = useUi();
   const [portalChoice, setPortalChoice] = useState('citizen'); // 'citizen' | 'officer' | 'other'
   const [isSignup, setIsSignup] = useState(false);
   const [citizenAuthMode, setCitizenAuthMode] = useState('password'); // 'password' | 'otp'
@@ -40,6 +41,7 @@ export default function LoginScreen({ onAuthenticated }) {
 
   const handleRequestOtp = async (e) => {
     if (e) e.preventDefault();
+    if (loading) return;
     setErrorMsg('');
     if (!otpPhone.trim()) {
       setErrorMsg('Please enter your mobile phone number.');
@@ -50,6 +52,7 @@ export default function LoginScreen({ onAuthenticated }) {
       const res = await requestCitizenOtp(otpPhone.trim(), otpName.trim());
       setOtpSent(true);
       setDemoOtpHint(res?.demo_otp || '');
+      notify({ type: 'success', message: '6-digit verification OTP sent.' });
     } catch (err) {
       setErrorMsg(err.message || 'Unable to send OTP.');
     } finally {
@@ -59,6 +62,7 @@ export default function LoginScreen({ onAuthenticated }) {
 
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setErrorMsg('');
     if (!otpPhone.trim() || !otpCode.trim()) {
       setErrorMsg('Please enter your phone number and 6-digit OTP.');
@@ -71,6 +75,7 @@ export default function LoginScreen({ onAuthenticated }) {
         otp: otpCode.trim(),
         name: otpName.trim() || undefined,
       });
+      notify({ type: 'success', message: `Welcome, ${res.user?.name || 'Citizen'}` });
       if (onAuthenticated) onAuthenticated(res.user);
     } catch (err) {
       setErrorMsg(err.message || 'OTP verification failed.');
@@ -81,9 +86,10 @@ export default function LoginScreen({ onAuthenticated }) {
 
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setErrorMsg('');
     if (!identifier.trim() || !password) {
-      setErrorMsg('Please enter your credentials.');
+      setErrorMsg('Please enter your phone number/username and password.');
       return;
     }
     setLoading(true);
@@ -93,6 +99,7 @@ export default function LoginScreen({ onAuthenticated }) {
         password,
         login_type: portalChoice,
       });
+      notify({ type: 'success', message: `Signed in as ${res.user?.name || res.user?.role}` });
       if (onAuthenticated) onAuthenticated(res.user);
     } catch (err) {
       setErrorMsg(err.message || 'Sign in failed.');
@@ -103,9 +110,10 @@ export default function LoginScreen({ onAuthenticated }) {
 
   const handleSignupSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setErrorMsg('');
     if (!name.trim() || !phone.trim() || !signupPassword) {
-      setErrorMsg('Please fill in name, phone number, and password.');
+      setErrorMsg('Please fill in your full name, phone number, and password.');
       return;
     }
     setLoading(true);
@@ -115,6 +123,7 @@ export default function LoginScreen({ onAuthenticated }) {
         phone: phone.trim(),
         password: signupPassword,
       });
+      notify({ type: 'success', message: 'Citizen account created. Welcome!' });
       if (onAuthenticated) onAuthenticated(res.user);
     } catch (err) {
       setErrorMsg(err.message || 'Citizen sign-up failed.');
@@ -124,6 +133,7 @@ export default function LoginScreen({ onAuthenticated }) {
   };
 
   const handleGuestContinue = async () => {
+    if (loading) return;
     setErrorMsg('');
     setLoading(true);
     try {
@@ -138,28 +148,25 @@ export default function LoginScreen({ onAuthenticated }) {
 
   const loginHeading =
     portalChoice === 'citizen'
-      ? 'Citizen Sign In'
+      ? t('citizenSignIn')
       : portalChoice === 'officer'
-      ? 'Officer Sign In'
-      : 'Other Sign In';
+      ? t('officerSignIn')
+      : t('otherSignIn');
 
-  const identifierLabel =
-    portalChoice === 'citizen' ? 'Username / Phone' : 'Username';
-
-  const identifierPlaceholder =
-    portalChoice === 'citizen' ? 'Enter phone number or username' : 'Enter username';
+  const identifierLabel = portalChoice === 'citizen' ? 'Phone Number / Username' : 'Username';
+  const identifierPlaceholder = portalChoice === 'citizen' ? 'Enter 10-digit phone or username' : 'Enter username';
 
   return (
-    <div className="max-w-md mx-auto my-8 bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden">
+    <div className="max-w-md mx-auto my-4 sm:my-8 bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden">
       {/* Header */}
-      <div className="bg-slate-900 p-6 text-white border-b border-slate-800">
-        <div className="flex items-center space-x-3">
-          <div className="w-11 h-11 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-amber-400">
+      <div className="bg-slate-900 p-5 sm:p-6 text-white border-b border-slate-800">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-amber-400 flex-shrink-0">
             <Landmark className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-lg font-extrabold tracking-tight">District Grievance Portal</h2>
-            <p className="text-xs text-slate-300">Role-Based Access Authentication</p>
+            <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">{t('brandTitle')}</h1>
+            <p className="text-sm text-slate-300">{t('brandSub')}</p>
           </div>
         </div>
 
@@ -168,95 +175,98 @@ export default function LoginScreen({ onAuthenticated }) {
           <button
             type="button"
             onClick={() => handlePortalSwitch('citizen')}
-            className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[44px] px-2 rounded-lg text-sm font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               portalChoice === 'citizen'
                 ? 'bg-blue-700 text-white shadow-xs'
-                : 'text-slate-300 hover:text-white'
+                : 'text-slate-200 hover:text-white'
             }`}
           >
-            <User className="w-3.5 h-3.5" />
-            <span>Citizen</span>
+            <User className="w-4 h-4" />
+            <span>{t('citizen')}</span>
           </button>
           <button
             type="button"
             onClick={() => handlePortalSwitch('officer')}
-            className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[44px] px-2 rounded-lg text-sm font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               portalChoice === 'officer'
                 ? 'bg-emerald-700 text-white shadow-xs'
-                : 'text-slate-300 hover:text-white'
+                : 'text-slate-200 hover:text-white'
             }`}
           >
-            <Shield className="w-3.5 h-3.5" />
-            <span>Officer</span>
+            <Shield className="w-4 h-4" />
+            <span>{t('officer')}</span>
           </button>
           <button
             type="button"
             onClick={() => handlePortalSwitch('other')}
-            className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[44px] px-2 rounded-lg text-sm font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               portalChoice === 'other'
                 ? 'bg-amber-600 text-white shadow-xs'
-                : 'text-slate-300 hover:text-white'
+                : 'text-slate-200 hover:text-white'
             }`}
           >
-            <Settings className="w-3.5 h-3.5" />
-            <span>Other</span>
+            <Settings className="w-4 h-4" />
+            <span>{t('other')}</span>
           </button>
         </div>
       </div>
 
-      <div className="p-6 space-y-5">
+      <div className="p-5 sm:p-6 space-y-5">
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs font-semibold flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-700 flex-shrink-0 mt-0.5" />
+          <div role="alert" className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-sm font-semibold flex items-start gap-2">
+            <AlertCircle className="w-5 h-5 text-rose-700 flex-shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>
         )}
 
         {isSignup && portalChoice === 'citizen' ? (
           <form onSubmit={handleSignupSubmit} className="space-y-4">
-            <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-blue-700" />
+            <div className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <UserPlus className="w-5 h-5 text-blue-700" />
               <span>Create Citizen Account</span>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
+              <label htmlFor="signup-name" className="block text-sm font-bold text-slate-800 mb-1">Full Name</label>
               <div className="relative flex items-center">
-                <User className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                <User className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                 <input
+                  id="signup-name"
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Enter full name"
-                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Phone Number</label>
+              <label htmlFor="signup-phone" className="block text-sm font-bold text-slate-800 mb-1">Phone Number</label>
               <div className="relative flex items-center">
-                <Phone className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                <Phone className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                 <input
-                  type="text"
+                  id="signup-phone"
+                  type="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="Enter phone number"
-                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                  placeholder="10-digit mobile number"
+                  className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Password (min 6 chars)</label>
+              <label htmlFor="signup-pw" className="block text-sm font-bold text-slate-800 mb-1">Password (min 6 chars)</label>
               <div className="relative flex items-center">
-                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                 <input
+                  id="signup-pw"
                   type="password"
                   value={signupPassword}
                   onChange={(e) => setSignupPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                  placeholder="Create password"
+                  className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
                 />
               </div>
             </div>
@@ -264,28 +274,28 @@ export default function LoginScreen({ onAuthenticated }) {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 bg-blue-800 hover:bg-blue-900 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full min-h-[48px] py-2.5 bg-blue-800 hover:bg-blue-900 disabled:bg-slate-400 text-white font-bold text-base rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
             >
-              {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
-              <span>Register & Sign In</span>
+              {loading ? <RefreshCw className="w-5 h-5 animate-spin" /> : <UserPlus className="w-5 h-5" />}
+              <span>Register &amp; Sign In</span>
             </button>
 
             <div className="text-center pt-2 border-t border-slate-200">
               <button
                 type="button"
                 onClick={() => { setIsSignup(false); setErrorMsg(''); }}
-                className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
+                className="min-h-[44px] px-3 text-sm font-bold text-blue-800 hover:underline cursor-pointer"
               >
-                Already registered? Back to Citizen Login
+                Already registered? Back to Login
               </button>
             </div>
           </form>
         ) : portalChoice === 'citizen' && citizenAuthMode === 'otp' ? (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Phone className="w-4 h-4 text-blue-700" />
-                <span>Citizen Phone + OTP Sign In</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Phone className="w-5 h-5 text-blue-700" />
+                <span>Phone + OTP Sign In</span>
               </div>
               <button
                 type="button"
@@ -295,85 +305,89 @@ export default function LoginScreen({ onAuthenticated }) {
                   setOtpSent(false);
                   setDemoOtpHint('');
                 }}
-                className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
+                className="min-h-[44px] px-2 text-sm font-bold text-blue-800 hover:underline cursor-pointer"
               >
                 Use Password
               </button>
             </div>
 
             {!otpSent ? (
-              <form onSubmit={handleRequestOtp} className="space-y-3">
+              <form onSubmit={handleRequestOtp} className="space-y-3.5">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Phone Number</label>
+                  <label htmlFor="otp-phone" className="block text-sm font-bold text-slate-800 mb-1">Phone Number</label>
                   <div className="relative flex items-center">
-                    <Phone className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                    <Phone className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                     <input
-                      type="text"
+                      id="otp-phone"
+                      type="tel"
                       value={otpPhone}
                       onChange={(e) => setOtpPhone(e.target.value)}
                       placeholder="10-digit mobile number"
-                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                      className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Full Name (optional for new citizens)</label>
+                  <label htmlFor="otp-name" className="block text-sm font-bold text-slate-800 mb-1">Full Name (optional for new citizens)</label>
                   <div className="relative flex items-center">
-                    <User className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                    <User className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                     <input
+                      id="otp-name"
                       type="text"
                       value={otpName}
                       onChange={(e) => setOtpName(e.target.value)}
-                      placeholder="Enter name if first-time sign in"
-                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                      placeholder="Your name if first time"
+                      className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
                     />
                   </div>
                 </div>
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-2.5 bg-blue-800 hover:bg-blue-900 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full min-h-[48px] py-2.5 bg-blue-800 hover:bg-blue-900 disabled:bg-slate-400 text-white font-bold text-base rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Phone className="w-4 h-4" />}
+                  {loading ? <RefreshCw className="w-5 h-5 animate-spin" /> : <Phone className="w-5 h-5" />}
                   <span>Send 6-Digit OTP</span>
                 </button>
               </form>
             ) : (
-              <form onSubmit={handleVerifyOtp} className="space-y-3">
+              <form onSubmit={handleVerifyOtp} className="space-y-3.5">
                 {demoOtpHint && (
-                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold">
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-sm font-semibold">
                     Demo OTP for testing: <span className="font-mono font-extrabold tracking-widest">{demoOtpHint}</span>
                   </div>
                 )}
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="otp-code" className="block text-sm font-bold text-slate-800 mb-1">
                     Enter 6-Digit OTP sent to {otpPhone}
                   </label>
                   <div className="relative flex items-center">
-                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                    <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                     <input
+                      id="otp-code"
                       type="text"
+                      inputMode="numeric"
                       maxLength={6}
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value)}
                       placeholder="6-digit OTP"
-                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-blue-600"
+                      className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-blue-700"
                     />
                   </div>
                 </div>
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full min-h-[48px] py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-400 text-white font-bold text-base rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
+                  {loading ? <RefreshCw className="w-5 h-5 animate-spin" /> : <LogIn className="w-5 h-5" />}
                   <span>Verify OTP &amp; Sign In</span>
                 </button>
-                <div className="flex items-center justify-between text-xs pt-1">
+                <div className="flex items-center justify-between pt-1">
                   <button
                     type="button"
                     onClick={() => { setOtpSent(false); setOtpCode(''); setDemoOtpHint(''); }}
-                    className="text-slate-600 hover:underline font-semibold cursor-pointer"
+                    className="min-h-[44px] px-2 text-sm text-slate-700 hover:underline font-semibold cursor-pointer"
                   >
                     Change Number
                   </button>
@@ -381,7 +395,7 @@ export default function LoginScreen({ onAuthenticated }) {
                     type="button"
                     onClick={handleRequestOtp}
                     disabled={loading}
-                    className="text-blue-800 hover:underline font-bold cursor-pointer"
+                    className="min-h-[44px] px-2 text-sm text-blue-800 hover:underline font-bold cursor-pointer"
                   >
                     Resend OTP
                   </button>
@@ -394,28 +408,28 @@ export default function LoginScreen({ onAuthenticated }) {
                 <button
                   type="button"
                   onClick={() => { setIsSignup(true); setErrorMsg(''); }}
-                  className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
+                  className="min-h-[44px] px-3 text-sm font-bold text-blue-800 hover:underline cursor-pointer"
                 >
-                  New citizen? Sign up
+                  {t('signUp')}
                 </button>
               </div>
               <button
                 type="button"
                 onClick={handleGuestContinue}
                 disabled={loading}
-                className="w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 px-3 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-50 text-slate-900 border border-slate-300 rounded-xl text-sm font-bold transition cursor-pointer"
               >
-                Continue as Guest (Read-Only: Feed, FAQ &amp; Track Ticket)
+                {t('continueGuest')}
               </button>
             </div>
           </div>
         ) : (
           <form onSubmit={handleLoginSubmit} className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <LogIn className="w-4 h-4 text-slate-700" />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <LogIn className="w-5 h-5 text-slate-700" />
                 <span>{loginHeading}</span>
-              </div>
+              </h2>
               {portalChoice === 'citizen' && (
                 <button
                   type="button"
@@ -425,39 +439,41 @@ export default function LoginScreen({ onAuthenticated }) {
                     setOtpSent(false);
                     setDemoOtpHint('');
                   }}
-                  className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
+                  className="min-h-[44px] px-2 text-sm font-bold text-blue-800 hover:underline cursor-pointer"
                 >
-                  Sign in with Phone + OTP
+                  {t('phoneOtpSignIn')}
                 </button>
               )}
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="login-ident" className="block text-sm font-bold text-slate-800 mb-1">
                 {identifierLabel}
               </label>
               <div className="relative flex items-center">
-                <User className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                <User className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                 <input
+                  id="login-ident"
                   type="text"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   placeholder={identifierPlaceholder}
-                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Password</label>
+              <label htmlFor="login-pw" className="block text-sm font-bold text-slate-800 mb-1">Password</label>
               <div className="relative flex items-center">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                <Lock className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                 <input
+                  id="login-pw"
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-600"
+                  placeholder="Enter password"
+                  className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
                 />
               </div>
             </div>
@@ -465,10 +481,10 @@ export default function LoginScreen({ onAuthenticated }) {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full min-h-[48px] py-2.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-bold text-base rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
             >
-              {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
-              <span>Sign In</span>
+              {loading ? <RefreshCw className="w-5 h-5 animate-spin" /> : <LogIn className="w-5 h-5" />}
+              <span>{t('signIn')}</span>
             </button>
 
             {portalChoice === 'citizen' ? (
@@ -477,27 +493,27 @@ export default function LoginScreen({ onAuthenticated }) {
                   <button
                     type="button"
                     onClick={() => { setIsSignup(true); setErrorMsg(''); }}
-                    className="text-xs font-bold text-blue-800 hover:underline cursor-pointer"
+                    className="min-h-[44px] px-3 text-sm font-bold text-blue-800 hover:underline cursor-pointer"
                   >
-                    New citizen? Sign up
+                    {t('signUp')}
                   </button>
                 </div>
                 <button
                   type="button"
                   onClick={handleGuestContinue}
                   disabled={loading}
-                  className="w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition cursor-pointer"
+                  className="w-full min-h-[44px] py-2.5 px-3 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-50 text-slate-900 border border-slate-300 rounded-xl text-sm font-bold transition cursor-pointer"
                 >
-                  Continue as Guest (Read-Only: Feed, FAQ &amp; Track Ticket)
+                  {t('continueGuest')}
                 </button>
               </div>
             ) : portalChoice === 'officer' ? (
-              <p className="text-[11px] text-slate-500 text-center pt-2 border-t border-slate-200">
+              <p className="text-xs text-slate-600 text-center pt-2 border-t border-slate-200">
                 Officer accounts are provisioned by District Administration.
               </p>
             ) : (
-              <p className="text-[11px] text-slate-500 text-center pt-2 border-t border-slate-200">
-                Enter your username and password to continue.
+              <p className="text-xs text-slate-600 text-center pt-2 border-t border-slate-200">
+                Enter your Admin or Developer credentials to continue.
               </p>
             )}
           </form>

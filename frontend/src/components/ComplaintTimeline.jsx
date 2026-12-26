@@ -4,6 +4,7 @@ import {
   UserCheck, Building2, FileText, Plus, RefreshCw, Eye, MessageSquare, AlertCircle
 } from 'lucide-react';
 import { fetchComplaintTimeline, addTimelineMilestone } from '../api';
+import { useUi } from '../context/UiContext';
 
 const PROGRESS_STAGES = [
   { key: 'filed', label: 'Filed' },
@@ -68,6 +69,7 @@ function computeStageIndex(timeline = [], currentStatus = '') {
 }
 
 export default function ComplaintTimeline({ grievanceId, role = 'citizen', currentStatus = '', onMilestoneAdded }) {
+  const { notify } = useUi();
   const [timeline, setTimeline] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -119,9 +121,10 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', curre
       setRemarks('');
       setShowAddForm(false);
       await loadTimeline();
+      notify({ type: 'success', message: 'Timeline milestone recorded.' });
       if (onMilestoneAdded) onMilestoneAdded();
     } catch (err) {
-      alert(`Error logging milestone: ${err.message}`);
+      notify({ type: 'error', message: `Error logging milestone: ${err.message}` });
     } finally {
       setSubmitting(false);
     }
@@ -164,7 +167,7 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', curre
 
   if (loading) {
     return (
-      <div className="py-8 flex items-center justify-center space-x-2 text-slate-500 text-xs">
+      <div className="py-8 flex items-center justify-center space-x-2 text-slate-600 text-sm">
         <RefreshCw className="w-4 h-4 animate-spin text-blue-700" />
         <span>Loading complaint lifecycle milestones...</span>
       </div>
@@ -183,14 +186,14 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', curre
   return (
     <div className="space-y-4">
       {/* Header bar */}
-      <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-        <div className="flex items-center space-x-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
+        <div className="flex items-center gap-2">
           <Clock className="w-4 h-4 text-blue-900" />
-          <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-            Complaint lifecycle timeline
+          <h4 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+            Complaint Timeline
           </h4>
-          <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 font-bold font-mono">
-            {timeline.length} {timeline.length === 1 ? 'Milestone' : 'Milestones'}
+          <span className="text-xs px-2 py-0.5 rounded-md bg-slate-200 text-slate-800 font-bold font-mono">
+            {timeline.length}
           </span>
         </div>
         
@@ -198,53 +201,54 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', curre
           <button
             type="button"
             onClick={() => setShowAddForm(!showAddForm)}
-            className="flex items-center space-x-1 px-2.5 py-1 bg-blue-900 hover:bg-blue-800 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            className="min-h-[44px] flex items-center space-x-1 px-3 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold transition shadow-xs cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-4 h-4" />
             <span>{showAddForm ? 'Cancel Entry' : 'Log Milestone'}</span>
           </button>
         )}
       </div>
 
-      {/* 5-Stage Horizontal Progress Stepper */}
+      {/* 5-Stage Horizontal Progress Stepper (Plain-language citizen labels) */}
       {(() => {
         const activeIdx = computeStageIndex(timeline, currentStatus);
         const isConfirmed = activeIdx === 4;
+        const plainLabels = ['Received', 'Triaged', 'Being Worked On', 'Fixed - Confirm', 'Confirmed'];
         return (
-          <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-3.5">
+          <div className="bg-slate-50 border border-slate-200 rounded-xl px-2.5 sm:px-4 py-3.5">
             <div className="flex items-center justify-between">
               {PROGRESS_STAGES.map((stage, idx) => {
                 const done = isConfirmed ? true : idx < activeIdx;
                 const current = !isConfirmed && idx === activeIdx;
                 return (
                   <React.Fragment key={stage.key}>
-                    <div className="flex flex-col items-center text-center min-w-[54px] flex-shrink-0">
+                    <div className="flex flex-col items-center text-center min-w-[52px] sm:min-w-[74px] flex-shrink-0">
                       <div
-                        className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold border-2 transition ${
+                        className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold border-2 transition ${
                           done
                             ? 'bg-emerald-600 border-emerald-600 text-white'
                             : current
                               ? 'bg-blue-800 border-blue-800 text-white ring-4 ring-blue-100'
-                              : 'bg-white border-slate-300 text-slate-400'
+                              : 'bg-white border-slate-300 text-slate-500'
                         }`}
                       >
-                        {done ? <CheckCircle2 size={13} /> : idx + 1}
+                        {done ? <CheckCircle2 size={14} /> : idx + 1}
                       </div>
                       <span
-                        className={`mt-1.5 text-[10px] sm:text-[11px] leading-tight ${
+                        className={`mt-1.5 text-xs leading-tight ${
                           done
-                            ? 'font-bold text-emerald-800'
+                            ? 'font-bold text-emerald-900'
                             : current
                               ? 'font-bold text-blue-900'
-                              : 'font-medium text-slate-500'
+                              : 'font-medium text-slate-600'
                         }`}
                       >
-                        {stage.label}
+                        {plainLabels[idx] || stage.label}
                       </span>
                     </div>
                     {idx < PROGRESS_STAGES.length - 1 && (
                       <div
-                        className={`h-0.5 flex-1 mx-1 -mt-4 rounded ${
+                        className={`h-0.5 flex-1 mx-0.5 sm:mx-1.5 -mt-5 rounded ${
                           idx < activeIdx ? 'bg-emerald-500' : 'bg-slate-300'
                         }`}
                       />

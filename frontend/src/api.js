@@ -1,5 +1,32 @@
 const API_BASE = '/api';
 const TOKEN_KEY = 'grievance_auth_token';
+const DEFAULT_TIMEOUT_MS = 25000;
+
+const _nativeFetch = typeof window !== 'undefined' && window.fetch ? window.fetch.bind(window) : globalThis.fetch;
+
+async function fetch(url, options = {}) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('You appear to be offline. Please check your internet connection and retry.');
+  }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutMs = Number(options.timeoutMs || DEFAULT_TIMEOUT_MS);
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const fetchOpts = { ...options };
+    delete fetchOpts.timeoutMs;
+    if (controller && !fetchOpts.signal) {
+      fetchOpts.signal = controller.signal;
+    }
+    return await _nativeFetch(url, fetchOpts);
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error('The server took too long to respond. Please retry.');
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export function getAuthToken() {
   try {
@@ -30,6 +57,15 @@ export function authHeaders(extra = {}) {
 async function parseJsonOrThrow(res, fallbackMsg = 'Request failed') {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    const hadToken = Boolean(getAuthToken());
+    const urlStr = String(res.url || '');
+    const isAuthAttempt = urlStr.includes('/auth/login') || urlStr.includes('/auth/signup') || urlStr.includes('/auth/citizen/otp');
+    if (res.status === 401 && hadToken && !isAuthAttempt && typeof window !== 'undefined') {
+      setAuthToken('');
+      window.dispatchEvent(new CustomEvent('samadhan:session-expired', {
+        detail: { message: data.detail || 'Your session has expired. Please sign in again.' },
+      }));
+    }
     throw new Error(data.detail || `${fallbackMsg} (${res.status})`);
   }
   return data;

@@ -1,7 +1,9 @@
 import React from 'react';
 import { Landmark, Phone, Mail, Clock, ShieldCheck, MapPin, ExternalLink, FileText, CheckCircle2 } from 'lucide-react';
+import { useUi } from '../context/UiContext';
 
 export default function Footer({ onNavigateTab }) {
+  const { notify } = useUi();
   return (
     <footer className="bg-slate-950 text-slate-300 border-t-2 border-slate-800 mt-16">
       {/* Tricolor Accent Top Bar */}
@@ -74,13 +76,16 @@ export default function Footer({ onNavigateTab }) {
                 </button>
               </li>
               <li>
-                <a
-                  href="#citizen-charter"
-                  onClick={(e) => { e.preventDefault(); alert("Demo Prototype: Sample SLA targets (3-15 days) come from the synthetic category sheet, not an official charter."); }}
-                  className="hover:text-white transition flex items-center gap-1.5"
+                <button
+                  type="button"
+                  onClick={() => notify({
+                    type: 'info',
+                    message: 'Demo Prototype: Sample SLA targets (3–15 days) come from the synthetic category dataset, not an official charter.',
+                  })}
+                  className="min-h-[44px] hover:text-white transition flex items-center gap-1.5 cursor-pointer text-left"
                 >
                   <span className="text-blue-400">›</span> Demo SLA Matrix Info
-                </a>
+                </button>
               </li>
             </ul>
           </div>

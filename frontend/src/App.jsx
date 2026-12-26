@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Navbar from './components/Navbar';
 import LoginScreen from './components/LoginScreen';
 import CitizenPortal from './components/CitizenPortal';
@@ -6,6 +6,7 @@ import OfficerDashboard from './components/OfficerDashboard';
 import AdminDashboard from './components/AdminDashboard';
 import DeveloperConsole from './components/DeveloperConsole';
 import Footer from './components/Footer';
+import { UiProvider, useUi } from './context/UiContext';
 import {
   fetchCategories, fetchDepartments, fetchLiveGrievances,
   fetchCurrentUser, logoutUser
@@ -49,15 +50,18 @@ class ErrorBoundary extends React.Component {
   }
 }
 
-export default function App() {
+function AppShell() {
+  const { setSessionNotice, t } = useUi();
   const [currentUser, setCurrentUser] = useState(null);
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [liveTickets, setLiveTickets] = useState([]);
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const [bootError, setBootError] = useState('');
 
-  const loadMasterAndSession = async () => {
+  const loadMasterAndSession = useCallback(async () => {
     setLoadingInitial(true);
+    setBootError('');
     try {
       const [cats, depts, me] = await Promise.all([
         fetchCategories(),
@@ -75,16 +79,27 @@ export default function App() {
       }
     } catch (err) {
       console.error('Initial load failed:', err);
+      setBootError(err?.message || 'Unable to connect to the server.');
     } finally {
       setLoadingInitial(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadMasterAndSession();
+  }, [loadMasterAndSession]);
+
+  useEffect(() => {
+    const onExpired = () => {
+      setCurrentUser(null);
+      setLiveTickets([]);
+    };
+    window.addEventListener('samadhan:session-expired', onExpired);
+    return () => window.removeEventListener('samadhan:session-expired', onExpired);
   }, []);
 
   const handleAuthenticated = async (user) => {
+    setSessionNotice('');
     setCurrentUser(user);
     if (user?.role === 'guest') {
       setLiveTickets([]);
@@ -170,10 +185,22 @@ export default function App() {
           onLogout={handleLogout}
         />
 
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8">
           {loadingInitial ? (
-            <div className="flex items-center justify-center py-24 text-slate-600 text-sm font-semibold">
-              <span>Loading District Public Grievance Database...</span>
+            <div className="flex flex-col items-center justify-center py-24 gap-3 text-slate-700 text-base font-semibold">
+              <div className="w-8 h-8 border-4 border-blue-700 border-t-transparent rounded-full animate-spin" />
+              <span>Loading SamadhanAI Portal...</span>
+            </div>
+          ) : bootError ? (
+            <div className="max-w-md mx-auto bg-white border border-rose-300 rounded-2xl p-6 text-center space-y-4 my-12">
+              <p className="text-base font-bold text-rose-900">{bootError}</p>
+              <button
+                type="button"
+                onClick={loadMasterAndSession}
+                className="min-h-[44px] px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-sm font-bold cursor-pointer"
+              >
+                {t('retry')}
+              </button>
             </div>
           ) : (
             <ErrorBoundary>
@@ -185,5 +212,13 @@ export default function App() {
         <Footer />
       </div>
     </ErrorBoundary>
+  );
+}
+
+export default function App() {
+  return (
+    <UiProvider>
+      <AppShell />
+    </UiProvider>
   );
 }
