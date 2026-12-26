@@ -20,6 +20,7 @@ if _backend_dir not in sys.path:
 from database import get_db
 from models import LiveGrievance, ChatSession
 from auth import AuthPrincipal, require_roles
+from access import ensure_ticket_access
 from schemas import GrievanceCreate
 from agents.chatbot_agent import ChatbotAgent
 from receipt_generator import get_receipt_data
@@ -117,16 +118,23 @@ def chat_message(
 def get_chat_session(
     session_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor"))
 ):
     """Retrieves conversation history and accumulated state for a session."""
     session = db.query(ChatSession).filter(ChatSession.session_id == session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Chat session not found")
 
-    if isinstance(current_user, AuthPrincipal) and current_user.role == "citizen":
-        if session.citizen_user_id and session.citizen_user_id != current_user.user_id:
+    if current_user.role == "citizen":
+        if not session.citizen_user_id or session.citizen_user_id != current_user.user_id:
             raise HTTPException(status_code=403, detail="Access denied: chat session belongs to another citizen.")
+    elif current_user.role == "officer":
+        if not session.grievance_id:
+            raise HTTPException(status_code=403, detail="Access denied: unsubmitted chat session is private to the citizen.")
+        ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == session.grievance_id).first()
+        if not ticket:
+            raise HTTPException(status_code=403, detail="Access denied: linked ticket not accessible.")
+        ensure_ticket_access(current_user, ticket)
 
     try:
         collected = json.loads(session.collected_data_json or "{}")
