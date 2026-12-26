@@ -267,20 +267,6 @@ class ActionAgent:
         }
 
         target_url = self.external_webhook_url or f"mock://district-workflows/{mock_webhook_id}"
-        http_status = 200
-        exec_mode = "SIMULATED_MOCK"
-        resp_body = json.dumps({"accepted": True, "work_order_id": work_order_id, "webhook": mock_webhook_id})
-
-        if self.external_webhook_url:
-            try:
-                r = httpx.post(self.external_webhook_url, json=payload, timeout=5.0)
-                http_status = r.status_code
-                resp_body = r.text[:500]
-                exec_mode = "LIVE_HTTP"
-            except Exception as e:
-                http_status = 502
-                resp_body = f"External webhook fallback note: {e}"
-                exec_mode = "SIMULATED_MOCK"
 
         log_row = ActionWebhookLog(
             grievance_id=ticket.grievance_id,
@@ -289,14 +275,23 @@ class ActionAgent:
             target_url=target_url,
             action_type=action_type,
             payload_json=json.dumps(payload, ensure_ascii=False),
-            http_status=http_status,
-            response_body=resp_body,
-            execution_mode=exec_mode,
+            http_status=0,
+            response_body="Queued for background delivery.",
+            execution_mode="QUEUED",
             created_at=now_str,
         )
         db.add(log_row)
         db.commit()
         db.refresh(log_row)
+
+        from notifications import enqueue_background_job
+        enqueue_background_job(
+            db,
+            job_type="WEBHOOK",
+            grievance_id=ticket.grievance_id,
+            ref_id=log_row.webhook_log_id,
+            payload={"external_webhook_url": self.external_webhook_url or ""},
+        )
 
         possible_dup = ticket.incident_group_id or ticket.suggested_incident_id
         dup_text = f" (possible duplicate of {possible_dup})" if possible_dup else ""
@@ -307,11 +302,50 @@ class ActionAgent:
             grievance_id=ticket.grievance_id,
             tool_action="TOOL_DISPATCH_WEBHOOK",
             policy_rule="EXTERNAL_WORKFLOW_TRIGGER",
-            reasoning=f"Dispatched {action_type} ({exec_mode}, HTTP {http_status}) to {mock_webhook_id}. WorkOrder={work_order_id}.{dup_text}",
+            reasoning=f"Queued {action_type} webhook to {mock_webhook_id}. WorkOrder={work_order_id}.{dup_text}",
             confidence=None,
             model="action-agent-v1",
         )
         return log_row
+
+    @staticmethod
+    def _queue_notification_log(
+        db: Session,
+        *,
+        grievance_id: str,
+        channel: str,
+        recipient_role: str,
+        recipient_address: Optional[str],
+        language: str,
+        subject: Optional[str],
+        message_body: str,
+        now_str: str,
+    ) -> ActionNotificationLog:
+        ch = (channel or "").strip().upper()
+        initial_status = "DELIVERED" if ch == "IN_APP" else "PENDING"
+        row = ActionNotificationLog(
+            grievance_id=grievance_id,
+            channel=ch,
+            recipient_role=recipient_role,
+            recipient_address=recipient_address,
+            language=language,
+            subject=subject,
+            message_body=message_body,
+            delivery_status=initial_status,
+            created_at=now_str,
+        )
+        db.add(row)
+        db.flush()
+        if ch != "IN_APP":
+            from notifications import enqueue_background_job
+            enqueue_background_job(
+                db,
+                job_type="NOTIFICATION",
+                grievance_id=grievance_id,
+                ref_id=row.notification_id,
+                commit=False,
+            )
+        return row
 
     def send_status_notifications(
         self,
@@ -341,7 +375,8 @@ class ActionAgent:
                 else f"शिकायत {ticket.grievance_id} स्थिति अपडेट" if eff_lang == "hi"
                 else f"Grievance {ticket.grievance_id} Update"
             )
-            wa_row = ActionNotificationLog(
+            wa_row = self._queue_notification_log(
+                db,
                 grievance_id=ticket.grievance_id,
                 channel="WHATSAPP",
                 recipient_role="CITIZEN",
@@ -349,10 +384,8 @@ class ActionAgent:
                 language=eff_lang,
                 subject=wa_subject,
                 message_body=wa_body,
-                delivery_status="SIMULATED_DELIVERED",
-                created_at=now_str,
+                now_str=now_str,
             )
-            db.add(wa_row)
             created.append(wa_row)
 
         # 2. Email Notification (localized to citizen's detected language with fallback to English)
@@ -404,7 +437,8 @@ class ActionAgent:
             email_subject = email_subject_en
             email_body = email_body_en
 
-        email_row = ActionNotificationLog(
+        email_row = self._queue_notification_log(
+            db,
             grievance_id=ticket.grievance_id,
             channel="EMAIL",
             recipient_role="SUPERVISOR" if event_type == "SLA_ESCALATION" else "DEPARTMENT_OFFICER",
@@ -412,10 +446,8 @@ class ActionAgent:
             language=eff_lang,
             subject=email_subject,
             message_body=email_body,
-            delivery_status="SIMULATED_DELIVERED",
-            created_at=now_str,
+            now_str=now_str,
         )
-        db.add(email_row)
         created.append(email_row)
 
         db.commit()
@@ -428,7 +460,7 @@ class ActionAgent:
             grievance_id=ticket.grievance_id,
             tool_action="TOOL_SEND_NOTIFICATIONS",
             policy_rule="MULTICHANNEL_STATUS_UPDATE",
-            reasoning=f"Sent simulated WhatsApp ({eff_lang}) and Email ({eff_lang}) to {dept_email} for {event_type}.",
+            reasoning=f"Queued WhatsApp ({eff_lang}) and Email ({eff_lang}) to {dept_email} for {event_type}.",
             confidence=None,
             model="action-agent-v1",
         )
@@ -467,7 +499,8 @@ class ActionAgent:
 
         out_rows = []
         if getattr(ticket, "sms_whatsapp_opt_in", True):
-            wa_row = ActionNotificationLog(
+            wa_row = self._queue_notification_log(
+                db,
                 grievance_id=ticket.grievance_id,
                 channel="WHATSAPP",
                 recipient_role="CITIZEN",
@@ -475,13 +508,12 @@ class ActionAgent:
                 language=eff_lang,
                 subject=wa_subject,
                 message_body=wa_body,
-                delivery_status="SIMULATED_DELIVERED",
-                created_at=now_str,
+                now_str=now_str,
             )
-            db.add(wa_row)
             out_rows.append(wa_row)
         dept_email = dept_obj.contact_email_demo if dept_obj and dept_obj.contact_email_demo else "demo-dept@example.invalid"
-        email_row = ActionNotificationLog(
+        email_row = self._queue_notification_log(
+            db,
             grievance_id=ticket.grievance_id,
             channel="EMAIL",
             recipient_role="CITIZEN",
@@ -489,10 +521,8 @@ class ActionAgent:
             language=eff_lang,
             subject=wa_subject,
             message_body=wa_body,
-            delivery_status="SIMULATED_DELIVERED",
-            created_at=now_str,
+            now_str=now_str,
         )
-        db.add(email_row)
         out_rows.append(email_row)
         db.commit()
         for row in out_rows:
@@ -732,33 +762,29 @@ class ActionAgent:
         created_count = 0
         for t in targets:
             if t.get("inapp"):
-                db.add(
-                    ActionNotificationLog(
-                        grievance_id=ticket.grievance_id,
-                        channel="IN_APP",
-                        recipient_role="SUPERVISOR",
-                        recipient_address=t["inapp"],
-                        language="en",
-                        subject=subject,
-                        message_body=body,
-                        delivery_status="SIMULATED_DELIVERED",
-                        created_at=now_str,
-                    )
+                self._queue_notification_log(
+                    db,
+                    grievance_id=ticket.grievance_id,
+                    channel="IN_APP",
+                    recipient_role="SUPERVISOR",
+                    recipient_address=t["inapp"],
+                    language="en",
+                    subject=subject,
+                    message_body=body,
+                    now_str=now_str,
                 )
                 created_count += 1
             if t.get("email"):
-                db.add(
-                    ActionNotificationLog(
-                        grievance_id=ticket.grievance_id,
-                        channel="EMAIL",
-                        recipient_role="SUPERVISOR",
-                        recipient_address=t["email"],
-                        language="en",
-                        subject=subject,
-                        message_body=body,
-                        delivery_status="SIMULATED_DELIVERED",
-                        created_at=now_str,
-                    )
+                self._queue_notification_log(
+                    db,
+                    grievance_id=ticket.grievance_id,
+                    channel="EMAIL",
+                    recipient_role="SUPERVISOR",
+                    recipient_address=t["email"],
+                    language="en",
+                    subject=subject,
+                    message_body=body,
+                    now_str=now_str,
                 )
                 created_count += 1
 
@@ -836,32 +862,28 @@ class ActionAgent:
         )
         safe_contact = self._safe_recipient_contact(ticket)
 
-        db.add(
-            ActionNotificationLog(
+        self._queue_notification_log(
+            db,
+            grievance_id=ticket.grievance_id,
+            channel="IN_APP",
+            recipient_role="CITIZEN",
+            recipient_address=safe_contact,
+            language=eff_lang,
+            subject=citizen_subject,
+            message_body=citizen_msg,
+            now_str=now_str,
+        )
+        if getattr(ticket, "sms_whatsapp_opt_in", True):
+            self._queue_notification_log(
+                db,
                 grievance_id=ticket.grievance_id,
-                channel="IN_APP",
+                channel="WHATSAPP",
                 recipient_role="CITIZEN",
                 recipient_address=safe_contact,
                 language=eff_lang,
                 subject=citizen_subject,
                 message_body=citizen_msg,
-                delivery_status="SIMULATED_DELIVERED",
-                created_at=now_str,
-            )
-        )
-        if getattr(ticket, "sms_whatsapp_opt_in", True):
-            db.add(
-                ActionNotificationLog(
-                    grievance_id=ticket.grievance_id,
-                    channel="WHATSAPP",
-                    recipient_role="CITIZEN",
-                    recipient_address=safe_contact,
-                    language=eff_lang,
-                    subject=citizen_subject,
-                    message_body=citizen_msg,
-                    delivery_status="SIMULATED_DELIVERED",
-                    created_at=now_str,
-                )
+                now_str=now_str,
             )
         db.commit()
 

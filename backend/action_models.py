@@ -33,3 +33,21 @@ class ActionNotificationLog(Base):
     message_body = Column(Text, nullable=False)
     delivery_status = Column(String, nullable=False, default="SIMULATED_DELIVERED")
     created_at = Column(String, nullable=False)
+
+
+class BackgroundJob(Base):
+    """Persistent retry queue for off-thread webhooks, notifications, and Pre-Mortem generation."""
+    __tablename__ = "background_jobs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True, index=True)
+    job_type = Column(String, nullable=False, index=True)  # PREMORTEM | WEBHOOK | NOTIFICATION
+    grievance_id = Column(String, nullable=True, index=True)
+    ref_id = Column(Integer, nullable=True)
+    payload_json = Column(Text, nullable=True)
+    status = Column(String, nullable=False, default="pending", index=True)  # pending | sent | failed
+    attempts = Column(Integer, nullable=False, default=0)
+    max_attempts = Column(Integer, nullable=False, default=3)
+    next_retry_at = Column(String, nullable=False, index=True)
+    last_error = Column(Text, nullable=True)
+    created_at = Column(String, nullable=False)
+    updated_at = Column(String, nullable=False)

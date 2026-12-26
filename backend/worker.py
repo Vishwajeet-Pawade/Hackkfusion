@@ -31,8 +31,20 @@ def _handle_stop(signum, frame):
     _RUNNING = False
 
 
+def _drain_background_queue(db) -> None:
+    from notifications import process_background_queue
+    for _ in range(20):
+        res = process_background_queue(db, limit=200)
+        if res.get("processed", 0) == 0:
+            break
+
+
 def run_worker_once() -> None:
     with database.SessionLocal() as db:
+        try:
+            _drain_background_queue(db)
+        except Exception as exc:
+            print(f"[Worker] Background queue note: {exc}")
         main._auto_close_expired_confirmations(db)
         main.sla_predictor.evaluate_and_escalate_live_tickets(
             db=db,
@@ -43,6 +55,10 @@ def run_worker_once() -> None:
             ActionAgent().realert_unassigned_department_tickets(db)
         except Exception as exc:
             print(f"[Worker] No-officer realert note: {exc}")
+        try:
+            _drain_background_queue(db)
+        except Exception as exc:
+            print(f"[Worker] Post-cycle background queue note: {exc}")
 
 
 def main_loop() -> int:

@@ -347,6 +347,11 @@ async def periodic_sla_scheduler():
                         _SchedActionAgent().realert_unassigned_department_tickets(db)
                     except Exception as _no_off_err:
                         print(f"[SLAScheduler] No-officer realert note: {_no_off_err}")
+                    try:
+                        from notifications import process_background_queue
+                        process_background_queue(db)
+                    except Exception as _bg_err:
+                        print(f"[SLAScheduler] Background queue note: {_bg_err}")
             except asyncio.CancelledError:
                 print("[SLAScheduler] Background SLA scheduler received cancellation signal.")
                 break
@@ -2185,7 +2190,14 @@ def create_grievance_internal(
                 model="incident-matcher-v1",
             )
 
-        # Step 8: Autonomous Action Execution (Feature 06: Assignment, Webhook Dispatch & Notifications)
+        # Step 8: Enqueue background Pre-Mortem enrichment + Autonomous Action Execution
+        if sla_calc["alert_tier"] in ("ORANGE", "RED", "OVERDUE"):
+            try:
+                from notifications import enqueue_background_job
+                enqueue_background_job(db, job_type="PREMORTEM", grievance_id=new_id)
+            except Exception as _pm_q_err:
+                print(f"[PreMortemQueue] Note for {new_id}: {_pm_q_err}")
+
         try:
             from agents.action_agent import ActionAgent
             action_agent = ActionAgent()
