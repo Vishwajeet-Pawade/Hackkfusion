@@ -5,14 +5,15 @@ import {
   Globe, Users, Link2, Info, Camera, Navigation, Trash2, ExternalLink,
   User, Phone, Landmark, HelpCircle, ArrowRight, Volume2, VolumeX, ThumbsUp,
   Square, Play, RotateCcw, Activity, FileAudio, Upload, Bot, FileText, Calendar, QrCode,
-  Bell, Edit3
+  Bell, Edit3, Copy, Home
 } from 'lucide-react';
 import {
   analyzeIntake, cleanupVoiceTranscript, submitGrievance, fetchGrievanceById,
   fetchLiveGrievances, trackGuestGrievance,
   updateGrievanceStatus, resubmitFlaggedGrievance, fetchInfoRequests, respondToInfoRequest,
-  fetchNotifications, editCitizenGrievance
+  fetchNotifications, editCitizenGrievance, downloadComplaintReceiptPdf
 } from '../api';
+import { useUi } from '../context/UiContext';
 import CommunityFeed from './CommunityFeed';
 import CitizenAccountModal from './CitizenAccountModal';
 import CitizenChatbot from './CitizenChatbot';
@@ -41,10 +42,12 @@ const CITIZEN_FAQ_ITEMS = [
 ];
 
 export default function CitizenPortal({ categories, currentUser, liveTickets = [], onTicketSubmitted }) {
+  const { lang: uiLang, setLang: setUiLang, notify, confirmAction, t } = useUi();
   const isGuest = currentUser?.role === 'guest';
   const [portalTab, setPortalTab] = useState(() => (
-    currentUser?.role === 'guest' ? 'community' : 'chatbot'
-  )); // 'chatbot' | 'submit' | 'my_complaints' | 'community' | 'track' | 'faq'
+    currentUser?.role === 'guest' ? 'community' : 'home'
+  )); // 'home' | 'chatbot' | 'submit' | 'my_complaints' | 'citizen_track' | 'community' | 'track' | 'faq'
+  const [formStep, setFormStep] = useState(1); // 1 | 2 | 3 (Guided Filing flow)
   const [myTickets, setMyTickets] = useState(() => (Array.isArray(liveTickets) ? liveTickets : []));
   const [myTicketsLoading, setMyTicketsLoading] = useState(false);
   const [myTicketsError, setMyTicketsError] = useState('');
@@ -61,7 +64,14 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
   const [guestTrackError, setGuestTrackError] = useState('');
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [receiptGrievanceId, setReceiptGrievanceId] = useState(null);
-  const [language, setLanguage] = useState('mr');
+  const [language, setLanguage] = useState(() => uiLang || 'mr');
+  useEffect(() => {
+    if (uiLang && uiLang !== language) setLanguage(uiLang);
+  }, [uiLang]);
+  const handleSwitchLang = (next) => {
+    setLanguage(next);
+    setUiLang(next);
+  };
   const [inputText, setInputText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [recordingDuration, setRecordingDuration] = useState(0);
@@ -247,12 +257,12 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
     const isPdf = file.type === 'application/pdf' || file.name?.toLowerCase().endsWith('.pdf');
     const isImg = file.type?.startsWith('image/');
     if (!isPdf && !isImg) {
-      alert('Only image files or PDF documents are supported.');
+      notify({ type: 'error', message: 'Only image files or PDF documents are supported.' });
       e.target.value = '';
       return;
     }
     if (file.size >= 6 * 1024 * 1024) {
-      alert('Attachment size must be strictly less than 6 MB.');
+      notify({ type: 'error', message: 'Attachment size must be strictly less than 6 MB.' });
       e.target.value = '';
       return;
     }
@@ -265,7 +275,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
 
   const handleInfoGpsTag = (reqId) => {
     if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
+      notify({ type: 'error', message: 'Geolocation is not supported by your browser.' });
       return;
     }
     setInfoGpsLoadingId(reqId);
@@ -286,7 +296,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
       },
       (err) => {
         setInfoGpsLoadingId(null);
-        alert(`Could not capture live GPS (${err.message}).`);
+        notify({ type: 'warning', message: `Could not capture live GPS (${err.message}).` });
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
@@ -299,14 +309,14 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
     if (req.type === 'PHOTO') {
       const p = infoPhotoAnswers[req.id];
       if (!p) {
-        alert('Please upload a photo (max 6 MB) first.');
+        notify({ type: 'warning', message: 'Please upload a photo or PDF (< 6 MB) first.' });
         return;
       }
       payload.photo_url = p;
     } else if (req.type === 'GPS') {
       const g = infoGpsAnswers[req.id];
       if (!g) {
-        alert('Please tag your live GPS location first.');
+        notify({ type: 'warning', message: 'Please tag your live GPS location first.' });
         return;
       }
       payload.gps_latitude = g.lat;
@@ -315,14 +325,14 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
     } else if (req.type === 'LOCATION_TEXT') {
       const txt = (infoTextAnswers[req.id] || '').trim();
       if (!txt) {
-        alert('Please enter the location details.');
+        notify({ type: 'warning', message: 'Please enter the location details.' });
         return;
       }
       payload.location_text = txt;
     } else {
       const txt = (infoTextAnswers[req.id] || '').trim();
       if (!txt) {
-        alert('Please enter the requested details.');
+        notify({ type: 'warning', message: 'Please enter the requested details.' });
         return;
       }
       payload.details_text = txt;
@@ -339,11 +349,12 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
       setInfoPhotoAnswers(prev => { const n = { ...prev }; delete n[req.id]; return n; });
       setInfoGpsAnswers(prev => { const n = { ...prev }; delete n[req.id]; return n; });
       setInfoActionMsg('Response submitted and attached to your grievance.');
+      notify({ type: 'success', message: 'Response sent to department officer.' });
       await loadTrackedInfoRequests(trackedTicket.grievance_id);
       await loadCitizenNotifications();
       await loadMyComplaints();
     } catch (err) {
-      alert(err?.message || 'Failed to submit response.');
+      notify({ type: 'error', message: err?.message || 'Failed to submit response.' });
     } finally {
       setInfoSubmittingId(null);
     }
@@ -359,11 +370,12 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
         setTrackedTicket(res.ticket);
       }
       setInfoActionMsg('Marked as unable to provide. Your ticket remains active.');
+      notify({ type: 'info', message: 'Marked as unable to provide. Ticket stays active.' });
       await loadTrackedInfoRequests(trackedTicket.grievance_id);
       await loadCitizenNotifications();
       await loadMyComplaints();
     } catch (err) {
-      alert(err?.message || 'Failed to update request.');
+      notify({ type: 'error', message: err?.message || 'Failed to update request.' });
     } finally {
       setInfoSubmittingId(null);
     }
@@ -920,7 +932,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
 
   const handleCaptureGPS = () => {
     if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
+      setIntakeError('Geolocation is not supported by your browser. Please enter your Taluka & Locality below.');
       return;
     }
     setGpsLoading(true);
@@ -936,10 +948,11 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
         });
         const resolvedAddress = resolveNearestLandmark(lat, lng, taluka, district);
         setGpsAddress(resolvedAddress);
+        notify({ type: 'success', message: 'Live GPS location tagged.' });
       },
       (err) => {
         setGpsLoading(false);
-        alert(`Could not capture live GPS (${err.message}). You can still enter location details manually.`);
+        setIntakeError(`Could not capture live GPS (${err.message}). Please type your Taluka and Locality instead.`);
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
@@ -949,7 +962,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
     const textToAnalyze = (inputText || '').trim();
     setIntakeError(null);
     if (!textToAnalyze) {
-      setIntakeError('Please enter your complaint description or click the microphone to speak in your language.');
+      setIntakeError('Please enter your complaint description or click the microphone to speak.');
       return;
     }
 
@@ -963,6 +976,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
         throw new Error('Empty response from intake service.');
       }
       applyDraftResponse(res);
+      setFormStep(3);
     } catch (err) {
       setIntakeError(`Draft analysis failed: ${err.message || 'Please check that the backend is running.'}`);
     } finally {
@@ -971,7 +985,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
   };
 
   const handleConfirmAndSubmit = async () => {
-    if (!extractedDraft) return;
+    if (!extractedDraft || submitting) return;
     setSubmitting(true);
     setIntakeError(null);
     try {
@@ -993,6 +1007,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
       };
       const created = await submitGrievance(payload);
       setExtractedDraft(null);
+      setFormStep(1);
       setInputText('');
       setPhotoPreview(null);
       setGpsCoords(null);
@@ -1003,10 +1018,12 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
       setTrackingId(created.grievance_id);
       setTrackedTicket(created);
       setSubmittedTicket(created);
+      setReceiptGrievanceId(created.grievance_id);
       if (created.status === 'Flagged - Spam Review') {
         setResubmitText(created.original_text || created.complaint_text || '');
       }
       speakConfirmation(created);
+      notify({ type: 'success', message: `Complaint ${created.grievance_id} registered!` });
       if (onTicketSubmitted) onTicketSubmitted(created);
       loadMyComplaints();
     } catch (err) {
@@ -1026,7 +1043,9 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
       if (res?.status === 'Flagged - Spam Review') {
         setResubmitText(res.original_text || res.complaint_text || '');
       }
-    } catch (err) { alert('Grievance ticket not found. Please verify the ID.'); }
+    } catch (err) {
+      notify({ type: 'error', message: err?.message || 'Grievance ticket not found. Please check the ID.' });
+    }
     finally { setTrackingLoading(false); }
   };
 
@@ -1056,6 +1075,36 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
     }
   };
 
+  const toPlainCitizenStatus = (ticket) => {
+    if (!ticket) return 'Received';
+    const st = (ticket.status || '').trim();
+    const dept = ticket.category ? `${ticket.category} Dept` : 'Department';
+    if (st === 'Resolved' || st === 'Closed') return 'Confirmed fixed';
+    if (st === 'Resolved - awaiting citizen confirmation' || st === 'Proposed Resolved' || st === 'AUTO_RESOLVED') {
+      return 'Fixed — please confirm';
+    }
+    if (st === 'Flagged - Spam Review') return 'Needs your clarification';
+    if (st === 'Pending Review') return 'Held for officer review';
+    if (st.includes('Dispute') || st.includes('Reopen')) return 'Reopened for priority review';
+    if ((ticket.open_info_requests_count || 0) > 0) return 'Officer asked a question';
+    if (st === 'Assigned') return `Assigned to ${dept}`;
+    if (st === 'In Progress' || st === 'Under Review') return 'Being worked on';
+    return st || 'Received';
+  };
+
+  const formatPlainSlaText = (ticket) => {
+    if (!ticket?.sla_due_date) return 'Target response window active';
+    if (ticket.is_overdue) return `Expected by ${ticket.sla_due_date} (Target date passed — prioritized)`;
+    const dueMs = Date.parse(ticket.sla_due_date);
+    if (!Number.isNaN(dueMs)) {
+      const diffDays = Math.ceil((dueMs - Date.now()) / (1000 * 60 * 60 * 24));
+      if (diffDays === 0) return `Expected by ${ticket.sla_due_date} (Due today)`;
+      if (diffDays === 1) return `Expected by ${ticket.sla_due_date} (1 day left)`;
+      if (diffDays > 1) return `Expected by ${ticket.sla_due_date} (${diffDays} days left)`;
+    }
+    return `Expected resolution by ${ticket.sla_due_date}`;
+  };
+
   const handleDisputeResolution = async () => {
     if (!trackedTicket || !disputeReason.trim()) return;
     try {
@@ -1065,202 +1114,76 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
       setTrackedTicket(updated);
       setShowDisputeModal(false);
       setDisputeReason('');
-      alert(`Reopened (+1 star, now ${updated.stars || 1}/5 stars) with a new SLA deadline.`);
+      notify({ type: 'success', message: `Reopened (+1 star, now ${updated.stars || 1}/5 stars) with a new SLA deadline.` });
       if (onTicketSubmitted) onTicketSubmitted(updated);
       loadMyComplaints();
-    } catch (err) { alert('Failed to log dispute.'); }
+    } catch (err) {
+      notify({ type: 'error', message: err?.message || 'Failed to log dispute.' });
+    }
   };
 
   const handleConfirmResolution = async () => {
     if (!trackedTicket) return;
+    const { confirmed } = await confirmAction({
+      title: 'Confirm Problem Fixed',
+      message: `Confirm that complaint ${trackedTicket.grievance_id} has been resolved to your satisfaction?`,
+      confirmLabel: 'Yes, it is fixed',
+      cancelLabel: 'Not yet',
+      tone: 'success',
+    });
+    if (!confirmed) return;
     try {
       const updated = await updateGrievanceStatus(trackedTicket.grievance_id, {
         status: 'Resolved', actor: 'CITIZEN', citizen_feedback: 'Confirmed fixed by citizen'
       });
       setTrackedTicket(updated);
-      alert('Thank you! Grievance confirmed fixed and closed.');
+      notify({ type: 'success', message: 'Thank you! Complaint confirmed fixed and closed.' });
       if (onTicketSubmitted) onTicketSubmitted(updated);
       loadMyComplaints();
-    } catch (err) { alert('Failed to confirm resolution.'); }
+    } catch (err) {
+      notify({ type: 'error', message: err?.message || 'Failed to confirm resolution.' });
+    }
   };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-8 pb-12">
-
-      {/* ── Graceful Official Civic Hero Header ── */}
-      <div className="bg-slate-900 rounded-2xl p-6 sm:p-8 text-white shadow-md border border-slate-800 relative overflow-hidden">
-        {/* Subtle background seal effect */}
-        <div className="absolute right-4 -bottom-8 opacity-10 pointer-events-none">
-          <Landmark size={220} />
-        </div>
-
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="max-w-2xl">
-            <div className="flex items-center space-x-2 text-xs font-bold uppercase tracking-wider text-amber-400 mb-2">
-              <Landmark className="w-4 h-4" />
-              <span>Demo - not an official government service · Nanded District</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white leading-tight">
-              Citizen Public Grievance Demo Portal
-            </h1>
-            <p className="text-slate-300 text-xs sm:text-sm mt-2 leading-relaxed">
-              Submit civic complaints for <strong>Nanded District</strong> in <strong>Marathi</strong>, <strong>Hindi</strong>, or <strong>English</strong> by voice or text. Every submission receives a tracking ID, target response window, and automated departmental routing.
-            </p>
-
-            {/* 3-Step Process Steps indicator */}
-            <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-4 border-t border-slate-800">
-              <div className="flex items-center space-x-2 text-xs font-semibold text-slate-200">
-                <span className="w-5 h-5 rounded-full bg-blue-700 text-white flex items-center justify-center text-[10px] font-bold">1</span>
-                <span>Speak / Write Complaint</span>
-              </div>
-              <div className="flex items-center space-x-2 text-xs font-semibold text-slate-200">
-                <span className="w-5 h-5 rounded-full bg-blue-700 text-white flex items-center justify-center text-[10px] font-bold">2</span>
-                <span>Location & Photo/GPS</span>
-              </div>
-              <div className="flex items-center space-x-2 text-xs font-semibold text-slate-200">
-                <span className="w-5 h-5 rounded-full bg-blue-700 text-white flex items-center justify-center text-[10px] font-bold">3</span>
-                <span>Track Resolution & SLA</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Quick Scenario Pills for demonstration */}
-          <div className="bg-slate-800/90 rounded-xl p-4 border border-slate-700 shadow-sm flex-shrink-0 max-w-sm">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300 block mb-2">
-              Sample Citizen Scenarios:
-            </span>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => loadScenario('routine')}
-                className="px-2.5 py-1.5 bg-white text-slate-900 text-xs font-bold rounded-lg hover:bg-slate-100 transition shadow-xs cursor-pointer text-left truncate"
-              >
-                1. खड्डा रस्ता (मराठी)
-              </button>
-              <button
-                type="button"
-                onClick={() => loadScenario('duplicate_hi')}
-                className="px-2.5 py-1.5 bg-blue-100 text-blue-950 text-xs font-bold rounded-lg hover:bg-blue-200 transition shadow-xs cursor-pointer text-left truncate"
-              >
-                2. सड़क गड्ढा (हिंदी)
-              </button>
-              <button
-                type="button"
-                onClick={() => loadScenario('duplicate_en')}
-                className="px-2.5 py-1.5 bg-slate-200 text-slate-900 text-xs font-bold rounded-lg hover:bg-slate-300 transition shadow-xs cursor-pointer text-left truncate"
-              >
-                3. Pothole (English)
-              </button>
-              <button
-                type="button"
-                onClick={() => loadScenario('sensitive')}
-                className="px-2.5 py-1.5 bg-amber-200 text-amber-950 text-xs font-bold rounded-lg hover:bg-amber-300 transition shadow-xs cursor-pointer text-left truncate"
-              >
-                4. Child Safety (Urgent)
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ── Citizen Notifications Banner (Officer Questions & Ticket Updates) ── */}
-      {!isGuest && notifications.length > 0 && (
-        <div className={`rounded-xl border p-4 shadow-xs space-y-2.5 ${
-          notifUnreadCount > 0 ? 'bg-amber-50 border-amber-300' : 'bg-blue-50/70 border-blue-200'
-        }`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Bell size={16} className={notifUnreadCount > 0 ? 'text-amber-700' : 'text-blue-700'} />
-              <span className="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                Notifications from Officers & System
-              </span>
-              {notifUnreadCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-bold">
-                  {notifUnreadCount} Action Needed
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={loadCitizenNotifications}
-              className="text-[11px] font-semibold text-blue-800 hover:underline cursor-pointer"
-            >
-              Refresh Alerts
-            </button>
-          </div>
-
-          <div className="space-y-1.5">
-            {notifications.slice(0, 4).map((n) => (
-              <div
-                key={n.id}
-                className={`p-2.5 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
-                  n.is_unread ? 'bg-white border-amber-300' : 'bg-white/80 border-slate-200'
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono font-bold text-[11px] text-blue-900 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
-                      {n.grievance_id}
-                    </span>
-                    <span className={`font-bold ${n.is_unread ? 'text-amber-900' : 'text-slate-900'}`}>
-                      {n.title}
-                    </span>
-                    {n.is_unread && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
-                        OPEN REQUEST
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-slate-700 mt-0.5 line-clamp-2">{n.message}</p>
-                </div>
-                <div className="flex items-center gap-1.5 flex-shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => openTicketTrack(n.grievance_id)}
-                    className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-lg text-[11px] font-bold cursor-pointer"
-                  >
-                    Track
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openTicketManage(n.grievance_id)}
-                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold cursor-pointer"
-                  >
-                    Manage / Respond
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+    <div className="max-w-6xl mx-auto space-y-5 sm:space-y-6 pb-12">
 
       {/* ── Sub-Navigation Tabs ── */}
       {isGuest && (
-        <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+        <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 text-sm text-amber-950 flex flex-wrap items-center justify-between gap-2">
           <span>
-            <strong>Guest Read-Only Mode:</strong> Browse the Community Feed, read FAQs, or track a complaint using its Ticket ID and last 4 phone digits.
+            <strong>Guest Read-Only Mode:</strong> Browse the Community Feed, read FAQs, or track a ticket using its ID and last 4 phone digits.
           </span>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-300 bg-white px-3 pt-2 rounded-t-xl shadow-xs">
+      <nav aria-label="Citizen portal sections" className="flex flex-wrap items-center gap-1.5 border border-slate-300 bg-white p-2 rounded-2xl shadow-xs">
         {!isGuest && (
           <>
             <button
               type="button"
-              onClick={() => setPortalTab('chatbot')}
-              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
-                portalTab === 'chatbot'
-                  ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              onClick={() => setPortalTab('home')}
+              className={`min-h-[44px] flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer ${
+                portalTab === 'home'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
-              <Bot size={16} className="text-blue-700" />
+              <Home size={16} />
+              <span>Home</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPortalTab('chatbot')}
+              className={`min-h-[44px] flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer ${
+                portalTab === 'chatbot'
+                  ? 'bg-blue-800 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Bot size={16} />
               <span>Multilingual AI Chatbot</span>
-              <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-400 text-slate-900">
-                DEMO
-              </span>
             </button>
 
             <button
@@ -1269,10 +1192,10 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 setManagedFormTicket(null);
                 setPortalTab('submit');
               }}
-              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+              className={`min-h-[44px] flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer ${
                 portalTab === 'submit'
-                  ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+                  ? 'bg-blue-800 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
               <FileCheck size={16} />
@@ -1285,26 +1208,26 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 setPortalTab('my_complaints');
                 loadMyComplaints();
               }}
-              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+              className={`min-h-[44px] flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer ${
                 portalTab === 'my_complaints'
-                  ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+                  ? 'bg-blue-800 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
-              <FileText size={16} className="text-blue-700" />
+              <FileText size={16} />
               <span>My Complaints ({myTickets.length})</span>
             </button>
 
             <button
               type="button"
               onClick={() => setPortalTab('citizen_track')}
-              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+              className={`min-h-[44px] flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer ${
                 portalTab === 'citizen_track'
-                  ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
+                  ? 'bg-blue-800 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
-              <Clock size={16} className="text-blue-700" />
+              <Clock size={16} />
               <span>Track Complaint</span>
             </button>
           </>
@@ -1313,27 +1236,27 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
         <button
           type="button"
           onClick={() => setPortalTab('community')}
-          className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+          className={`min-h-[44px] flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer ${
             portalTab === 'community'
-              ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
+              ? 'bg-blue-800 text-white shadow-xs'
+              : 'text-slate-700 hover:bg-slate-100'
           }`}
         >
-          <ThumbsUp size={16} className="text-blue-700" />
-          <span>{isGuest ? 'Community Feed' : 'Community Feed & Upvotes'}</span>
+          <ThumbsUp size={16} />
+          <span>{isGuest ? 'Community Feed' : 'Community Feed'}</span>
         </button>
 
         {isGuest && (
           <button
             type="button"
             onClick={() => setPortalTab('track')}
-            className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+            className={`min-h-[44px] flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer ${
               portalTab === 'track'
-                ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
+                ? 'bg-blue-800 text-white shadow-xs'
+                : 'text-slate-700 hover:bg-slate-100'
             }`}
           >
-            <Clock size={16} className="text-blue-700" />
+            <Clock size={16} />
             <span>Track Ticket</span>
           </button>
         )}
@@ -1341,18 +1264,229 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
         <button
           type="button"
           onClick={() => setPortalTab('faq')}
-          className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition-all cursor-pointer ${
+          className={`min-h-[44px] flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer ${
             portalTab === 'faq'
-              ? 'border-blue-800 text-blue-900 bg-blue-50/70 rounded-t-lg'
-              : 'border-transparent text-slate-600 hover:text-slate-900'
+              ? 'bg-blue-800 text-white shadow-xs'
+              : 'text-slate-700 hover:bg-slate-100'
           }`}
         >
-          <HelpCircle size={16} className="text-blue-700" />
+          <HelpCircle size={16} />
           <span>FAQ</span>
         </button>
-      </div>
+      </nav>
 
-      {!isGuest && portalTab === 'chatbot' ? (
+      {/* ── Citizen Home (One-tap Guided Entry + Recent Complaints + Alerts) ── */}
+      {!isGuest && portalTab === 'home' ? (
+        <div className="space-y-6">
+          <div className="bg-slate-900 rounded-2xl p-5 sm:p-7 text-white border border-slate-800 shadow-sm space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                  {t('demoStrip')} · Nanded District
+                </p>
+                <h1 className="text-xl sm:text-2xl font-extrabold mt-1">
+                  Hello, {currentUser?.name || citizenName || 'Citizen'}
+                </h1>
+                <p className="text-sm text-slate-300 mt-1">
+                  File a civic issue by voice or text, or track progress on an existing complaint.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCitizenAccountModal(true)}
+                className="min-h-[44px] px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs sm:text-sm font-bold text-white cursor-pointer self-start"
+              >
+                My Account
+              </button>
+            </div>
+
+            {/* Two Big Primary Actions */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setManagedFormTicket(null);
+                  setSubmittedTicket(null);
+                  setFormStep(1);
+                  setPortalTab('submit');
+                }}
+                className="min-h-[88px] p-5 rounded-2xl bg-blue-700 hover:bg-blue-600 text-left text-white border border-blue-500 transition cursor-pointer flex items-center justify-between gap-4 shadow-sm"
+              >
+                <div>
+                  <span className="text-lg font-extrabold block">{t('fileComplaintTitle')}</span>
+                  <span className="text-xs sm:text-sm text-blue-100 block mt-0.5">{t('fileComplaintDesc')}</span>
+                </div>
+                <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center flex-shrink-0">
+                  <Mic className="w-6 h-6" />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!trackedTicket && myTickets.length > 0) {
+                    setTrackedTicket(myTickets[0]);
+                    setTrackingId(myTickets[0].grievance_id);
+                  }
+                  setPortalTab('citizen_track');
+                }}
+                className="min-h-[88px] p-5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-left text-white border border-slate-600 transition cursor-pointer flex items-center justify-between gap-4 shadow-sm"
+              >
+                <div>
+                  <span className="text-lg font-extrabold block">{t('trackComplaintTitle')}</span>
+                  <span className="text-xs sm:text-sm text-slate-300 block mt-0.5">{t('trackComplaintDesc')}</span>
+                </div>
+                <div className="w-11 h-11 rounded-xl bg-white/10 flex items-center justify-center flex-shrink-0">
+                  <Clock className="w-6 h-6 text-amber-400" />
+                </div>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setPortalTab('chatbot')}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-bold text-slate-100 cursor-pointer inline-flex items-center gap-2"
+              >
+                <Bot size={16} className="text-blue-400" />
+                <span>Open AI Voice &amp; Chat Assistant</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPortalTab('community')}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-bold text-slate-100 cursor-pointer inline-flex items-center gap-2"
+              >
+                <ThumbsUp size={16} className="text-emerald-400" />
+                <span>Browse Community Feed</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Unread Officer Alerts on Home */}
+          {notifications.length > 0 && (
+            <div className={`rounded-2xl border p-4 sm:p-5 space-y-3 ${
+              notifUnreadCount > 0 ? 'bg-amber-50 border-amber-300' : 'bg-blue-50/70 border-blue-200'
+            }`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Bell size={18} className={notifUnreadCount > 0 ? 'text-amber-800' : 'text-blue-800'} />
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                    Officer Updates &amp; Action Requests
+                  </h2>
+                  {notifUnreadCount > 0 && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-amber-700 text-white text-xs font-bold">
+                      {notifUnreadCount} Action Needed
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={loadCitizenNotifications}
+                  className="min-h-[44px] px-3 text-xs sm:text-sm font-bold text-blue-900 hover:underline cursor-pointer"
+                >
+                  Refresh
+                </button>
+              </div>
+              <div className="space-y-2">
+                {notifications.slice(0, 3).map((n) => (
+                  <div key={n.id} className="p-3 bg-white rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-xs text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                          {n.grievance_id}
+                        </span>
+                        <span className="text-sm font-bold text-slate-900">{n.title}</span>
+                      </div>
+                      <p className="text-xs sm:text-sm text-slate-700 mt-1">{n.message}</p>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openTicketTrack(n.grievance_id)}
+                        className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-slate-100 border border-slate-300 text-slate-900 rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        Track
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openTicketManage(n.grievance_id)}
+                        className="min-h-[44px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        Respond / Edit
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Short List of Recent Complaints with Plain-Language Status */}
+          <div className="bg-white rounded-2xl border border-slate-300 p-5 sm:p-6 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900">Your Recent Complaints</h2>
+                <p className="text-xs sm:text-sm text-slate-600">Plain-language status of your latest reports.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setPortalTab('my_complaints'); loadMyComplaints(); }}
+                className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-900 rounded-xl text-xs sm:text-sm font-bold cursor-pointer"
+              >
+                View All ({myTickets.length})
+              </button>
+            </div>
+
+            {myTicketsLoading && myTickets.length === 0 ? (
+              <div className="py-10 text-center text-sm font-semibold text-slate-600">Loading recent complaints...</div>
+            ) : myTickets.length === 0 ? (
+              <div className="py-10 text-center space-y-3">
+                <p className="text-base font-bold text-slate-800">You have not filed any complaints yet.</p>
+                <p className="text-sm text-slate-600">Tap &ldquo;File a Complaint&rdquo; above to report your first civic issue.</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {myTickets.slice(0, 3).map((tItem) => (
+                  <div key={tItem.grievance_id} className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-xs text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                          {tItem.grievance_id}
+                        </span>
+                        <span className="text-xs font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                          {toPlainCitizenStatus(tItem)}
+                        </span>
+                      </div>
+                      <p className="text-sm font-semibold text-slate-900 line-clamp-2">
+                        {tItem.original_text || tItem.original_complaint_text || tItem.complaint_text}
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        {tItem.broad_location_taluka || 'Nanded'} · {formatPlainSlaText(tItem)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openTicketTrack(tItem)}
+                        className="min-h-[44px] px-4 py-2 bg-white hover:bg-slate-100 border border-slate-300 text-slate-900 rounded-xl text-xs sm:text-sm font-bold cursor-pointer"
+                      >
+                        Track
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openTicketManage(tItem)}
+                        className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-bold cursor-pointer"
+                      >
+                        Manage
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : !isGuest && portalTab === 'chatbot' ? (
         <CitizenChatbot
           currentUser={currentUser}
           currentCitizen={{ name: citizenName, phone: citizenContact, taluka, district }}
@@ -1422,59 +1556,114 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
             <div className="space-y-4 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono font-bold text-sm text-blue-950 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded">
+                  <span className="font-mono font-bold text-sm text-blue-950 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded">
                     {trackedTicket.grievance_id}
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px]">
+                  <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-bold text-xs">
                     {'★'.repeat(trackedTicket.stars || 1)}{'☆'.repeat(Math.max(0, 5 - (trackedTicket.stars || 1)))} ({trackedTicket.stars || 1}/5)
                   </span>
-                  <span className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-slate-700 font-semibold text-[11px]">
+                  <span className="px-2.5 py-1 rounded border border-slate-200 bg-slate-50 text-slate-700 font-semibold text-xs">
                     Filed via: {trackedTicket.data_origin === 'AI_CHATBOT' ? 'AI Chatbot' : 'Standard Form'}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className={`px-2.5 py-1 rounded-full font-bold text-xs ${
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`px-3 py-1 rounded-full font-bold text-xs ${
                     trackedTicket.status === 'Resolved' ? 'bg-emerald-100 text-emerald-900' :
                     trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved' ? 'bg-teal-100 text-teal-900' :
                     trackedTicket.status?.includes('Dispute') ? 'bg-rose-100 text-rose-900' :
                     'bg-blue-100 text-blue-900'
                   }`}>
-                    {trackedTicket.status}
+                    {toPlainCitizenStatus(trackedTicket)}
                   </span>
                   <button
                     type="button"
                     onClick={() => openTicketManage(trackedTicket)}
-                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+                    className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
                   >
                     Manage Complaint
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+              {(trackedTicket.sensitive || trackedTicket.identity_hiding) && (
+                <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-950 text-xs sm:text-sm font-semibold flex items-start gap-2.5">
+                  <ShieldAlert className="w-5 h-5 text-blue-800 flex-shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Your identity is protected.</strong> Your name, contact number, photo, and exact street location are redacted from public feeds, cluster views, and developer diagnostics.
+                  </span>
+                </div>
+              )}
+
+              {trackedTicket.status === 'Flagged - Spam Review' && (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs sm:text-sm space-y-2">
+                  <p className="font-bold">This complaint needs a little more detail before routing.</p>
+                  <p>
+                    {trackedTicket.spam_reason || 'Our intake check flagged this submission for clarification. Your complaint has not been deleted — simply edit the description with the issue and street/landmark to send it straight to the department.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openTicketManage(trackedTicket)}
+                    className="min-h-[44px] px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-xl font-bold text-xs cursor-pointer"
+                  >
+                    Edit &amp; Resubmit Complaint
+                  </button>
+                </div>
+              )}
+
+              {trackedTicket.status === 'Pending Review' && !trackedTicket.sensitive && (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs sm:text-sm">
+                  <strong>Held for officer review:</strong> A duty officer is verifying the details before field assignment. You will be notified if any extra detail is needed.
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-sm">
                 <div>
-                  <span className="text-slate-500 block">Category</span>
+                  <span className="text-xs text-slate-600 block">Department / Category</span>
                   <strong className="text-slate-900">{trackedTicket.category} {trackedTicket.subcategory ? `· ${trackedTicket.subcategory}` : ''}</strong>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Location</span>
+                  <span className="text-xs text-slate-600 block">Location</span>
                   <strong className="text-slate-900">{trackedTicket.broad_location_taluka}{trackedTicket.broad_location_locality ? `, ${trackedTicket.broad_location_locality}` : ''}</strong>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Target SLA / Dept</span>
-                  <strong className="text-slate-900">{trackedTicket.sla_due_date || 'Active'} · {trackedTicket.department_id || 'Pending'}</strong>
+                  <span className="text-xs text-slate-600 block">Expected Resolution Window</span>
+                  <strong className="text-slate-900">{formatPlainSlaText(trackedTicket)}</strong>
                 </div>
               </div>
 
+              {(trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved') && (
+                <div className="p-4 rounded-xl bg-teal-50 border-2 border-teal-300 space-y-3">
+                  <p className="text-sm font-bold text-teal-950">
+                    The department marked this issue as fixed. Please confirm whether the work is complete:
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={handleConfirmResolution}
+                      className="min-h-[48px] px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-sm cursor-pointer"
+                    >
+                      Yes, it is fixed
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowDisputeModal(true)}
+                      className="min-h-[48px] px-4 py-2.5 bg-white hover:bg-rose-50 text-rose-800 border-2 border-rose-400 rounded-xl font-bold text-sm cursor-pointer"
+                    >
+                      No, not fixed
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1">Original Submitted Complaint</span>
-                <p className="text-slate-900 font-medium italic">
+                <span className="text-xs font-bold text-slate-600 uppercase block mb-1">Original Submitted Complaint</span>
+                <p className="text-sm text-slate-900 font-medium italic leading-relaxed">
                   &ldquo;{trackedTicket.original_text || trackedTicket.original_complaint_text || trackedTicket.complaint_text}&rdquo;
                 </p>
               </div>
 
               {(trackedTicket.incident_group_id || trackedTicket.suggested_incident_id) && (
-                <div className="bg-blue-50 p-3 rounded-xl border border-blue-200 flex items-center justify-between flex-wrap gap-2">
+                <div className="bg-blue-50 p-3.5 rounded-xl border border-blue-200 flex items-center justify-between flex-wrap gap-2 text-xs sm:text-sm">
                   <span className="text-blue-900 font-bold flex items-center gap-1.5">
                     <Users className="w-4 h-4 text-blue-700" />
                     <span>
@@ -1488,7 +1677,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
               )}
 
               {trackedTicket.resolution_text && (
-                <div className="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200">
+                <div className="bg-emerald-50 p-3.5 rounded-xl border border-emerald-200 text-sm">
                   <span className="text-emerald-900 font-bold block mb-0.5">
                     {trackedTicket.ai_auto_closed ? 'AI-Suggested Resolution:' : 'Official Department Resolution:'}
                   </span>
@@ -1500,17 +1689,17 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 <button
                   type="button"
                   onClick={() => { setReceiptGrievanceId(trackedTicket.grievance_id); setShowReceiptModal(true); }}
-                  className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-lg font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-xl font-bold text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer"
                 >
-                  <FileText size={14} />
-                  <span>View Receipt &amp; QR Code</span>
+                  <FileText size={15} />
+                  <span>View Receipt &amp; QR</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => openTicketManage(trackedTicket)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-900 rounded-lg font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-900 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Edit3 size={14} />
+                  <Edit3 size={15} />
                   <span>Open in {trackedTicket.data_origin === 'AI_CHATBOT' ? 'AI Chatbot' : 'Standard Form'} to Manage</span>
                 </button>
               </div>
@@ -1611,24 +1800,24 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                           <span className="text-xs font-bold text-slate-900">{t.category || 'Civic Grievance'}</span>
                           <span className="text-[11px] text-slate-500">{t.broad_location_taluka || ''} {t.broad_location_locality ? `· ${t.broad_location_locality}` : ''}</span>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-white border border-slate-300 text-slate-800">
-                            {t.status}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-white border border-slate-300 text-slate-800">
+                            {toPlainCitizenStatus(t)}
                           </span>
                           <button
                             type="button"
                             onClick={() => openTicketTrack(t)}
-                            className="px-3 py-1 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                            className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
                           >
-                            <Clock size={12} className="text-blue-700" />
+                            <Clock size={14} className="text-blue-700" />
                             <span>Track</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => openTicketManage(t)}
-                            className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                            className="min-h-[44px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
                           >
-                            <Edit3 size={12} />
+                            <Edit3 size={14} />
                             <span>Manage</span>
                           </button>
                         </div>
@@ -1807,16 +1996,58 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
         </div>
       )}
 
-      {submittedTicket && !submittedTicket.repeat_detected && !submittedTicket.incident_group_id && !submittedTicket.suggested_incident_id && (
-        <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-5 shadow-sm">
-          <div className="flex items-center space-x-3.5">
-            <CheckCircle2 className="w-6 h-6 text-emerald-700" />
+      {submittedTicket && (
+        <div className="bg-emerald-50 border-2 border-emerald-300 rounded-2xl p-5 shadow-xs space-y-3">
+          <div className="flex items-start gap-3">
+            <CheckCircle2 className="w-7 h-7 text-emerald-700 flex-shrink-0 mt-0.5" />
             <div>
-              <h3 className="font-bold text-emerald-950 text-base">Grievance Registered Successfully</h3>
-              <p className="text-emerald-800 text-xs mt-0.5 font-medium">
-                Case ID <strong>{submittedTicket.grievance_id}</strong> has been registered and routed to the responsible department.
+              <h3 className="font-bold text-emerald-950 text-base sm:text-lg">Complaint Registered Successfully</h3>
+              <p className="text-emerald-900 text-sm mt-0.5 font-medium">
+                Ticket ID <strong className="font-mono">{submittedTicket.grievance_id}</strong> · {formatPlainSlaText(submittedTicket)}.
               </p>
+              {(submittedTicket.sensitive || submittedTicket.identity_hiding) && (
+                <p className="text-xs font-bold text-blue-900 mt-1">
+                  Your identity is protected and private details remain redacted.
+                </p>
+              )}
             </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(submittedTicket.grievance_id);
+                notify({ type: 'success', message: `Copied ID ${submittedTicket.grievance_id}` });
+              }}
+              className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-emerald-100 border border-emerald-400 text-emerald-950 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <Copy size={14} />
+              <span>Copy ID</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadComplaintReceiptPdf(submittedTicket.grievance_id).catch((e) => notify({ type: 'error', message: e.message }))}
+              className="min-h-[44px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <FileText size={14} />
+              <span>Download PDF Receipt</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setReceiptGrievanceId(submittedTicket.grievance_id); setShowReceiptModal(true); }}
+              className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-emerald-100 border border-emerald-400 text-emerald-950 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <QrCode size={14} />
+              <span>QR Receipt</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openTicketTrack(submittedTicket)}
+              className="min-h-[44px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <Clock size={14} />
+              <span>Track Progress</span>
+            </button>
           </div>
         </div>
       )}
@@ -1890,24 +2121,62 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
               </button>
             </div>
 
+            {/* 3-Step Guided Progress Bar (Phase 2) */}
+            <div className="mb-5 bg-slate-50 border border-slate-200 rounded-xl p-3 sm:p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                <span>Step {formStep} of 3</span>
+                <span className="text-blue-900">
+                  {formStep === 1 ? 'Describe Issue' : formStep === 2 ? 'Location & Photo' : 'Review & Confirm'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  [1, '1. Issue'],
+                  [2, '2. Location'],
+                  [3, '3. Confirm'],
+                ].map(([sNum, lbl]) => (
+                  <button
+                    key={sNum}
+                    type="button"
+                    onClick={() => {
+                      if (sNum === 3 && !extractedDraft) return;
+                      if (sNum === 2 && !inputText.trim()) return;
+                      setFormStep(sNum);
+                    }}
+                    className={`min-h-[44px] rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      formStep === sNum
+                        ? 'bg-blue-800 text-white border-blue-800'
+                        : formStep > sNum
+                          ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                          : 'bg-white text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {formStep === 1 && (
+            <>
             {/* Header with Language Pills */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-200 mb-5 gap-3">
               <div>
-                <h2 className="font-bold text-slate-900 text-base flex items-center space-x-2">
+                <h2 className="font-bold text-slate-900 text-base sm:text-lg flex items-center space-x-2">
                   <MessageSquare className="w-5 h-5 text-blue-800" />
-                  <span>Step 1: Enter Your Grievance</span>
+                  <span>Step 1 of 3: Speak or Write Complaint</span>
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">Describe your problem by typing or speaking in your preferred language.</p>
+                <p className="text-xs sm:text-sm text-slate-600 mt-0.5">Choose your language and describe the problem.</p>
               </div>
 
               {/* Language Selector */}
-              <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
-                {[['mr','मराठी'],['hi','हिंदी'],['en','English']].map(([code, label]) => (
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 self-start">
+                {[['mr','मराठी'],['hi','हिंदी'],['en','EN']].map(([code, label]) => (
                   <button
                     key={code}
                     type="button"
-                    onClick={() => setLanguage(code)}
-                    className={`px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
+                    onClick={() => handleSwitchLang(code)}
+                    className={`min-h-[44px] min-w-[44px] px-3 text-xs sm:text-sm font-bold rounded-lg transition cursor-pointer ${
                       language === code
                         ? 'bg-blue-800 text-white shadow-xs'
                         : 'text-slate-700 hover:text-slate-900 hover:bg-slate-200'
@@ -2190,47 +2459,80 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 </div>
               </div>
 
+              {/* Step 1 Next Action */}
+              <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPortalTab('chatbot')}
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-900 rounded-xl text-xs sm:text-sm font-bold cursor-pointer"
+                >
+                  Use AI Voice Chat Instead
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!inputText.trim()) {
+                      setIntakeError('Please describe your complaint or record voice before continuing.');
+                      return;
+                    }
+                    setIntakeError(null);
+                    setFormStep(2);
+                  }}
+                  className="min-h-[48px] flex-1 sm:flex-initial px-6 py-2.5 bg-blue-800 hover:bg-blue-900 text-white rounded-xl font-bold text-sm cursor-pointer inline-flex items-center justify-center gap-2"
+                >
+                  <span>Next: Location &amp; Photo</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            </>
+            )}
+
               {/* Step 2: Location & Incident Evidence Details */}
-              <div className="bg-slate-50 border border-slate-300 rounded-xl p-4.5 space-y-3.5">
-                <div className="flex items-center justify-between">
+              {formStep === 2 && (
+              <div className="bg-slate-50 border border-slate-300 rounded-xl p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center space-x-2">
-                    <MapPin className="w-4 h-4 text-rose-600" />
-                    <span className="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                      Step 2: Incident Location & Evidence
-                    </span>
+                    <MapPin className="w-5 h-5 text-rose-600" />
+                    <h2 className="text-base font-bold text-slate-900">
+                      Step 2 of 3: Location &amp; Optional Photo / PDF
+                    </h2>
                   </div>
-                  <span className="text-[11px] text-slate-500 font-semibold">Auto-detected from text or edit below</span>
+                  <span className="text-xs text-slate-600 font-semibold">Edit auto-detected fields below</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">District / जिल्हा</label>
+                    <label htmlFor="step2-district" className="block text-xs font-bold text-slate-800 mb-1">District / जिल्हा</label>
                     <input
+                      id="step2-district"
                       type="text"
-                      placeholder="e.g. Nanded, Parbhani, Latur"
+                      placeholder="e.g. Nanded"
                       value={district}
                       onChange={(e) => setDistrict(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-blue-600 outline-none bg-white"
+                      className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-blue-600 outline-none bg-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Taluka / तालुका</label>
+                    <label htmlFor="step2-taluka" className="block text-xs font-bold text-slate-800 mb-1">Taluka / तालुका</label>
                     <input
+                      id="step2-taluka"
                       type="text"
                       placeholder="e.g. Nanded, Mukhed, Bhokar"
                       value={taluka}
                       onChange={(e) => setTaluka(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-blue-600 outline-none bg-white"
+                      className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-blue-600 outline-none bg-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Place / Landmark / ठिकाण</label>
+                    <label htmlFor="step2-locality" className="block text-xs font-bold text-slate-800 mb-1">Place / Landmark / ठिकाण</label>
                     <input
+                      id="step2-locality"
                       type="text"
-                      placeholder="e.g. Road No 12, Main Market"
+                      placeholder="e.g. Station Road, Ward 4"
                       value={placeProblem}
                       onChange={(e) => setPlaceProblem(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-blue-600 outline-none bg-white"
+                      className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-blue-600 outline-none bg-white"
                     />
                   </div>
                 </div>
@@ -2248,7 +2550,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                     type="button"
                     disabled={fileAnonymously}
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-800 text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer shadow-xs"
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-900 text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer"
                   >
                     <Camera className="w-4 h-4 text-emerald-700" />
                     <span>{photoPreview ? 'Change Attachment' : 'Upload Photo / PDF (<6MB)'}</span>
@@ -2258,24 +2560,23 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                     type="button"
                     onClick={handleCaptureGPS}
                     disabled={gpsLoading || fileAnonymously}
-                    className="px-3 py-2 rounded-lg border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-bold flex items-center space-x-1.5 transition cursor-pointer shadow-xs disabled:opacity-50"
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
                   >
                     {gpsLoading ? (
                       <RefreshCw className="w-4 h-4 animate-spin text-blue-700" />
                     ) : (
                       <Navigation className="w-4 h-4 text-blue-700" />
                     )}
-                    <span>{gpsCoords ? 'Update GPS Location' : '📍 Tag Live GPS Location'}</span>
+                    <span>{gpsCoords ? 'Update GPS Location' : 'Tag Live GPS Location'}</span>
                   </button>
                 </div>
 
-                {/* Preview Thumbnail and GPS Badge */}
                 {(photoPreview || gpsCoords) && (
                   <div className="pt-2 flex flex-wrap items-center gap-3">
                     {photoPreview && (
                       <div className="relative group inline-block">
                         {photoPreview.startsWith('data:application/pdf') ? (
-                          <div className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 flex items-center gap-1.5 shadow-sm">
+                          <div className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 flex items-center gap-1.5">
                             <FileText className="w-4 h-4 text-rose-700" />
                             <span>PDF Document Attached</span>
                           </div>
@@ -2283,34 +2584,24 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                           <img
                             src={photoPreview}
                             alt="Evidence preview"
-                            className="w-20 h-20 object-cover rounded-lg border border-slate-300 shadow-sm"
+                            className="w-20 h-20 object-cover rounded-lg border border-slate-300"
                           />
                         )}
                         <button
                           type="button"
+                          aria-label="Remove attachment"
                           onClick={() => setPhotoPreview(null)}
-                          className="absolute -top-1.5 -right-1.5 p-1 bg-rose-600 text-white rounded-full hover:bg-rose-700 shadow"
-                          title="Remove attachment"
+                          className="min-w-[36px] min-h-[36px] -top-2 -right-2 absolute p-1 bg-rose-700 text-white rounded-full hover:bg-rose-800 shadow flex items-center justify-center"
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     )}
                     {gpsCoords && (
-                      <div className="bg-blue-100/80 border border-blue-300 text-blue-950 rounded-lg px-3 py-2 text-xs flex flex-wrap items-center gap-2">
+                      <div className="bg-blue-100/80 border border-blue-300 text-blue-950 rounded-xl px-3 py-2 text-xs flex flex-wrap items-center gap-2">
                         <Navigation className="w-4 h-4 text-blue-700 flex-shrink-0" />
                         <div>
                           <span className="font-bold">GPS Tagged:</span> {gpsCoords.lat.toFixed(5)}, {gpsCoords.lng.toFixed(5)}
-                          <span className="text-[10px] text-blue-700 ml-1 font-semibold">(±{gpsCoords.accuracy}m accuracy)</span>
-                          <a
-                            href={`https://www.google.com/maps?q=${gpsCoords.lat},${gpsCoords.lng}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="ml-2 font-bold text-blue-900 underline inline-flex items-center gap-0.5"
-                          >
-                            <span>Open in Maps</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
                         </div>
                         <button
                           type="button"
@@ -2318,21 +2609,18 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                             setGpsCoords(null);
                             setGpsAddress('');
                           }}
-                          className="ml-1 px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-md text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer shadow-xs"
-                          title="Remove location"
+                          className="min-h-[36px] px-2.5 py-1 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <Trash2 className="w-3 h-3" />
-                          <span>Remove location</span>
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remove</span>
                         </button>
                       </div>
                     )}
                   </div>
                 )}
-              </div>
 
-              {/* Inline Intake / Submission Error */}
               {intakeError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 flex items-start justify-between text-xs text-rose-900 font-semibold">
+                <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-300 flex items-start justify-between text-xs sm:text-sm text-rose-900 font-semibold">
                   <div className="flex items-start gap-2">
                     <AlertTriangle className="w-4 h-4 text-rose-700 flex-shrink-0 mt-0.5" />
                     <span>{intakeError}</span>
@@ -2340,39 +2628,46 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   <button
                     type="button"
                     onClick={() => setIntakeError(null)}
-                    className="text-rose-800 hover:text-rose-950 font-bold ml-2 cursor-pointer"
+                    className="min-h-[44px] px-2 text-rose-800 hover:text-rose-950 font-bold cursor-pointer"
                   >
                     Dismiss
                   </button>
                 </div>
               )}
 
-              {/* Preview & Confirm Gate (single entry point; confirmation required) */}
-              <div className="pt-2">
+              <div className="pt-2 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => setFormStep(1)}
+                  className="min-h-[48px] px-5 py-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-900 font-bold text-sm rounded-xl cursor-pointer"
+                >
+                  Back
+                </button>
                 <button
                   type="button"
                   onClick={handleAnalyzeDraft}
                   disabled={analyzing || submitting || !inputText.trim()}
-                  className="w-full py-3 bg-blue-800 hover:bg-blue-900 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center space-x-2 shadow-xs cursor-pointer"
+                  className="min-h-[48px] flex-1 py-2.5 px-5 bg-blue-800 hover:bg-blue-900 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {analyzing ? (
                     <>
                       <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>Standardizing & Validating Details...</span>
+                      <span>Preparing AI Review...</span>
                     </>
                   ) : (
                     <>
                       <FileCheck className="w-4 h-4" />
-                      <span>Verify & Preview Grievance Draft</span>
+                      <span>Next: Review AI Draft</span>
                     </>
                   )}
                 </button>
               </div>
             </div>
+            )}
           </div>
 
-          {/* ── Step 2 Pre-Submission Verification Gate ── */}
-          {extractedDraft && (
+          {/* ── Step 3 Pre-Submission Verification Gate ── */}
+          {formStep === 3 && extractedDraft && (
             <div className="bg-amber-50/90 border-2 border-amber-300 rounded-2xl p-6 shadow-sm">
               <div className="flex items-center justify-between pb-3 border-b border-amber-200 mb-4">
                 <div className="flex items-center space-x-2">
@@ -2488,29 +2783,32 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   )}
                 </div>
 
-                <div className="flex gap-3 pt-3">
+                <div className="flex flex-wrap gap-3 pt-3">
                   <button
                     type="button"
-                    onClick={() => setExtractedDraft(null)}
-                    className="w-1/3 py-2.5 px-4 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs rounded-xl transition cursor-pointer"
+                    onClick={() => {
+                      setExtractedDraft(null);
+                      setFormStep(2);
+                    }}
+                    className="min-h-[48px] px-5 py-2.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-900 font-bold text-sm rounded-xl transition cursor-pointer"
                   >
-                    Edit Details
+                    Back &amp; Edit
                   </button>
                   <button
                     type="button"
                     onClick={handleConfirmAndSubmit}
                     disabled={submitting}
-                    className="w-2/3 py-3 px-4 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm rounded-xl transition flex items-center justify-center space-x-2 shadow-xs cursor-pointer"
+                    className="min-h-[48px] flex-1 py-3 px-5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm rounded-xl transition flex items-center justify-center gap-2 shadow-xs cursor-pointer disabled:bg-slate-400"
                   >
                     {submitting ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Confirming & Submitting...</span>
+                        <span>Submitting...</span>
                       </>
                     ) : (
                       <>
                         <CheckCircle className="w-4 h-4" />
-                        <span>Confirm & Submit Public Grievance</span>
+                        <span>Confirm &amp; Submit Complaint</span>
                       </>
                     )}
                   </button>
@@ -2965,11 +3263,11 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 className="w-full p-2.5 border border-slate-300 rounded-lg text-xs outline-none focus:ring-2 focus:ring-rose-500 font-medium"
               />
             </div>
-            <div className="flex justify-end space-x-2 pt-2">
+            <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setShowDisputeModal(false)}
-                className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-50 cursor-pointer"
+                className="min-h-[44px] px-4 py-2 border border-slate-300 text-slate-800 rounded-xl text-sm font-bold hover:bg-slate-50 cursor-pointer"
               >
                 Cancel
               </button>
@@ -2977,9 +3275,9 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 type="button"
                 onClick={handleDisputeResolution}
                 disabled={!disputeReason.trim()}
-                className="px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold transition disabled:bg-slate-300 cursor-pointer shadow-xs"
+                className="min-h-[44px] px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-xl text-sm font-bold transition disabled:bg-slate-300 cursor-pointer shadow-xs"
               >
-                Confirm Reopen & Appeal
+                Confirm Reopen &amp; Appeal
               </button>
             </div>
           </div>

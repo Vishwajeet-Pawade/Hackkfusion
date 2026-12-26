@@ -3,9 +3,10 @@ import {
   Send, Mic, MicOff, RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck,
   User, Bot, Globe, MapPin, Building2, Calendar, FileText, Check, ArrowRight,
   Sparkles, Camera, Eye, Upload, ThumbsUp, Users, ExternalLink, HelpCircle, Navigation, Trash2,
-  Volume2, VolumeX
+  Volume2, VolumeX, Copy
 } from 'lucide-react';
-import { sendChatMessage, confirmChatbotComplaint, cleanupVoiceTranscript, fetchChatbotTts, fetchInfoRequests, respondToInfoRequest, editCitizenGrievance, resubmitFlaggedGrievance, updateGrievanceStatus } from '../api';
+import { sendChatMessage, confirmChatbotComplaint, cleanupVoiceTranscript, fetchChatbotTts, fetchInfoRequests, respondToInfoRequest, editCitizenGrievance, resubmitFlaggedGrievance, updateGrievanceStatus, downloadComplaintReceiptPdf } from '../api';
+import { useUi } from '../context/UiContext';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
 import ComplaintTimeline from './ComplaintTimeline';
 import { resolveNearestLandmark } from '../utils/locationResolver';
@@ -21,8 +22,20 @@ export default function CitizenChatbot({
   onTicketUpdated,
   onTrackTicket,
 }) {
+  const { lang: uiLang, setLang: setUiLang, notify } = useUi();
   const activeCitizen = currentUser || currentCitizen || {};
-  const [language, setLanguage] = useState('mr'); // 'mr' | 'hi' | 'en'
+  const [language, setLanguage] = useState(() => uiLang || 'mr'); // 'mr' | 'hi' | 'en'
+
+  const handleLanguageChange = (nextLang) => {
+    setLanguage(nextLang);
+    setUiLang(nextLang);
+  };
+
+  useEffect(() => {
+    if (uiLang && uiLang !== language) {
+      setLanguage(uiLang);
+    }
+  }, [uiLang]);
   const [sessionId, setSessionId] = useState(() => `CHAT-${Date.now().toString(36).toUpperCase()}`);
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
@@ -669,7 +682,6 @@ export default function CitizenChatbot({
         ? `बधाई हो! आपकी शिकायत आधिकारिक तौर पर दर्ज कर ली गई है। शिकायत संख्या: ${result.grievance_id} है। आप नीचे से रसीद डाउनलोड कर सकते हैं।`
         : `Success! Your grievance has been registered with ID: ${result.grievance_id}. You can view and download your demo receipt below.`) + groupCountLine;
 
-      // Add final celebration message from AI
       setMessages((prev) => [
         ...prev,
         {
@@ -678,16 +690,18 @@ export default function CitizenChatbot({
           text: finalSuccessText,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           isSuccess: true,
-          ticketId: result.grievance_id
+          ticketId: result.grievance_id,
+          slaDueDate: ticketPayload.sla_due_date || result.receipt?.sla_due_date || null,
         }
       ]);
       speakBotReply(finalSuccessText, language);
+      notify({ type: 'success', message: `Complaint ${result.grievance_id} registered!` });
 
       if (onComplaintSubmitted) {
         onComplaintSubmitted(ticketPayload);
       }
     } catch (err) {
-      alert(`Registration error: ${err.message}`);
+      notify({ type: 'error', message: `Registration error: ${err.message}` });
     } finally {
       setLoading(false);
     }
@@ -731,70 +745,53 @@ export default function CitizenChatbot({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-300 shadow-md flex flex-col h-[750px] max-h-[85vh] overflow-hidden">
+    <div className="bg-white rounded-2xl border border-slate-300 shadow-sm flex flex-col min-h-[540px] h-[720px] max-h-[84vh] overflow-hidden">
       
-      {/* ── Top Bar: Title, RTS Badge, Language Selector ── */}
-      <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
-        <div className="flex items-center space-x-2.5">
-          <div className="w-8 h-8 rounded-lg bg-blue-700 flex items-center justify-center text-white shadow-xs">
-            <Bot size={18} />
+      {/* Top Bar: Title & Voice/Language Controls */}
+      <div className="px-3.5 sm:px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-blue-700 flex items-center justify-center text-white flex-shrink-0">
+            <Bot size={20} />
           </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <h3 className="font-bold text-xs sm:text-sm text-white">
-                Multilingual AI Grievance Assistant
-              </h3>
-              <span className="hidden sm:inline-block px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-400 text-slate-950 uppercase">
-                Demo - Not Official
-              </span>
-            </div>
-            <p className="text-[10px] text-slate-400">
-              Demo - not an official government service · Nanded District
+          <div className="min-w-0">
+            <h3 className="font-bold text-sm sm:text-base text-white leading-snug">
+              AI Voice &amp; Chat Assistant
+            </h3>
+            <p className="text-xs text-slate-300 leading-snug">
+              Nanded District · Marathi, Hindi &amp; English
             </p>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2 ml-auto">
           {/* Language Selector */}
-          <div className="flex items-center bg-slate-800 p-0.5 rounded-lg border border-slate-700 text-xs">
-            <button
-              type="button"
-              onClick={() => setLanguage('mr')}
-              className={`px-2 py-1 rounded-md font-bold transition cursor-pointer ${
-                language === 'mr' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              मराठी
-            </button>
-            <button
-              type="button"
-              onClick={() => setLanguage('hi')}
-              className={`px-2 py-1 rounded-md font-bold transition cursor-pointer ${
-                language === 'hi' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              हिंदी
-            </button>
-            <button
-              type="button"
-              onClick={() => setLanguage('en')}
-              className={`px-2 py-1 rounded-md font-bold transition cursor-pointer ${
-                language === 'en' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              EN
-            </button>
+          <div className="flex items-center bg-slate-800 p-0.5 rounded-xl border border-slate-700">
+            {[
+              ['mr', 'मराठी'],
+              ['hi', 'हिंदी'],
+              ['en', 'EN'],
+            ].map(([code, lbl]) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => handleLanguageChange(code)}
+                className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  language === code ? 'bg-blue-600 text-white' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
           </div>
 
-          {/* Voice Response Toggle + Active Stop */}
           {isSpeaking && (
             <button
               type="button"
               onClick={stopBotSpeech}
               title="Stop speaking"
-              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500 text-slate-950 text-[11px] font-bold animate-pulse cursor-pointer"
+              className="min-h-[44px] flex items-center gap-1.5 px-3 rounded-xl bg-amber-400 text-slate-950 text-xs font-bold animate-pulse cursor-pointer"
             >
-              <Volume2 size={12} />
+              <Volume2 size={15} />
               <span>Stop</span>
             </button>
           )}
@@ -805,25 +802,25 @@ export default function CitizenChatbot({
               setVoiceEnabled(next);
               if (next) unlockVoicePlayback();
             }}
-            title={voiceEnabled ? 'Auto-Voice Mode On (Click to mute)' : 'Voice Mode Muted (Click to enable)'}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
+            aria-label={voiceEnabled ? 'Mute Auto-Voice' : 'Enable Auto-Voice'}
+            className={`min-h-[44px] min-w-[44px] flex items-center justify-center gap-1.5 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
               voiceEnabled
-                ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300 hover:bg-emerald-600/30'
-                : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
+                ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200 hover:bg-emerald-600/35'
+                : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
             }`}
           >
-            {voiceEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
-            <span className="hidden sm:inline">{voiceEnabled ? 'Auto-Voice: ON' : 'Muted'}</span>
+            {voiceEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+            <span className="hidden sm:inline">{voiceEnabled ? 'Voice On' : 'Muted'}</span>
           </button>
 
-          {/* New Chat Reset Button */}
           <button
             type="button"
             onClick={resetChat}
+            aria-label="Start new conversation"
             title="Start New Conversation"
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition cursor-pointer"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white transition cursor-pointer"
           >
-            <RefreshCw size={14} />
+            <RefreshCw size={16} />
           </button>
         </div>
       </div>
@@ -1000,41 +997,67 @@ export default function CitizenChatbot({
                   ? 'bg-rose-50 text-rose-900 border border-rose-300 rounded-tl-xs'
                   : 'bg-white text-slate-900 border border-slate-200 rounded-tl-xs shadow-xs'
               }`}>
-                <p className="whitespace-pre-wrap">{msg.text}</p>
+                <p className="whitespace-pre-wrap text-sm leading-relaxed">{msg.text}</p>
                 
                 {/* Success Card Buttons */}
                 {msg.isSuccess && msg.ticketId && (
-                  <div className="mt-3 pt-2.5 border-t border-emerald-200 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowReceiptModal(true)}
-                      className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg font-bold text-xs transition cursor-pointer flex items-center gap-1.5 shadow-xs"
-                    >
-                      <FileText size={13} />
-                      <span>View Official Receipt & QR</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowTimelineModal(true)}
-                      className="px-3 py-1.5 bg-white border border-emerald-400 text-emerald-900 hover:bg-emerald-100 rounded-lg font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
-                    >
-                      <Calendar size={13} />
-                      <span>Track Lifecycle Timeline</span>
-                    </button>
+                  <div className="mt-3 pt-2.5 border-t border-emerald-200 space-y-2">
+                    {msg.slaDueDate && (
+                      <p className="text-xs font-bold text-emerald-900">
+                        Expected resolution by: <span className="font-mono">{msg.slaDueDate}</span>
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(msg.ticketId);
+                          notify({ type: 'success', message: `Copied ID ${msg.ticketId}` });
+                        }}
+                        className="min-h-[44px] px-3 py-2 bg-white border border-emerald-400 text-emerald-900 hover:bg-emerald-100 rounded-xl font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
+                      >
+                        <Copy size={14} />
+                        <span>Copy ID</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => downloadComplaintReceiptPdf(msg.ticketId).catch((e) => notify({ type: 'error', message: e.message }))}
+                        className="min-h-[44px] px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
+                      >
+                        <FileText size={14} />
+                        <span>PDF Receipt</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowReceiptModal(true)}
+                        className="min-h-[44px] px-3 py-2 bg-white border border-emerald-400 text-emerald-900 hover:bg-emerald-100 rounded-xl font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
+                      >
+                        <FileText size={14} />
+                        <span>QR Receipt</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowTimelineModal(true)}
+                        className="min-h-[44px] px-3 py-2 bg-white border border-emerald-400 text-emerald-900 hover:bg-emerald-100 rounded-xl font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
+                      >
+                        <Calendar size={14} />
+                        <span>Track Progress</span>
+                      </button>
+                    </div>
                   </div>
                 )}
 
-                <div className={`flex items-center mt-1.5 gap-2 text-[9px] font-mono ${
-                  isUser ? 'justify-end text-slate-400' : 'justify-between text-slate-400'
+                <div className={`flex items-center mt-2 gap-2 text-xs font-mono ${
+                  isUser ? 'justify-end text-slate-300' : 'justify-between text-slate-500'
                 }`}>
                   {!isUser && (
                     <button
                       type="button"
                       onClick={() => speakBotReply(msg.text, language, { force: true })}
-                      className="inline-flex items-center gap-1 text-[10px] font-sans font-semibold text-blue-700 hover:text-blue-900 cursor-pointer"
+                      className="min-h-[44px] px-2 -ml-2 inline-flex items-center gap-1.5 text-xs font-sans font-bold text-blue-800 hover:text-blue-950 cursor-pointer"
                       title="Listen in voice mode"
                     >
-                      <Volume2 size={11} />
+                      <Volume2 size={14} />
                       <span>Listen</span>
                     </button>
                   )}
@@ -1076,9 +1099,9 @@ export default function CitizenChatbot({
                 type="button"
                 onClick={() => {
                   setSelectedIncidentGroup(duplicateWarning.incident_group_id);
-                  alert(`Attached your report to Community Cluster ${duplicateWarning.incident_group_id}`);
+                  notify({ type: 'info', message: `Linked to Community Group ${duplicateWarning.incident_group_id}` });
                 }}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer border ${
+                className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer border ${
                   selectedIncidentGroup === duplicateWarning.incident_group_id
                     ? 'bg-amber-600 text-white border-amber-600'
                     : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
@@ -1092,7 +1115,7 @@ export default function CitizenChatbot({
                   setSelectedIncidentGroup(null);
                   setDuplicateWarning(null);
                 }}
-                className="px-2 py-1 text-slate-600 hover:text-slate-900 text-xs font-semibold"
+                className="min-h-[44px] px-3 text-slate-700 hover:text-slate-900 text-xs font-bold cursor-pointer"
               >
                 File Separate Ticket
               </button>
@@ -1255,35 +1278,35 @@ export default function CitizenChatbot({
                   type="button"
                   disabled={fileAnonymously}
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex items-center space-x-1 px-2.5 py-1.5 border border-slate-300 rounded-lg hover:bg-slate-50 font-semibold text-[11px] text-slate-700 cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-slate-300 rounded-xl hover:bg-slate-50 font-semibold text-xs text-slate-800 cursor-pointer disabled:opacity-50"
                 >
-                  <Camera size={13} />
+                  <Camera size={15} />
                   <span>{photoPreview ? 'Change Attachment' : 'Attach Photo / PDF (<6MB)'}</span>
                 </button>
                 <button
                   type="button"
                   disabled={gpsLoading || fileAnonymously}
                   onClick={handleCaptureGPS}
-                  className="flex items-center space-x-1 px-2.5 py-1.5 border border-blue-300 bg-blue-50 hover:bg-blue-100 rounded-lg font-semibold text-[11px] text-blue-900 cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-blue-300 bg-blue-50 hover:bg-blue-100 rounded-xl font-semibold text-xs text-blue-900 cursor-pointer disabled:opacity-50"
                 >
-                  {gpsLoading ? <RefreshCw size={12} className="animate-spin" /> : <Navigation size={12} />}
+                  {gpsLoading ? <RefreshCw size={14} className="animate-spin" /> : <Navigation size={14} />}
                   <span>{gpsCoords ? 'Update GPS' : 'Tag Live GPS'}</span>
                 </button>
                 {photoPreview && (
-                  <span className="inline-flex items-center gap-1.5 text-[10px] text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-emerald-800 font-bold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
                     {photoPreview.startsWith('data:application/pdf') ? (
-                      <FileText size={13} className="text-emerald-700" />
+                      <FileText size={14} className="text-emerald-700" />
                     ) : (
-                      <img src={photoPreview} alt="Attached evidence" className="w-5 h-5 rounded object-cover border border-emerald-300" />
+                      <img src={photoPreview} alt="Attached evidence" className="w-6 h-6 rounded object-cover border border-emerald-300" />
                     )}
-                    {photoPreview.startsWith('data:application/pdf') ? '✓ PDF attached' : '✓ Photo attached'}
-                    <button type="button" onClick={() => setPhotoPreview(null)} className="text-rose-600 hover:text-rose-800 cursor-pointer" title="Remove attachment">
-                      <Trash2 size={11} />
+                    {photoPreview.startsWith('data:application/pdf') ? 'PDF attached' : 'Photo attached'}
+                    <button type="button" onClick={() => setPhotoPreview(null)} aria-label="Remove attachment" className="min-w-[36px] min-h-[36px] flex items-center justify-center text-rose-700 hover:text-rose-900 cursor-pointer">
+                      <Trash2 size={14} />
                     </button>
                   </span>
                 )}
                 {gpsCoords && (
-                  <span className="inline-flex items-center gap-1.5 text-[10px] text-blue-800 font-bold bg-blue-50 px-2 py-1 rounded border border-blue-200">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-blue-900 font-bold bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200">
                     <span>📍 {gpsCoords.lat.toFixed(4)}, {gpsCoords.lng.toFixed(4)}</span>
                     <button
                       type="button"
@@ -1291,21 +1314,21 @@ export default function CitizenChatbot({
                         setGpsCoords(null);
                         setGpsAddress('');
                       }}
-                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded text-[10px] font-bold cursor-pointer"
+                      className="min-h-[36px] inline-flex items-center gap-1 px-2 py-1 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer"
                       title="Remove location"
                     >
-                      <Trash2 size={10} />
-                      <span>Remove location</span>
+                      <Trash2 size={12} />
+                      <span>Remove</span>
                     </button>
                   </span>
                 )}
               </div>
 
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setShowConfirmationCard(false)}
-                  className="px-3 py-1.5 border border-slate-300 text-slate-700 rounded-lg font-bold text-xs hover:bg-slate-50 cursor-pointer"
+                  className="min-h-[44px] px-3.5 py-2 border border-slate-300 text-slate-800 rounded-xl font-bold text-xs hover:bg-slate-50 cursor-pointer"
                 >
                   Edit in Chat
                 </button>
@@ -1313,10 +1336,10 @@ export default function CitizenChatbot({
                   type="button"
                   onClick={handleConfirmSubmission}
                   disabled={loading}
-                  className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-lg font-bold text-xs transition shadow-sm cursor-pointer flex items-center space-x-1.5"
+                  className="min-h-[44px] px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-xl font-bold text-xs sm:text-sm transition shadow-sm cursor-pointer flex items-center gap-1.5 disabled:bg-slate-400"
                 >
-                  {loading ? <RefreshCw size={13} className="animate-spin" /> : <Check size={14} />}
-                  <span>Confirm & Register Grievance</span>
+                  {loading ? <RefreshCw size={15} className="animate-spin" /> : <Check size={16} />}
+                  <span>Confirm &amp; Register</span>
                 </button>
               </div>
               </div>
@@ -1327,31 +1350,31 @@ export default function CitizenChatbot({
         <div ref={messagesEndRef} />
       </div>
 
-      {/* ── Quick Prompts Suggestions (if conversation just started) ── */}
+      {/* Quick Prompts Suggestions */}
       {messages.length <= 2 && (
-        <div className="px-4 py-2 bg-slate-100/80 border-t border-slate-200 flex flex-wrap gap-1.5">
-          <span className="text-[10px] font-bold text-slate-500 uppercase mr-1 self-center">
-            Suggestions:
+        <div className="px-3 sm:px-4 py-2.5 bg-slate-100/80 border-t border-slate-200 flex flex-wrap gap-2">
+          <span className="text-xs font-bold text-slate-700 uppercase self-center">
+            Examples:
           </span>
           {quickPrompts[language]?.map((prompt, idx) => (
             <button
               key={idx}
               type="button"
               onClick={() => handleSendMessage(prompt)}
-              className="text-[11px] px-2.5 py-1 rounded-full bg-white border border-slate-300 hover:border-blue-600 text-slate-700 hover:text-blue-900 transition font-medium cursor-pointer"
+              className="min-h-[44px] text-xs px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:border-blue-600 text-slate-800 hover:text-blue-900 transition font-semibold cursor-pointer text-left"
             >
-              {prompt.length > 40 ? prompt.slice(0, 40) + '...' : prompt}
+              {prompt.length > 42 ? prompt.slice(0, 42) + '...' : prompt}
             </button>
           ))}
         </div>
       )}
 
-      {/* ── Input Box Footer ── */}
+      {/* Input Box Footer */}
       <div className="p-3 bg-white border-t border-slate-300 space-y-2">
         {voiceError && (
-          <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-medium flex items-center justify-between">
+          <div role="alert" className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold flex items-center justify-between gap-2">
             <span>{voiceError}</span>
-            <button type="button" onClick={() => setVoiceError('')} className="font-bold ml-2 cursor-pointer">
+            <button type="button" onClick={() => setVoiceError('')} className="min-h-[44px] px-2 font-bold cursor-pointer">
               Dismiss
             </button>
           </div>
@@ -1363,44 +1386,42 @@ export default function CitizenChatbot({
           }}
           className="flex items-center gap-2"
         >
-          {/* Voice Input Button */}
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={toggleVoiceRecording}
-            className={`p-2.5 rounded-xl border transition cursor-pointer flex-shrink-0 ${
+            aria-label={isRecording ? 'Stop voice input' : 'Start voice input'}
+            className={`min-w-[44px] min-h-[44px] p-2.5 rounded-xl border transition cursor-pointer flex-shrink-0 flex items-center justify-center ${
               isRecording
                 ? 'bg-rose-600 text-white border-rose-700 animate-pulse'
-                : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
             }`}
-            title={isRecording ? 'Listening... click to stop' : 'Voice input'}
           >
-            {isRecording ? <MicOff size={16} /> : <Mic size={16} />}
+            {isRecording ? <MicOff size={18} /> : <Mic size={18} />}
           </button>
 
-          {/* Text input */}
           <input
             ref={chatInputRef}
             type="text"
+            aria-label="Describe your grievance"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             placeholder={
               isRecording
                 ? (language === 'mr' ? 'ऐकत आहे... बोला...' : language === 'hi' ? 'सुन रहा हूँ... बोलिए...' : 'Listening... please speak...')
-                : (language === 'mr' ? 'येथे आपली समस्या मराठी, हिंदी किंवा इंग्रजीत टाईप करा...' : language === 'hi' ? 'यहाँ अपनी समस्या लिखें...' : 'Describe your grievance in Marathi, Hindi, or English...')
+                : (language === 'mr' ? 'येथे आपली समस्या लिहा...' : language === 'hi' ? 'यहाँ अपनी समस्या लिखें...' : 'Describe your grievance...')
             }
-            className="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:ring-2 focus:ring-blue-800 outline-none transition"
+            className="flex-1 min-h-[44px] px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-base text-slate-900 focus:bg-white focus:ring-2 focus:ring-blue-800 outline-none transition"
             disabled={loading}
           />
 
-          {/* Send Button */}
           <button
             type="submit"
             disabled={!inputText.trim() || loading}
-            className="p-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-xl transition disabled:bg-slate-300 disabled:cursor-not-allowed cursor-pointer shadow-xs flex-shrink-0"
-            title="Send"
+            aria-label="Send message"
+            className="min-w-[44px] min-h-[44px] p-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-xl transition disabled:bg-slate-300 disabled:cursor-not-allowed cursor-pointer flex-shrink-0 flex items-center justify-center"
           >
-            <Send size={16} />
+            <Send size={18} />
           </button>
         </form>
 
