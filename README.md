@@ -114,3 +114,33 @@ backend\.venv\Scripts\python.exe -c "import getpass, sys; sys.path.insert(0, 'ba
 - **Protected Cases:** `GPS` and `PHOTO` requests are strictly blocked (`403`) on `sensitive` or `identity_hiding` grievances; only `DETAILS` or broad-area `LOCATION_TEXT` is permitted.
 - **Citizen Response:** Open requests appear in the Citizen Tracker in the citizen's detected language. Citizens can answer on the same ticket (GPS tag with remove, photo ≤ 6 MB with remove, or text) to re-run credibility checks, or click **I can't provide this** (`DECLINED`) without rejecting/closing the ticket or altering priority/SLA.
 - **Notifications, Audit & Privacy:** Every request notifies via localized simulated WhatsApp/Email, writes `AuditLog` entries, displays an **Awaiting citizen** badge on the Officer queue, and never exposes answer photos/GPS in the community feed, receipts, MCP output, traces, or protected hotspot pins.
+
+---
+
+## 13. Production Deployment on AWS (`ap-south-1`)
+
+All runtime settings are injected through environment variables (see [backend/.env.example](backend/.env.example); never commit real secrets).
+
+### Architecture
+- **Caddy (`caddy`)**: TLS termination & reverse proxy (`/api/*` -> `backend:8000`, SPA -> `frontend:80`).
+- **FastAPI (`backend`)**: Stateless API workers (`WEB_CONCURRENCY>=2` safe when `CHROMA_HOST` and PostgreSQL `DATABASE_URL` are set; `DISABLE_EMBEDDED_SCHEDULER=true`).
+- **SLA Worker (`worker`)**: Single dedicated process (`python worker.py`) executing 15-minute SLA escalation and 72-hour auto-close sweeps.
+- **Chroma Server (`chroma`)**: Shared HTTP vector server so multiple API/worker containers never share an embedded SQLite/HNSW directory.
+- **PostgreSQL (`postgres` or Amazon RDS)**: Connection via `DATABASE_URL=postgresql+psycopg://...`, schema managed with Alembic (`alembic upgrade head`).
+- **S3 Evidence Photos (`boto3`)**: When `S3_BUCKET` is set, photos are uploaded with `AES256` server-side encryption (EXIF metadata stripped on sensitive/timeline uploads) and only the S3 object URL is saved in SQL.
+
+### Step-by-Step AWS Setup (`ap-south-1` Mumbai)
+1. **Create S3 Bucket & IAM Policy (`ap-south-1`)**:
+   - Create a private/CloudFront-fronted bucket in `ap-south-1` (e.g., `district-grievance-photos-ap-south-1`) with **Block Public Access** or bucket policy scoped to CloudFront OAC, and attach an EC2 Instance Profile (or ECS Task Role) granting `s3:PutObject` and `s3:GetObject` on `arn:aws:s3:::<bucket>/grievances/photos/*`.
+2. **Provision Database (`ap-south-1`)**:
+   - Either use the bundled `postgres` service in `docker-compose.yml` or create an **Amazon RDS PostgreSQL 16** instance in `ap-south-1` and set `DATABASE_URL=postgresql+psycopg://<user>:<pass>@<rds-endpoint>:5432/hackfusion` in `backend/.env`.
+3. **Configure `backend/.env` on the EC2 host (`ap-south-1`)**:
+   - Copy `backend/.env.example` -> `backend/.env`, set `ADMIN_PASSWORD_HASH`, `DEV_PASSWORD_HASH`, `GEMINI_API_KEY`, `DATABASE_URL`, `CHROMA_HOST=chroma`, `AWS_REGION=ap-south-1`, `S3_BUCKET=<bucket>`, `CORS_ORIGINS=https://<your-domain>`, and `DOMAIN=<your-domain>`.
+4. **Run Migrations & Launch Stack**:
+   ```bash
+   docker compose build
+   docker compose run --rm backend alembic upgrade head
+   docker compose up -d
+   ```
+5. **Verify Health**:
+   - Check `https://<your-domain>/api/health`, `docker compose logs -f backend worker chroma caddy`.

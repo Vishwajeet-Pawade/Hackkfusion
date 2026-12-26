@@ -8,6 +8,8 @@ import sqlite3
 import logging
 import base64
 import hashlib
+import hmac
+import secrets
 import asyncio
 from datetime import datetime, timedelta
 from contextlib import asynccontextmanager, ExitStack
@@ -17,26 +19,29 @@ from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request, Bac
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 from sqlalchemy.exc import IntegrityError
 
 import database
 from database import engine, Base, get_db, SessionLocal
 from models import (
     Category, Department, GrievanceHistory, LiveGrievance,
-    AuditLog, Reminder, User, AuthSession, ComplaintStatusHistory, IdCounter, InfoRequest
+    AuditLog, Reminder, User, AuthSession, ComplaintStatusHistory, IdCounter, InfoRequest,
+    CitizenOTP
 )
 from action_models import ActionWebhookLog, ActionNotificationLog
 from schemas import (
     CategoryBase, DepartmentBase, GrievanceCreate, GrievanceOut,
     AssignRequest, StatusUpdateRequest, ConfirmGroupRequest, SpamResubmitRequest,
     WorkOrderRequest, AuditLogOut, IntakeRequest, IntakeResponse,
-    CitizenSignupRequest, LoginRequest, AuthUserOut, AuthSessionOut,
+    CitizenSignupRequest, LoginRequest, CitizenOTPRequest, CitizenOTPVerifyRequest,
+    AuthUserOut, AuthSessionOut,
     OfficerCreateRequest, OfficerUpdateRequest, OfficerResetPasswordRequest,
     OfficerStatusToggleRequest, OfficerAccountOut,
     VoiceCleanupRequest, VoiceCleanupResponse,
     SLARiskOut, PreMortemResponse,
-    InfoRequestCreate, InfoRequestRespond, InfoRequestOut
+    InfoRequestCreate, InfoRequestRespond, InfoRequestOut,
+    CitizenEditReportRequest
 )
 from auth import (
     AuthPrincipal, hash_password, verify_password, normalize_contact,
@@ -64,6 +69,12 @@ from agents.sensitivity_guard import assess_sensitivity, has_bribery_signal, res
 from agents.spam_guard import evaluate_spam_and_abuse
 from agents.incident_extractor import extract_structured_incident
 from agents.policy_gate_agent import extract_self_intro_names
+from agents.incident_matcher import count_other_group_reporters
+from access import (
+    filter_tickets_for_user,
+    verify_guest_ticket_access,
+    format_guest_tracking_view,
+)
 from agents.tracer import get_tracer
 from agents.gemini_config import get_gemini_model
 from llm_gateway import get_llm_gateway, FALLBACK_MODEL_TAG
@@ -181,6 +192,7 @@ def _auto_close_expired_confirmations(db: Session) -> None:
             act_agent.ensure_tables()
             for t in closed_tickets:
                 db.refresh(t)
+                rag_agent.index_resolved_ticket(t, db=db)
                 dept_obj = db.query(Department).filter(Department.department_id == t.department_id).first()
                 cat_obj = db.query(Category).filter(Category.category_id == t.category_id).first()
                 assignee_name = (
@@ -201,99 +213,70 @@ def _auto_close_expired_confirmations(db: Session) -> None:
             print(f"[AutoClose] Notification note: {notif_err}")
 
 def ensure_schema_migrations():
-    """Safely adds Phase 2/3 SLA tracking columns to live_grievances and audit_logs if not already present."""
-    import sqlite3
-    from database import DB_PATH
+    """Safely adds additive columns/tables across SQLite and PostgreSQL if not already present."""
+    from sqlalchemy import inspect as sa_inspect, text
+    active_engine = database.engine
+    is_sqlite = database.is_sqlite_url(database.SQLALCHEMY_DATABASE_URL)
     try:
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        
-        # 1. Migrations for live_grievances
-        cursor.execute("PRAGMA table_info(live_grievances);")
-        existing_cols = [row[1] for row in cursor.fetchall()]
-        new_cols = [
-            ("sla_risk_score", "FLOAT"),
-            ("sla_alert_tier", "TEXT DEFAULT 'GREEN'"),
-            ("sla_last_alerted_tier", "TEXT"),
-            ("sla_fallback_level", "TEXT"),
-            ("sla_sample_size", "INTEGER"),
-            ("sla_breach_count", "INTEGER"),
-            ("elapsed_ratio", "FLOAT"),
-            ("sla_premortem_explanation", "TEXT"),
-            ("sla_premortem_actor", "TEXT"),
-            ("sla_premortem_risk", "FLOAT"),
-            ("sla_premortem_sample_size", "INTEGER"),
-            ("sla_premortem_breach_count", "INTEGER"),
-            ("sla_premortem_days_elapsed", "FLOAT"),
-            ("is_overdue", "BOOLEAN DEFAULT 0"),
-            ("vote_count", "INTEGER DEFAULT 0"),
-            ("original_text", "TEXT"),
-            ("detected_language", "VARCHAR"),
-            ("spam_flagged", "BOOLEAN DEFAULT 0"),
-            ("spam_reason", "TEXT"),
-            ("spam_rules", "TEXT"),
-            ("abusive_language_flag", "BOOLEAN DEFAULT 0"),
-        ]
-        for col_name, col_type in new_cols:
-            if col_name not in existing_cols:
-                cursor.execute(f"ALTER TABLE live_grievances ADD COLUMN {col_name} {col_type};")
+        Base.metadata.create_all(bind=active_engine, checkfirst=True)
+        from action_models import Base as ActionBase
+        ActionBase.metadata.create_all(bind=active_engine, checkfirst=True)
 
-        # 2. Migrations for audit_logs
-        cursor.execute("PRAGMA table_info(audit_logs);")
-        existing_audit_cols = [row[1] for row in cursor.fetchall()]
-        new_audit_cols = [
-            ("risk_score", "FLOAT"),
-            ("sample_size", "INTEGER")
-        ]
-        for col_name, col_type in new_audit_cols:
-            if col_name not in existing_audit_cols:
-                cursor.execute(f"ALTER TABLE audit_logs ADD COLUMN {col_name} {col_type};")
+        inspector = sa_inspect(active_engine)
+        bool_default_false = "0" if is_sqlite else "FALSE"
 
-        # 3. Additive columns for timeline photos and chat ownership
-        for tbl_name, col_name, col_type in (
-            ("complaint_status_history", "supporting_photo_url", "TEXT"),
-            ("chat_sessions", "citizen_user_id", "VARCHAR"),
-        ):
-            cursor.execute(f"PRAGMA table_info({tbl_name});")
-            tbl_cols = [row[1] for row in cursor.fetchall()]
-            if col_name not in tbl_cols:
-                cursor.execute(f"ALTER TABLE {tbl_name} ADD COLUMN {col_name} {col_type};")
+        def _add_missing_columns(table_name: str, cols_spec: List[tuple]):
+            if not inspector.has_table(table_name):
+                return
+            existing = {c["name"] for c in inspector.get_columns(table_name)}
+            with active_engine.begin() as conn:
+                for col_name, sqlite_t, pg_t in cols_spec:
+                    if col_name not in existing:
+                        col_type = sqlite_t if is_sqlite else pg_t
+                        conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type};"))
 
-        # 4. Concurrency-safe ID counter table
-        cursor.execute(
-            "CREATE TABLE IF NOT EXISTS id_counters (counter_name TEXT PRIMARY KEY, next_val INTEGER NOT NULL);"
+        _add_missing_columns(
+            "live_grievances",
+            [
+                ("sla_risk_score", "FLOAT", "DOUBLE PRECISION"),
+                ("sla_alert_tier", "TEXT DEFAULT 'GREEN'", "VARCHAR DEFAULT 'GREEN'"),
+                ("sla_last_alerted_tier", "TEXT", "VARCHAR"),
+                ("sla_fallback_level", "TEXT", "VARCHAR"),
+                ("sla_sample_size", "INTEGER", "INTEGER"),
+                ("sla_breach_count", "INTEGER", "INTEGER"),
+                ("elapsed_ratio", "FLOAT", "DOUBLE PRECISION"),
+                ("sla_premortem_explanation", "TEXT", "TEXT"),
+                ("sla_premortem_actor", "TEXT", "VARCHAR"),
+                ("sla_premortem_risk", "FLOAT", "DOUBLE PRECISION"),
+                ("sla_premortem_sample_size", "INTEGER", "INTEGER"),
+                ("sla_premortem_breach_count", "INTEGER", "INTEGER"),
+                ("sla_premortem_days_elapsed", "FLOAT", "DOUBLE PRECISION"),
+                ("is_overdue", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
+                ("vote_count", "INTEGER DEFAULT 0", "INTEGER DEFAULT 0"),
+                ("original_text", "TEXT", "TEXT"),
+                ("detected_language", "VARCHAR", "VARCHAR"),
+                ("spam_flagged", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
+                ("spam_reason", "TEXT", "TEXT"),
+                ("spam_rules", "TEXT", "TEXT"),
+                ("abusive_language_flag", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
+                ("sms_whatsapp_opt_in", "BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT TRUE"),
+            ],
         )
-
-        # 5. Citizen information requests table
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS info_requests (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                grievance_id VARCHAR NOT NULL,
-                requested_by VARCHAR NOT NULL,
-                type VARCHAR NOT NULL,
-                note TEXT,
-                status VARCHAR NOT NULL DEFAULT 'OPEN',
-                created_at VARCHAR NOT NULL,
-                answered_at VARCHAR
-            );
-            """
+        _add_missing_columns(
+            "audit_logs",
+            [
+                ("risk_score", "FLOAT", "DOUBLE PRECISION"),
+                ("sample_size", "INTEGER", "INTEGER"),
+            ],
         )
-
-        # 6. Cross-process SLA scheduler lease lock table
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS scheduler_locks (
-                lock_name TEXT PRIMARY KEY,
-                owner_id TEXT NOT NULL,
-                acquired_at REAL NOT NULL,
-                expires_at REAL NOT NULL
-            );
-            """
+        _add_missing_columns(
+            "complaint_status_history",
+            [("supporting_photo_url", "TEXT", "TEXT")],
         )
-
-        conn.commit()
-        conn.close()
+        _add_missing_columns(
+            "chat_sessions",
+            [("citizen_user_id", "VARCHAR", "VARCHAR")],
+        )
     except Exception as e:
         print(f"[Migration] Note: {e}")
 
@@ -528,12 +511,12 @@ def get_live_grievances(
     district: Optional[str] = None,
     location: Optional[str] = None,
     policy_status: Optional[str] = None,
-    limit: int = Query(100, ge=1, le=500),
+    limit: Optional[int] = Query(None, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "developer"))
 ):
-    """Retrieves live grievances scoped strictly by role with pagination (read-only; SLA updates run in worker sweep)."""
+    """Retrieves live grievances scoped strictly by role with pagination (read-only; citizen sees all own tickets; developer/protected masked)."""
     query = filter_tickets_for_user(db.query(LiveGrievance), current_user)
     if status:
         query = query.filter(LiveGrievance.status.ilike(status))
@@ -549,15 +532,16 @@ def get_live_grievances(
         )
     if policy_status:
         query = query.filter(LiveGrievance.policy_gate_status == policy_status)
-    
-    records = (
-        query.order_by(desc(LiveGrievance.submission_date), desc(LiveGrievance.grievance_id))
-        .offset(offset)
-        .limit(limit)
-        .all()
-    )
+    query = query.order_by(desc(LiveGrievance.submission_date), desc(LiveGrievance.grievance_id))
+    if offset:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+    records = query.all()
     
     _attach_open_info_request_counts(db, records)
+    _attach_other_reporters_counts(db, records, current_user)
+    _attach_citizen_update_hints(db, records)
     user_name_map = _load_protected_user_names(db, records)
     sanitized = [_sanitize_protected_ticket_for_display(r, user_name_map) for r in records]
     if current_user.role == "developer":
@@ -569,9 +553,9 @@ def get_community_feed(
     taluka: Optional[str] = None,
     limit: int = Query(10, ge=1, le=50),
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "guest", "officer", "admin", "developer"))
 ):
-    """Feature D: Returns top most-voted non-sensitive open grievances in the citizen's area/taluka (never exposes photo/GPS)."""
+    """Feature D: Returns top most-voted non-sensitive open grievances in the citizen's area/taluka (never exposes PII, photo, or GPS)."""
     query = db.query(LiveGrievance).filter(
         LiveGrievance.status.notin_(["Resolved", "Closed", "Flagged - Spam Review"]),
         LiveGrievance.spam_flagged.isnot(True),
@@ -592,8 +576,44 @@ def get_community_feed(
         item["gps_address"] = None
         item["citizen_name"] = None
         item["citizen_contact"] = None
+        item["citizen_user_id"] = None
         sanitized.append(item)
     return sanitized
+
+@app.get("/api/grievances/guest-track")
+def guest_track_grievance(
+    grievance_id: str = Query(..., min_length=3),
+    phone_last4: str = Query(..., min_length=4, max_length=10),
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("guest", "citizen", "officer", "admin", "developer")),
+):
+    """
+    Read-only guest ticket tracking endpoint requiring Ticket ID + exact last 4 phone digits.
+    Returns strictly public status & sanitized timeline without citizen PII, complaint text, photo, or GPS.
+    """
+    cleaned_digits = re.sub(r"\D", "", (phone_last4 or "").strip())
+    if len(cleaned_digits) != 4:
+        raise HTTPException(status_code=400, detail="Please enter the exact last 4 digits of the registered phone number.")
+
+    norm_gid = grievance_id.strip().upper()
+    record = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == norm_gid).first()
+    if not record or not verify_guest_ticket_access(record, cleaned_digits, db):
+        raise HTTPException(
+            status_code=403,
+            detail="Ticket ID not found or last 4 phone digits do not match.",
+        )
+
+    timeline_events = (
+        db.query(ComplaintStatusHistory)
+        .filter(
+            ComplaintStatusHistory.grievance_id == record.grievance_id,
+            ComplaintStatusHistory.is_public.is_(True),
+        )
+        .order_by(ComplaintStatusHistory.id.asc())
+        .all()
+    )
+    return format_guest_tracking_view(record, timeline_events)
+
 
 @app.get("/api/grievances/track/{grievance_id}")
 def track_grievance_by_id(
@@ -626,7 +646,6 @@ def track_grievance_by_id(
     )
     return format_guest_tracking_view(record, events)
 
-
 @app.get("/api/grievances/{grievance_id}", response_model=GrievanceOut)
 def get_grievance_by_id(
     grievance_id: str,
@@ -656,6 +675,8 @@ def get_grievance_by_id(
         if isinstance(record, LiveGrievance) and (not current_user.department_id or record.department_id != current_user.department_id):
             raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
     _attach_open_info_request_counts(db, [record])
+    _attach_other_reporters_counts(db, [record], current_user)
+    _attach_citizen_update_hints(db, [record])
     user_name_map = _load_protected_user_names(db, [record])
     sanitized = _sanitize_protected_ticket_for_display(record, user_name_map)
     if current_user.role == "developer":
@@ -838,9 +859,43 @@ def create_grievance(
 
 def allocate_next_grievance_id() -> str:
     """
-    Concurrency-safe grievance ID allocator using SQLite BEGIN IMMEDIATE + id_counters table
-    with retry on transient lock contention. Guarantees unique GRV-LIVE-XXXX across threads.
+    Concurrency-safe grievance ID allocator supporting both SQLite (BEGIN IMMEDIATE)
+    and PostgreSQL (transactional table lock + UPSERT) via id_counters table.
     """
+    if not database.is_sqlite_url(database.SQLALCHEMY_DATABASE_URL):
+        from sqlalchemy import text
+        with database.engine.begin() as conn:
+            conn.execute(
+                text("CREATE TABLE IF NOT EXISTS id_counters (counter_name VARCHAR PRIMARY KEY, next_val INTEGER NOT NULL);")
+            )
+            conn.execute(text("LOCK TABLE id_counters IN EXCLUSIVE MODE;"))
+            row = conn.execute(
+                text("SELECT next_val FROM id_counters WHERE counter_name = 'live_grievance';")
+            ).fetchone()
+            counter_next = int(row[0]) if row else 1
+
+            gids = conn.execute(
+                text("SELECT grievance_id FROM live_grievances WHERE grievance_id LIKE 'GRV-LIVE-%';")
+            ).fetchall()
+            max_existing = 0
+            for (gid,) in gids:
+                try:
+                    num = int(str(gid).split("-")[-1])
+                    if num > max_existing:
+                        max_existing = num
+                except (ValueError, IndexError):
+                    pass
+
+            allocated = max(counter_next, max_existing + 1)
+            conn.execute(
+                text(
+                    "INSERT INTO id_counters (counter_name, next_val) VALUES ('live_grievance', :nxt) "
+                    "ON CONFLICT (counter_name) DO UPDATE SET next_val = EXCLUDED.next_val;"
+                ),
+                {"nxt": allocated + 1},
+            )
+            return f"GRV-LIVE-{allocated:04d}"
+
     db_file = database.DB_PATH
     for attempt in range(10):
         conn = None
@@ -908,16 +963,20 @@ _PHYSICAL_INFRA_KEYWORDS = (
 def _validate_photo_size_or_400(photo_str: Optional[str]) -> None:
     if not photo_str:
         return
+    if photo_str.startswith("data:"):
+        header = photo_str.split(",", 1)[0].lower()
+        if not (header.startswith("data:image/") or header.startswith("data:application/pdf")):
+            raise HTTPException(status_code=400, detail="Only image files or PDF attachments are supported.")
     photo_data_part = photo_str.split(",", 1)[1] if "," in photo_str else photo_str
     try:
         decoded_bytes = base64.b64decode(photo_data_part)
-        if len(decoded_bytes) > 6 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Photo size exceeds maximum limit of 6 MB")
+        if len(decoded_bytes) >= 6 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Attachment size must be strictly less than 6 MB")
     except HTTPException:
         raise
     except Exception:
-        if len(photo_str.encode("utf-8")) > 6 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Photo size exceeds maximum limit of 6 MB")
+        if len(photo_str.encode("utf-8")) >= 6 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Attachment size must be strictly less than 6 MB")
 
 
 def _is_generic_locality(loc: Optional[str]) -> bool:
@@ -945,6 +1004,146 @@ def _attach_open_info_request_counts(db: Session, records: List[LiveGrievance]) 
         counts[gid] = counts.get(gid, 0) + 1
     for r in records:
         setattr(r, "open_info_requests_count", counts.get(r.grievance_id, 0))
+
+
+def _attach_other_reporters_counts(
+    db: Session,
+    records: List[LiveGrievance],
+    current_user: Optional[AuthPrincipal] = None,
+) -> None:
+    """Batch-attaches count-only other_reporters_count per ticket without N+1 queries or PII."""
+    actor_uid = current_user.user_id if isinstance(current_user, AuthPrincipal) else None
+    actor_ch = hash_contact(current_user.phone) if isinstance(current_user, AuthPrincipal) and current_user.phone else None
+
+    target_groups = {
+        getattr(r, "incident_group_id", None) or getattr(r, "suggested_incident_id", None)
+        for r in records
+        if not getattr(r, "sensitive", False) and not getattr(r, "identity_hiding", False)
+    }
+    target_groups.discard(None)
+    if not target_groups:
+        for r in records:
+            setattr(r, "other_reporters_count", 0)
+        return
+
+    group_list = list(target_groups)
+    rows = (
+        db.query(
+            LiveGrievance.grievance_id,
+            LiveGrievance.incident_group_id,
+            LiveGrievance.suggested_incident_id,
+            LiveGrievance.citizen_user_id,
+            LiveGrievance.citizen_contact_hash,
+        )
+        .filter(
+            (LiveGrievance.incident_group_id.in_(group_list))
+            | (LiveGrievance.suggested_incident_id.in_(group_list)),
+            LiveGrievance.sensitive.isnot(True),
+            LiveGrievance.identity_hiding.isnot(True),
+            LiveGrievance.status != "Flagged - Spam Review",
+            LiveGrievance.spam_flagged.isnot(True),
+        )
+        .all()
+    )
+
+    by_group: Dict[str, List[tuple]] = {}
+    for gid, inc_gid, sug_gid, uid, chash in rows:
+        for g in {inc_gid, sug_gid}:
+            if g and g in target_groups:
+                by_group.setdefault(g, []).append((gid, uid, chash))
+
+    for r in records:
+        if getattr(r, "sensitive", False) or getattr(r, "identity_hiding", False):
+            setattr(r, "other_reporters_count", 0)
+            continue
+        grp_id = getattr(r, "incident_group_id", None) or getattr(r, "suggested_incident_id", None)
+        if not grp_id:
+            setattr(r, "other_reporters_count", 0)
+            continue
+        ex_gid = getattr(r, "grievance_id", None)
+        ex_uid = actor_uid or getattr(r, "citizen_user_id", None)
+        ex_ch = actor_ch or getattr(r, "citizen_contact_hash", None)
+        others = set()
+        for gid, uid, chash in by_group.get(grp_id, []):
+            if ex_gid and gid == ex_gid:
+                continue
+            if ex_uid and uid and uid == ex_uid:
+                continue
+            if ex_ch and chash and chash == ex_ch:
+                continue
+            others.add(uid or chash or gid)
+        setattr(r, "other_reporters_count", len(others))
+
+
+_CITIZEN_UPDATE_ACTIONS = (
+    "INFO_REQUEST_ANSWERED",
+    "INFO_REQUEST_DECLINED",
+    "CITIZEN_REPORT_EDITED",
+    "CITIZEN_SPAM_RESUBMIT_CLEARED",
+    "CITIZEN_DISPUTE_REOPEN",
+)
+
+
+def _attach_citizen_update_hints(db: Session, records: list) -> None:
+    """Batch-loads latest citizen edit or info-response summary onto GrievanceOut rows."""
+    if not records:
+        return
+    gids = [getattr(r, "grievance_id", None) for r in records if getattr(r, "grievance_id", None)]
+    for r in records:
+        setattr(r, "latest_citizen_update_at", None)
+        setattr(r, "latest_citizen_update_summary", None)
+    if not gids:
+        return
+    logs = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.grievance_id.in_(gids),
+            AuditLog.tool_action.in_(_CITIZEN_UPDATE_ACTIONS),
+        )
+        .order_by(AuditLog.log_id.desc())
+        .all()
+    )
+    latest_by_gid: Dict[str, AuditLog] = {}
+    for log in logs:
+        if log.grievance_id and log.grievance_id not in latest_by_gid:
+            latest_by_gid[log.grievance_id] = log
+    for r in records:
+        log = latest_by_gid.get(getattr(r, "grievance_id", None))
+        if log:
+            setattr(r, "latest_citizen_update_at", log.timestamp)
+            setattr(r, "latest_citizen_update_summary", log.reasoning)
+
+
+def _notify_department_officer(
+    db: Session,
+    ticket: LiveGrievance,
+    subject: str,
+    body: str,
+) -> None:
+    """Records an officer-facing notification log when a citizen modifies or responds to a ticket."""
+    try:
+        from agents.action_agent import ActionAgent
+
+        ActionAgent().ensure_tables()
+        dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()
+        recipient = dept_obj.contact_email_demo if dept_obj and dept_obj.contact_email_demo else (ticket.department_id or "OFFICER")
+        db.add(
+            ActionNotificationLog(
+                grievance_id=ticket.grievance_id,
+                channel="IN_APP",
+                recipient_role="DEPARTMENT_OFFICER",
+                recipient_address=recipient,
+                language="en",
+                subject=subject,
+                message_body=body,
+                delivery_status="DELIVERED",
+                created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            )
+        )
+        db.commit()
+    except Exception as notif_err:
+        print(f"[CitizenUpdateNotify] Non-fatal officer notification error: {notif_err}")
+        db.rollback()
 
 
 def _create_info_request_with_notify(
@@ -1752,7 +1951,14 @@ def create_grievance_internal(
             final_gps_lon = None
             final_gps_addr = None
         else:
-            final_photo_url = payload.photo_url
+            from storage import store_photo_url
+            final_photo_url = store_photo_url(
+                payload.photo_url,
+                grievance_id=new_id,
+                sensitive=False,
+                strip_exif=False,
+                scope="citizen",
+            )
             final_gps_lat = payload.gps_latitude
             final_gps_lon = payload.gps_longitude
             final_gps_addr = payload.gps_address
@@ -1831,6 +2037,7 @@ def create_grievance_internal(
             spam_reason=None,
             spam_rules=json.dumps(spam_res["rules_fired"]) if spam_res.get("rules_fired") else None,
             abusive_language_flag=bool(spam_res.get("abusive_flag")),
+            sms_whatsapp_opt_in=bool(getattr(payload, "sms_whatsapp_opt_in", True)),
         )
 
         for _ins_attempt in range(3):
@@ -1983,6 +2190,8 @@ def create_grievance_internal(
 
         # Initial Complaint Lifecycle History (refresh status/dept after ActionAgent executes)
         db.refresh(live_ticket)
+        if live_ticket.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
+            rag_agent.index_resolved_ticket(live_ticket, db=db)
         try:
             is_protected = bool(sensitive or identity_hiding)
             t1 = ComplaintStatusHistory(
@@ -2038,6 +2247,7 @@ def create_grievance_internal(
             print(f"[InfoRequest] Auto-request note for {new_id}: {info_err}")
 
         _attach_open_info_request_counts(db, [live_ticket])
+        _attach_other_reporters_counts(db, [live_ticket], current_user)
 
         pipeline_trace.set_outputs(
             {
@@ -2288,6 +2498,7 @@ def update_status(
             reasoning=f"Citizen confirmed resolution and closed grievance. Feedback: {ticket.citizen_feedback}.",
             confidence=1.0
         )
+        rag_agent.index_resolved_ticket(ticket, db=db)
         return ticket
 
     # Officer close goes to "Proposed Resolved" awaiting citizen confirmation (72h auto-close)
@@ -2415,6 +2626,8 @@ def update_status(
         reasoning=f"Status set to {payload.status}. Resolution: {ticket.resolution_text or 'In progress'}.",
         confidence=1.0
     )
+    if ticket.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
+        rag_agent.index_resolved_ticket(ticket, db=db)
 
     return ticket
 
@@ -2634,7 +2847,303 @@ def resubmit_flagged_grievance(
         db.commit()
     except Exception:
         db.rollback()
+    _attach_open_info_request_counts(db, [ticket])
+    _attach_other_reporters_counts(db, [ticket], current_user)
+    _attach_citizen_update_hints(db, [ticket])
     return ticket
+
+
+@app.patch("/api/grievances/{grievance_id}/edit", response_model=GrievanceOut)
+def citizen_edit_grievance(
+    grievance_id: str,
+    payload: CitizenEditReportRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen")),
+):
+    """Allows the owning citizen to update report details, location, photo, or GPS on an open ticket and notifies the department officer."""
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Live grievance not found")
+
+    ch = hash_contact(current_user.phone)
+    owns = (ticket.citizen_user_id == current_user.user_id) or (ch and ticket.citizen_contact_hash == ch)
+    if not owns:
+        raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
+
+    if ticket.status in ("Resolved", "Closed"):
+        raise HTTPException(status_code=400, detail="Resolved or closed tickets cannot be edited directly.")
+    if ticket.status == "Flagged - Spam Review" or ticket.spam_flagged:
+        raise HTTPException(status_code=400, detail="Flagged spam tickets must be submitted through spam review resubmit.")
+
+    is_protected = bool(ticket.sensitive or ticket.identity_hiding)
+    if is_protected and (
+        payload.photo_url is not None
+        or payload.gps_latitude is not None
+        or payload.gps_longitude is not None
+        or payload.gps_address is not None
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Photo and GPS edits are blocked on protected/sensitive tickets for privacy.",
+        )
+
+    changes: List[str] = []
+    if payload.complaint_text is not None:
+        raw_txt = payload.complaint_text.strip()
+        if not raw_txt:
+            raise HTTPException(status_code=400, detail="Complaint text cannot be empty.")
+        spam_res = evaluate_spam_and_abuse(
+            raw_txt,
+            db=db,
+            citizen_user_id=current_user.user_id,
+            citizen_contact_hash=ch,
+            check_flood=False,
+        )
+        if spam_res.get("is_spam"):
+            raise HTTPException(status_code=400, detail=f"Edit rejected: {spam_res.get('reason', 'invalid complaint text')}")
+
+        if not is_protected:
+            guard_check = assess_sensitivity(
+                text=raw_txt,
+                category_sensitive=False,
+                intake_sensitive=False,
+                intake_identity_hiding=bool(ticket.identity_hiding),
+                similar_cases=[],
+            )
+            if guard_check.get("triggered"):
+                ticket.sensitive = True
+                ticket.identity_hiding = True
+                ticket.policy_gate_status = "HUMAN_REVIEW_REQUIRED"
+                ticket.status = "Pending Review"
+                ticket.photo_url = None
+                ticket.gps_latitude = None
+                ticket.gps_longitude = None
+                ticket.gps_address = None
+                is_protected = True
+
+        safe_original = (
+            policy_agent.mask_pii(
+                raw_txt,
+                citizen_name=ticket.citizen_name,
+                citizen_contact=ticket.citizen_contact,
+                locality=ticket.broad_location_locality,
+            )["masked_text"]
+            if is_protected
+            else raw_txt
+        )
+        intake_data = intake_agent.process_intake(text=safe_original, db=db)
+        eff_lang = (intake_data.get("detected_language") or ticket.detected_language or "en").strip().lower()
+        ticket.detected_language = eff_lang
+        ticket.original_language = eff_lang
+        ticket.original_text = safe_original
+        ticket.original_complaint_text = safe_original
+        if eff_lang != "en":
+            eng_candidate = (intake_data.get("description") or "").strip()
+            if not eng_candidate or eng_candidate == safe_original:
+                eng_candidate = extract_structured_incident(safe_original).normalized_text or safe_original
+            ticket.complaint_text = eng_candidate
+        else:
+            ticket.complaint_text = safe_original
+        changes.append("updated complaint description")
+
+    if payload.broad_location_taluka is not None and payload.broad_location_taluka.strip():
+        ticket.broad_location_taluka = payload.broad_location_taluka.strip()[:120]
+        changes.append(f"taluka={ticket.broad_location_taluka}")
+
+    if payload.broad_location_locality is not None and payload.broad_location_locality.strip():
+        raw_loc = payload.broad_location_locality.strip()
+        safe_loc = (
+            policy_agent.mask_pii(
+                raw_loc,
+                citizen_name=ticket.citizen_name,
+                citizen_contact=ticket.citizen_contact,
+            )["masked_text"]
+            if is_protected
+            else raw_loc
+        )
+        ticket.broad_location_locality = safe_loc[:120]
+        changes.append(f"locality={ticket.broad_location_locality}")
+
+    if payload.photo_url is not None and payload.photo_url.strip():
+        _validate_photo_size_or_400(payload.photo_url)
+        ticket.photo_url = payload.photo_url
+        changes.append("attached/updated photo evidence")
+
+    if payload.gps_latitude is not None and payload.gps_longitude is not None:
+        ticket.gps_latitude = float(payload.gps_latitude)
+        ticket.gps_longitude = float(payload.gps_longitude)
+        if payload.gps_address is not None and payload.gps_address.strip():
+            ticket.gps_address = payload.gps_address.strip()[:240]
+        changes.append(f"GPS ({ticket.gps_latitude:.4f}, {ticket.gps_longitude:.4f})")
+
+    if not changes:
+        raise HTTPException(status_code=400, detail="No changes provided to update.")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    summary_text = f"Citizen edited report: {', '.join(changes)}."
+    db.commit()
+    db.refresh(ticket)
+
+    AuditLogger.log(
+        db=db,
+        actor="CITIZEN",
+        grievance_id=grievance_id,
+        tool_action="CITIZEN_REPORT_EDITED",
+        policy_rule="CITIZEN_DIRECT_EDIT",
+        reasoning=summary_text,
+        confidence=None,
+    )
+    try:
+        db.add(ComplaintStatusHistory(
+            grievance_id=grievance_id,
+            previous_status=ticket.status,
+            new_status=ticket.status,
+            stage_name="Citizen Modified Report",
+            description=summary_text,
+            updated_by=current_user.name or "Citizen",
+            updated_by_role="CITIZEN",
+            department_id=ticket.department_id,
+            timestamp=now_str,
+            is_public=True,
+        ))
+        db.commit()
+    except Exception:
+        db.rollback()
+
+    _notify_department_officer(
+        db,
+        ticket,
+        subject=f"Citizen Modified Ticket {grievance_id}",
+        body=summary_text,
+    )
+
+    _attach_open_info_request_counts(db, [ticket])
+    _attach_other_reporters_counts(db, [ticket], current_user)
+    _attach_citizen_update_hints(db, [ticket])
+    return ticket
+
+
+@app.get("/api/notifications")
+def get_role_notifications(
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin")),
+):
+    """Returns role-scoped in-app notifications: officer info requests/updates for citizens, citizen updates/edits for officers."""
+    if current_user.role == "citizen":
+        ch_candidates = [hash_contact(c) for c in contact_lookup_candidates(current_user.phone)]
+        ch_candidates = [c for c in ch_candidates if c]
+        own_filters = []
+        if current_user.user_id:
+            own_filters.append(LiveGrievance.citizen_user_id == current_user.user_id)
+        if ch_candidates:
+            own_filters.append(LiveGrievance.citizen_contact_hash.in_(ch_candidates))
+        if not own_filters:
+            return {"unread_count": 0, "notifications": []}
+
+        own_tickets = db.query(LiveGrievance).filter(or_(*own_filters)).all()
+        by_gid = {t.grievance_id: t for t in own_tickets}
+        gids = list(by_gid.keys())
+        if not gids:
+            return {"unread_count": 0, "notifications": []}
+
+        notifications: List[dict] = []
+        info_reqs = (
+            db.query(InfoRequest)
+            .filter(InfoRequest.grievance_id.in_(gids))
+            .order_by(InfoRequest.id.desc())
+            .limit(30)
+            .all()
+        )
+        for req in info_reqs:
+            t = by_gid.get(req.grievance_id)
+            notifications.append({
+                "id": f"inforeq-{req.id}",
+                "kind": "INFO_REQUEST",
+                "grievance_id": req.grievance_id,
+                "category": t.category if t else None,
+                "status": req.status,
+                "request_type": req.type,
+                "title": f"Officer requested {req.type}",
+                "message": req.note,
+                "timestamp": req.created_at,
+                "is_unread": req.status == "OPEN",
+            })
+
+        hist_rows = (
+            db.query(ComplaintStatusHistory)
+            .filter(
+                ComplaintStatusHistory.grievance_id.in_(gids),
+                ComplaintStatusHistory.is_public.is_(True),
+                ComplaintStatusHistory.updated_by_role != "CITIZEN",
+            )
+            .order_by(ComplaintStatusHistory.id.desc())
+            .limit(20)
+            .all()
+        )
+        for h in hist_rows:
+            t = by_gid.get(h.grievance_id)
+            notifications.append({
+                "id": f"hist-{h.id}",
+                "kind": "STATUS_UPDATE",
+                "grievance_id": h.grievance_id,
+                "category": t.category if t else None,
+                "status": h.new_status,
+                "request_type": None,
+                "title": h.stage_name or f"Status: {h.new_status}",
+                "message": h.description,
+                "timestamp": h.timestamp,
+                "is_unread": False,
+            })
+
+        notifications.sort(key=lambda item: str(item.get("timestamp") or ""), reverse=True)
+        unread_count = sum(1 for item in notifications if item.get("is_unread"))
+        return {"unread_count": unread_count, "notifications": notifications[:40]}
+
+    # Officer / Admin notifications: recent citizen answers, edits, and reopen/resubmit actions
+    ticket_query = db.query(LiveGrievance)
+    if current_user.role == "officer":
+        if not current_user.department_id:
+            return {"unread_count": 0, "notifications": []}
+        ticket_query = ticket_query.filter(LiveGrievance.department_id == current_user.department_id)
+    dept_tickets = ticket_query.all()
+    by_gid = {t.grievance_id: t for t in dept_tickets}
+    gids = list(by_gid.keys())
+    if not gids:
+        return {"unread_count": 0, "notifications": []}
+
+    logs = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.grievance_id.in_(gids),
+            AuditLog.tool_action.in_(_CITIZEN_UPDATE_ACTIONS),
+        )
+        .order_by(AuditLog.log_id.desc())
+        .limit(40)
+        .all()
+    )
+    items = []
+    for log in logs:
+        t = by_gid.get(log.grievance_id)
+        items.append({
+            "id": f"audit-{log.log_id}",
+            "kind": "CITIZEN_UPDATE",
+            "action": log.tool_action,
+            "grievance_id": log.grievance_id,
+            "category": t.category if t else None,
+            "status": t.status if t else None,
+            "department_id": t.department_id if t else None,
+            "title": (
+                "Citizen edited complaint report"
+                if log.tool_action == "CITIZEN_REPORT_EDITED"
+                else "Citizen responded to information request"
+                if log.tool_action in ("INFO_REQUEST_ANSWERED", "INFO_REQUEST_DECLINED")
+                else "Citizen updated grievance"
+            ),
+            "message": log.reasoning,
+            "timestamp": log.timestamp,
+            "is_unread": True,
+        })
+    return {"unread_count": len(items), "notifications": items}
 
 
 @app.post("/api/grievances/{grievance_id}/release-spam", response_model=GrievanceOut)
@@ -2683,6 +3192,8 @@ def release_flagged_spam(
         db.commit()
     except Exception:
         db.rollback()
+    _attach_open_info_request_counts(db, [ticket])
+    _attach_other_reporters_counts(db, [ticket], current_user)
     return ticket
 
 
@@ -2909,7 +3420,31 @@ def respond_to_info_request(
             reasoning=f"Citizen declined {info_req.type} request (#{info_req.id}); ticket remains open with unchanged priority/SLA.",
             confidence=None,
         )
+        try:
+            db.add(ComplaintStatusHistory(
+                grievance_id=grievance_id,
+                previous_status=ticket.status,
+                new_status=ticket.status,
+                stage_name="Citizen Declined Information Request",
+                description=f"Citizen declined {info_req.type} request (#{info_req.id}).",
+                updated_by=current_user.name or "Citizen",
+                updated_by_role="CITIZEN",
+                department_id=ticket.department_id,
+                timestamp=now_str,
+                is_public=True,
+            ))
+            db.commit()
+        except Exception:
+            db.rollback()
+        _notify_department_officer(
+            db,
+            ticket,
+            subject=f"Citizen Declined Info Request on {grievance_id}",
+            body=f"Citizen declined {info_req.type} request (#{info_req.id}).",
+        )
         _attach_open_info_request_counts(db, [ticket])
+        _attach_other_reporters_counts(db, [ticket], current_user)
+        _attach_citizen_update_hints(db, [ticket])
         return {
             "info_request": InfoRequestOut.model_validate(info_req).model_dump(),
             "ticket": GrievanceOut.model_validate(ticket).model_dump(),
@@ -2927,7 +3462,14 @@ def respond_to_info_request(
         if not payload.photo_url:
             raise HTTPException(status_code=400, detail="Photo upload is required for PHOTO information request.")
         _validate_photo_size_or_400(payload.photo_url)
-        ticket.photo_url = payload.photo_url
+        from storage import store_photo_url
+        ticket.photo_url = store_photo_url(
+            payload.photo_url,
+            grievance_id=grievance_id,
+            sensitive=is_protected,
+            strip_exif=is_protected,
+            scope="info_request",
+        )
         answer_summary = "Attached photo evidence"
     elif info_req.type == "GPS":
         if payload.gps_latitude is None or payload.gps_longitude is None:
@@ -3059,8 +3601,32 @@ def respond_to_info_request(
         reasoning=f"Re-ran credibility/evidence check after {info_req.type} answer: verdict={evidence_data.get('verdict')}, score={evidence_data.get('score')}.",
         confidence=ticket.ai_confidence,
     )
+    try:
+        db.add(ComplaintStatusHistory(
+            grievance_id=grievance_id,
+            previous_status=ticket.status,
+            new_status=ticket.status,
+            stage_name="Citizen Provided Requested Information",
+            description=f"Citizen responded to {info_req.type} request: {answer_summary}",
+            updated_by=current_user.name or "Citizen",
+            updated_by_role="CITIZEN",
+            department_id=ticket.department_id,
+            timestamp=now_str,
+            is_public=True,
+        ))
+        db.commit()
+    except Exception:
+        db.rollback()
+    _notify_department_officer(
+        db,
+        ticket,
+        subject=f"Citizen Answered Info Request on {grievance_id}",
+        body=f"Citizen answered {info_req.type} request: {answer_summary}",
+    )
 
     _attach_open_info_request_counts(db, [ticket])
+    _attach_other_reporters_counts(db, [ticket], current_user)
+    _attach_citizen_update_hints(db, [ticket])
     return {
         "info_request": InfoRequestOut.model_validate(info_req).model_dump(),
         "ticket": GrievanceOut.model_validate(ticket).model_dump(),
@@ -3592,6 +4158,164 @@ def login(
         tool_action="AUTH_LOGIN_SUCCESS",
         policy_rule="DB_USER_TOKEN_AUTH",
         reasoning=f"{user_row.role} {user_row.user_id} signed in.",
+        confidence=None,
+    )
+    return AuthSessionOut(token=token, user=AuthUserOut(**principal.model_dump()))
+
+
+def _hash_otp_code(phone_norm: str, otp: str) -> str:
+    return hashlib.sha256(f"{phone_norm}:{otp.strip()}".encode("utf-8")).hexdigest()
+
+
+@app.post("/api/auth/citizen/otp/request")
+def request_citizen_otp(payload: CitizenOTPRequest, db: Session = Depends(get_db)):
+    """Generates a 6-digit single-use OTP challenge for citizen phone sign-in (5-minute TTL)."""
+    digits = re.sub(r"\D", "", str(payload.phone or ""))
+    if len(digits) < 8:
+        raise HTTPException(status_code=400, detail="Valid phone number (at least 8 digits) is required.")
+    phone_norm = normalize_contact(payload.phone)
+
+    existing_non_cit = db.query(User).filter(
+        (User.phone == phone_norm) | (User.username == phone_norm),
+        User.role != "citizen",
+    ).first()
+    if existing_non_cit:
+        raise HTTPException(status_code=403, detail="OTP login is available exclusively for citizen accounts.")
+
+    db.query(CitizenOTP).filter(
+        CitizenOTP.phone == phone_norm,
+        CitizenOTP.consumed.is_(False),
+    ).update({"consumed": True}, synchronize_session=False)
+
+    otp_code = f"{secrets.randbelow(900000) + 100000}"
+    now_dt = datetime.now()
+    expires_dt = now_dt + timedelta(minutes=5)
+    challenge = CitizenOTP(
+        phone=phone_norm,
+        otp_hash=_hash_otp_code(phone_norm, otp_code),
+        attempts=0,
+        expires_at=expires_dt.strftime("%Y-%m-%d %H:%M:%S"),
+        consumed=False,
+        created_at=now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+    )
+    db.add(challenge)
+    db.commit()
+
+    print(f"[CitizenOTP] Demo verification code generated for phone ending ****{phone_norm[-4:]}")
+    AuditLogger.log(
+        db=db,
+        actor="CITIZEN",
+        grievance_id=None,
+        tool_action="AUTH_OTP_REQUESTED",
+        policy_rule="CITIZEN_PHONE_OTP_CHALLENGE",
+        reasoning=f"Generated 5-minute OTP challenge for citizen phone ****{phone_norm[-4:]}.",
+        confidence=None,
+    )
+
+    resp: Dict[str, Any] = {
+        "status": "otp_sent",
+        "phone": phone_norm,
+        "expires_in_seconds": 300,
+        "message": "6-digit verification OTP sent to your mobile number (demo mode).",
+    }
+    if os.getenv("EXPOSE_DEMO_OTP", "true").strip().lower() != "false":
+        resp["demo_otp"] = otp_code
+    return resp
+
+
+@app.post("/api/auth/citizen/otp/verify", response_model=AuthSessionOut)
+def verify_citizen_otp(
+    payload: CitizenOTPVerifyRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Verifies a citizen phone OTP challenge and issues a citizen session token."""
+    digits = re.sub(r"\D", "", str(payload.phone or ""))
+    if len(digits) < 8:
+        raise HTTPException(status_code=400, detail="Valid phone number (at least 8 digits) is required.")
+    phone_norm = normalize_contact(payload.phone)
+    otp_input = re.sub(r"\D", "", str(payload.otp or ""))
+    if len(otp_input) != 6:
+        raise HTTPException(status_code=400, detail="Please enter the 6-digit OTP code.")
+
+    challenge = (
+        db.query(CitizenOTP)
+        .filter(CitizenOTP.phone == phone_norm, CitizenOTP.consumed.is_(False))
+        .order_by(CitizenOTP.id.desc())
+        .first()
+    )
+    if not challenge:
+        raise HTTPException(status_code=401, detail="No active OTP challenge found. Request a new code.")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if challenge.expires_at < now_str:
+        challenge.consumed = True
+        db.commit()
+        raise HTTPException(status_code=401, detail="OTP has expired. Please request a new code.")
+
+    if (challenge.attempts or 0) >= 5:
+        challenge.consumed = True
+        db.commit()
+        raise HTTPException(status_code=429, detail="Too many incorrect OTP attempts. Request a new code.")
+
+    expected_hash = _hash_otp_code(phone_norm, otp_input)
+    if not hmac.compare_digest(challenge.otp_hash, expected_hash):
+        challenge.attempts = (challenge.attempts or 0) + 1
+        if challenge.attempts >= 5:
+            challenge.consumed = True
+        db.commit()
+        raise HTTPException(status_code=401, detail="Invalid OTP code.")
+
+    challenge.consumed = True
+    db.commit()
+
+    candidates = contact_lookup_candidates(phone_norm)
+    user_row = db.query(User).filter(
+        (User.phone.in_(candidates)) | (User.username.in_(candidates))
+    ).first()
+    if user_row:
+        if user_row.role != "citizen":
+            raise HTTPException(status_code=403, detail="OTP login is restricted to citizen accounts.")
+        if not user_row.is_active:
+            raise HTTPException(status_code=403, detail="Account has been disabled by administrator.")
+    else:
+        display_name = (payload.name or "").strip()
+        if len(display_name) < 2:
+            display_name = f"Citizen ({phone_norm[-4:]})"
+        uid = f"USR-CIT-{uuid.uuid4().hex[:8].upper()}"
+        user_row = User(
+            user_id=uid,
+            role="citizen",
+            name=display_name,
+            phone=phone_norm,
+            username=phone_norm,
+            department_id=None,
+            password_hash=hash_password(secrets.token_urlsafe(16)),
+            is_active=True,
+            created_by="OTP_SELF_SIGNUP",
+            created_at=now_str,
+        )
+        db.add(user_row)
+        db.commit()
+        db.refresh(user_row)
+
+    clear_login_failures(db, phone_norm, request)
+    principal = AuthPrincipal(
+        user_id=user_row.user_id,
+        role="citizen",
+        name=user_row.name,
+        username=user_row.username,
+        phone=user_row.phone,
+        department_id=None,
+    )
+    token = create_auth_session(db, principal)
+    AuditLogger.log(
+        db=db,
+        actor="CITIZEN",
+        grievance_id=None,
+        tool_action="AUTH_OTP_LOGIN_SUCCESS",
+        policy_rule="CITIZEN_PHONE_OTP_VERIFIED",
+        reasoning=f"Citizen {user_row.user_id} signed in via phone OTP.",
         confidence=None,
     )
     return AuthSessionOut(token=token, user=AuthUserOut(**principal.model_dump()))

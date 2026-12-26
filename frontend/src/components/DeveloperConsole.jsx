@@ -7,17 +7,21 @@ import {
   fetchDevSystemHealth, fetchAuditLogs, fetchLiveGrievances,
   expireTicketSla, resetDevDatabase
 } from '../api';
+import { useUi } from '../context/UiContext';
 
 export default function DeveloperConsole() {
+  const { notify, confirmAction, t } = useUi();
   const [health, setHealth] = useState(null);
   const [logs, setLogs] = useState([]);
   const [tickets, setTickets] = useState([]);
   const [expireId, setExpireId] = useState('');
   const [msg, setMsg] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
 
   const loadData = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const [h, l, t] = await Promise.all([
         fetchDevSystemHealth(),
@@ -28,7 +32,9 @@ export default function DeveloperConsole() {
       setLogs(l || []);
       setTickets(t || []);
     } catch (err) {
-      setMsg(err.message || 'Failed to load developer telemetry.');
+      const m = err.message || 'Failed to load developer telemetry.';
+      setLoadError(m);
+      setMsg(m);
     } finally {
       setLoading(false);
     }
@@ -43,37 +49,45 @@ export default function DeveloperConsole() {
     setMsg('');
     try {
       const updated = await expireTicketSla(expireId.trim());
-      setMsg(`SLA moved into the past for ${updated.grievance_id} (due: ${updated.sla_due_date}).`);
+      const m = `SLA moved into the past for ${updated.grievance_id} (due: ${updated.sla_due_date}).`;
+      setMsg(m);
+      notify({ type: 'success', message: m });
       await loadData();
     } catch (err) {
-      setMsg(err.message || 'Failed to expire SLA.');
+      notify({ type: 'error', message: err.message || 'Failed to expire SLA.' });
     }
   };
 
   const handleResetDb = async () => {
-    if (!window.confirm('Reset live grievances, reminders, notifications, webhooks, and audit logs? User accounts stay intact.')) {
-      return;
-    }
+    const res = await confirmAction({
+      title: 'Reset Live Database',
+      message: 'Reset live grievances, reminders, notifications, webhooks, and audit logs? User accounts stay intact.',
+      confirmLabel: 'Reset Live Database',
+      tone: 'danger',
+    });
+    if (!res?.confirmed) return;
     setMsg('');
     try {
-      const res = await resetDevDatabase();
-      setMsg(`Database reset complete: cleared ${res.deleted?.live_grievances || 0} live ticket(s).`);
+      const resData = await resetDevDatabase();
+      const m = `Database reset complete: cleared ${resData.deleted?.live_grievances || 0} live ticket(s).`;
+      setMsg(m);
+      notify({ type: 'success', message: m });
       await loadData();
     } catch (err) {
-      setMsg(err.message || 'Failed to reset database.');
+      notify({ type: 'error', message: err.message || 'Failed to reset database.' });
     }
   };
 
   return (
     <div className="space-y-6">
       {/* Banner */}
-      <div className="bg-slate-900 rounded-2xl p-6 text-white shadow-md border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="bg-slate-900 rounded-2xl p-5 sm:p-6 text-white shadow-md border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1">
             <Terminal size={16} />
             <span>Developer Diagnostics & Demo Controls</span>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">System Health, Logs & Demo Tools</h1>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{t('devConsoleTitle')}</h1>
           <p className="text-xs text-slate-300 mt-1">
             Protected citizen grievances remain strictly masked in developer views.
           </p>
@@ -81,9 +95,9 @@ export default function DeveloperConsole() {
         <button
           type="button"
           onClick={loadData}
-          className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+          className="min-h-[44px] flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
         >
-          <RefreshCw size={14} /> Refresh
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {t('refresh')}
         </button>
       </div>
 
@@ -93,12 +107,26 @@ export default function DeveloperConsole() {
         </div>
       )}
 
-      {/* Health Cards */}
-      {!loading && health && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-2 text-xs shadow-xs">
+      {loadError ? (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-6 text-center space-y-3 text-xs text-rose-900">
+          <p className="font-bold text-sm">{loadError}</p>
+          <button
+            type="button"
+            onClick={loadData}
+            className="min-h-[44px] px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white font-bold rounded-lg cursor-pointer"
+          >
+            Retry Telemetry
+          </button>
+        </div>
+      ) : loading ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-xs text-slate-500">
+          <RefreshCw size={16} className="animate-spin inline mr-2 text-blue-700" /> Loading telemetry...
+        </div>
+      ) : health && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-2 text-xs shadow-xs min-w-0">
             <div className="font-bold text-slate-900 flex items-center gap-2 border-b border-slate-200 pb-2">
-              <Activity size={15} className="text-emerald-600" /> Runtime Status
+              <Activity size={15} className="text-emerald-600" /> {t('runtimeStatus')}
             </div>
             <div>Status: <strong className="text-emerald-700 uppercase">{health.status}</strong></div>
             <div>Gemini Key Configured: <strong>{String(health.flags?.gemini_api_configured)}</strong></div>
@@ -106,9 +134,9 @@ export default function DeveloperConsole() {
             <div>Embedder Mode: <strong>{health.rag?.embedder_mode} ({health.flags?.incident_embedder})</strong></div>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-2 text-xs shadow-xs">
+          <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-2 text-xs shadow-xs min-w-0">
             <div className="font-bold text-slate-900 flex items-center gap-2 border-b border-slate-200 pb-2">
-              <Database size={15} className="text-blue-600" /> SQLite & Vector Counts
+              <Database size={15} className="text-blue-600" /> {t('sqliteVectorCounts')}
             </div>
             <div>Categories / Depts: <strong>{health.counts?.categories} / {health.counts?.departments}</strong></div>
             <div>History Rows / Chroma Vectors: <strong>{health.counts?.grievance_history} / {health.rag?.indexed_vectors}</strong></div>
@@ -116,32 +144,33 @@ export default function DeveloperConsole() {
             <div>Users / Active Sessions: <strong>{health.counts?.users} / {health.counts?.active_sessions}</strong></div>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-3 text-xs shadow-xs">
+          <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-3 text-xs shadow-xs min-w-0">
             <div className="font-bold text-slate-900 flex items-center gap-2 border-b border-slate-200 pb-2">
-              <Shield size={15} className="text-amber-600" /> Demo Tools
+              <Shield size={15} className="text-amber-600" /> {t('demoTools')}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2 min-w-0">
               <input
                 type="text"
+                aria-label="Ticket ID for SLA expiration"
                 value={expireId}
                 onChange={(e) => setExpireId(e.target.value)}
                 placeholder="GRV-LIVE-0001"
-                className="flex-1 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs uppercase"
+                className="min-w-0 flex-1 min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg text-xs uppercase"
               />
               <button
                 type="button"
                 onClick={handleExpireSla}
-                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg flex items-center gap-1 cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg flex items-center justify-center gap-1 cursor-pointer flex-shrink-0"
               >
-                <Clock size={12} /> Expire SLA
+                <Clock size={12} /> {t('expireSla')}
               </button>
             </div>
             <button
               type="button"
               onClick={handleResetDb}
-              className="w-full py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full min-h-[44px] py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Trash2 size={13} /> Reset Live Database
+              <Trash2 size={13} /> {t('resetLiveDb')}
             </button>
           </div>
         </div>
@@ -151,37 +180,61 @@ export default function DeveloperConsole() {
       <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-3 shadow-xs">
         <div className="flex items-center justify-between border-b border-slate-200 pb-2">
           <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-            <Lock size={14} className="text-amber-700" /> Live Tickets (Protected Citizens Masked)
+            <Lock size={14} className="text-amber-700" /> {t('liveTicketsMasked')}
           </h3>
           <span className="text-xs text-slate-500">{tickets.length} ticket(s)</span>
         </div>
-        <div className="overflow-x-auto max-h-64 overflow-y-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-100 text-slate-700 uppercase text-[10px]">
-              <tr>
-                <th className="px-3 py-2">ID</th>
-                <th className="px-3 py-2">Citizen (Masked if Sensitive)</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2">Stars</th>
-                <th className="px-3 py-2">SLA Due</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
+
+        {tickets.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-500">No live tickets in database.</div>
+        ) : (
+          <>
+            <div className="hidden md:block overflow-x-auto max-h-64 overflow-y-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-100 text-slate-700 uppercase text-[10px]">
+                  <tr>
+                    <th className="px-3 py-2">ID</th>
+                    <th className="px-3 py-2">Citizen (Masked if Sensitive)</th>
+                    <th className="px-3 py-2">Status</th>
+                    <th className="px-3 py-2">Stars</th>
+                    <th className="px-3 py-2">SLA Due</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {tickets.map((t) => (
+                    <tr key={t.grievance_id}>
+                      <td className="px-3 py-2 font-mono font-bold">{t.grievance_id}</td>
+                      <td className="px-3 py-2">
+                        <span className="font-semibold">{t.citizen_name}</span>
+                        {t.sensitive && <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">PROTECTED</span>}
+                      </td>
+                      <td className="px-3 py-2">{t.status}</td>
+                      <td className="px-3 py-2">{t.stars || 1}/5</td>
+                      <td className="px-3 py-2">{t.sla_due_date}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="md:hidden divide-y divide-slate-200 max-h-72 overflow-y-auto">
               {tickets.map((t) => (
-                <tr key={t.grievance_id}>
-                  <td className="px-3 py-2 font-mono font-bold">{t.grievance_id}</td>
-                  <td className="px-3 py-2">
-                    <span className="font-semibold">{t.citizen_name}</span>
-                    {t.sensitive && <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">PROTECTED</span>}
-                  </td>
-                  <td className="px-3 py-2">{t.status}</td>
-                  <td className="px-3 py-2">{t.stars || 1}/5</td>
-                  <td className="px-3 py-2">{t.sla_due_date}</td>
-                </tr>
+                <div key={t.grievance_id} className="py-3 space-y-1 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-slate-900">{t.grievance_id}</span>
+                    {t.sensitive && <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">PROTECTED</span>}
+                  </div>
+                  <div className="font-semibold text-slate-800">{t.citizen_name}</div>
+                  <div className="text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
+                    <span>{t.status}</span>
+                    <span>Stars: {t.stars || 1}/5</span>
+                    <span>Due: {t.sla_due_date || 'N/A'}</span>
+                  </div>
+                </div>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* System Audit Logs */}

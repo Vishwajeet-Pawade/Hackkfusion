@@ -4,8 +4,73 @@ import {
   UserCheck, Building2, FileText, Plus, RefreshCw, Eye, MessageSquare, AlertCircle
 } from 'lucide-react';
 import { fetchComplaintTimeline, addTimelineMilestone } from '../api';
+import { useUi } from '../context/UiContext';
 
-export default function ComplaintTimeline({ grievanceId, role = 'citizen', onMilestoneAdded }) {
+const PROGRESS_STAGES = [
+  { key: 'filed', label: 'Filed' },
+  { key: 'triaged', label: 'Triaged' },
+  { key: 'assigned', label: 'Assigned' },
+  { key: 'work_done', label: 'Work Done' },
+  { key: 'confirmed', label: 'Confirmed' },
+];
+
+function computeStageIndex(timeline = [], currentStatus = '') {
+  if (!Array.isArray(timeline) || timeline.length === 0) {
+    const cs = (currentStatus || '').toLowerCase();
+    if (cs === 'resolved' || cs === 'closed') return 4;
+    if (cs.includes('awaiting') || cs === 'proposed resolved' || cs === 'auto_resolved') return 3;
+    if (cs === 'assigned' || cs === 'in progress') return 2;
+    return 0;
+  }
+
+  const latestStatus = (currentStatus || timeline[timeline.length - 1]?.new_status || '').toLowerCase();
+  let stageIdx = 0;
+
+  for (const ev of timeline) {
+    const st = (ev?.new_status || '').toLowerCase();
+    const name = (ev?.stage_name || '').toLowerCase();
+    if (name.includes('triage') || name.includes('review') || st.includes('review')) {
+      stageIdx = Math.max(stageIdx, 1);
+    }
+    if (
+      st === 'assigned' ||
+      st === 'in progress' ||
+      name.includes('allocat') ||
+      name.includes('inspection') ||
+      name.includes('work order') ||
+      name.includes('repair')
+    ) {
+      stageIdx = Math.max(stageIdx, 2);
+    }
+    if (
+      st.includes('awaiting') ||
+      st === 'proposed resolved' ||
+      st === 'auto_resolved' ||
+      name.includes('resolution proposed')
+    ) {
+      stageIdx = Math.max(stageIdx, 3);
+    }
+    if (st === 'resolved' || st === 'closed') {
+      stageIdx = 4;
+    }
+  }
+
+  if (latestStatus === 'resolved' || latestStatus === 'closed') return 4;
+  if (latestStatus.includes('awaiting') || latestStatus === 'proposed resolved' || latestStatus === 'auto_resolved') {
+    return Math.max(stageIdx, 3);
+  }
+  if (latestStatus.includes('dispute') || latestStatus.includes('reopen')) {
+    return 2;
+  }
+  if (timeline.length >= 2 && stageIdx < 1) {
+    return 1;
+  }
+  return stageIdx;
+}
+
+export default function ComplaintTimeline({ grievanceId, role = 'citizen', variant = 'citizen', currentStatus = '', onMilestoneAdded }) {
+  const isOfficerVariant = variant === 'officer';
+  const { notify } = useUi();
   const [timeline, setTimeline] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -57,9 +122,10 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', onMil
       setRemarks('');
       setShowAddForm(false);
       await loadTimeline();
+      notify({ type: 'success', message: 'Timeline milestone recorded.' });
       if (onMilestoneAdded) onMilestoneAdded();
     } catch (err) {
-      alert(`Error logging milestone: ${err.message}`);
+      notify({ type: 'error', message: `Error logging milestone: ${err.message}` });
     } finally {
       setSubmitting(false);
     }
@@ -102,7 +168,7 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', onMil
 
   if (loading) {
     return (
-      <div className="py-8 flex items-center justify-center space-x-2 text-slate-500 text-xs">
+      <div className="py-8 flex items-center justify-center space-x-2 text-slate-600 text-sm">
         <RefreshCw className="w-4 h-4 animate-spin text-blue-700" />
         <span>Loading complaint lifecycle milestones...</span>
       </div>
@@ -121,14 +187,14 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', onMil
   return (
     <div className="space-y-4">
       {/* Header bar */}
-      <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-        <div className="flex items-center space-x-2">
-          <Clock className="w-4 h-4 text-blue-900" />
-          <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-            Complaint lifecycle timeline
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
+        <div className="flex items-center gap-2">
+          <Clock className={`w-4 h-4 ${isOfficerVariant ? 'text-blue-700' : 'text-blue-900'}`} />
+          <h4 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+            Complaint Timeline
           </h4>
-          <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 font-bold font-mono">
-            {timeline.length} {timeline.length === 1 ? 'Milestone' : 'Milestones'}
+          <span className={`text-xs px-2 py-0.5 rounded font-bold font-mono ${isOfficerVariant ? 'bg-slate-100 text-slate-800 border border-slate-300' : 'bg-slate-200 text-slate-800'}`}>
+            {timeline.length}
           </span>
         </div>
         
@@ -136,13 +202,69 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', onMil
           <button
             type="button"
             onClick={() => setShowAddForm(!showAddForm)}
-            className="flex items-center space-x-1 px-2.5 py-1 bg-blue-900 hover:bg-blue-800 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer"
+            className={`min-h-[44px] flex items-center space-x-1.5 px-3.5 py-2 text-white text-xs font-semibold transition cursor-pointer ${
+              isOfficerVariant ? 'bg-slate-900 hover:bg-slate-800 rounded-md' : 'bg-blue-900 hover:bg-blue-800 rounded-xl shadow-xs'
+            }`}
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-4 h-4" />
             <span>{showAddForm ? 'Cancel Entry' : 'Log Milestone'}</span>
           </button>
         )}
       </div>
+
+      {/* 5-Stage Horizontal Progress Stepper (Plain-language citizen labels) */}
+      {(() => {
+        const activeIdx = computeStageIndex(timeline, currentStatus);
+        const isConfirmed = activeIdx === 4;
+        const plainLabels = isOfficerVariant
+          ? ['Filed', 'Triaged', 'In Progress', 'Work Done', 'Closed']
+          : ['Received', 'Triaged', 'Being Worked On', 'Fixed - Confirm', 'Confirmed'];
+        return (
+          <div className={`bg-slate-50 border border-slate-200 px-2.5 sm:px-4 py-3.5 ${isOfficerVariant ? 'rounded-md' : 'rounded-xl'}`}>
+            <div className="flex items-center justify-between">
+              {PROGRESS_STAGES.map((stage, idx) => {
+                const done = isConfirmed ? true : idx < activeIdx;
+                const current = !isConfirmed && idx === activeIdx;
+                return (
+                  <React.Fragment key={stage.key}>
+                    <div className="flex flex-col items-center text-center min-w-[52px] sm:min-w-[74px] flex-shrink-0">
+                      <div
+                        className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold border-2 transition ${
+                          done
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : current
+                              ? 'bg-blue-800 border-blue-800 text-white ring-4 ring-blue-100'
+                              : 'bg-white border-slate-300 text-slate-500'
+                        }`}
+                      >
+                        {done ? <CheckCircle2 size={14} /> : idx + 1}
+                      </div>
+                      <span
+                        className={`mt-1.5 text-xs leading-tight ${
+                          done
+                            ? 'font-bold text-emerald-900'
+                            : current
+                              ? 'font-bold text-blue-900'
+                              : 'font-medium text-slate-600'
+                        }`}
+                      >
+                        {plainLabels[idx] || stage.label}
+                      </span>
+                    </div>
+                    {idx < PROGRESS_STAGES.length - 1 && (
+                      <div
+                        className={`h-0.5 flex-1 mx-0.5 sm:mx-1.5 -mt-5 rounded ${
+                          idx < activeIdx ? 'bg-emerald-500' : 'bg-slate-300'
+                        }`}
+                      />
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Officer Manual Add Milestone Form */}
       {role === 'officer' && showAddForm && (
@@ -254,10 +376,10 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', onMil
                 </div>
 
                 {/* Event Card */}
-                <div className={`p-3.5 rounded-xl border transition-all ${
+                <div className={`p-3.5 border transition-all ${isOfficerVariant ? 'rounded-md' : 'rounded-xl'} ${
                   isLast 
-                    ? 'bg-white border-blue-300 shadow-md ring-1 ring-blue-100' 
-                    : 'bg-white/80 border-slate-200 hover:border-slate-300'
+                    ? (isOfficerVariant ? 'bg-white border-blue-300 shadow-2xs ring-1 ring-blue-100' : 'bg-white border-blue-300 shadow-md ring-1 ring-blue-100')
+                    : 'bg-white border-slate-200 hover:border-slate-300'
                 }`}>
                   <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
                     <div className="flex items-center gap-2">

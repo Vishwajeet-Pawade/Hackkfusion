@@ -198,7 +198,8 @@ def authenticate_env_role(identifier: str, password: str) -> Optional[AuthPrinci
 
     admin_user = _clean_env("ADMIN_USERNAME")
     admin_hash = _clean_env("ADMIN_PASSWORD_HASH")
-    if admin_user and hmac.compare_digest(ident.lower(), admin_user.lower()) and verify_password(password, admin_hash):
+    ident_bytes = ident.lower().encode("utf-8")
+    if admin_user and hmac.compare_digest(ident_bytes, admin_user.lower().encode("utf-8")) and verify_password(password, admin_hash):
         return AuthPrincipal(
             user_id="ENV-ADMIN",
             role="admin",
@@ -208,7 +209,7 @@ def authenticate_env_role(identifier: str, password: str) -> Optional[AuthPrinci
 
     dev_user = _clean_env("DEV_USERNAME")
     dev_hash = _clean_env("DEV_PASSWORD_HASH")
-    if dev_user and hmac.compare_digest(ident.lower(), dev_user.lower()) and verify_password(password, dev_hash):
+    if dev_user and hmac.compare_digest(ident_bytes, dev_user.lower().encode("utf-8")) and verify_password(password, dev_hash):
         return AuthPrincipal(
             user_id="ENV-DEV",
             role="developer",
@@ -365,7 +366,7 @@ def require_roles_or_mcp_service(
         mcp_token = os.getenv("MCP_SERVICE_TOKEN", "").strip()
         if mcp_token and authorization and authorization.lower().startswith("bearer "):
             raw_token = authorization.split(" ", 1)[1].strip()
-            if raw_token and hmac.compare_digest(raw_token, mcp_token):
+            if raw_token and hmac.compare_digest(raw_token.encode("utf-8"), mcp_token.encode("utf-8")):
                 return AuthPrincipal(
                     user_id="MCP-SERVICE",
                     role="mcp_service",

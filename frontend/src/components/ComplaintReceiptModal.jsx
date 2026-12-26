@@ -4,8 +4,10 @@ import {
   Building2, MapPin, Calendar, Clock, AlertCircle, RefreshCw, ExternalLink
 } from 'lucide-react';
 import { fetchComplaintReceipt, downloadComplaintReceiptPdf } from '../api';
+import { useUi } from '../context/UiContext';
 
 export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) {
+  const { notify } = useUi();
   const [receipt, setReceipt] = useState(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
@@ -40,8 +42,9 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
     setDownloading(true);
     try {
       await downloadComplaintReceiptPdf(grievanceId);
+      notify({ type: 'success', message: `Receipt PDF downloaded for ${grievanceId}.` });
     } catch (err) {
-      alert(`Download failed: ${err.message}`);
+      notify({ type: 'error', message: `Download failed: ${err.message}` });
     } finally {
       setDownloading(false);
     }
@@ -241,7 +244,7 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
             <button
               type="button"
               onClick={handleCopyLink}
-              className="flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 hover:bg-white text-slate-700 rounded-lg text-xs font-bold transition cursor-pointer"
+              className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-slate-300 hover:bg-white text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer"
             >
               {copied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
               <span>{copied ? 'Link Copied!' : 'Copy Link'}</span>
@@ -250,7 +253,7 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
             <button
               type="button"
               onClick={handlePrint}
-              className="flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 hover:bg-white text-slate-700 rounded-lg text-xs font-bold transition cursor-pointer"
+              className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-slate-300 hover:bg-white text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer"
             >
               <Printer size={14} />
               <span>Print</span>
@@ -262,7 +265,7 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
               type="button"
               onClick={handleDownloadPdf}
               disabled={downloading || !receipt}
-              className="flex items-center gap-1.5 px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-lg text-xs font-bold transition shadow-xs disabled:bg-slate-400 cursor-pointer"
+              className="min-h-[44px] flex items-center gap-1.5 px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold transition shadow-xs disabled:bg-slate-400 cursor-pointer"
             >
               {downloading ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
               <span>{downloading ? 'Downloading PDF...' : 'Download Official PDF'}</span>
@@ -271,7 +274,7 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg text-xs font-bold transition cursor-pointer"
+              className="min-h-[44px] px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-900 rounded-xl text-xs font-bold transition cursor-pointer"
             >
               Close
             </button>

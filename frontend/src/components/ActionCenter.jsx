@@ -4,26 +4,34 @@ import {
   CheckCircle2, Lock, Send
 } from 'lucide-react';
 import { authHeaders } from '../api';
+import { SectionPanel, EmptyState, ErrorState, LoadingState } from './officer/OfficerUi';
 
 export default function ActionCenter({ apiBase = '/api/actions' }) {
   const [webhooks, setWebhooks] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [activeView, setActiveView] = useState('whatsapp'); // 'whatsapp' | 'email' | 'webhooks'
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [grievanceIdInput, setGrievanceIdInput] = useState('');
   const [actionMsg, setActionMsg] = useState('');
+  const [actionIsError, setActionIsError] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const [whRes, notifRes] = await Promise.all([
         fetch(`${apiBase}/webhooks`, { headers: authHeaders() }),
         fetch(`${apiBase}/notifications`, { headers: authHeaders() })
       ]);
-      if (whRes.ok) setWebhooks(await whRes.json());
-      if (notifRes.ok) setNotifications(await notifRes.json());
+      if (!whRes.ok || !notifRes.ok) {
+        throw new Error('Failed to load action logs from server.');
+      }
+      setWebhooks(await whRes.json());
+      setNotifications(await notifRes.json());
     } catch (err) {
       console.error('ActionCenter load error:', err);
+      setLoadError(err?.message || 'Unable to connect to Action Center logs.');
     } finally {
       setLoading(false);
     }
@@ -33,10 +41,12 @@ export default function ActionCenter({ apiBase = '/api/actions' }) {
     loadData();
   }, []);
 
-  const handleRunForTicket = async () => {
-    if (!grievanceIdInput.trim()) return;
+  const handleRunForTicket = async (e) => {
+    if (e) e.preventDefault();
+    if (!grievanceIdInput.trim() || loading) return;
     setLoading(true);
     setActionMsg('');
+    setActionIsError(false);
     try {
       const res = await fetch(`${apiBase}/execute/${grievanceIdInput.trim()}`, {
         method: 'POST',
@@ -44,9 +54,15 @@ export default function ActionCenter({ apiBase = '/api/actions' }) {
         body: JSON.stringify({ language: 'mr', force_webhook: true })
       });
       const data = await res.json();
-      setActionMsg(res.ok ? `Executed actions for ${data.grievance_id} (${data.assignment?.mode})` : data.detail);
+      if (!res.ok) {
+        setActionIsError(true);
+        setActionMsg(data?.detail || 'Execution failed for specified complaint ID.');
+      } else {
+        setActionMsg(`Executed actions for ${data.grievance_id} (${data.assignment?.mode}).`);
+      }
       await loadData();
-    } catch (err) {
+    } catch {
+      setActionIsError(true);
       setActionMsg('Failed to execute actions.');
     } finally {
       setLoading(false);
@@ -54,14 +70,22 @@ export default function ActionCenter({ apiBase = '/api/actions' }) {
   };
 
   const handleEscalateSla = async () => {
+    if (loading) return;
     setLoading(true);
     setActionMsg('');
+    setActionIsError(false);
     try {
       const res = await fetch(`${apiBase}/escalate-sla`, { method: 'POST', headers: authHeaders() });
       const data = await res.json();
-      setActionMsg(`SLA Escalation sweep complete: ${data.escalated_count} ticket(s) escalated.`);
+      if (!res.ok) {
+        setActionIsError(true);
+        setActionMsg(data?.detail || 'SLA escalation sweep failed.');
+      } else {
+        setActionMsg(`SLA Escalation sweep complete: ${data.escalated_count} ticket(s) escalated.`);
+      }
       await loadData();
-    } catch (err) {
+    } catch {
+      setActionIsError(true);
       setActionMsg('SLA escalation failed.');
     } finally {
       setLoading(false);
@@ -72,32 +96,24 @@ export default function ActionCenter({ apiBase = '/api/actions' }) {
   const emailList = notifications.filter((n) => n.channel === 'EMAIL');
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
-      {/* Header & Controls */}
-      <div className="p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <Zap className="w-4 h-4 text-emerald-600" />
-            <span>Autonomous Action & Notification Center</span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Live feed of departmental assignments, simulated WhatsApp/Email dispatches, and webhook payloads.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+    <SectionPanel
+      title="Autonomous Action & Notification Center"
+      subtitle="Audit of departmental assignments, simulated multilingual alerts, and webhook dispatch payloads"
+      icon={Zap}
+      headerRight={
+        <form onSubmit={handleRunForTicket} className="flex flex-wrap items-center gap-2">
           <input
             type="text"
+            aria-label="Complaint ID to dispatch"
             value={grievanceIdInput}
             onChange={(e) => setGrievanceIdInput(e.target.value)}
             placeholder="GRV-LIVE-0001"
-            className="px-3 py-1.5 text-xs font-mono border border-slate-200 bg-slate-50 focus:bg-white rounded-lg uppercase outline-none focus:ring-2 focus:ring-blue-500"
+            className="min-h-[44px] w-40 px-3 py-2 text-xs font-mono border border-slate-300 bg-slate-50 focus:bg-white rounded-md uppercase outline-none focus:ring-2 focus:ring-blue-700"
           />
           <button
-            type="button"
-            onClick={handleRunForTicket}
+            type="submit"
             disabled={loading || !grievanceIdInput.trim()}
-            className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition"
+            className="min-h-[44px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-semibold rounded-md inline-flex items-center gap-1.5 cursor-pointer transition"
           >
             <Send className="w-3.5 h-3.5" />
             <span>Execute Actions</span>
@@ -106,7 +122,7 @@ export default function ActionCenter({ apiBase = '/api/actions' }) {
             type="button"
             onClick={handleEscalateSla}
             disabled={loading}
-            className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer transition"
+            className="min-h-[44px] px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 cursor-pointer transition"
           >
             <AlertTriangle className="w-3.5 h-3.5" />
             <span>Escalate SLA</span>
@@ -114,122 +130,147 @@ export default function ActionCenter({ apiBase = '/api/actions' }) {
           <button
             type="button"
             onClick={loadData}
-            className="p-1.5 border border-slate-200 rounded-lg hover:bg-slate-50 text-slate-600 cursor-pointer"
-            title="Refresh"
+            aria-label="Refresh action logs"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center border border-slate-300 rounded-md hover:bg-slate-50 text-slate-800 cursor-pointer"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
-        </div>
-      </div>
-
-      <div className="p-5 space-y-4">
+        </form>
+      }
+    >
+      <div className="space-y-4">
         {actionMsg && (
-          <div className="px-3.5 py-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800 font-medium flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+          <div
+            role="status"
+            className={`px-4 py-3 border rounded-md text-xs font-semibold flex items-center gap-2 ${
+              actionIsError
+                ? 'bg-rose-50 border-rose-300 text-rose-900'
+                : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+            }`}
+          >
+            {actionIsError ? <AlertTriangle className="w-4 h-4 flex-shrink-0" /> : <CheckCircle2 className="w-4 h-4 flex-shrink-0" />}
             <span>{actionMsg}</span>
           </div>
         )}
 
         {/* Channel Switcher */}
-        <div className="flex flex-wrap gap-1.5 bg-slate-100 p-1 rounded-xl w-fit">
+        <div className="flex flex-wrap gap-1.5 bg-slate-100 p-1 rounded-md border border-slate-200 w-fit" role="tablist" aria-label="Notification channels">
           <button
             type="button"
+            role="tab"
+            aria-selected={activeView === 'whatsapp'}
             onClick={() => setActiveView('whatsapp')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
-              activeView === 'whatsapp' ? 'bg-white text-emerald-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+            className={`min-h-[40px] px-3.5 py-1.5 rounded text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
+              activeView === 'whatsapp' ? 'bg-white text-slate-950 shadow-2xs border border-slate-200' : 'text-slate-700 hover:text-slate-950'
             }`}
           >
-            <MessageCircle className="w-3.5 h-3.5" />
-            <span>WhatsApp ({whatsappList.length})</span>
+            <MessageCircle className="w-3.5 h-3.5 text-emerald-700" />
+            <span className="officer-tabular">WhatsApp ({whatsappList.length})</span>
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeView === 'email'}
             onClick={() => setActiveView('email')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
-              activeView === 'email' ? 'bg-white text-blue-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+            className={`min-h-[40px] px-3.5 py-1.5 rounded text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
+              activeView === 'email' ? 'bg-white text-slate-950 shadow-2xs border border-slate-200' : 'text-slate-700 hover:text-slate-950'
             }`}
           >
-            <Mail className="w-3.5 h-3.5" />
-            <span>Email Outbox ({emailList.length})</span>
+            <Mail className="w-3.5 h-3.5 text-blue-700" />
+            <span className="officer-tabular">Email Outbox ({emailList.length})</span>
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeView === 'webhooks'}
             onClick={() => setActiveView('webhooks')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
-              activeView === 'webhooks' ? 'bg-white text-amber-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+            className={`min-h-[40px] px-3.5 py-1.5 rounded text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition ${
+              activeView === 'webhooks' ? 'bg-white text-slate-950 shadow-2xs border border-slate-200' : 'text-slate-700 hover:text-slate-950'
             }`}
           >
-            <Webhook className="w-3.5 h-3.5" />
-            <span>Webhooks ({webhooks.length})</span>
+            <Webhook className="w-3.5 h-3.5 text-amber-700" />
+            <span className="officer-tabular">Webhooks ({webhooks.length})</span>
           </button>
         </div>
 
-        {/* Feed */}
-        {activeView === 'whatsapp' && (
-          <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
+        {loadError ? (
+          <ErrorState title="Action Center Unavailable" message={loadError} onRetry={loadData} />
+        ) : loading && notifications.length === 0 && webhooks.length === 0 ? (
+          <LoadingState message="Loading action center logs..." />
+        ) : activeView === 'whatsapp' ? (
+          <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
             {whatsappList.length === 0 ? (
-              <p className="text-xs text-slate-400 py-10 text-center">No WhatsApp dispatches logged yet.</p>
+              <EmptyState
+                title="No WhatsApp notifications logged"
+                description="Simulated WhatsApp alerts appear here when complaints are routed or updated."
+              />
             ) : (
               whatsappList.map((n) => (
-                <div key={n.notification_id} className="p-3.5 rounded-xl bg-emerald-50/40 border border-emerald-200/80 text-xs space-y-2">
+                <div key={n.notification_id} className="p-4 rounded-md bg-slate-50 border border-slate-200 text-xs space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono font-bold text-emerald-900 inline-flex items-center gap-1.5">
+                    <span className="font-mono font-bold text-slate-900 inline-flex items-center gap-2">
                       <span>{n.grievance_id}</span>
                       {n.recipient_address?.includes('MASKED') && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-sans text-[10px]">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-sans text-[11px] font-semibold">
                           <Lock className="w-3 h-3" /> PII Masked
                         </span>
                       )}
                     </span>
-                    <span className="text-slate-500 officer-tabular">{n.recipient_address} · {n.language.toUpperCase()} · {n.created_at}</span>
+                    <span className="text-slate-600 font-medium officer-tabular">
+                      {n.recipient_address} · {String(n.language || 'en').toUpperCase()} · {n.created_at}
+                    </span>
                   </div>
-                  <pre className="whitespace-pre-wrap font-sans text-slate-800 bg-white p-3 rounded-lg border border-emerald-100 leading-relaxed">
+                  <pre className="whitespace-pre-wrap font-sans text-sm text-slate-900 bg-white p-3 rounded border border-slate-200 leading-relaxed">
                     {n.message_body}
                   </pre>
                 </div>
               ))
             )}
           </div>
-        )}
-
-        {activeView === 'email' && (
-          <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
+        ) : activeView === 'email' ? (
+          <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
             {emailList.length === 0 ? (
-              <p className="text-xs text-slate-400 py-10 text-center">No emails logged yet.</p>
+              <EmptyState
+                title="No email alerts logged"
+                description="Departmental dispatch emails are recorded here when actions run."
+              />
             ) : (
               emailList.map((n) => (
-                <div key={n.notification_id} className="p-3.5 rounded-xl bg-blue-50/30 border border-blue-200/80 text-xs space-y-2">
+                <div key={n.notification_id} className="p-4 rounded-md bg-slate-50 border border-slate-200 text-xs space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-slate-900">{n.subject}</span>
-                    <span className="text-slate-500 officer-tabular">To: {n.recipient_address} · {n.created_at}</span>
+                    <span className="font-bold text-slate-900 text-sm">{n.subject}</span>
+                    <span className="text-slate-600 font-medium officer-tabular">
+                      To: {n.recipient_address} · {n.created_at}
+                    </span>
                   </div>
-                  <pre className="whitespace-pre-wrap font-sans text-slate-700 bg-white p-3 rounded-lg border border-blue-100 leading-relaxed">
+                  <pre className="whitespace-pre-wrap font-sans text-sm text-slate-800 bg-white p-3 rounded border border-slate-200 leading-relaxed">
                     {n.message_body}
                   </pre>
                 </div>
               ))
             )}
           </div>
-        )}
-
-        {activeView === 'webhooks' && (
-          <div className="space-y-3 max-h-[500px] overflow-y-auto pr-1">
+        ) : (
+          <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
             {webhooks.length === 0 ? (
-              <p className="text-xs text-slate-400 py-10 text-center">No webhooks dispatched yet.</p>
+              <EmptyState
+                title="No webhook dispatches recorded"
+                description="Enter a complaint ID above and click Execute Actions to inspect webhook payloads."
+              />
             ) : (
               webhooks.map((w) => (
-                <div key={w.webhook_log_id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-2">
+                <div key={w.webhook_log_id} className="p-4 rounded-md bg-slate-50 border border-slate-200 text-xs space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold officer-tabular">
+                      <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-300 font-bold officer-tabular">
                         HTTP {w.http_status}
                       </span>
-                      <span className="font-mono font-bold text-slate-800">{w.mock_webhook_id}</span>
-                      <span className="text-slate-500">({w.execution_mode})</span>
+                      <span className="font-mono font-bold text-slate-900">{w.mock_webhook_id}</span>
+                      <span className="text-slate-600">({w.execution_mode})</span>
                     </div>
-                    <span className="text-slate-400 officer-tabular">{w.created_at}</span>
+                    <span className="text-slate-600 font-mono officer-tabular">{w.created_at}</span>
                   </div>
-                  <pre className="text-[11px] bg-slate-900 text-emerald-300 p-3 rounded-lg overflow-x-auto">
+                  <pre className="text-xs bg-slate-900 text-emerald-300 p-3 rounded overflow-x-auto">
                     {w.payload_json}
                   </pre>
                 </div>
@@ -238,6 +279,6 @@ export default function ActionCenter({ apiBase = '/api/actions' }) {
           </div>
         )}
       </div>
-    </div>
+    </SectionPanel>
   );
 }

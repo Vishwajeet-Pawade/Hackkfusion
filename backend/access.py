@@ -195,7 +195,7 @@ def format_guest_tracking_view(
         "priority": ticket.priority,
         "broad_location_taluka": ticket.broad_location_taluka,
         "submission_date": getattr(ticket, "submission_date", None),
-        "sla_deadline": getattr(ticket, "sla_deadline", None),
+        "sla_deadline": getattr(ticket, "sla_deadline", None) or getattr(ticket, "sla_due_date", None),
         "incident_group_id": ticket.incident_group_id,
         "timeline": safe_timeline,
     }

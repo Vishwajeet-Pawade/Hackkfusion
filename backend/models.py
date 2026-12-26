@@ -134,6 +134,7 @@ class LiveGrievance(Base):
     spam_reason = Column(Text, nullable=True)
     spam_rules = Column(Text, nullable=True)
     abusive_language_flag = Column(Boolean, nullable=False, default=False)
+    sms_whatsapp_opt_in = Column(Boolean, nullable=False, default=True)
 
 class Reminder(Base):
     __tablename__ = "reminders"
@@ -262,3 +263,16 @@ class SchedulerLock(Base):
     owner_id = Column(String, nullable=False)
     acquired_at = Column(Float, nullable=False)
     expires_at = Column(Float, nullable=False)
+
+
+class CitizenOTP(Base):
+    """Stores short-lived hashed OTP challenges for Citizen Phone + OTP sign-in."""
+    __tablename__ = "otp_challenges"
+
+    id = Column(Integer, primary_key=True, autoincrement=True, index=True)
+    phone = Column(String, nullable=False, index=True)
+    otp_hash = Column(String, nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    expires_at = Column(String, nullable=False)
+    consumed = Column(Boolean, nullable=False, default=False)
+    created_at = Column(String, nullable=False)
