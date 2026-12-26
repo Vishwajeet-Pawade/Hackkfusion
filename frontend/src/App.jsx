@@ -50,12 +50,48 @@ class ErrorBoundary extends React.Component {
   }
 }
 
+function normalizePath(rawPath = '/') {
+  const cleaned = String(rawPath || '/').replace(/\/+$/, '');
+  return cleaned || '/';
+}
+
+function getInitialPortalForPath(pathname) {
+  const p = normalizePath(pathname);
+  if (p === '/officer/login') return 'officer';
+  if (p === '/admin/login') return 'other';
+  return 'citizen';
+}
+
+function getPathForPortal(portal) {
+  if (portal === 'officer') return '/officer/login';
+  if (portal === 'other') return '/admin/login';
+  return '/';
+}
+
 export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [liveTickets, setLiveTickets] = useState([]);
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const [pathname, setPathname] = useState(() => normalizePath(window.location.pathname));
+
+  const navigate = (nextPath, { replace = false } = {}) => {
+    const target = normalizePath(nextPath);
+    if (normalizePath(window.location.pathname) !== target) {
+      if (replace) window.history.replaceState({}, '', target);
+      else window.history.pushState({}, '', target);
+    }
+    setPathname(target);
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      setPathname(normalizePath(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const loadMasterAndSession = async () => {
     setLoadingInitial(true);
@@ -85,6 +121,9 @@ export default function App() {
 
   const handleAuthenticated = async (user) => {
     setCurrentUser(user);
+    if (pathname === '/officer/login' || pathname === '/admin/login') {
+      navigate('/', { replace: true });
+    }
     try {
       const live = await fetchLiveGrievances();
       setLiveTickets(live || []);
@@ -97,6 +136,7 @@ export default function App() {
     await logoutUser();
     setCurrentUser(null);
     setLiveTickets([]);
+    navigate('/', { replace: true });
   };
 
   const handleTicketSubmitted = (newTicket) => {
@@ -111,9 +151,17 @@ export default function App() {
     });
   };
 
+  const renderLoginScreen = () => (
+    <LoginScreen
+      onAuthenticated={handleAuthenticated}
+      initialPortal={getInitialPortalForPath(pathname)}
+      onPortalChange={(portal) => navigate(getPathForPortal(portal))}
+    />
+  );
+
   const renderRoleView = () => {
     if (!currentUser) {
-      return <LoginScreen onAuthenticated={handleAuthenticated} />;
+      return renderLoginScreen();
     }
     if (currentUser.role === 'citizen') {
       return (
@@ -148,7 +196,7 @@ export default function App() {
         />
       );
     }
-    return <LoginScreen onAuthenticated={handleAuthenticated} />;
+    return renderLoginScreen();
   };
 
   const isOfficerSession = !loadingInitial && (currentUser?.role === 'officer' || currentUser?.role === 'supervisor');

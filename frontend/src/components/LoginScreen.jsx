@@ -1,14 +1,22 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Landmark, User, Shield, Lock, Phone, KeyRound,
   LogIn, UserPlus, AlertCircle, RefreshCw, Settings
 } from 'lucide-react';
 import { loginUser, signupCitizen } from '../api';
 
-export default function LoginScreen({ onAuthenticated }) {
-  // Three portal choices: Citizen, Officer, Other (Admin / Developer).
-  const [portalChoice, setPortalChoice] = useState('citizen'); // 'citizen' | 'officer' | 'other'
+export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen', onPortalChange }) {
+  // Three portal choices: Citizen, Officer (Officer / Supervisor / Field Worker), Other (Admin / Developer).
+  const [portalChoice, setPortalChoice] = useState(initialPortal); // 'citizen' | 'officer' | 'other'
   const [isSignup, setIsSignup] = useState(false);
+
+  useEffect(() => {
+    setPortalChoice(initialPortal);
+    setErrorMsg('');
+    if (initialPortal !== 'citizen') {
+      setIsSignup(false);
+    }
+  }, [initialPortal]);
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -26,6 +34,9 @@ export default function LoginScreen({ onAuthenticated }) {
     setErrorMsg('');
     if (choice !== 'citizen') {
       setIsSignup(false);
+    }
+    if (onPortalChange) {
+      onPortalChange(choice);
     }
   };
 
@@ -275,11 +286,11 @@ export default function LoginScreen({ onAuthenticated }) {
               </div>
             ) : portalChoice === 'officer' ? (
               <p className="text-[11px] text-slate-500 text-center pt-2 border-t border-slate-200">
-                Officer accounts are provisioned by District Administration.
+                For officer, supervisor, and field worker accounts. Provisioned by District Administration.
               </p>
             ) : (
               <p className="text-[11px] text-slate-500 text-center pt-2 border-t border-slate-200">
-                Enter your username and password to continue.
+                For admin and developer accounts. Enter your username and password to continue.
               </p>
             )}
           </form>
