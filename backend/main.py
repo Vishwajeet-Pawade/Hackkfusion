@@ -989,20 +989,11 @@ _PHYSICAL_INFRA_KEYWORDS = (
 def _validate_photo_size_or_400(photo_str: Optional[str]) -> None:
     if not photo_str:
         return
-    if photo_str.startswith("data:"):
-        header = photo_str.split(",", 1)[0].lower()
-        if not (header.startswith("data:image/") or header.startswith("data:application/pdf")):
-            raise HTTPException(status_code=400, detail="Only image files or PDF attachments are supported.")
-    photo_data_part = photo_str.split(",", 1)[1] if "," in photo_str else photo_str
-    try:
-        decoded_bytes = base64.b64decode(photo_data_part)
-        if len(decoded_bytes) >= 6 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Attachment size must be strictly less than 6 MB")
-    except HTTPException:
-        raise
-    except Exception:
-        if len(photo_str.encode("utf-8")) >= 6 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Attachment size must be strictly less than 6 MB")
+    raw = str(photo_str).strip()
+    if not raw or raw.lower().startswith(("http://", "https://")):
+        return
+    from storage import decode_media_payload
+    decode_media_payload(raw)
 
 
 def _is_generic_locality(loc: Optional[str]) -> bool:
@@ -3005,8 +2996,15 @@ def citizen_edit_grievance(
 
     if payload.photo_url is not None and payload.photo_url.strip():
         _validate_photo_size_or_400(payload.photo_url)
-        ticket.photo_url = payload.photo_url
-        changes.append("attached/updated photo evidence")
+        from storage import store_media_url
+        ticket.photo_url = store_media_url(
+            payload.photo_url,
+            grievance_id=grievance_id,
+            sensitive=False,
+            strip_exif=False,
+            scope="citizen_edit",
+        )
+        changes.append("attached/updated media evidence")
 
     if payload.gps_latitude is not None and payload.gps_longitude is not None:
         ticket.gps_latitude = float(payload.gps_latitude)
