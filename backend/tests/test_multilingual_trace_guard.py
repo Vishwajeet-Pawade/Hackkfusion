@@ -599,3 +599,105 @@ def test_cross_script_name_masking_hindi_and_english_translation(db_session, cit
     raw_row = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == leaked_gid).first()
     assert "Sunita Verma" in raw_row.complaint_text
     assert "सुनीता वर्मा" in raw_row.original_text
+
+
+def test_complainant_label_redacted_at_display_time_without_hiding_accused(db_session, officer_headers):
+    """
+    Regression for GRV-LIVE-0002 shape:
+    - Hindi original already stores [REDACTED_NAME].
+    - English text has "Complainant <Name> (Phone: ...) reports that <Accused Official> ..."
+    - Linked User.name does NOT match <Name>.
+    - Display-time masking on GET /api/grievances and GET /api/grievances/{id} must hide <Name>,
+      keep the accused official's name visible, and leave the DB row unchanged.
+    """
+    from agents.policy_gate_agent import PolicyGateAgent
+    from models import User
+
+    pa = PolicyGateAgent()
+    # Unit checks for "The complainant", comma form, and non-matching verb form
+    t_comma = "The complainant, Anita Deshmukh, reported that Inspector Vijay Mane took a bribe."
+    m_comma = pa.mask_pii(t_comma, citizen_name="[ANONYMOUS_CITIZEN]")["masked_text"]
+    assert "Anita" not in m_comma and "Deshmukh" not in m_comma
+    assert "[REDACTED_NAME]" in m_comma
+    assert "Vijay Mane" in m_comma
+
+    t_verb = "The complainant reports that Inspector Vijay Mane demanded a bribe."
+    m_verb = pa.mask_pii(t_verb, citizen_name="[ANONYMOUS_CITIZEN]")["masked_text"]
+    assert "complainant reports" in m_verb.lower()
+    assert "Vijay Mane" in m_verb
+
+    # Exact GRV-LIVE-0002 style DB row with mismatched linked User.name
+    mismatch_uid = "USR-MISMATCH-0002"
+    if not db_session.query(User).filter(User.user_id == mismatch_uid).first():
+        db_session.add(User(
+            user_id=mismatch_uid,
+            role="citizen",
+            name="Completely Different Name",
+            username="mismatch_0002",
+            phone="9111222333",
+            password_hash="hashed_pw_unused",
+            is_active=True,
+            created_at="2026-01-01 00:00:00",
+        ))
+    gid = "GRV-LIVE-0002-TEST"
+    existing = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == gid).first()
+    if existing:
+        db_session.delete(existing)
+        db_session.commit()
+    db_session.add(LiveGrievance(
+        grievance_id=gid,
+        complaint_text="Complainant Rohan Kulkarni (Phone: 9876543210) reports that official Rameshwar Patil demanded a bribe.",
+        original_text="मेरा नाम [REDACTED_NAME] है। अधिकारी रामेश्वर पाटिल रिश्वत मांग रहा है।",
+        original_complaint_text="मेरा नाम [REDACTED_NAME] है। अधिकारी रामेश्वर पाटिल रिश्वत मांग रहा है।",
+        ai_summary="The complainant Rohan Kulkarni alleges bribery by official Rameshwar Patil.",
+        category_id="C018",
+        category="Corruption & Bribery",
+        subcategory="Bribe Demand",
+        department_id="D001",
+        district="Nanded",
+        broad_location_taluka="Nanded",
+        broad_location_locality="District Area",
+        submission_date="2026-12-26 10:00:00",
+        status="Pending Review",
+        priority="CRITICAL",
+        sla_days=3,
+        sensitive=True,
+        identity_hiding=True,
+        ai_auto_closed=False,
+        citizen_name="[ANONYMOUS_CITIZEN]",
+        citizen_contact="[CONFIDENTIAL_PROTECTED]",
+        citizen_user_id=mismatch_uid,
+        original_language="hi",
+        detected_language="hi",
+        policy_gate_status="HUMAN_REVIEW_REQUIRED",
+    ))
+    db_session.commit()
+
+    client = TestClient(main.app)
+
+    r_list = client.get("/api/grievances", headers=officer_headers)
+    assert r_list.status_code == 200, r_list.text
+    row_list = next(t for t in r_list.json() if t["grievance_id"] == gid)
+    for field_name in ("complaint_text", "ai_summary"):
+        val = row_list[field_name] or ""
+        assert "Rohan" not in val and "Kulkarni" not in val, f"Leaked complainant in list {field_name}: {val}"
+        assert "[REDACTED_NAME]" in val
+        assert "Rameshwar Patil" in val, f"Accused official hidden in list {field_name}: {val}"
+    assert "9876543210" not in row_list["complaint_text"]
+
+    r_detail = client.get(f"/api/grievances/{gid}", headers=officer_headers)
+    assert r_detail.status_code == 200, r_detail.text
+    row_detail = r_detail.json()
+    for field_name in ("complaint_text", "ai_summary"):
+        val = row_detail[field_name] or ""
+        assert "Rohan" not in val and "Kulkarni" not in val, f"Leaked complainant in detail {field_name}: {val}"
+        assert "[REDACTED_NAME]" in val
+        assert "Rameshwar Patil" in val, f"Accused official hidden in detail {field_name}: {val}"
+    assert "9876543210" not in row_detail["complaint_text"]
+
+    # Confirm DB row itself was untouched
+    db_session.expire_all()
+    raw_row = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == gid).first()
+    assert "Rohan Kulkarni" in raw_row.complaint_text
+    assert "Rohan Kulkarni" in raw_row.ai_summary
+    assert "Rameshwar Patil" in raw_row.complaint_text

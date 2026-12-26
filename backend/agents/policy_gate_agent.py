@@ -37,6 +37,11 @@ _NAME_STOPWORDS = {
     "water", "light", "power", "drain", "complaint", "grievance", "issue", "problem", "matter",
     "sent", "saint", "scent", "sand", "land", "hand", "band", "kind", "mind", "find", "time",
     "name", "call", "text", "mail", "info", "data", "case", "report", "detail", "details",
+    "reports", "reported", "alleges", "alleged", "states", "stated", "claims", "claimed",
+    "filed", "requests", "requested", "submitted", "informed", "says", "said", "wants", "needs",
+    "phone", "mobile", "contact", "email", "address", "anonymous", "confidential", "complainant",
+    "against", "regarding", "about", "after", "before", "under", "during", "through", "between",
+    "accused", "official", "clerk", "inspector", "demanded", "demanding", "asking", "taking",
     # Common Hindi / Marathi non-name words around self-introduction phrases
     "मेरा", "मेरी", "मेरे", "मैं", "मै", "हूँ", "हूं", "है", "हैं", "था", "थी", "थे",
     "नाम", "बोल", "रहा", "रही", "रहे", "से", "को", "ने", "का", "की", "के", "पर", "में",
@@ -87,6 +92,9 @@ _SELF_INTRO_PATTERNS = [
     re.compile(r'\bmyself\s+([A-Za-z]+(?:\s+[A-Za-z]+){0,2})', re.IGNORECASE),
     # Capitalized proper noun after "I am" / "I'm" / "this is" (case-sensitive to avoid "I am afraid", "this is urgent")
     re.compile(r"\b(?:I\s+am|I'm|This\s+is|this\s+is)\s+([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,}){0,2})(?=[\s,.;:!?\n]|$)"),
+    # English: "Complainant <Name> (Phone: ...) reports that ...", "The complainant, <Name>, alleges ..."
+    re.compile(r"\b(?:[Tt]he\s+)?[Cc]omplainant(?:\s*[:,\-]\s*|\s+(?:named|is)\s+|\s+)([A-Z][a-z]+(?:\s+(?:[A-Z][a-z]+|[A-Z]\.)){0,2})(?=[\s,.;:!?()\n]|$)"),
+    re.compile(r"\b(?:the\s+)?complainant(?:\s*[:,\-]\s*|\s+(?:named|is)\s+|\s+)([A-Za-z]+(?:\s+[A-Za-z]+){0,2})\s*(?=\()", re.IGNORECASE),
 ]
 
 
