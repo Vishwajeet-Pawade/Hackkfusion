@@ -135,6 +135,8 @@ class LiveGrievance(Base):
     spam_rules = Column(Text, nullable=True)
     abusive_language_flag = Column(Boolean, nullable=False, default=False)
     sms_whatsapp_opt_in = Column(Boolean, nullable=False, default=True)
+    status_note = Column(Text, nullable=True)
+    last_no_officer_alert_at = Column(String, nullable=True)
 
 class Reminder(Base):
     __tablename__ = "reminders"

@@ -254,6 +254,8 @@ def ensure_schema_migrations():
                 ("spam_rules", "TEXT", "TEXT"),
                 ("abusive_language_flag", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
                 ("sms_whatsapp_opt_in", "BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT TRUE"),
+                ("status_note", "TEXT", "TEXT"),
+                ("last_no_officer_alert_at", "VARCHAR", "VARCHAR"),
             ],
         )
         _add_missing_columns(
@@ -340,6 +342,11 @@ async def periodic_sla_scheduler():
                         db=db,
                         webhook_dispatcher=dispatch_sla_escalation_via_action_agent
                     )
+                    try:
+                        from agents.action_agent import ActionAgent as _SchedActionAgent
+                        _SchedActionAgent().realert_unassigned_department_tickets(db)
+                    except Exception as _no_off_err:
+                        print(f"[SLAScheduler] No-officer realert note: {_no_off_err}")
             except asyncio.CancelledError:
                 print("[SLAScheduler] Background SLA scheduler received cancellation signal.")
                 break
@@ -2193,6 +2200,20 @@ def create_grievance_internal(
                 language=detected_lang,
                 allow_llm=False,
             )
+            try:
+                dept_obj_no_off = db.query(Department).filter(Department.department_id == live_ticket.department_id).first()
+                action_agent.handle_no_active_officer_on_creation(
+                    db=db,
+                    ticket=live_ticket,
+                    dept_obj=dept_obj_no_off,
+                    language=detected_lang,
+                )
+            except Exception as no_off_err:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+                print(f"[ActionAgent] No-officer check non-fatal note for {new_id}: {no_off_err}")
         except Exception as e:
             print(f"[ActionAgent] Execution note for {new_id}: {e}")
 
@@ -2283,9 +2304,9 @@ def assign_grievance(
     grievance_id: str,
     payload: AssignRequest,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor"))
 ):
-    """Officer reassigns a grievance to a new department/assignee."""
+    """Officer/Admin/Supervisor reassigns a grievance to a new department/assignee."""
     ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
     if not ticket:
         raise HTTPException(status_code=404, detail="Live grievance not found")
@@ -2298,6 +2319,19 @@ def assign_grievance(
     if payload.department_id:
         ticket.department_id = payload.department_id
     ticket.status = "Assigned"
+    if payload.assignee and payload.assignee.strip():
+        ticket.resolution_actor = f"OFFICER_ASSIGNED:{payload.assignee.strip()}"
+        if ticket.status_note and "No officer is currently assigned" in ticket.status_note:
+            ticket.status_note = None
+    else:
+        has_active_off = (
+            db.query(User)
+            .filter(User.role == "officer", User.department_id == ticket.department_id, User.is_active == True)  # noqa: E712
+            .count()
+            > 0
+        )
+        if has_active_off and ticket.status_note and "No officer is currently assigned" in ticket.status_note:
+            ticket.status_note = None
 
     # Fix 3: Recalculate SLA risk under the newly assigned department
     is_sensitive = bool(ticket.sensitive or ticket.identity_hiding)
@@ -3019,7 +3053,7 @@ def citizen_edit_grievance(
 @app.get("/api/notifications")
 def get_role_notifications(
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin")),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor")),
 ):
     """Returns role-scoped in-app notifications: officer info requests/updates for citizens, citizen updates/edits for officers."""
     if current_user.role == "citizen":
@@ -3088,6 +3122,32 @@ def get_role_notifications(
                 "is_unread": False,
             })
 
+        cit_notifs = (
+            db.query(ActionNotificationLog)
+            .filter(
+                ActionNotificationLog.grievance_id.in_(gids),
+                ActionNotificationLog.recipient_role == "CITIZEN",
+                ActionNotificationLog.channel == "IN_APP",
+            )
+            .order_by(ActionNotificationLog.notification_id.desc())
+            .limit(20)
+            .all()
+        )
+        for n in cit_notifs:
+            t = by_gid.get(n.grievance_id)
+            notifications.append({
+                "id": f"notif-{n.notification_id}",
+                "kind": "CITIZEN_NOTICE",
+                "grievance_id": n.grievance_id,
+                "category": t.category if t else None,
+                "status": t.status if t else None,
+                "request_type": None,
+                "title": n.subject or "Grievance Update",
+                "message": n.message_body,
+                "timestamp": n.created_at,
+                "is_unread": True,
+            })
+
         notifications.sort(key=lambda item: str(item.get("timestamp") or ""), reverse=True)
         unread_count = sum(1 for item in notifications if item.get("is_unread"))
         return {"unread_count": unread_count, "notifications": notifications[:40]}
@@ -3136,7 +3196,35 @@ def get_role_notifications(
             "timestamp": log.timestamp,
             "is_unread": True,
         })
-    return {"unread_count": len(items), "notifications": items}
+    if current_user.role in ("admin", "supervisor"):
+        sup_q = db.query(ActionNotificationLog).filter(
+            ActionNotificationLog.recipient_role == "SUPERVISOR",
+            ActionNotificationLog.channel == "IN_APP",
+        )
+        if current_user.username:
+            sup_q = sup_q.filter(
+                (ActionNotificationLog.recipient_address == current_user.username)
+                | (ActionNotificationLog.recipient_address == current_user.user_id)
+                | (ActionNotificationLog.recipient_address == "admin")
+            )
+        for sn in sup_q.order_by(ActionNotificationLog.notification_id.desc()).limit(40).all():
+            t = by_gid.get(sn.grievance_id)
+            items.append({
+                "id": f"sup-notif-{sn.notification_id}",
+                "kind": "SUPERVISOR_ALERT",
+                "action": "NO_OFFICER_SUPERVISOR_ALERT",
+                "grievance_id": sn.grievance_id,
+                "category": t.category if t else None,
+                "status": t.status if t else None,
+                "department_id": t.department_id if t else None,
+                "title": sn.subject or "Supervisor Escalation Alert",
+                "message": sn.message_body,
+                "timestamp": sn.created_at,
+                "is_unread": True,
+            })
+
+    items.sort(key=lambda item: str(item.get("timestamp") or ""), reverse=True)
+    return {"unread_count": len(items), "notifications": items[:40]}
 
 
 @app.post("/api/grievances/{grievance_id}/release-spam", response_model=GrievanceOut)
@@ -3921,7 +4009,7 @@ def get_or_generate_premortem(
 @app.post("/api/sla/run-scheduler")
 def run_sla_scheduler(
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor"))
 ):
     """
     Direct Python scheduler invocation:
@@ -3934,6 +4022,12 @@ def run_sla_scheduler(
         db=db,
         webhook_dispatcher=dispatch_sla_escalation_via_action_agent
     )
+    try:
+        from agents.action_agent import ActionAgent as _SchedActionAgent
+        no_off_res = _SchedActionAgent().realert_unassigned_department_tickets(db)
+        result["no_officer_realerted_count"] = no_off_res.get("realerted_count", 0)
+    except Exception as _no_off_err:
+        print(f"[SLAScheduler] No-officer realert note: {_no_off_err}")
     return result
 
 @app.get("/api/sla/backtest")

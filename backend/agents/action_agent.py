@@ -8,7 +8,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from database import Base, engine
-from models import Category, Department, LiveGrievance
+from models import Category, Department, LiveGrievance, User
 from action_models import ActionWebhookLog, ActionNotificationLog
 from .audit_logger import AuditLogger
 from .tracer import trace_step
@@ -636,3 +636,308 @@ class ActionAgent:
             escalated_ids.append(ticket.grievance_id)
 
         return {"escalated_count": len(escalated_ids), "escalated_grievance_ids": escalated_ids}
+
+    _NO_OFFICER_CITIZEN_MESSAGES = {
+        "en": (
+            "Your complaint is registered. No officer is currently assigned to this department. "
+            "It has been forwarded to the supervisor and will be assigned as soon as possible."
+        ),
+        "mr": (
+            "तुमची तक्रार नोंदवली गेली आहे. सध्या या विभागासाठी कोणताही अधिकारी नियुक्त नाही. "
+            "ती पर्यवेक्षकाकडे पाठवण्यात आली असून शक्य तितक्या लवकर अधिकारी नियुक्त केला जाईल."
+        ),
+        "hi": (
+            "आपकी शिकायत दर्ज कर ली गई है। वर्तमान में इस विभाग में कोई अधिकारी नियुक्त नहीं है। "
+            "इसे पर्यवेक्षक को भेज दिया गया है और जल्द से जल्द अधिकारी नियुक्त किया जाएगा।"
+        ),
+    }
+
+    @staticmethod
+    def _parse_dt_str(dt_str: Optional[str]) -> Optional[datetime]:
+        if not dt_str:
+            return None
+        cleaned = str(dt_str).split(".")[0].strip()
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(cleaned, fmt)
+            except ValueError:
+                pass
+        return None
+
+    def _collect_supervisor_targets(self, db: Session) -> List[Dict[str, str]]:
+        """Collect all active supervisor/admin users plus configured supervisor emails."""
+        targets: List[Dict[str, str]] = []
+        seen_inapp = set()
+        seen_email = set()
+
+        sup_users = (
+            db.query(User)
+            .filter(User.role.in_(["supervisor", "admin"]), User.is_active == True)  # noqa: E712
+            .all()
+        )
+        for u in sup_users:
+            inapp_id = (u.username or u.user_id or "").strip()
+            email_addr = (
+                u.username if "@" in (u.username or "") else f"{inapp_id}@supervisor.local"
+            )
+            if inapp_id and inapp_id not in seen_inapp:
+                seen_inapp.add(inapp_id)
+                targets.append({"inapp": inapp_id, "email": email_addr, "label": u.name or inapp_id})
+                seen_email.add(email_addr.lower())
+
+        env_emails: List[str] = []
+        for env_k in ("SUPERVISOR_EMAIL", "SUPERVISOR_EMAILS", "ADMIN_EMAIL"):
+            raw = (os.getenv(env_k) or "").strip()
+            if raw and not raw.startswith("your_"):
+                env_emails.extend([p.strip() for p in raw.split(",") if p.strip()])
+
+        if not targets:
+            admin_uname = (os.getenv("ADMIN_USERNAME") or "admin").strip() or "admin"
+            default_email = env_emails[0] if env_emails else f"{admin_uname}@supervisor.local"
+            targets.append({"inapp": admin_uname, "email": default_email, "label": "District Supervisor"})
+            seen_inapp.add(admin_uname)
+            seen_email.add(default_email.lower())
+            env_emails = env_emails[1:]
+
+        for extra_em in env_emails:
+            if extra_em.lower() not in seen_email:
+                seen_email.add(extra_em.lower())
+                targets.append({"inapp": "", "email": extra_em, "label": extra_em})
+
+        return targets
+
+    def _emit_supervisor_no_officer_alerts(
+        self,
+        db: Session,
+        ticket: LiveGrievance,
+        dept_obj: Optional[Department],
+        *,
+        is_realert: bool,
+        now_str: str,
+    ) -> int:
+        self.ensure_tables()
+        is_protected = bool(ticket.sensitive or ticket.identity_hiding)
+        dept_id = ticket.department_id or "D001"
+        dept_name = dept_obj.department_name if dept_obj else f"Department {dept_id}"
+        loc_display = "[REDACTED_TALUKA]" if is_protected else (ticket.broad_location_taluka or "Unknown")
+        prefix = "[REMINDER 6H - NO ACTIVE OFFICER]" if is_realert else "[NO ACTIVE OFFICER]"
+        subject = f"{prefix} Dept {dept_id} — Grievance {ticket.grievance_id}"
+        body = (
+            f"Department {dept_id} ({dept_name}) currently has no active officer assigned.\n"
+            f"Ticket: {ticket.grievance_id} | Priority: {ticket.priority} | Taluka: {loc_display}\n"
+            f"Status Note: {ticket.status_note or 'Forwarded to supervisor for assignment.'}"
+        )
+
+        targets = self._collect_supervisor_targets(db)
+        created_count = 0
+        for t in targets:
+            if t.get("inapp"):
+                db.add(
+                    ActionNotificationLog(
+                        grievance_id=ticket.grievance_id,
+                        channel="IN_APP",
+                        recipient_role="SUPERVISOR",
+                        recipient_address=t["inapp"],
+                        language="en",
+                        subject=subject,
+                        message_body=body,
+                        delivery_status="SIMULATED_DELIVERED",
+                        created_at=now_str,
+                    )
+                )
+                created_count += 1
+            if t.get("email"):
+                db.add(
+                    ActionNotificationLog(
+                        grievance_id=ticket.grievance_id,
+                        channel="EMAIL",
+                        recipient_role="SUPERVISOR",
+                        recipient_address=t["email"],
+                        language="en",
+                        subject=subject,
+                        message_body=body,
+                        delivery_status="SIMULATED_DELIVERED",
+                        created_at=now_str,
+                    )
+                )
+                created_count += 1
+
+        db.commit()
+        AuditLogger.log(
+            db=db,
+            actor="AI_SYSTEM",
+            grievance_id=ticket.grievance_id,
+            tool_action="NO_OFFICER_SUPERVISOR_REALERT" if is_realert else "NO_OFFICER_SUPERVISOR_ALERT",
+            policy_rule="UNSTAFFED_DEPARTMENT_6H_ESCALATION" if is_realert else "UNSTAFFED_DEPARTMENT_ESCALATION",
+            reasoning=(
+                f"Alerted {len(targets)} supervisor target(s) (in-app + email) because department {dept_id} "
+                f"has no active officer. Status note set."
+            ),
+            confidence=None,
+            model="action-agent-v1",
+        )
+        return created_count
+
+    def handle_no_active_officer_on_creation(
+        self,
+        db: Session,
+        ticket: LiveGrievance,
+        dept_obj: Optional[Department],
+        language: Optional[str] = None,
+        now: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
+        """
+        Checks whether ticket's department has any active officer. If none exist:
+        (a) alerts every active supervisor in-app + email and logs to AuditLog;
+        (b) sets a status_note on the ticket;
+        (c) sends the citizen an automatic message in their language (mr/hi/en).
+        """
+        self.ensure_tables()
+        dept_id = ticket.department_id or "D001"
+        active_cnt = (
+            db.query(User)
+            .filter(User.role == "officer", User.department_id == dept_id, User.is_active == True)  # noqa: E712
+            .count()
+        )
+        if active_cnt > 0:
+            return {"no_officer": False, "active_officers": active_cnt}
+
+        now_dt = now or datetime.now()
+        now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+        ticket.status_note = (
+            f"No officer is currently assigned to department {dept_id}. "
+            f"Forwarded to supervisor and will be assigned as soon as possible."
+        )
+        ticket.last_no_officer_alert_at = now_str
+        db.commit()
+        db.refresh(ticket)
+
+        sup_alerts = self._emit_supervisor_no_officer_alerts(
+            db, ticket, dept_obj, is_realert=False, now_str=now_str
+        )
+
+        eff_lang = (
+            language
+            or getattr(ticket, "detected_language", None)
+            or getattr(ticket, "original_language", None)
+            or "en"
+        ).strip().lower()
+        if eff_lang not in ("en", "mr", "hi"):
+            eff_lang = "en"
+
+        citizen_msg = self._NO_OFFICER_CITIZEN_MESSAGES[eff_lang]
+        citizen_subject = (
+            f"तक्रार {ticket.grievance_id}: पर्यवेक्षकाकडे पाठवली"
+            if eff_lang == "mr"
+            else f"शिकायत {ticket.grievance_id}: पर्यवेक्षक को भेजी गई"
+            if eff_lang == "hi"
+            else f"Grievance {ticket.grievance_id}: Forwarded to Supervisor"
+        )
+        safe_contact = self._safe_recipient_contact(ticket)
+
+        db.add(
+            ActionNotificationLog(
+                grievance_id=ticket.grievance_id,
+                channel="IN_APP",
+                recipient_role="CITIZEN",
+                recipient_address=safe_contact,
+                language=eff_lang,
+                subject=citizen_subject,
+                message_body=citizen_msg,
+                delivery_status="SIMULATED_DELIVERED",
+                created_at=now_str,
+            )
+        )
+        if getattr(ticket, "sms_whatsapp_opt_in", True):
+            db.add(
+                ActionNotificationLog(
+                    grievance_id=ticket.grievance_id,
+                    channel="WHATSAPP",
+                    recipient_role="CITIZEN",
+                    recipient_address=safe_contact,
+                    language=eff_lang,
+                    subject=citizen_subject,
+                    message_body=citizen_msg,
+                    delivery_status="SIMULATED_DELIVERED",
+                    created_at=now_str,
+                )
+            )
+        db.commit()
+
+        return {
+            "no_officer": True,
+            "department_id": dept_id,
+            "supervisor_alerts_created": sup_alerts,
+            "citizen_language": eff_lang,
+        }
+
+    def realert_unassigned_department_tickets(
+        self,
+        db: Session,
+        now: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
+        """
+        Re-alerts supervisors every 6 hours for open tickets whose department still
+        has no active officer (and no manually assigned officer).
+        """
+        self.ensure_tables()
+        now_dt = now or datetime.now()
+        now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+        active_depts = {
+            row[0]
+            for row in db.query(User.department_id)
+            .filter(User.role == "officer", User.is_active == True, User.department_id.isnot(None))  # noqa: E712
+            .all()
+        }
+
+        open_tickets = (
+            db.query(LiveGrievance)
+            .filter(LiveGrievance.status.notin_(["Resolved", "Closed", "AUTO_RESOLVED", "Flagged - Spam Review"]))
+            .all()
+        )
+        depts_by_id = {d.department_id: d for d in db.query(Department).all()}
+
+        realerted_ids: List[str] = []
+        cleared_notes = 0
+        for ticket in open_tickets:
+            has_active_officer = (ticket.department_id in active_depts) or str(
+                getattr(ticket, "resolution_actor", "") or ""
+            ).startswith("OFFICER_ASSIGNED:")
+            if has_active_officer:
+                if ticket.status_note and "No officer is currently assigned" in ticket.status_note:
+                    ticket.status_note = None
+                    cleared_notes += 1
+                continue
+
+            if not ticket.last_no_officer_alert_at and not (
+                ticket.status_note and "No officer is currently assigned" in ticket.status_note
+            ):
+                continue
+
+            last_dt = self._parse_dt_str(ticket.last_no_officer_alert_at) or self._parse_dt_str(ticket.submission_date)
+            if last_dt is not None and (now_dt - last_dt).total_seconds() < 6 * 3600:
+                continue
+
+            if not ticket.status_note:
+                ticket.status_note = (
+                    f"No officer is currently assigned to department {ticket.department_id}. "
+                    f"Forwarded to supervisor and will be assigned as soon as possible."
+                )
+            ticket.last_no_officer_alert_at = now_str
+            db.commit()
+
+            self._emit_supervisor_no_officer_alerts(
+                db,
+                ticket,
+                depts_by_id.get(ticket.department_id),
+                is_realert=True,
+                now_str=now_str,
+            )
+            realerted_ids.append(ticket.grievance_id)
+
+        if cleared_notes:
+            db.commit()
+
+        return {"realerted_count": len(realerted_ids), "realerted_grievance_ids": realerted_ids}

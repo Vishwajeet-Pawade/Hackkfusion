@@ -139,6 +139,7 @@ class GrievanceOut(BaseModel):
     spam_rules: Optional[str] = None
     abusive_language_flag: bool = False
     sms_whatsapp_opt_in: bool = True
+    status_note: Optional[str] = None
 
     class Config:
         from_attributes = True

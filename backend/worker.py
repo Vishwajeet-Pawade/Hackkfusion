@@ -38,6 +38,11 @@ def run_worker_once() -> None:
             db=db,
             webhook_dispatcher=main.dispatch_sla_escalation_via_action_agent,
         )
+        try:
+            from agents.action_agent import ActionAgent
+            ActionAgent().realert_unassigned_department_tickets(db)
+        except Exception as exc:
+            print(f"[Worker] No-officer realert note: {exc}")
 
 
 def main_loop() -> int:
