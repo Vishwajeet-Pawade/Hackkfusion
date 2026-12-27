@@ -617,31 +617,38 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     loadData();
   }, [currentUser?.department_id, isSupervisor]);
 
-  const counts = useMemo(() => {
-    const open = tickets.filter((t) => !isTicketResolved(t) && !isAwaitingConfirmation(t)).length;
-    const due_soon = tickets.filter((t) => {
+  const matchesFilterKind = (t, kind) => {
+    if (kind === 'open') return !isTicketResolved(t) && !isAwaitingConfirmation(t);
+    if (kind === 'due_soon') {
       if (isTicketResolved(t)) return false;
       const m = getDeadlineMetrics(t);
       return t.sla_alert_tier === 'ORANGE' || m.kind === 'due_today';
-    }).length;
-    const overdue = tickets.filter((t) => !isTicketResolved(t) && getDeadlineMetrics(t).kind === 'overdue').length;
-    const review = tickets.filter((t) => t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review').length;
-    const resolved = tickets.filter((t) => isTicketResolved(t)).length;
-    return { all: tickets.length, open, due_soon, overdue, review, resolved };
-  }, [tickets]);
+    }
+    if (kind === 'overdue') return !isTicketResolved(t) && getDeadlineMetrics(t).kind === 'overdue';
+    if (kind === 'review') return t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review';
+    if (kind === 'resolved') return isTicketResolved(t);
+    return true;
+  };
+
+  const openFilteredComplaints = (kind) => {
+    setSearch('');
+    setFilterKind(kind);
+    setNav('complaints');
+  };
+
+  const counts = useMemo(() => ({
+    all: tickets.length,
+    open: tickets.filter((t) => matchesFilterKind(t, 'open')).length,
+    due_soon: tickets.filter((t) => matchesFilterKind(t, 'due_soon')).length,
+    overdue: tickets.filter((t) => matchesFilterKind(t, 'overdue')).length,
+    review: tickets.filter((t) => matchesFilterKind(t, 'review')).length,
+    resolved: tickets.filter((t) => matchesFilterKind(t, 'resolved')).length,
+  }), [tickets]);
 
   const filteredTickets = useMemo(() => {
     const q = search.trim().toLowerCase();
     return tickets.filter((t) => {
-      if (filterKind === 'open' && (isTicketResolved(t) || isAwaitingConfirmation(t))) return false;
-      if (filterKind === 'due_soon') {
-        if (isTicketResolved(t)) return false;
-        const m = getDeadlineMetrics(t);
-        if (!(t.sla_alert_tier === 'ORANGE' || m.kind === 'due_today')) return false;
-      }
-      if (filterKind === 'overdue' && (isTicketResolved(t) || getDeadlineMetrics(t).kind !== 'overdue')) return false;
-      if (filterKind === 'review' && !(t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review')) return false;
-      if (filterKind === 'resolved' && !isTicketResolved(t)) return false;
+      if (!matchesFilterKind(t, filterKind)) return false;
       if (q) {
         const hay = [t.grievance_id, t.complaint_text, t.original_text, t.broad_location_taluka, t.category, t.department_id]
           .filter(Boolean)
@@ -876,15 +883,20 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                 </thead>
                 <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
                   {rows.map(([label, val, kind]) => (
-                    <tr key={kind} className="hover:bg-[var(--ux4g-color-primary-50)]/50">
-                      <td className="py-3 px-4 font-medium">{label}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">
+                    <tr key={kind} className="bg-white">
+                      <td colSpan={2} className="p-0">
                         <button
                           type="button"
-                          onClick={() => { setFilterKind(kind); setNav('complaints'); }}
-                          className="text-[var(--ux4g-color-primary-600)] font-bold underline cursor-pointer"
+                          onClick={() => openFilteredComplaints(kind)}
+                          aria-label={`${label}: ${val}`}
+                          className="group w-full min-h-[44px] flex items-center justify-between gap-4 py-3 px-4 text-left text-[var(--ux4g-text-neutral-primary)] hover:bg-[var(--ux4g-color-primary-50)] hover:text-[var(--ux4g-color-primary-800)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ux4g-color-primary-800)] focus-visible:bg-[var(--ux4g-color-primary-50)] focus-visible:text-[var(--ux4g-color-primary-800)] transition-colors cursor-pointer"
                         >
-                          {val}
+                          <span className="font-medium break-words group-hover:underline group-focus-visible:underline">
+                            {label}
+                          </span>
+                          <span className="shrink-0 text-right tabular-nums text-[var(--ux4g-color-primary-600)] group-hover:text-[var(--ux4g-color-primary-800)] group-focus-visible:text-[var(--ux4g-color-primary-800)] font-bold underline">
+                            {val}
+                          </span>
                         </button>
                       </td>
                     </tr>
