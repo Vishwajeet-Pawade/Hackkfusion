@@ -101,7 +101,7 @@ def generate_weekly_pdf_report(
         for d in depts
     }
 
-    models_to_query = (LiveGrievance,) if department_id else (LiveGrievance, GrievanceHistory)
+    models_to_query = (LiveGrievance,)
     for model in models_to_query:
         is_resolved = model.status.in_(resolved_statuses)
         raw_days = sql_days_diff(db, model.submission_date, model.resolution_date)

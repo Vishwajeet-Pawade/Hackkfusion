@@ -93,7 +93,7 @@ def compute_department_metrics(db: Session) -> List[Dict[str, Any]]:
     }
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    for model in (LiveGrievance, GrievanceHistory):
+    for model in (LiveGrievance,):
         for row in _aggregate_department_table(db, model, now_str):
             d_id = row.department_id
             if not d_id:
@@ -221,7 +221,7 @@ def compute_taluka_category_bottlenecks(db: Session, limit: int = 40) -> Dict[st
     cells: Dict[tuple, Dict[str, Any]] = {}
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    for model in (LiveGrievance, GrievanceHistory):
+    for model in (LiveGrievance,):
         for row in _aggregate_bottlenecks_table(db, model, now_str):
             taluka = (row.taluka or "Unspecified").strip() or "Unspecified"
             cat_id = (row.category_id or "UNKNOWN").strip()

@@ -225,28 +225,33 @@ export default function DeveloperConsole() {
   return (
     <div className="space-y-6">
       {/* Banner */}
-      <div className="bg-slate-900 rounded-2xl p-5 sm:p-6 text-white shadow-md border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="bg-[#073B3E] rounded-sm p-5 sm:p-6 text-white border border-[#05333A] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300 mb-1">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#E8C15A] mb-1">
             <Terminal size={16} />
             <span>{c.diagBadge}</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{t('devConsoleTitle')}</h1>
-          <p className="text-xs text-slate-300 mt-1">
+          <h1
+            className="text-xl sm:text-2xl font-bold tracking-tight"
+            style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+          >
+            {t('devConsoleTitle')}
+          </h1>
+          <p className="text-xs text-white/80 mt-1">
             Protected citizen grievances remain strictly masked in developer views.
           </p>
         </div>
         <button
           type="button"
           onClick={loadData}
-          className="min-h-[44px] flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+          className="min-h-[40px] flex items-center gap-2 px-4 py-2 bg-[#E8C15A] hover:bg-[#DCB246] text-[#073B3E] rounded-sm text-xs font-bold cursor-pointer transition-colors"
         >
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {t('refresh')}
         </button>
       </div>
 
       {msg && (
-        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-semibold">
+        <div className="p-3 rounded-sm bg-[#F0F7F4] border border-[#B7D7C8] text-[#14533D] text-xs font-semibold">
           {msg}
         </div>
       )}
@@ -341,49 +346,40 @@ export default function DeveloperConsole() {
 
       {/* Clickable Summary Counts (uses already-masked developer ticket list) */}
       {!loading && !loadError && (
-      <section className="bg-white rounded-xl border border-slate-300 p-4 space-y-3 shadow-xs">
-        <h2 className="text-sm font-bold text-slate-900">{c.atAGlance}</h2>
-        <div className="max-w-xl border border-slate-200 rounded-[4px] overflow-hidden">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-slate-100 border-b border-slate-200 text-slate-900">
-              <tr>
-                <th className="py-2.5 px-4 font-bold">{c.categoryCol}</th>
-                <th className="py-2.5 px-4 font-bold text-right">{c.countCol}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {[
-                ['all', c.all, counts.all],
-                ['open', c.open, counts.open],
-                ['due_soon', c.due_soon, counts.due_soon],
-                ['overdue', c.overdue, counts.overdue],
-                ['review', c.review, counts.review],
-                ['resolved', c.resolved, counts.resolved],
-              ].map(([kind, label, val]) => {
-                const isActive = filterKind === kind;
-                return (
-                  <tr key={kind} className={isActive ? 'bg-slate-100' : 'bg-white'}>
-                    <td colSpan={2} className="p-0">
-                      <button
-                        type="button"
-                        aria-pressed={isActive}
-                        aria-label={`${label}: ${val}`}
-                        onClick={() => openFilteredTickets(kind)}
-                        className="group w-full min-h-[44px] flex items-center justify-between gap-4 py-2.5 px-4 text-left text-slate-900 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-slate-900 focus-visible:bg-slate-100 transition-colors cursor-pointer"
-                      >
-                        <span className={`${isActive ? 'font-bold underline' : 'font-medium'} break-words group-hover:underline group-focus-visible:underline`}>
-                          {label}
-                        </span>
-                        <span className="shrink-0 text-right tabular-nums text-blue-800 font-bold underline">
-                          {val}
-                        </span>
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+      <section className="space-y-2.5">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[#4A5B5E]">{c.atAGlance}</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          {[
+            ['all', c.all, counts.all],
+            ['open', c.open, counts.open],
+            ['due_soon', c.due_soon, counts.due_soon],
+            ['overdue', c.overdue, counts.overdue],
+            ['review', c.review, counts.review],
+            ['resolved', c.resolved, counts.resolved],
+          ].map(([kind, label, val]) => {
+            const isActive = filterKind === kind;
+            return (
+              <button
+                key={kind}
+                type="button"
+                aria-pressed={isActive}
+                aria-label={`${label}: ${val}`}
+                onClick={() => openFilteredTickets(kind)}
+                className={`h-9 px-3.5 rounded-full border text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                  isActive
+                    ? 'bg-[#073B3E] border-[#073B3E] text-white'
+                    : 'bg-white border-[#DCE3E3] text-[#202B2C] hover:bg-[#F4F7F7]'
+                }`}
+              >
+                <span>{label}</span>
+                <span className={`min-w-[1.25rem] text-center px-1.5 py-0.5 rounded font-mono text-[11px] font-bold leading-none tabular-nums ${
+                  isActive ? 'bg-[#E8C15A] text-[#073B3E]' : 'bg-[#EEF2F2] text-[#073B3E]'
+                }`}>
+                  {val}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </section>
       )}
@@ -421,7 +417,7 @@ export default function DeveloperConsole() {
           <>
             <div className="hidden md:block overflow-x-auto max-h-64 overflow-y-auto">
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-100 text-slate-700 uppercase text-[10px]">
+                <thead className="bg-[#F2F6F6] text-[#073B3E] border-b border-[#DCE3E3] uppercase text-[11px] font-bold">
                   <tr>
                     <th className="px-3 py-2">ID</th>
                     <th className="px-3 py-2">Citizen (Masked if Sensitive)</th>
@@ -480,7 +476,7 @@ export default function DeveloperConsole() {
         </div>
         <div className="space-y-2 max-h-80 overflow-y-auto">
           {logs.map((l) => (
-            <div key={l.log_id} className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs">
+            <div key={l.log_id} className="p-3 rounded-sm border border-[#DCE3E3] bg-[#FAFBFB] text-xs">
               <div className="flex justify-between font-bold text-slate-900">
                 <span>[{l.actor}] {l.tool_action} {l.grievance_id ? `· ${l.grievance_id}` : ''}</span>
                 <span className="text-[11px] font-normal text-slate-500">{l.timestamp}</span>

@@ -349,8 +349,8 @@ export default function CitizenApp2({
       const latest = recent[0];
       return (
         <div>
-          {/* 1. Hero band (var(--ux4g-color-primary-50)) */}
-          <section className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
+          {/* 1. Hero band (no harsh bottom line) */}
+          <section className="bg-[var(--ux4g-color-primary-50)]">
             <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 sm:py-10 flex flex-col md:flex-row items-center justify-between gap-8">
               <div className="max-w-xl space-y-3">
                 <Greeting
@@ -397,8 +397,8 @@ export default function CitizenApp2({
               </div>
             )}
 
-            {/* 2. Conditional "Action needed" band */}
-            {actionNeededItem && (
+            {/* 2. Conditional "Action needed" band (only for officer reply requests; confirm-fix removed) */}
+            {actionNeededItem && actionNeededItem.type !== 'confirm' && (
               <section className="bg-[var(--ux4g-bg-warning-soft,#fffbeb)] border border-[var(--ux4g-border-color-neutral-subtle)] border-l-4 border-l-[var(--ux4g-text-warning-default,#92400e)] rounded-[4px] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <p className="text-sm font-semibold text-[var(--ux4g-text-neutral-primary)]">

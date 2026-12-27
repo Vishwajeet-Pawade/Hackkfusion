@@ -198,6 +198,50 @@ html.high-contrast .bg-\[\#EEEBFA\] {
   background-color: rgba(91, 65, 184, 0.3) !important;
   color: #c4b5fd !important;
 }
+html.high-contrast .bg-emerald-50,
+html.high-contrast .bg-emerald-100 {
+  background-color: rgba(20, 83, 61, 0.35) !important;
+  color: #6ee7b7 !important;
+  border-color: rgba(74, 222, 128, 0.45) !important;
+}
+html.high-contrast .bg-rose-50,
+html.high-contrast .bg-rose-100 {
+  background-color: rgba(185, 28, 28, 0.28) !important;
+  color: #fca5a5 !important;
+  border-color: rgba(248, 113, 113, 0.45) !important;
+}
+html.high-contrast .bg-amber-50,
+html.high-contrast .bg-amber-100 {
+  background-color: rgba(180, 83, 9, 0.3) !important;
+  color: #fde68a !important;
+  border-color: rgba(251, 191, 36, 0.45) !important;
+}
+html.high-contrast .bg-blue-50,
+html.high-contrast .bg-blue-100 {
+  background-color: rgba(30, 64, 175, 0.3) !important;
+  color: #93c5fd !important;
+  border-color: rgba(147, 197, 253, 0.4) !important;
+}
+html.high-contrast .text-emerald-900,
+html.high-contrast .text-emerald-800,
+html.high-contrast .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+html.high-contrast .text-rose-900,
+html.high-contrast .text-rose-800,
+html.high-contrast .text-rose-700 {
+  color: #fca5a5 !important;
+}
+html.high-contrast .text-amber-900,
+html.high-contrast .text-amber-800,
+html.high-contrast .text-amber-700 {
+  color: #fde68a !important;
+}
+html.high-contrast .text-blue-900,
+html.high-contrast .text-blue-800,
+html.high-contrast .text-blue-700 {
+  color: #93c5fd !important;
+}
 html.high-contrast .border-\[\#DCE3E3\],
 html.high-contrast .border-\[\#D6DFDF\],
 html.high-contrast .border-\[\#CBD5D7\],

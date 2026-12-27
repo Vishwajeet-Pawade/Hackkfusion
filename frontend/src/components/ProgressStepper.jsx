@@ -19,10 +19,6 @@ export const PROGRESS_STAGES = [
     key: 'work_done',
     labels: { en: 'Work Done', mr: 'काम पूर्ण', hi: 'कार्य पूर्ण' },
   },
-  {
-    key: 'confirmed',
-    labels: { en: 'Confirmed', mr: 'निश्चित पूर्ण', hi: 'पुष्ट पूर्ण' },
-  },
 ];
 
 export function getProgressStageIndex(ticketOrStatus, timeline = []) {
@@ -31,7 +27,7 @@ export function getProgressStageIndex(ticketOrStatus, timeline = []) {
   const rawStatus = isObj ? (ticket.status || '') : String(ticketOrStatus || '');
   const cs = rawStatus.toLowerCase().trim();
 
-  if (cs === 'resolved' || cs === 'closed') return 4;
+  if (cs === 'resolved' || cs === 'closed') return 3;
   if (
     cs.includes('awaiting') ||
     cs === 'proposed resolved' ||

@@ -2,9 +2,9 @@ import React from 'react';
 import { useUi } from '../context/UiContext';
 
 const STEPS_BY_LANG = {
-  en: ['Filed', 'Triaged', 'Assigned', 'Work Done', 'Confirmed'],
-  mr: ['नोंदवले', 'वर्गीकृत', 'नेमलेले', 'काम पूर्ण', 'निश्चित पूर्ण'],
-  hi: ['दर्ज', 'समीक्षित', 'आवंटित', 'कार्य पूर्ण', 'पुष्ट पूर्ण'],
+  en: ['Filed', 'Triaged', 'Assigned', 'Work Done'],
+  mr: ['नोंदवले', 'वर्गीकृत', 'नेमलेले', 'काम पूर्ण'],
+  hi: ['दर्ज', 'समीक्षित', 'आवंटित', 'कार्य पूर्ण'],
 };
 
 const LABEL_TITLE = {
@@ -17,12 +17,13 @@ export default function ProgressSteps({ activeIndex = 0 }) {
   const { lang } = useUi();
   const steps = STEPS_BY_LANG[lang] || STEPS_BY_LANG.en;
   const aria = LABEL_TITLE[lang] || LABEL_TITLE.en;
+  const clamped = Math.min(activeIndex, steps.length - 1);
 
   return (
     <ol aria-label={aria} className="flex items-center justify-between gap-1 sm:gap-2 w-full">
       {steps.map((label, idx) => {
-        const done = idx < activeIndex || activeIndex === 4;
-        const current = activeIndex !== 4 && idx === activeIndex;
+        const done = idx < clamped || activeIndex >= steps.length;
+        const current = activeIndex < steps.length && idx === clamped;
         return (
           <li key={label} aria-current={current ? 'step' : undefined} className="flex-1 min-w-0 flex flex-col items-center text-center">
             <div className="w-full flex items-center">
