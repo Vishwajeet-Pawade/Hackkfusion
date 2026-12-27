@@ -1350,7 +1350,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   ].filter(item => !isSupervisor || (item.id !== 'similar' && item.id !== 'backtest'));
 
   const pageMeta = {
-    overview:    { title: isSupervisor ? 'Supervisor Dashboard' : t('dashboardTab'), sub: 'Situational awareness, urgent triage, and active incident monitoring' },
+    overview:    { title: isSupervisor ? t('supervisorDashboardTitle') : t('dashboardTab'), sub: 'Situational awareness, urgent triage, and active incident monitoring' },
     all:         { title: t('allComplaintsTab'), sub: isSupervisor ? 'Filter, inspect, and resolve grievances across all departments' : 'Filter, inspect, assign, and resolve department grievances' },
     similar:     { title: t('incidentClustersTab'), sub: 'Multilingual duplicate clusters linked without erasing citizen records' },
     map:         { title: t('hotspotMapTab'), sub: 'Geospatial distribution and high-density complaint zones across Nanded District' },

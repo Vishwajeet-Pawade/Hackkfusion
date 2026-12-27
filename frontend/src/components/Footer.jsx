@@ -121,28 +121,28 @@ export default function Footer({ onNavigateTab }) {
           {/* Col 4: District Helplines & Contact */}
           <div className="space-y-3">
             <h4 className="text-sm font-bold text-white uppercase tracking-wider border-b border-slate-800 pb-2">
-              Public Grievance Cell
+              {locale === 'mr' ? 'जनतक्रार निवारण कक्ष' : locale === 'hi' ? 'जनशिकायत निवारण प्रकोष्ठ' : 'Public Grievance Cell'}
             </h4>
             <div className="space-y-2.5 text-xs text-slate-300">
               <div className="flex items-start gap-2">
-                <MapPin className="w-4 h-4 text-rose-500 flex-shrink-0 mt-0.5" />
-                <span>Nanded District Demo Scope · Prototype Testbed</span>
+                <MapPin className="w-4 h-4 text-rose-500 flex-shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{locale === 'mr' ? 'नांदेड जिल्हा पायलट प्रणाली' : locale === 'hi' ? 'नांदेड़ जिला पायलट प्रणाली' : 'Nanded District Demo Scope · Prototype Testbed'}</span>
               </div>
               <div className="flex items-center gap-2">
                 <Phone className="w-4 h-4 text-amber-400 flex-shrink-0" aria-hidden="true" />
-                <span>Helpline: <strong className="text-white">{HELPLINE_CONTACT.phone}</strong></span>
+                <span>{locale === 'mr' ? 'हेल्पलाइन:' : locale === 'hi' ? 'हेल्पलाइन:' : 'Helpline:'} <strong className="text-white">{HELPLINE_CONTACT.phone}</strong></span>
               </div>
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-400 flex-shrink-0" aria-hidden="true" />
-                <span>Status: <strong className="text-white">Demo - not an official government service</strong></span>
+                <span><strong className="text-white">{t('demoStrip')}</strong></span>
               </div>
               <div className="flex items-center gap-2">
                 <Mail className="w-4 h-4 text-blue-300 flex-shrink-0" aria-hidden="true" />
-                <span>Support Email: <strong className="text-white">{HELPLINE_CONTACT.email}</strong></span>
+                <span>{locale === 'mr' ? 'ईमेल:' : locale === 'hi' ? 'ईमेल:' : 'Support Email:'} <strong className="text-white">{HELPLINE_CONTACT.email}</strong></span>
               </div>
               <div className="flex items-center gap-2">
                 <Clock className="w-4 h-4 text-amber-400 flex-shrink-0" aria-hidden="true" />
-                <span>Office Hours: {HELPLINE_CONTACT.hours[locale]}</span>
+                <span>{HELPLINE_CONTACT.hours[locale]}</span>
               </div>
               <button
                 type="button"
@@ -150,7 +150,7 @@ export default function Footer({ onNavigateTab }) {
                 className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 mt-1 rounded-lg bg-civic-800 hover:bg-civic-700 text-white border border-civic-600 text-xs font-bold cursor-pointer transition"
               >
                 <HelpCircle className="w-4 h-4" aria-hidden="true" />
-                <span>Open Help &amp; FAQs</span>
+                <span>{t('faq')}</span>
               </button>
             </div>
           </div>
@@ -162,17 +162,17 @@ export default function Footer({ onNavigateTab }) {
       <div className="border-t border-slate-800 bg-black/60 py-5">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-300 gap-3">
           <p className="text-center sm:text-left">
-            &copy; 2026 Nanded District Grievance AI Prototype. <strong>Demo - not an official government service</strong>.
+            &copy; 2026 Nanded District Grievance AI Prototype. <strong>{t('demoStrip')}</strong>.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
-            <span>Helpline: <strong className="text-white">{HELPLINE_CONTACT.shortPhone}</strong></span>
+            <span>{locale === 'mr' ? 'हेल्पलाइन:' : locale === 'hi' ? 'हेल्पलाइन:' : 'Helpline:'} <strong className="text-white">{HELPLINE_CONTACT.shortPhone}</strong></span>
             <span>·</span>
             <button
               type="button"
               onClick={openHelp}
               className="min-h-[44px] px-2 text-slate-200 hover:text-white underline font-semibold cursor-pointer"
             >
-              Help &amp; FAQs
+              {t('faq')}
             </button>
           </div>
         </div>

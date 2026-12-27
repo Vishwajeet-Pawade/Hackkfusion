@@ -1348,7 +1348,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 <span className="text-xl sm:text-2xl font-bold block">{t('fileComplaintTitle')}</span>
                 <span className="text-sm text-teal-50 block">{t('fileComplaintDesc')}</span>
                 <span className="text-xs text-teal-100 block pt-0.5">
-                  You will receive a tracking number right away and can check progress anytime.
+                  {t('fileComplaintReassure')}
                 </span>
               </div>
               <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center flex-shrink-0">
@@ -1404,7 +1404,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   </h2>
                   {notifUnreadCount > 0 && (
                     <span className="px-2.5 py-0.5 rounded-full bg-amber-700 text-white text-xs font-bold">
-                      {notifUnreadCount} Action Needed
+                      {notifUnreadCount} {t('actionNeededSuffix')}
                     </span>
                   )}
                 </div>
@@ -1544,10 +1544,10 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
             <div>
               <h2 className="font-bold text-slate-900 text-base flex items-center gap-2">
                 <Clock className="w-5 h-5 text-blue-800" />
-                <span>Track Complaint Progress &amp; Tracing</span>
+                <span>{t('trackHeading')}</span>
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">
-                Live status, 5-stage progress bar, assigned department, SLA timeline, and officer updates.
+                {t('trackSub')}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1555,29 +1555,29 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 type="text"
                 value={trackingId}
                 onChange={(e) => setTrackingId(e.target.value)}
-                placeholder="Enter Grievance ID (e.g. GRV-LIVE-0001)"
+                placeholder={t('enterGrievanceIdPlaceholder')}
                 className="px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono font-bold uppercase outline-none focus:ring-2 focus:ring-blue-600"
               />
               <button
                 type="button"
                 onClick={() => handleTrackTicket(trackingId)}
                 disabled={trackingLoading}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold cursor-pointer"
               >
-                {trackingLoading ? 'Loading...' : 'Track'}
+                {trackingLoading ? t('loading') : t('track')}
               </button>
             </div>
           </div>
 
           {!trackedTicket ? (
-            <div className="py-12 text-center space-y-2 text-xs text-slate-500">
-              <p className="font-semibold text-slate-700">Select any complaint from &ldquo;My Complaints&rdquo; or enter a Grievance ID above to view its live tracing.</p>
+            <div className="py-12 text-center space-y-2 text-xs text-slate-600">
+              <p className="font-semibold text-slate-700">{t('selectComplaintEmpty')}</p>
               <button
                 type="button"
                 onClick={() => { setPortalTab('my_complaints'); loadMyComplaints(); }}
-                className="px-3 py-1.5 bg-blue-50 text-blue-800 border border-blue-200 rounded-lg font-bold cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 bg-blue-50 text-blue-800 border border-blue-200 rounded-lg font-bold cursor-pointer"
               >
-                Go to My Complaints
+                {t('goToMyComplaints')}
               </button>
             </div>
           ) : (
@@ -1602,10 +1602,12 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                     onClick={() => openTicketManage(trackedTicket)}
                     className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
                   >
-                    Manage Complaint
+                    {t('manageComplaintBtn')}
                   </button>
                 </div>
               </div>
+
+              <ProgressStepper ticket={trackedTicket} compact />
 
               {(trackedTicket.sensitive || trackedTicket.identity_hiding) && (
                 <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-950 text-xs sm:text-sm font-semibold flex items-start gap-2.5">
@@ -1627,7 +1629,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                     onClick={() => openTicketManage(trackedTicket)}
                     className="min-h-[44px] px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-xl font-bold text-xs cursor-pointer"
                   >
-                    Edit &amp; Resubmit Complaint
+                    {t('editResubmitBtn')}
                   </button>
                 </div>
               )}
@@ -1640,15 +1642,15 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-sm">
                 <div>
-                  <span className="text-xs text-slate-600 block">Department / Category</span>
+                  <span className="text-xs text-slate-600 block">{t('deptCategoryLabel')}</span>
                   <strong className="text-slate-900">{trackedTicket.category} {trackedTicket.subcategory ? `· ${trackedTicket.subcategory}` : ''}</strong>
                 </div>
                 <div>
-                  <span className="text-xs text-slate-600 block">Location</span>
+                  <span className="text-xs text-slate-600 block">{t('locationLabel')}</span>
                   <strong className="text-slate-900">{trackedTicket.broad_location_taluka}{trackedTicket.broad_location_locality ? `, ${trackedTicket.broad_location_locality}` : ''}</strong>
                 </div>
                 <div>
-                  <span className="text-xs text-slate-600 block">Expected Resolution Window</span>
+                  <span className="text-xs text-slate-600 block">{t('expectedWindowLabel')}</span>
                   <strong className="text-slate-900">{formatPlainSlaText(trackedTicket)}</strong>
                 </div>
               </div>
@@ -1656,7 +1658,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
               {(trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved') && (
                 <div className="p-4 rounded-xl bg-teal-50 border-2 border-teal-300 space-y-3">
                   <p className="text-sm font-bold text-teal-950">
-                    The department marked this issue as fixed. Please confirm whether the work is complete:
+                    {t('confirmFixPrompt')}
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <button
@@ -1678,7 +1680,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
               )}
 
               <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                <span className="text-xs font-bold text-slate-600 uppercase block mb-1">Original Submitted Complaint</span>
+                <span className="text-xs font-bold text-slate-600 uppercase block mb-1">{t('originalSubmittedLabel')}</span>
                 <p className="text-sm text-slate-900 font-medium italic leading-relaxed">
                   &ldquo;{trackedTicket.original_text || trackedTicket.original_complaint_text || trackedTicket.complaint_text}&rdquo;
                 </p>
