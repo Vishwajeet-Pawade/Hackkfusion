@@ -1959,7 +1959,7 @@ def create_grievance_internal(
                         LiveGrievance.sensitive.isnot(True),
                         LiveGrievance.identity_hiding.isnot(True),
                     )
-                    .order_by(LiveGrievance.id.desc())
+                    .order_by(LiveGrievance.submission_date.desc(), LiveGrievance.grievance_id.desc())
                     .limit(100)
                     .all()
                 )

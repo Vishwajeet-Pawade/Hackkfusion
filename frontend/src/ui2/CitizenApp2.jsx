@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Route, Droplets, Zap, Lightbulb, Trash2, HeartPulse, GraduationCap,
-  MoreHorizontal, Mic, Square, Copy, Check, Download, Camera, Navigation,
-  RefreshCw, Users, Bell, Edit3, ShieldAlert, FileText
+  Route, Droplets, Zap, Lightbulb, Trash2, HeartPulse, GraduationCap, MoreHorizontal, Mic, Copy, Check, Download
 } from 'lucide-react';
 import { useUi } from '../context/UiContext';
 import GovShell from './GovShell';
+import Greeting from './Greeting';
 import TownIllustration from './TownIllustration';
 import ProgressSteps from './ProgressSteps';
 import CommunityFeed from '../components/CommunityFeed';
@@ -13,62 +12,25 @@ import CitizenChatbot from '../components/CitizenChatbot';
 import CitizenAccountModal from '../components/CitizenAccountModal';
 import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
 import {
-  fetchLiveGrievances, fetchGrievanceById, fetchComplaintTimeline, fetchInfoRequests,
-  respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, submitGrievance,
-  updateGrievanceStatus, resubmitFlaggedGrievance, editCitizenGrievance,
-  downloadComplaintReceiptPdf, trackGuestGrievance, fetchNotifications
+  fetchLiveGrievances, fetchComplaintTimeline, fetchInfoRequests,
+  analyzeIntake, submitGrievance, updateGrievanceStatus, downloadComplaintReceiptPdf,
+  trackGuestGrievance
 } from '../api';
 import {
   getDeadlinePhrase, getDeadlineColorClass, getPlainStatusLabel,
   getStatusColorClass, getProgressStepIndex, isAwaitingConfirmation
 } from './ui2Helpers';
-import { resolveNearestLandmark } from '../utils/locationResolver';
 
-const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024;
-
-const TILE_ICONS = {
-  Roads: Route,
-  'Water Supply': Droplets,
-  Electricity: Zap,
-  'Street Lighting': Lightbulb,
-  Sanitation: Trash2,
-  'Public Health': HeartPulse,
-  Education: GraduationCap,
-  Other: MoreHorizontal,
-};
-
-const TILES_I18N = {
-  en: [
-    { id: 'Roads', label: 'Roads', desc: 'Potholes, broken roads, footpaths' },
-    { id: 'Water Supply', label: 'Water supply', desc: 'Pipeline leaks, low pressure, irregular supply' },
-    { id: 'Electricity', label: 'Electricity', desc: 'Power cuts, exposed wires, poles' },
-    { id: 'Street Lighting', label: 'Street lights', desc: 'Dark streets, non-working lamps' },
-    { id: 'Sanitation', label: 'Sanitation', desc: 'Garbage collection, clogged drains' },
-    { id: 'Public Health', label: 'Health', desc: 'Clinic facilities, vector control' },
-    { id: 'Education', label: 'Education', desc: 'School buildings, drinking water' },
-    { id: 'Other', label: 'Other', desc: 'Any other civic service issue' },
-  ],
-  mr: [
-    { id: 'Roads', label: 'रस्ते', desc: 'खड्डे, खराब रस्ते, फूटपाथ' },
-    { id: 'Water Supply', label: 'पाणीपुरवठा', desc: 'गळती, कमी दाब, अनियमित पाणी' },
-    { id: 'Electricity', label: 'वीज', desc: 'वीज खंडित, उघड्या तारा, खांब' },
-    { id: 'Street Lighting', label: 'पथदिवे', desc: 'बंद पथदिवे, अंधारे रस्ते' },
-    { id: 'Sanitation', label: 'स्वच्छता', desc: 'कचरा संकलन, तुंबलेली गटारे' },
-    { id: 'Public Health', label: 'आरोग्य', desc: 'दवाखाने, डास नियंत्रण' },
-    { id: 'Education', label: 'शिक्षण', desc: 'शाळा इमारत, पिण्याचे पाणी' },
-    { id: 'Other', label: 'इतर', desc: 'इतर कोणतीही नागरी समस्या' },
-  ],
-  hi: [
-    { id: 'Roads', label: 'सड़कें', desc: 'गड्ढे, टूटी सड़कें, फुटपाथ' },
-    { id: 'Water Supply', label: 'जल आपूर्ति', desc: 'पाइप रिसाव, कम दबाव, अनियमित पानी' },
-    { id: 'Electricity', label: 'बिजली', desc: 'बिजली कटौती, खुले तार, खंभे' },
-    { id: 'Street Lighting', label: 'स्ट्रीट लाइट', desc: 'खराब लाइट, अंधेरी गलियां' },
-    { id: 'Sanitation', label: 'स्वच्छता', desc: 'कचरा संग्रहण, बंद नालियां' },
-    { id: 'Public Health', label: 'स्वास्थ्य', desc: 'क्लिनिक सुविधाएं, मच्छर नियंत्रण' },
-    { id: 'Education', label: 'शिक्षा', desc: 'स्कूल भवन, पेयजल' },
-    { id: 'Other', label: 'अन्य', desc: 'कोई अन्य स्थानीय नागरिक समस्या' },
-  ],
-};
+const CATEGORY_TILES = [
+  { id: 'Roads', label: 'Roads', desc: 'Potholes, broken roads, footpaths', icon: Route },
+  { id: 'Water Supply', label: 'Water supply', desc: 'Pipeline leaks, low pressure, irregular supply', icon: Droplets },
+  { id: 'Electricity', label: 'Electricity', desc: 'Power cuts, exposed wires, poles', icon: Zap },
+  { id: 'Street Lighting', label: 'Street lights', desc: 'Dark streets, non-working lamps', icon: Lightbulb },
+  { id: 'Sanitation', label: 'Sanitation', desc: 'Garbage collection, clogged drains', icon: Trash2 },
+  { id: 'Public Health', label: 'Health', desc: 'Clinic facilities, vector control', icon: HeartPulse },
+  { id: 'Education', label: 'Education', desc: 'School buildings, drinking water', icon: GraduationCap },
+  { id: 'Other', label: 'Other', desc: 'Any other civic service issue', icon: MoreHorizontal },
+];
 
 const CITIZEN_NAV = [
   { id: 'home', label: 'Home' },
@@ -79,10 +41,10 @@ const CITIZEN_NAV = [
   { id: 'help', label: 'Help' },
 ];
 
-const COPY = {
+const HOME_COPY = {
   en: {
     greeting: 'Namaste',
-    subtitle: 'Report a civic issue in Marathi, Hindi, or English, or follow your complaint.',
+    subtitle: 'Report a civic issue or follow your complaint.',
     lodgeBtn: 'Lodge a complaint',
     trackBtn: 'Track a complaint',
     whatReport: 'What do you want to report?',
@@ -94,126 +56,15 @@ const COPY = {
     colDept: 'Department',
     colExp: 'Expected by',
     colStatus: 'Status',
-    colAction: 'Action',
-    pending: 'Pending',
-    view: 'View',
-    latestProgress: 'Latest complaint progress:',
-    expectedBy: 'Expected by:',
     confirmPrompt: 'Please confirm the fix for',
     replyPrompt: 'An officer has asked for your reply on',
     yesFixed: 'Yes, it is fixed',
     noNotFixed: 'No, not fixed',
     reply: 'Reply',
-    updatesTitle: 'Officer Updates & Notifications',
-    howWorksTitle: 'How it works',
-    stepWord: 'Step',
-    steps: [
-      ['Describe the problem', 'Write or speak in Marathi, Hindi, or English.'],
-      ['Review and add location', 'Check the summary, add GPS or photo (< 6 MB).'],
-      ['Sent to department', 'Receive a complaint number and expected date.'],
-      ['Track and confirm', 'Follow updates and confirm when fixed.'],
-    ],
-    needHelpTitle: 'Need help?',
-    needHelpSub: 'Read common questions on filing, tracking, and guest privacy.',
-    helpFaqBtn: 'Help / FAQ',
-    helplineTitle: 'Citizen Helpline (Demo)',
-    helplineSub: '1800-233-0199 · Mon–Fri, 09:45 AM – 06:15 PM · Prototype support only.',
-    lodgeTitle: 'Lodge a complaint',
-    speakChat: 'Speak or chat',
-    fillForm: 'Fill a form',
-    stepLabels: ['1 Describe', '2 Review, Location & Evidence', '3 Confirm'],
-    catLabel: 'Category',
-    catOpt: 'Select a category (optional)',
-    descLabel: 'Describe your complaint *',
-    descPh: 'Write in Marathi, Hindi, or English...',
-    descHint: 'Include what the problem is, where it is located, and how long it has lasted.',
-    speak: 'Speak',
-    listening: 'Listening...',
-    stopVoice: 'Stop & Clean',
-    cleaningVoice: 'Cleaning transcript...',
-    continueReview: 'Continue to review',
-    preparing: 'Preparing summary...',
-    summaryLabel: 'Summary (English / Administrative)',
-    talukaLabel: 'Taluka *',
-    localityLabel: 'Area / Landmark',
-    anonTitle: 'File Anonymously',
-    anonDesc: 'Hide name, phone, photo & exact location',
-    smsTitle: 'SMS / WhatsApp Opt-In',
-    smsDesc: 'Receive status & deadline updates on phone',
-    gpsBtn: 'Tag Live GPS Location',
-    gpsUpdating: 'Tagging GPS...',
-    gpsRemove: 'Remove location',
-    gpsLabel: 'GPS Tagged:',
-    photoBtn: 'Attach Photo / PDF (< 6 MB)',
-    photoChange: 'Change Photo / PDF',
-    photoRemove: 'Remove photo',
-    pdfAttached: 'PDF Attached',
-    visionHintPrefix: 'Suggested category from photo:',
-    visionConfirm: 'Use suggestion',
-    visionDismiss: 'Dismiss',
-    back: 'Back',
-    submitBtn: 'Submit complaint',
-    submitting: 'Submitting...',
-    submittedTitle: 'Complaint submitted',
-    repeatTitle: 'Already Registered — Reminder Logged',
-    starsLabel: 'Priority urgency:',
-    groupNotice: (n, gid) =>
-      n > 0
-        ? `${n} other ${n === 1 ? 'citizen' : 'citizens'} reported the same issue; grouped under ${gid}.`
-        : `Linked to incident group ${gid} while keeping your tracking ID separate.`,
-    copyNum: 'Copy number',
-    copied: 'Copied',
-    dlReceipt: 'Download receipt (PDF)',
-    qrReceipt: 'Receipt (QR & PDF)',
-    trackThis: 'Track this complaint',
-    lodgeAnother: 'Lodge another complaint',
-    trackTitle: 'Track a complaint',
-    complaintNo: 'Complaint number',
-    last4Label: 'Last 4 phone digits',
-    searchBtn: 'Search',
-    deptLabel: 'Department',
-    statusLabel: 'Status',
-    deadlineLabel: 'Deadline',
-    origTextLabel: 'Submitted complaint',
-    summaryRowLabel: 'Summary',
-    resTextLabel: 'Official Resolution',
-    protectedWarn: 'Your identity is protected. Personal details, exact locality, photo, and GPS remain redacted.',
-    flaggedWarn: 'This complaint is held for review. Edit the description with issue & landmark details and resubmit on the same ticket:',
-    resubmitBtn: 'Edit & Resubmit Complaint',
-    resubmitting: 'Resubmitting...',
-    modifyBtn: 'Edit Complaint Details',
-    cancelEdit: 'Cancel Edit',
-    saveEditBtn: 'Save Updates',
-    infoOpenTitle: 'Additional Information Requested by Officer',
-    submitAns: 'Submit Answer',
-    cantProvide: "I can't provide this",
-    ansPh: 'Enter your answer details...',
-    confirmFixQ: 'Has this issue been fixed?',
-    disputeLabel: 'Reason why it is not fixed',
-    reopenBtn: 'Reopen complaint',
-    timelineTitle: 'Timeline',
-    noUpdates: 'No updates recorded yet.',
-    colDate: 'Date',
-    colEvent: 'Event',
-    colBy: 'By',
-    mineTitle: 'My Complaints',
-    mineEmpty: 'No complaints found under your account.',
-    commTitle: 'Community Issues',
-    helpTitle: 'Help & Frequently Asked Questions',
-    faqs: [
-      ['How do I lodge a complaint?', 'Open Lodge Complaint, choose Speak or chat or Fill a form, add location/photo if helpful, and submit in 3 steps.'],
-      ['How do I track a complaint?', 'Open Track Complaint and enter your Complaint number to view live status, progress stages, and officer updates.'],
-      ['Can I use Marathi, Hindi, or English?', 'Yes. Switch MR, HI, or EN in the top utility bar at any time.'],
-      ['What does Guest mode show?', 'Guests can read public community complaints, FAQs, and check limited ticket status with Grievance ID + last 4 phone digits (personal data hidden).'],
-      ['What happens if my complaint is flagged for review?', 'Flagged complaints are never deleted — edit the description on the same ticket ID to resubmit for routing.'],
-      ['What if an officer requests more information?', 'Open Track Complaint for that ticket to upload a photo, share GPS, reply with details, or select "I can\'t provide this".'],
-      ['What if the fix is incomplete?', 'Choose "No, not fixed" and add a short reason to reopen the case with an additional urgency star.'],
-      ['Citizen Helpline (Demo)', 'Call 1800-233-0199 (Mon–Fri, 09:45 AM – 06:15 PM) or email demo-dept@example.invalid. Demonstration system only.'],
-    ],
   },
   mr: {
     greeting: 'नमस्ते',
-    subtitle: 'मराठी, हिंदी किंवा इंग्रजीत नागरी तक्रार नोंदवा किंवा आपल्या तक्रारीचा पाठपुरावा करा.',
+    subtitle: 'नागरी समस्या नोंदवा किंवा तुमच्या तक्रारीचा पाठपुरावा करा.',
     lodgeBtn: 'तक्रार नोंदवा',
     trackBtn: 'तक्रार ट्रॅक करा',
     whatReport: 'तुम्हाला कोणती समस्या नोंदवायची आहे?',
@@ -225,126 +76,15 @@ const COPY = {
     colDept: 'विभाग',
     colExp: 'अपेक्षित तारीख',
     colStatus: 'स्थिती',
-    colAction: 'कृती',
-    pending: 'प्रलंबित',
-    view: 'पहा',
-    latestProgress: 'शेवटच्या तक्रारीची प्रगती:',
-    expectedBy: 'अपेक्षित तारीख:',
-    confirmPrompt: 'कृपया या तक्रारीच्या निराकरणाची खात्री करा:',
+    confirmPrompt: 'कृपया या तक्रारीच्या निराकरणाची पुष्टी करा:',
     replyPrompt: 'अधिकाऱ्याने या तक्रारीवर तुमचे उत्तर मागितले आहे:',
     yesFixed: 'होय, दुरुस्त झाले आहे',
     noNotFixed: 'नाही, दुरुस्त झालेले नाही',
     reply: 'उत्तर द्या',
-    updatesTitle: 'अधिकाऱ्यांचे अपडेट्स व सूचना',
-    howWorksTitle: 'प्रक्रिया कशी चालते',
-    stepWord: 'टप्पा',
-    steps: [
-      ['समस्येचे वर्णन करा', 'मराठी, हिंदी किंवा इंग्रजीत लिहा किंवा बोला.'],
-      ['तपासा व ठिकाण जोडा', 'मसुदा तपासा आणि GPS किंवा फोटो (< 6 MB) जोडा.'],
-      ['विभागाकडे वर्ग', 'तक्रार क्रमांक आणि अपेक्षित तारीख मिळवा.'],
-      ['ट्रॅक व खात्री करा', 'प्रगती पहा आणि काम झाल्यावर खात्री करा.'],
-    ],
-    needHelpTitle: 'मदत हवी आहे का?',
-    needHelpSub: 'तक्रार नोंदणी, ट्रॅकिंग आणि अतिथी गोपनीयतेबद्दल प्रश्न वाचा.',
-    helpFaqBtn: 'मदत / प्रश्न',
-    helplineTitle: 'नागरिक हेल्पलाइन (डेमो)',
-    helplineSub: '1800-233-0199 · सोमवार–शुक्रवार, ०९:४५ – ०६:१५ · केवळ नमुना मदत कक्ष.',
-    lodgeTitle: 'तक्रार नोंदवा',
-    speakChat: 'बोलून किंवा चॅटने',
-    fillForm: 'फॉर्म भरा',
-    stepLabels: ['१ वर्णन', '२ पडताळणी, ठिकाण व पुरावा', '३ खात्री'],
-    catLabel: 'विषय',
-    catOpt: 'विषय निवडा (ऐच्छिक)',
-    descLabel: 'आपल्या तक्रारीचे वर्णन करा *',
-    descPh: 'मराठी, हिंदी किंवा इंग्रजीमध्ये लिहा...',
-    descHint: 'समस्या काय आहे, ती कोठे आहे आणि किती दिवसांपासून आहे ते लिहा.',
-    speak: 'बोला',
-    listening: 'ऐकत आहे...',
-    stopVoice: 'थांबवा व स्वच्छ करा',
-    cleaningVoice: 'मजकूर दुरुस्त होत आहे...',
-    continueReview: 'पडताळणीसाठी पुढे जा',
-    preparing: 'सारांश तयार होत आहे...',
-    summaryLabel: 'सारांश (प्रशासकीय)',
-    talukaLabel: 'तालुका *',
-    localityLabel: 'परिसर / खूण',
-    anonTitle: 'निनावी तक्रार नोंदवा',
-    anonDesc: 'नाव, फोन, फोटो व अचूक ठिकाण लपवा',
-    smsTitle: 'SMS / WhatsApp सूचना',
-    smsDesc: 'फोनवर स्थिती व मुदत अपडेट्स मिळवा',
-    gpsBtn: 'थेट GPS ठिकाण जोडा',
-    gpsUpdating: 'GPS शोधत आहे...',
-    gpsRemove: 'ठिकाण काढा',
-    gpsLabel: 'GPS जोडले:',
-    photoBtn: 'फोटो / PDF जोडा (< 6 MB)',
-    photoChange: 'फोटो / PDF बदला',
-    photoRemove: 'फोटो काढा',
-    pdfAttached: 'PDF जोडली आहे',
-    visionHintPrefix: 'फोटोवरून सुचवलेला विषय:',
-    visionConfirm: 'सूचना स्वीकारा',
-    visionDismiss: 'बंद करा',
-    back: 'मागे',
-    submitBtn: 'तक्रार पाठवा',
-    submitting: 'पाठवत आहे...',
-    submittedTitle: 'तक्रार नोंदवली गेली',
-    repeatTitle: 'तक्रार आधीच नोंदवली आहे — स्मरणपत्र नोंदले',
-    starsLabel: 'प्राधान्य तारे:',
-    groupNotice: (n, gid) =>
-      n > 0
-        ? `आणखी ${n} नागरिकांनी हीच तक्रार दिली आहे; समूह क्रमांक ${gid} मध्ये जोडले.`
-        : `समन्वित कारवाईसाठी समूह ${gid} शी जोडलेले (तुमचा क्रमांक स्वतंत्र राहील).`,
-    copyNum: 'क्रमांक कॉपी करा',
-    copied: 'कॉपी केले',
-    dlReceipt: 'पावती डाउनलोड (PDF)',
-    qrReceipt: 'पावती (QR व PDF)',
-    trackThis: 'ही तक्रार ट्रॅक करा',
-    lodgeAnother: 'नवीन तक्रार नोंदवा',
-    trackTitle: 'तक्रार ट्रॅक करा',
-    complaintNo: 'तक्रार क्रमांक',
-    last4Label: 'मोबाइलचे शेवटचे ४ अंक',
-    searchBtn: 'शोधा',
-    deptLabel: 'विभाग',
-    statusLabel: 'स्थिती',
-    deadlineLabel: 'मुदत',
-    origTextLabel: 'नोंदवलेली तक्रार',
-    summaryRowLabel: 'सारांश',
-    resTextLabel: 'अधिकृत निवारण',
-    protectedWarn: 'तुमची ओळख गोपनीय ठेवली आहे. वैयक्तिक माहिती, नेमके ठिकाण, फोटो व GPS लपवले आहेत.',
-    flaggedWarn: 'ही तक्रार तपासणीसाठी ठेवली आहे. समस्या व ठिकाणासह वर्णन सुधारून याच तक्रार क्रमांकावर पुन्हा पाठवा:',
-    resubmitBtn: 'तक्रार सुधारून पुन्हा पाठवा',
-    resubmitting: 'पुन्हा पाठवत आहे...',
-    modifyBtn: 'तपशील संपादित करा',
-    cancelEdit: 'रद्द करा',
-    saveEditBtn: 'बदल जतन करा',
-    infoOpenTitle: 'अधिकाऱ्याने अतिरिक्त माहिती मागितली आहे',
-    submitAns: 'उत्तर पाठवा',
-    cantProvide: 'मी ही माहिती देऊ शकत नाही',
-    ansPh: 'आपले उत्तर लिहा...',
-    confirmFixQ: 'ही समस्या सुटली आहे का?',
-    disputeLabel: 'समस्या का सुटली नाही याचे कारण',
-    reopenBtn: 'तक्रार पुन्हा उघडा',
-    timelineTitle: 'प्रगती इतिहास',
-    noUpdates: 'अद्याप कोणतेही अपडेट नाहीत.',
-    colDate: 'दिनांक',
-    colEvent: 'टप्पा',
-    colBy: 'कोणाकडून',
-    mineTitle: 'माझ्या तक्रारी',
-    mineEmpty: 'तुमच्या खात्यावर कोणतीही तक्रार सापडली नाही.',
-    commTitle: 'परिसर तक्रारी',
-    helpTitle: 'मदत व सामान्य प्रश्न',
-    faqs: [
-      ['तक्रार कशी नोंदवायची?', '"तक्रार नोंदवा" मध्ये जाऊन बोलून/चॅटने किंवा फॉर्मद्वारे ३ टप्प्यांत तक्रार पाठवा.'],
-      ['तक्रार कशी ट्रॅक करायची?', '"तक्रार ट्रॅक करा" मध्ये तुमचा तक्रार क्रमांक टाकून थेट स्थिती व ५-टप्पे पहा.'],
-      ['मराठी, हिंदी किंवा इंग्रजी वापरता येते का?', 'होय. वरच्या पट्टीवरून कधीही MR, HI किंवा EN निवडा.'],
-      ['अतिथी (Guest) मोडमध्ये काय दिसते?', 'सार्वजनिक तक्रारी, मदत आणि क्रमांक + शेवटचे ४ अंक टाकून मर्यादित स्थिती (गोपनीय माहितीशिवाय).'],
-      ['तक्रार तपासणीसाठी थांबवली गेल्यास काय होते?', 'तक्रार कधीही हटवली जात नाही; त्याच क्रमांकावर माहिती सुधारून पुन्हा पाठवता येते.'],
-      ['अधिकाऱ्याने अधिक माहिती मागितल्यास?', 'ट्रॅक पानावर फोटो अपलोड करा, GPS जोडा, उत्तर लिहा किंवा "मी ही माहिती देऊ शकत नाही" दाबा.'],
-      ['काम अपूर्ण असल्यास?', '"नाही, दुरुस्त झालेले नाही" निवडून कारण लिहिल्यास तक्रार अधिक प्राधान्याने पुन्हा उघडते.'],
-      ['नागरिक हेल्पलाइन (डेमो)', '1800-233-0199 (सोम–शुक्र, ०९:४५ – ०६:१५) किंवा demo-dept@example.invalid. केवळ नमुना प्रणाली.'],
-    ],
   },
   hi: {
     greeting: 'नमस्ते',
-    subtitle: 'मराठी, हिंदी या अंग्रेज़ी में नागरिक समस्या दर्ज करें या अपनी शिकायत की स्थिति देखें।',
+    subtitle: 'नागरिक समस्या दर्ज करें या अपनी शिकायत की स्थिति देखें।',
     lodgeBtn: 'शिकायत दर्ज करें',
     trackBtn: 'शिकायत ट्रैक करें',
     whatReport: 'आप किस समस्या की रिपोर्ट करना चाहते हैं?',
@@ -356,122 +96,11 @@ const COPY = {
     colDept: 'विभाग',
     colExp: 'अपेक्षित तिथि',
     colStatus: 'स्थिति',
-    colAction: 'कार्रवाई',
-    pending: 'लंबित',
-    view: 'देखें',
-    latestProgress: 'नवीनतम शिकायत प्रगति:',
-    expectedBy: 'अपेक्षित तिथि:',
     confirmPrompt: 'कृपया इस शिकायत के समाधान की पुष्टि करें:',
     replyPrompt: 'अधिकारी ने इस शिकायत पर आपका जवाब मांगा है:',
     yesFixed: 'हाँ, ठीक हो गया है',
     noNotFixed: 'नहीं, ठीक नहीं हुआ',
     reply: 'जवाब दें',
-    updatesTitle: 'अधिकारी अपडेट व सूचनाएं',
-    howWorksTitle: 'यह कैसे काम करता है',
-    stepWord: 'चरण',
-    steps: [
-      ['समस्या बताएं', 'मराठी, हिंदी या अंग्रेज़ी में लिखें या बोलें।'],
-      ['जांचें व स्थान जोड़ें', 'सारांश जांचें, GPS या फ़ोटो (< 6 MB) जोड़ें।'],
-      ['विभाग को प्रेषित', 'शिकायत संख्या और अपेक्षित तिथि प्राप्त करें।'],
-      ['ट्रैक व पुष्टि करें', 'अपडेट देखें और ठीक होने पर पुष्टि करें।'],
-    ],
-    needHelpTitle: 'मदद चाहिए?',
-    needHelpSub: 'शिकायत दर्ज करने, ट्रैकिंग और अतिथि गोपनीयता से जुड़े प्रश्न पढ़ें।',
-    helpFaqBtn: 'सहायता / प्रश्न',
-    helplineTitle: 'नागरिक हेल्पलाइन (डेमो)',
-    helplineSub: '1800-233-0199 · सोम–शुक्र, 09:45 – 18:15 · केवल डेमो सहायता केंद्र।',
-    lodgeTitle: 'शिकायत दर्ज करें',
-    speakChat: 'बोलें या चैट करें',
-    fillForm: 'फ़ॉर्म भरें',
-    stepLabels: ['1 विवरण', '2 समीक्षा, स्थान व प्रमाण', '3 पुष्टि'],
-    catLabel: 'श्रेणी',
-    catOpt: 'श्रेणी चुनें (वैकल्पिक)',
-    descLabel: 'अपनी शिकायत लिखें *',
-    descPh: 'मराठी, हिंदी या अंग्रेज़ी में लिखें...',
-    descHint: 'समस्या क्या है, कहाँ है और कब से है, यह लिखें।',
-    speak: 'बोलें',
-    listening: 'सुन रहा है...',
-    stopVoice: 'रोकें व साफ़ करें',
-    cleaningVoice: 'पाठ सुधारा जा रहा है...',
-    continueReview: 'समीक्षा पर जाएं',
-    preparing: 'सारांश तैयार हो रहा है...',
-    summaryLabel: 'सारांश (प्रशासनिक)',
-    talukaLabel: 'तालुका *',
-    localityLabel: 'क्षेत्र / लैंडमार्क',
-    anonTitle: 'गुमनाम रूप से दर्ज करें',
-    anonDesc: 'नाम, फ़ोन, फ़ोटो व सटीक स्थान छुपाएं',
-    smsTitle: 'SMS / WhatsApp सूचना',
-    smsDesc: 'फ़ोन पर स्थिति व समयसीमा अपडेट पाएं',
-    gpsBtn: 'लाइव GPS स्थान जोड़ें',
-    gpsUpdating: 'GPS खोज रहा है...',
-    gpsRemove: 'स्थान हटाएं',
-    gpsLabel: 'GPS जुड़ा:',
-    photoBtn: 'फ़ोटो / PDF संलग्न करें (< 6 MB)',
-    photoChange: 'फ़ोटो / PDF बदलें',
-    photoRemove: 'फ़ोटो हटाएं',
-    pdfAttached: 'PDF संलग्न है',
-    visionHintPrefix: 'फ़ोटो से सुझाई गई श्रेणी:',
-    visionConfirm: 'सुझाव चुनें',
-    visionDismiss: 'ख़ारिज करें',
-    back: 'पीछे',
-    submitBtn: 'शिकायत सबमिट करें',
-    submitting: 'भेजा जा रहा है...',
-    submittedTitle: 'शिकायत दर्ज हो गई',
-    repeatTitle: 'पहले से दर्ज — अनुस्मारक जोड़ा गया',
-    starsLabel: 'प्राथमिकता स्तर:',
-    groupNotice: (n, gid) =>
-      n > 0
-        ? `${n} अन्य नागरिकों ने यही समस्या दर्ज की है; समूह ${gid} में जोड़ा गया।`
-        : `त्वरित कार्रवाई हेतु समूह ${gid} से जोड़ा गया (आपकी संख्या अलग रहेगी)।`,
-    copyNum: 'संख्या कॉपी करें',
-    copied: 'कॉपी हो गई',
-    dlReceipt: 'रसीद डाउनलोड (PDF)',
-    qrReceipt: 'रसीद (QR व PDF)',
-    trackThis: 'इस शिकायत को ट्रैक करें',
-    lodgeAnother: 'नई शिकायत दर्ज करें',
-    trackTitle: 'शिकायत ट्रैक करें',
-    complaintNo: 'शिकायत संख्या',
-    last4Label: 'फ़ोन के अंतिम 4 अंक',
-    searchBtn: 'खोजें',
-    deptLabel: 'विभाग',
-    statusLabel: 'स्थिति',
-    deadlineLabel: 'समयसीमा',
-    origTextLabel: 'मूल शिकायत',
-    summaryRowLabel: 'सारांश',
-    resTextLabel: 'आधिकारिक निस्तारण',
-    protectedWarn: 'आपकी पहचान सुरक्षित है। व्यक्तिगत विवरण, सटीक स्थान, फ़ोटो व GPS छुपाए गए हैं।',
-    flaggedWarn: 'यह शिकायत समीक्षा हेतु रोकी गई है। स्पष्ट विवरण व स्थान जोड़कर इसी शिकायत संख्या पर पुनः भेजें:',
-    resubmitBtn: 'शिकायत सुधारकर पुनः भेजें',
-    resubmitting: 'पुनः भेजा जा रहा है...',
-    modifyBtn: 'विवरण संपादित करें',
-    cancelEdit: 'रद्द करें',
-    saveEditBtn: 'अपडेट सहेजें',
-    infoOpenTitle: 'अधिकारी द्वारा अतिरिक्त जानकारी मांगी गई है',
-    submitAns: 'जवाब भेजें',
-    cantProvide: 'मैं यह जानकारी नहीं दे सकता',
-    ansPh: 'अपना उत्तर लिखें...',
-    confirmFixQ: 'क्या यह समस्या ठीक हो गई है?',
-    disputeLabel: 'ठीक न होने का कारण',
-    reopenBtn: 'शिकायत पुनः खोलें',
-    timelineTitle: 'समयरेखा',
-    noUpdates: 'अभी कोई अपडेट दर्ज नहीं है।',
-    colDate: 'दिनांक',
-    colEvent: 'घटना',
-    colBy: 'द्वारा',
-    mineTitle: 'मेरी शिकायतें',
-    mineEmpty: 'आपके खाते में कोई शिकायत नहीं मिली।',
-    commTitle: 'सामुदायिक समस्याएं',
-    helpTitle: 'सहायता व सामान्य प्रश्न',
-    faqs: [
-      ['शिकायत कैसे दर्ज करें?', '"शिकायत दर्ज करें" खोलें, बोलें/चैट या फ़ॉर्म चुनें और 3 चरणों में सबमिट करें।'],
-      ['शिकायत कैसे ट्रैक करें?', '"शिकायत ट्रैक करें" में शिकायत संख्या डालकर लाइव स्थिति व प्रगति देखें।'],
-      ['क्या मराठी, हिंदी या अंग्रेज़ी चुन सकते हैं?', 'हाँ। ऊपर के बार से कभी भी MR, HI या EN बदलें।'],
-      ['अतिथि मोड में क्या दिखता है?', 'सार्वजनिक मुद्दे, प्रश्न और संख्या + अंतिम 4 अंकों से सीमित स्थिति (निजी विवरण नहीं)।'],
-      ['यदि शिकायत समीक्षा हेतु रोकी जाए तो?', 'यह कभी नहीं हटाई जाती; उसी संख्या पर विवरण सुधारकर पुनः भेज सकते हैं।'],
-      ['अधिकारी अतिरिक्त जानकारी मांगे तो?', 'ट्रैक पेज पर फ़ोटो अपलोड करें, GPS जोड़ें, जवाब लिखें या "मैं यह जानकारी नहीं दे सकता" चुनें।'],
-      ['काम अधूरा होने पर क्या करें?', '"नहीं, ठीक नहीं हुआ" चुनकर कारण लिखें; केस अतिरिक्त प्राथमिकता के साथ फिर खुलेगा।'],
-      ['नागरिक हेल्पलाइन (डेमो)', '1800-233-0199 (सोम–शुक्र, 09:45 – 18:15) या demo-dept@example.invalid। केवल डेमो प्रणाली।'],
-    ],
   },
 };
 
@@ -479,73 +108,52 @@ export default function CitizenApp2({
   currentUser,
   categories = [],
   liveTickets = [],
-  initialCategory = '',
   onTicketSubmitted,
   onLogout,
 }) {
   const { lang } = useUi();
-  const h = COPY[lang] || COPY.en;
-  const tiles = TILES_I18N[lang] || TILES_I18N.en;
+  const h = HOME_COPY[lang] || HOME_COPY.en;
   const isGuest = currentUser?.role === 'guest';
-  const [nav, setNav] = useState(initialCategory ? 'lodge' : 'home');
+  const [nav, setNav] = useState('home');
   const [tickets, setTickets] = useState(Array.isArray(liveTickets) ? liveTickets : []);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
   const [infoMap, setInfoMap] = useState({});
-  const [notifications, setNotifications] = useState([]);
   const [showProfile, setShowProfile] = useState(false);
   const [showReceiptFor, setShowReceiptFor] = useState(null);
 
-  // Lodge state
-  const [lodgeMode, setLodgeMode] = useState('form');
-  const [step, setStep] = useState(1);
-  const [selectedCategory, setSelectedCategory] = useState(initialCategory || '');
+  // Lodge complaint state (opens on AI chat by default per Member G plan)
+  const [lodgeMode, setLodgeMode] = useState('chat'); // 'chat' | 'form'
+  const [step, setStep] = useState(1); // 1 | 2 | 3
+  const [selectedCategory, setSelectedCategory] = useState('');
   const [complaintText, setComplaintText] = useState('');
   const [taluka, setTaluka] = useState('Nanded');
   const [locality, setLocality] = useState('');
-  const [fileAnonymously, setFileAnonymously] = useState(false);
-  const [smsWhatsappOptIn, setSmsWhatsappOptIn] = useState(true);
-  const [photoPreview, setPhotoPreview] = useState(null);
-  const [gpsCoords, setGpsCoords] = useState(null);
-  const [gpsAddress, setGpsAddress] = useState('');
-  const [gpsLoading, setGpsLoading] = useState(false);
   const [draft, setDraft] = useState(null);
-  const [visionHint, setVisionHint] = useState(null);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState(null);
   const [copiedId, setCopiedId] = useState(false);
   const [listening, setListening] = useState(false);
-  const [cleaningVoice, setCleaningVoice] = useState(false);
   const [micNote, setMicNote] = useState('');
-  const speechRef = useRef(null);
-  const rawVoiceRef = useRef('');
+  const [voiceConfirmEnabled, setVoiceConfirmEnabled] = useState(true);
+  const [voiceVolume, setVoiceVolume] = useState(100);
+  const [citizenNameInput, setCitizenNameInput] = useState(currentUser?.name || '');
+  const [citizenPhoneInput, setCitizenPhoneInput] = useState(currentUser?.phone || '');
+  const [fileAnonymously, setFileAnonymously] = useState(false);
+  const [smsOptIn, setSmsOptIn] = useState(true);
+  const [photoName, setPhotoName] = useState('');
+  const [gpsText, setGpsText] = useState('');
 
-  // Track & InfoRequest & Edit state
+  // Track complaint state
   const [trackQuery, setTrackQuery] = useState('');
   const [trackPhoneLast4, setTrackPhoneLast4] = useState('');
   const [trackedTicket, setTrackedTicket] = useState(null);
   const [trackedTimeline, setTrackedTimeline] = useState([]);
-  const [trackedInfoReqs, setTrackedInfoReqs] = useState([]);
   const [trackError, setTrackError] = useState('');
   const [trackLoading, setTrackLoading] = useState(false);
   const [disputeReason, setDisputeReason] = useState('');
   const [showDisputeBox, setShowDisputeBox] = useState(false);
-  const [managedChatbotTicket, setManagedChatbotTicket] = useState(null);
-
-  // Info request answer states
-  const [infoTextAns, setInfoTextAns] = useState({});
-  const [infoPhotoAns, setInfoPhotoAns] = useState({});
-  const [infoGpsAns, setInfoGpsAns] = useState({});
-  const [infoGpsBusyId, setInfoGpsBusyId] = useState(null);
-  const [infoSavingId, setInfoSavingId] = useState(null);
-
-  // Edit / resubmit flagged states
-  const [editingReport, setEditingReport] = useState(false);
-  const [editText, setEditText] = useState('');
-  const [editTaluka, setEditTaluka] = useState('');
-  const [editLocality, setEditLocality] = useState('');
-  const [editSaving, setEditSaving] = useState(false);
 
   const firstName = (currentUser?.name || 'Citizen').split(' ')[0];
 
@@ -553,13 +161,9 @@ export default function CitizenApp2({
     if (isGuest) return;
     setLoading(true);
     try {
-      const [data, notifRes] = await Promise.all([
-        fetchLiveGrievances(),
-        fetchNotifications().catch(() => ({ notifications: [] })),
-      ]);
+      const data = await fetchLiveGrievances();
       const list = Array.isArray(data) ? data : [];
       setTickets(list);
-      setNotifications(Array.isArray(notifRes?.notifications) ? notifRes.notifications : []);
       const pendingInfo = {};
       await Promise.all(
         list.slice(0, 6).map(async (item) => {
@@ -583,12 +187,8 @@ export default function CitizenApp2({
   }, [isGuest]);
 
   const actionNeededItem = useMemo(() => {
-    const confirmTicket = tickets.find((t) => isAwaitingConfirmation(t));
-    if (confirmTicket) return { type: 'confirm', ticket: confirmTicket };
-    const infoTicket = tickets.find((t) => infoMap[t.grievance_id]?.length > 0);
-    if (infoTicket) return { type: 'reply', ticket: infoTicket };
     return null;
-  }, [tickets, infoMap]);
+  }, []);
 
   const openTrackFor = async (ticketOrId) => {
     const gid = typeof ticketOrId === 'string' ? ticketOrId : ticketOrId?.grievance_id;
@@ -597,37 +197,27 @@ export default function CitizenApp2({
     setNav('track');
     setTrackError('');
     setShowDisputeBox(false);
-    setEditingReport(false);
     setTrackLoading(true);
     try {
       if (isGuest) {
         if (!/^\d{4}$/.test(trackPhoneLast4.trim())) {
-          setTrackError(lang === 'mr' ? 'कृपया नोंदणीकृत मोबाइलचे शेवटचे ४ अंक टाका.' : lang === 'hi' ? 'कृपया पंजीकृत फ़ोन के अंतिम 4 अंक दर्ज करें।' : 'Please enter the last 4 digits of the registered phone number.');
+          setTrackError('Please enter the last 4 digits of the registered phone number.');
           setTrackedTicket(null);
           return;
         }
         const res = await trackGuestGrievance(gid.trim(), trackPhoneLast4.trim());
         setTrackedTicket(res?.ticket || res);
         setTrackedTimeline(Array.isArray(res?.timeline) ? res.timeline : []);
-        setTrackedInfoReqs([]);
       } else {
-        const [fresh, tl, reqs] = await Promise.all([
-          fetchGrievanceById(gid).catch(() => tickets.find((t) => t.grievance_id === gid) || { grievance_id: gid }),
-          fetchComplaintTimeline(gid, 'citizen').catch(() => []),
-          fetchInfoRequests(gid).catch(() => []),
-        ]);
-        setTrackedTicket(fresh);
+        const local = tickets.find((t) => t.grievance_id === gid);
+        setTrackedTicket(local || { grievance_id: gid });
+        const tl = await fetchComplaintTimeline(gid, 'citizen');
         setTrackedTimeline(Array.isArray(tl) ? tl : []);
-        setTrackedInfoReqs(Array.isArray(reqs) ? reqs : []);
-        setEditText(fresh?.original_text || fresh?.complaint_text || '');
-        setEditTaluka(fresh?.broad_location_taluka || '');
-        setEditLocality(fresh?.broad_location_locality || '');
       }
     } catch (err) {
       setTrackError(err?.message || 'Complaint not found.');
       setTrackedTicket(null);
       setTrackedTimeline([]);
-      setTrackedInfoReqs([]);
     } finally {
       setTrackLoading(false);
     }
@@ -640,17 +230,12 @@ export default function CitizenApp2({
       return;
     }
     try {
-      await updateGrievanceStatus(
-        ticket.grievance_id,
-        fixed
-          ? { status: 'Resolved', actor: 'CITIZEN', citizen_feedback: 'Confirmed fixed by citizen' }
-          : { status: 'Reopened', actor: 'CITIZEN', dispute_reason: disputeReason.trim() }
-      );
-      setNotice(
-        fixed
-          ? `${ticket.grievance_id} · ${h.yesFixed}`
-          : `${ticket.grievance_id} · ${h.reopenBtn}`
-      );
+      await updateGrievanceStatus(ticket.grievance_id, fixed
+        ? { status: 'Resolved', actor: 'CITIZEN', citizen_feedback: 'Confirmed fixed by citizen' }
+        : { status: 'Reopened', actor: 'CITIZEN', dispute_reason: disputeReason.trim() });
+      setNotice(fixed
+        ? `Thank you. Complaint ${ticket.grievance_id} is now confirmed resolved.`
+        : `Complaint ${ticket.grievance_id} has been reopened for officer review.`);
       setShowDisputeBox(false);
       setDisputeReason('');
       await refreshTickets();
@@ -662,131 +247,57 @@ export default function CitizenApp2({
     }
   };
 
-  const readFileAsDataUrl = (file, onLoaded, onError) => {
-    if (!file) return;
-    if (file.size > MAX_ATTACHMENT_BYTES) {
-      onError(lang === 'mr' ? 'फाइल ६ MB पेक्षा कमी असावी.' : lang === 'hi' ? 'फ़ाइल 6 MB से कम होनी चाहिए।' : 'File size must be under 6 MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => onLoaded(reader.result);
-    reader.readAsDataURL(file);
-  };
-
-  const handleCaptureGps = () => {
-    if (fileAnonymously) return;
-    setFormError('');
-    if (!navigator?.geolocation) {
-      setFormError('Geolocation is not supported in this browser.');
-      return;
-    }
-    setGpsLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setGpsCoords(coords);
-        try {
-          const lm = await resolveNearestLandmark(coords.lat, coords.lng);
-          if (lm?.address) setGpsAddress(lm.address);
-          if (lm?.taluka) setTaluka(lm.taluka);
-          if (lm?.locality && !locality) setLocality(lm.locality);
-        } catch {}
-        setGpsLoading(false);
-      },
-      () => {
-        setGpsLoading(false);
-        setFormError('Unable to read GPS location. Please enter Taluka/Area manually.');
-      },
-      { timeout: 8000 }
-    );
-  };
-
   const startVoice = () => {
     setMicNote('');
-    if (listening && speechRef.current) {
-      try { speechRef.current.stop(); } catch {}
-      return;
-    }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
-      setMicNote(lang === 'mr' ? 'या ब्राउझरमध्ये आवाज टायपिंग उपलब्ध नाही. कृपया लिहा.' : lang === 'hi' ? 'इस ब्राउज़र में वॉइस टाइपिंग उपलब्ध नहीं है। कृपया लिखें।' : 'Speech recognition is not supported in this browser. Please type your complaint.');
+      setMicNote('Microphone speech recognition is not supported in this browser. Please type your complaint.');
       return;
     }
     try {
       const rec = new SR();
-      speechRef.current = rec;
-      rawVoiceRef.current = '';
-      rec.lang = lang === 'hi' ? 'hi-IN' : lang === 'en' ? 'en-IN' : 'mr-IN';
+      rec.lang = lang === 'en' ? 'en-IN' : lang === 'hi' ? 'hi-IN' : 'mr-IN';
       rec.interimResults = false;
       rec.onstart = () => setListening(true);
-      rec.onend = async () => {
-        setListening(false);
-        const captured = rawVoiceRef.current.trim();
-        if (captured) {
-          setCleaningVoice(true);
-          try {
-            const cleanRes = await cleanupVoiceTranscript(captured, lang);
-            const finalText = cleanRes?.cleaned_text || captured;
-            setComplaintText((prev) => (prev ? `${prev} ${finalText}` : finalText));
-          } catch {
-            setComplaintText((prev) => (prev ? `${prev} ${captured}` : captured));
-          } finally {
-            setCleaningVoice(false);
-          }
-        }
-      };
+      rec.onend = () => setListening(false);
       rec.onerror = () => {
         setListening(false);
-        setMicNote('Microphone blocked or unavailable. Please type your complaint.');
+        setMicNote('Microphone access was blocked or unavailable. Please type your complaint.');
       };
       rec.onresult = (e) => {
         const text = e.results?.[0]?.[0]?.transcript || '';
-        if (text) rawVoiceRef.current = text;
+        if (text) setComplaintText((prev) => (prev ? `${prev} ${text}` : text));
       };
       rec.start();
     } catch {
       setListening(false);
-      setMicNote('Unable to start microphone.');
+      setMicNote('Unable to start microphone. Please type your complaint.');
     }
   };
 
   const handlePrepareDraft = async (e) => {
     e.preventDefault();
     setFormError('');
-    setVisionHint(null);
     if (!complaintText.trim() || complaintText.trim().length < 10) {
-      setFormError(lang === 'mr' ? 'कृपया किमान १० अक्षरांत तक्रार लिहा.' : lang === 'hi' ? 'कृपया कम से कम 10 अक्षरों में शिकायत लिखें।' : 'Please describe your complaint in at least 10 characters.');
+      setFormError('Please describe your complaint in at least 10 characters.');
       return;
     }
     setSubmitting(true);
     try {
-      const res = await analyzeIntake({
-        text: complaintText.trim(),
-        language: lang,
-        photo_url: fileAnonymously ? null : photoPreview,
-      });
+      const res = await analyzeIntake({ text: complaintText.trim(), language: 'mr' });
       setDraft({
         complaint_text: res?.description || complaintText.trim(),
-        category_id: res?.category_id || '',
         category: selectedCategory || res?.category_name_suggestion || 'Civic Issue',
         taluka: res?.broad_location_taluka || taluka || 'Nanded',
         locality: res?.broad_location_locality || locality || '',
-        sensitive_flag: Boolean(res?.sensitive_flag),
-        identity_hiding_flag: Boolean(res?.identity_hiding_flag),
       });
-      if (!fileAnonymously && !res?.sensitive_flag && res?.vision_category_hint) {
-        setVisionHint(res.vision_category_hint);
-      }
       setStep(2);
     } catch {
       setDraft({
         complaint_text: complaintText.trim(),
-        category_id: '',
         category: selectedCategory || 'Other',
         taluka: taluka || 'Nanded',
         locality: locality || '',
-        sensitive_flag: false,
-        identity_hiding_flag: false,
       });
       setStep(2);
     } finally {
@@ -798,35 +309,22 @@ export default function CitizenApp2({
     if (submitting || !draft) return;
     setFormError('');
     if (!draft.taluka?.trim()) {
-      setFormError(lang === 'mr' ? 'कृपया तालुका टाका.' : lang === 'hi' ? 'कृपया तालुका दर्ज करें।' : 'Please enter your taluka.');
+      setFormError('Please enter your taluka.');
       return;
     }
     setSubmitting(true);
     try {
-      const hideMedia = fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag;
-      const catMatch = categories.find(
-        (c) =>
-          (draft.category_id && c.category_id === draft.category_id) ||
-          (selectedCategory && c.category?.toLowerCase() === selectedCategory.toLowerCase())
-      );
       const created = await submitGrievance({
         complaint_text: draft.complaint_text,
         original_text: complaintText.trim(),
-        category_id: catMatch?.category_id || draft.category_id || undefined,
         broad_location_taluka: draft.taluka.trim(),
         broad_location_locality: draft.locality?.trim() || 'District Area',
-        citizen_name: fileAnonymously ? 'Anonymous' : (currentUser?.name || 'Citizen'),
-        citizen_contact: fileAnonymously ? '' : (currentUser?.phone || ''),
-        file_anonymously: fileAnonymously,
-        sms_whatsapp_opt_in: smsWhatsappOptIn,
-        photo_url: hideMedia ? null : photoPreview,
-        gps_latitude: hideMedia || !gpsCoords ? null : gpsCoords.lat,
-        gps_longitude: hideMedia || !gpsCoords ? null : gpsCoords.lng,
-        gps_address: hideMedia ? '' : gpsAddress,
+        citizen_name: currentUser?.name || 'Citizen',
+        citizen_contact: currentUser?.phone || '',
       });
       setSubmittedTicket(created);
       setStep(3);
-      setNotice(`${created.grievance_id} · ${h.submittedTitle}`);
+      setNotice(`Complaint ${created.grievance_id} submitted successfully.`);
       if (onTicketSubmitted) onTicketSubmitted(created);
       await refreshTickets();
     } catch (err) {
@@ -836,82 +334,9 @@ export default function CitizenApp2({
     }
   };
 
-  const handleAnswerInfoRequest = async (req, action) => {
-    if (!trackedTicket) return;
-    setInfoSavingId(req.id);
-    setTrackError('');
-    try {
-      const payload = { action };
-      if (action === 'ANSWER') {
-        if (req.type === 'PHOTO') {
-          if (!infoPhotoAns[req.id]) {
-            setTrackError('Please attach a photo or PDF (< 6 MB).');
-            setInfoSavingId(null);
-            return;
-          }
-          payload.photo_url = infoPhotoAns[req.id];
-        } else if (req.type === 'GPS') {
-          if (!infoGpsAns[req.id]) {
-            setTrackError('Please tag your live GPS location.');
-            setInfoSavingId(null);
-            return;
-          }
-          payload.gps_latitude = infoGpsAns[req.id].lat;
-          payload.gps_longitude = infoGpsAns[req.id].lng;
-          payload.gps_address = infoGpsAns[req.id].address || '';
-        } else {
-          const val = (infoTextAns[req.id] || '').trim();
-          if (!val) {
-            setTrackError('Please enter your response details.');
-            setInfoSavingId(null);
-            return;
-          }
-          payload.answer_text = val;
-        }
-      }
-      await respondToInfoRequest(trackedTicket.grievance_id, req.id, payload);
-      await openTrackFor(trackedTicket.grievance_id);
-      await refreshTickets();
-    } catch (err) {
-      setTrackError(err?.message || 'Unable to save response.');
-    } finally {
-      setInfoSavingId(null);
-    }
-  };
-
-  const handleSaveCitizenEdit = async (e) => {
-    e.preventDefault();
-    if (!trackedTicket || editSaving) return;
-    setEditSaving(true);
-    setTrackError('');
-    try {
-      if (trackedTicket.status === 'Flagged - Spam Review') {
-        await resubmitFlaggedGrievance(trackedTicket.grievance_id, {
-          complaint_text: editText.trim(),
-          broad_location_taluka: editTaluka.trim() || undefined,
-          broad_location_locality: editLocality.trim() || undefined,
-        });
-      } else {
-        await editCitizenGrievance(trackedTicket.grievance_id, {
-          complaint_text: editText.trim(),
-          broad_location_taluka: editTaluka.trim() || undefined,
-          broad_location_locality: editLocality.trim() || undefined,
-        });
-      }
-      setEditingReport(false);
-      await openTrackFor(trackedTicket.grievance_id);
-      await refreshTickets();
-    } catch (err) {
-      setTrackError(err?.message || 'Unable to save complaint updates.');
-    } finally {
-      setEditSaving(false);
-    }
-  };
-
-  const openLodgeWithCategory = (catId) => {
-    setSelectedCategory(catId);
+  const openLodgeWithCategory = (catName) => {
+    setSelectedCategory(catName);
     setSubmittedTicket(null);
-    setVisionHint(null);
     setStep(1);
     setLodgeMode('form');
     setNotice('');
@@ -924,26 +349,36 @@ export default function CitizenApp2({
       const latest = recent[0];
       return (
         <div>
-          {/* 1. Hero band */}
-          <section className="bg-[var(--ux4g-color-primary-50)] border-b border-slate-300">
+          {/* 1. Hero band (var(--ux4g-color-primary-50)) */}
+          <section className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
             <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 sm:py-10 flex flex-col md:flex-row items-center justify-between gap-8">
               <div className="max-w-xl space-y-3">
-                <h1 className="text-2xl sm:text-3xl font-bold text-[#05333A]" style={{ fontFamily: 'var(--ux4g-font-family-display)' }}>
-                  {h.greeting}, {firstName}
-                </h1>
-                <p className="text-base text-[#1A1A1A]">{h.subtitle}</p>
-                <div className="flex flex-wrap gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => openLodgeWithCategory('')}
-                    className="min-h-[44px] px-5 py-2.5 rounded-sm bg-[#05333A] hover:bg-[#0A3A40] text-white font-bold text-sm cursor-pointer transition"
-                  >
-                    {h.lodgeBtn}
-                  </button>
+                <Greeting
+                  name={firstName}
+                  headingClassName="text-2xl sm:text-3xl font-bold text-[var(--ux4g-color-primary-800)]"
+                  metaClassName="text-xs text-[var(--ux4g-text-neutral-secondary)] mt-0.5"
+                />
+                <p className="text-base text-[var(--ux4g-text-neutral-primary)]">
+                  {h.subtitle}
+                </p>
+                <div className="flex flex-wrap items-center gap-3 pt-2">
+                  {!isGuest && (
+                    <button
+                      type="button"
+                      onClick={() => openLodgeWithCategory('')}
+                      className="min-h-[52px] px-7 py-3 rounded-sm bg-[#05333A] hover:bg-[#0A3A40] text-white font-bold text-base cursor-pointer transition-colors duration-150 shadow-sm"
+                    >
+                      {h.lodgeBtn}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setNav('track')}
-                    className="min-h-[44px] px-5 py-2.5 rounded-sm bg-white border border-[#05333A] text-[#05333A] hover:bg-[#F4F7F7] font-semibold text-sm cursor-pointer transition"
+                    className={`min-h-[44px] px-5 py-2.5 rounded-sm font-semibold text-sm cursor-pointer transition-colors duration-150 ${
+                      isGuest
+                        ? 'bg-[#05333A] hover:bg-[#0A3A40] text-white'
+                        : 'bg-white border border-[#05333A] text-[#05333A] hover:bg-[#F4F7F7]'
+                    }`}
                   >
                     {h.trackBtn}
                   </button>
@@ -957,25 +392,38 @@ export default function CitizenApp2({
 
           <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-10">
             {notice && (
-              <div role="status" className="p-3.5 bg-[#f0f5f5] border border-[#0a3a40] text-[#1A1A1A] text-sm font-semibold rounded-[4px]">
+              <div role="status" className="p-3.5 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-color-primary-600)] text-[var(--ux4g-text-neutral-primary)] text-sm font-semibold rounded-[4px]">
                 {notice}
               </div>
             )}
 
+            {/* 2. Conditional "Action needed" band */}
             {actionNeededItem && (
-              <section className="bg-[#fffbeb] border border-slate-300 border-l-4 border-l-[#92400e] rounded-[4px] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-sm font-semibold text-[#1A1A1A]">
-                  {actionNeededItem.type === 'confirm'
-                    ? `${h.confirmPrompt} ${actionNeededItem.ticket.grievance_id}`
-                    : `${h.replyPrompt} ${actionNeededItem.ticket.grievance_id}`}
-                </p>
+              <section className="bg-[var(--ux4g-bg-warning-soft,#fffbeb)] border border-[var(--ux4g-border-color-neutral-subtle)] border-l-4 border-l-[var(--ux4g-text-warning-default,#92400e)] rounded-[4px] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <p className="text-sm font-semibold text-[var(--ux4g-text-neutral-primary)]">
+                    {actionNeededItem.type === 'confirm'
+                      ? `${h.confirmPrompt} ${actionNeededItem.ticket.grievance_id}`
+                      : `${h.replyPrompt} ${actionNeededItem.ticket.grievance_id}`}
+                  </p>
+                  <p className="text-xs text-[var(--ux4g-text-neutral-secondary)] truncate max-w-xl">
+                    {actionNeededItem.ticket.ai_summary || actionNeededItem.ticket.english_translation || actionNeededItem.ticket.complaint_text}
+                  </p>
+                </div>
                 <div className="flex flex-wrap gap-2">
                   {actionNeededItem.type === 'confirm' ? (
                     <>
                       <button
                         type="button"
+                        onClick={() => openTrackFor(actionNeededItem.ticket.grievance_id)}
+                        className="min-h-[44px] px-4 py-2 rounded-[4px] bg-white border border-[#05333A] text-[#05333A] hover:bg-[#F4F7F7] text-sm font-semibold cursor-pointer"
+                      >
+                        View details
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleConfirmFix(actionNeededItem.ticket, true)}
-                        className="min-h-[44px] px-4 py-2 rounded-[4px] bg-[#166534] text-white text-sm font-semibold cursor-pointer"
+                        className="min-h-[44px] px-4 py-2 rounded-[4px] bg-[var(--ux4g-text-success-default,#166534)] text-white text-sm font-semibold cursor-pointer"
                       >
                         {h.yesFixed}
                       </button>
@@ -985,7 +433,7 @@ export default function CitizenApp2({
                           setShowDisputeBox(true);
                           openTrackFor(actionNeededItem.ticket.grievance_id);
                         }}
-                        className="min-h-[44px] px-4 py-2 rounded-[4px] bg-white border border-[#991b1b] text-[#991b1b] text-sm font-semibold cursor-pointer"
+                        className="min-h-[44px] px-4 py-2 rounded-[4px] bg-white border border-[var(--ux4g-text-error-default,#991b1b)] text-[var(--ux4g-text-error-default,#991b1b)] text-sm font-semibold cursor-pointer"
                       >
                         {h.noNotFixed}
                       </button>
@@ -1003,70 +451,40 @@ export default function CitizenApp2({
               </section>
             )}
 
-            {notifications.length > 0 && (
-              <section className="border border-slate-300 bg-white rounded-[4px] p-4 space-y-2">
-                <h2 className="text-sm font-bold text-[#05333A] flex items-center gap-2">
-                  <Bell size={16} aria-hidden="true" />
-                  <span>{h.updatesTitle} ({notifications.length})</span>
-                </h2>
-                <div className="divide-y divide-slate-200">
-                  {notifications.slice(0, 3).map((n) => (
-                    <div key={n.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
-                      <div>
-                        <span className="font-mono font-bold text-[#05333A] mr-2">{n.grievance_id}</span>
-                        <span>{n.message}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openTrackFor(n.grievance_id)}
-                        className="text-[#05333A] font-bold underline cursor-pointer"
-                      >
-                        {h.view}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Category Tiles */}
+            {/* 3. Category Tiles (4 desktop, 2 phones) */}
             <section>
-              <h2 className="text-xl font-bold text-[#05333A] mb-4" style={{ fontFamily: 'var(--ux4g-font-family-display)' }}>
-                {h.whatReport}
-              </h2>
+              <h2 className="text-xl font-bold text-[var(--ux4g-color-primary-800)] mb-4" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{h.whatReport}</h2>
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                {tiles.map((tile) => {
-                  const Icon = TILE_ICONS[tile.id] || MoreHorizontal;
+                {CATEGORY_TILES.map((tile) => {
+                  const Icon = tile.icon;
                   return (
                     <button
                       key={tile.id}
                       type="button"
-                      onClick={() => openLodgeWithCategory(tile.id)}
-                      className="min-h-[120px] p-4 bg-white border border-slate-300 hover:border-[#05333A] rounded-[6px] text-left flex flex-col gap-2 cursor-pointer transition"
+                      onClick={() => openLodgeWithCategory(tile.label)}
+                      className="min-h-[120px] p-4 bg-white border border-[var(--ux4g-border-color-neutral-subtle)] hover:border-[var(--ux4g-color-primary-600)] focus-visible:border-[var(--ux4g-color-primary-600)] rounded-[6px] text-left flex flex-col gap-2 cursor-pointer transition-colors duration-150"
                     >
-                      <span className="w-10 h-10 rounded-full bg-[#f0f5f5] border border-slate-300 flex items-center justify-center text-[#0a3a40]">
+                      <span className="w-10 h-10 rounded-full bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] flex items-center justify-center text-[var(--ux4g-color-primary-600)]">
                         <Icon className="w-5 h-5" aria-hidden="true" />
                       </span>
-                      <span className="text-base font-bold text-[#1A1A1A]">{tile.label}</span>
-                      <span className="text-xs text-[#4b5563] leading-snug">{tile.desc}</span>
+                      <span className="text-base font-bold text-[var(--ux4g-text-neutral-primary)]">{tile.label}</span>
+                      <span className="text-xs text-[var(--ux4g-text-neutral-secondary)] leading-snug">{tile.desc}</span>
                     </button>
                   );
                 })}
               </div>
             </section>
 
-            {/* Recent complaints */}
+            {/* 4. My recent complaints */}
             {!isGuest && (
               <section>
                 <div className="flex items-center justify-between gap-2 mb-3">
-                  <h2 className="text-xl font-bold text-[#05333A]" style={{ fontFamily: 'var(--ux4g-font-family-display)' }}>
-                    {h.recentTitle}
-                  </h2>
+                  <h2 className="text-xl font-bold text-[var(--ux4g-color-primary-800)]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{h.recentTitle}</h2>
                   {tickets.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setNav('mine')}
-                      className="text-sm font-semibold text-[#0a3a40] hover:underline cursor-pointer"
+                      className="text-sm font-semibold text-[var(--ux4g-color-primary-600)] hover:underline cursor-pointer"
                     >
                       {h.viewAll} ({tickets.length})
                     </button>
@@ -1074,38 +492,41 @@ export default function CitizenApp2({
                 </div>
 
                 {loading ? (
-                  <div className="h-24 bg-[#f0f5f5] rounded-[4px] animate-pulse" />
+                  <div className="h-24 bg-[var(--ux4g-color-primary-50)] rounded-[4px] animate-pulse" />
                 ) : recent.length === 0 ? (
-                  <p className="text-sm text-[#4b5563] border border-slate-300 rounded-[4px] p-4">{h.noTickets}</p>
+                  <p className="text-sm text-[var(--ux4g-text-neutral-secondary)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] p-4">
+                    {h.noTickets}
+                  </p>
                 ) : (
                   <>
-                    <div className="hidden md:block overflow-x-auto border border-slate-300 rounded-[4px] bg-white">
+                    {/* Desktop table */}
+                    <div className="hidden md:block overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
                       <table className="w-full text-left border-collapse text-sm">
-                        <thead className="bg-[#f0f5f5] border-b border-slate-300 text-[#05333A]">
+                        <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-color-primary-800)]">
                           <tr>
                             <th className="py-3 px-4 font-bold">{h.colNum}</th>
                             <th className="py-3 px-4 font-bold">{h.colSubj}</th>
                             <th className="py-3 px-4 font-bold">{h.colDept}</th>
                             <th className="py-3 px-4 font-bold">{h.colExp}</th>
                             <th className="py-3 px-4 font-bold">{h.colStatus}</th>
-                            <th className="py-3 px-4 font-bold text-right">{h.colAction}</th>
+                            <th className="py-3 px-4 font-bold text-right">Action</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-200">
+                        <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
                           {recent.map((item) => (
-                            <tr key={item.grievance_id} className="hover:bg-[#f0f5f5]/50">
-                              <td className="py-3 px-4 font-mono font-bold text-[#0a3a40]">{item.grievance_id}</td>
+                            <tr key={item.grievance_id} className="hover:bg-[var(--ux4g-color-primary-50)]/50">
+                              <td className="py-3 px-4 font-mono font-bold text-[var(--ux4g-color-primary-600)]">{item.grievance_id}</td>
                               <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
-                              <td className="py-3 px-4">{item.department_id || h.pending}</td>
-                              <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>{getDeadlinePhrase(item, lang)}</td>
-                              <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</td>
+                              <td className="py-3 px-4">{item.department_id || 'Pending'}</td>
+                              <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>{getDeadlinePhrase(item)}</td>
+                              <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status)}</td>
                               <td className="py-3 px-4 text-right">
                                 <button
                                   type="button"
                                   onClick={() => openTrackFor(item.grievance_id)}
-                                  className="text-[#0a3a40] font-semibold hover:underline cursor-pointer"
+                                  className="px-3.5 py-1.5 rounded-sm bg-[#05333A] hover:bg-[#0A3A40] text-white text-xs font-bold cursor-pointer transition"
                                 >
-                                  {h.view}
+                                  View
                                 </button>
                               </td>
                             </tr>
@@ -1114,33 +535,35 @@ export default function CitizenApp2({
                       </table>
                     </div>
 
+                    {/* Latest complaint 5-step progress bar */}
                     {latest && (
-                      <div className="mt-4 p-4 bg-[#f0f5f5] border border-slate-300 rounded-[4px] space-y-3">
-                        <div className="text-sm font-semibold text-[#05333A]">
-                          {h.latestProgress} <span className="font-mono">{latest.grievance_id}</span>
+                      <div className="mt-4 p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] space-y-3">
+                        <div className="text-sm font-semibold text-[var(--ux4g-color-primary-800)]">
+                          Latest complaint progress: <span className="font-mono">{latest.grievance_id}</span>
                         </div>
                         <ProgressSteps activeIndex={getProgressStepIndex(latest)} />
                       </div>
                     )}
 
+                    {/* Mobile stacked blocks */}
                     <div className="md:hidden space-y-3">
                       {recent.map((item) => (
-                        <div key={item.grievance_id} className="p-4 bg-white border border-slate-300 rounded-[4px] space-y-2">
+                        <div key={item.grievance_id} className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] space-y-2">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-sm font-bold text-[#0a3a40]">{item.grievance_id}</span>
-                            <span className={`text-xs ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</span>
+                            <span className="font-mono text-sm font-bold text-[var(--ux4g-color-primary-600)]">{item.grievance_id}</span>
+                            <span className={`text-xs ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status)}</span>
                           </div>
-                          <p className="text-sm text-[#1A1A1A] line-clamp-2">{item.ai_summary || item.complaint_text}</p>
-                          <div className="text-xs text-[#4b5563]">
-                            {h.expectedBy} <span className={getDeadlineColorClass(item)}>{getDeadlinePhrase(item, lang)}</span>
+                          <p className="text-sm text-[var(--ux4g-text-neutral-primary)] line-clamp-2">{item.ai_summary || item.complaint_text}</p>
+                          <div className="text-xs text-[var(--ux4g-text-neutral-secondary)]">
+                            Expected by: <span className={getDeadlineColorClass(item)}>{getDeadlinePhrase(item)}</span>
                           </div>
                           <ProgressSteps activeIndex={getProgressStepIndex(item)} />
                           <button
                             type="button"
                             onClick={() => openTrackFor(item.grievance_id)}
-                            className="min-h-[44px] text-sm font-semibold text-[#0a3a40] underline cursor-pointer"
+                            className="min-h-[40px] px-4 py-1.5 rounded-sm bg-[#05333A] hover:bg-[#0A3A40] text-white text-xs font-bold cursor-pointer transition"
                           >
-                            {h.view}
+                            View
                           </button>
                         </div>
                       ))}
@@ -1150,36 +573,43 @@ export default function CitizenApp2({
               </section>
             )}
 
-            {/* How it works + Help strip */}
-            <section className="border-t border-slate-300 pt-8 space-y-6">
-              <h2 className="text-xl font-bold text-[#05333A]">{h.howWorksTitle}</h2>
+            {/* 5. How it works + Help/Helpline strip */}
+            <section className="border-t border-[var(--ux4g-border-color-neutral-subtle)] pt-8 space-y-6">
+              <h2 className="text-xl font-bold text-[var(--ux4g-color-primary-800)]">How it works</h2>
               <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
-                {h.steps.map(([title, desc], idx) => (
-                  <li key={idx} className="border-l-2 border-[#0a3a40] pl-3 space-y-1">
-                    <div className="text-xs font-bold text-[#92400e]">{h.stepWord} {idx + 1}</div>
-                    <div className="font-bold text-[#1A1A1A]">{title}</div>
-                    <p className="text-[#4b5563]">{desc}</p>
+                {[
+                  ['1', 'Describe the problem', 'Write or speak in Marathi, Hindi, or English.'],
+                  ['2', 'Review and add location', 'Check the summary and enter your area.'],
+                  ['3', 'Sent to department', 'Receive a complaint number and expected date.'],
+                  ['4', 'Track and confirm', 'Follow updates and confirm when fixed.'],
+                ].map(([n, title, desc]) => (
+                  <li key={n} className="border-l-2 border-[var(--ux4g-color-primary-600)] pl-3 space-y-1">
+                    <div className="text-xs font-bold text-[var(--ux4g-text-warning-default,#92400e)]">Step {n}</div>
+                    <div className="font-bold text-[var(--ux4g-text-neutral-primary)]">{title}</div>
+                    <p className="text-[var(--ux4g-text-neutral-secondary)]">{desc}</p>
                   </li>
                 ))}
               </ol>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-slate-300">
-                <div className="p-4 bg-[#f0f5f5] border border-slate-300 rounded-[4px] flex items-center justify-between gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-[var(--ux4g-border-color-neutral-subtle)]">
+                <div className="p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] flex items-center justify-between gap-3">
                   <div>
-                    <div className="font-bold text-[#05333A]">{h.needHelpTitle}</div>
-                    <p className="text-xs text-[#4b5563]">{h.needHelpSub}</p>
+                    <div className="font-bold text-[var(--ux4g-color-primary-800)]">Need help?</div>
+                    <p className="text-xs text-[var(--ux4g-text-neutral-secondary)]">Read common questions on filing and tracking.</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setNav('help')}
-                    className="min-h-[44px] px-4 py-2 bg-white border border-[#0a3a40] text-[#0a3a40] rounded-[4px] text-sm font-semibold cursor-pointer"
+                    className="min-h-[44px] px-4 py-2 bg-white border border-[var(--ux4g-color-primary-600)] text-[var(--ux4g-color-primary-600)] rounded-[4px] text-sm font-semibold cursor-pointer"
                   >
-                    {h.helpFaqBtn}
+                    Help / FAQ
                   </button>
                 </div>
-                <div className="p-4 bg-[#fffbeb] border border-slate-300 rounded-[4px]">
-                  <div className="font-bold text-[#1A1A1A]">{h.helplineTitle}</div>
-                  <p className="text-xs text-[#4b5563] mt-0.5">{h.helplineSub}</p>
+                <div className="p-4 bg-[var(--ux4g-bg-warning-soft,#fffbeb)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+                  <div className="font-bold text-[var(--ux4g-text-neutral-primary)]">Citizen Helpline (Placeholder)</div>
+                  <p className="text-xs text-[var(--ux4g-text-neutral-secondary)] mt-0.5">
+                    Demo support desk: Mon–Fri, 09:45 AM – 06:15 PM · Not an official helpline number.
+                  </p>
                 </div>
               </div>
             </section>
@@ -1191,26 +621,26 @@ export default function CitizenApp2({
     if (nav === 'lodge') {
       return (
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-300 pb-4">
-            <h1 className="text-2xl font-bold text-[#05333A]">{h.lodgeTitle}</h1>
-            <div className="inline-flex border border-slate-300 rounded-[4px] overflow-hidden" role="group" aria-label="Filing mode">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ux4g-border-color-neutral-subtle)] pb-4">
+            <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">Lodge a complaint</h1>
+            <div className="inline-flex border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] overflow-hidden" role="group" aria-label="Filing mode">
               <button
                 type="button"
                 onClick={() => setLodgeMode('chat')}
                 className={`min-h-[44px] px-4 py-2 text-sm font-semibold cursor-pointer ${
-                  lodgeMode === 'chat' ? 'bg-[#05333A] text-white' : 'bg-white text-[#1A1A1A] hover:bg-[#f0f5f5]'
+                  lodgeMode === 'chat' ? 'bg-[var(--ux4g-color-primary-800)] text-white' : 'bg-white text-[var(--ux4g-text-neutral-primary)] hover:bg-[var(--ux4g-color-primary-50)]'
                 }`}
               >
-                {h.speakChat}
+                Speak or chat
               </button>
               <button
                 type="button"
                 onClick={() => setLodgeMode('form')}
-                className={`min-h-[44px] px-4 py-2 text-sm font-semibold cursor-pointer border-l border-slate-300 ${
-                  lodgeMode === 'form' ? 'bg-[#05333A] text-white' : 'bg-white text-[#1A1A1A] hover:bg-[#f0f5f5]'
+                className={`min-h-[44px] px-4 py-2 text-sm font-semibold cursor-pointer border-l border-[var(--ux4g-border-color-neutral-subtle)] ${
+                  lodgeMode === 'form' ? 'bg-[var(--ux4g-color-primary-800)] text-white' : 'bg-white text-[var(--ux4g-text-neutral-primary)] hover:bg-[var(--ux4g-color-primary-50)]'
                 }`}
               >
-                {h.fillForm}
+                Fill a form
               </button>
             </div>
           </div>
@@ -1218,304 +648,309 @@ export default function CitizenApp2({
           {lodgeMode === 'chat' ? (
             <CitizenChatbot
               currentUser={currentUser}
-              categories={categories}
-              managedTicket={managedChatbotTicket}
-              onClearManagedTicket={() => setManagedChatbotTicket(null)}
-              onTrackTicket={(t) => openTrackFor(t)}
-              onTicketUpdated={(t) => {
-                if (t && onTicketSubmitted) onTicketSubmitted(t);
-                refreshTickets();
-              }}
-              onComplaintSubmitted={(t) => {
+              onTicketCreated={(t) => {
                 setSubmittedTicket(t);
                 if (onTicketSubmitted) onTicketSubmitted(t);
                 refreshTickets();
               }}
             />
           ) : (
-            <div className="max-w-3xl space-y-6">
-              <ol className="flex flex-wrap items-center gap-3 text-sm border-b border-slate-300 pb-3">
-                {h.stepLabels.map((label, idx) => {
-                  const n = idx + 1;
-                  return (
-                    <li
-                      key={n}
-                      className={`px-3 py-1 rounded-[4px] font-semibold ${
-                        step === n
-                          ? 'bg-[#05333A] text-white'
-                          : step > n
-                            ? 'text-[#166534] bg-emerald-50'
-                            : 'text-[#4b5563]'
-                      }`}
-                    >
-                      {label}
+            <div className="max-w-3xl bg-white border border-slate-200 rounded-sm shadow-sm p-5 sm:p-8 space-y-6">
+              {/* Connected 3-step progress stepper */}
+              <ol className="flex items-center justify-between gap-2 pb-4 border-b border-slate-200">
+                {[[1, 'Describe'], [2, 'Review & Location'], [3, 'Confirm']].map(([n, label], idx) => (
+                  <React.Fragment key={n}>
+                    <li className="flex items-center gap-2">
+                      <span
+                        className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold border-2 flex-shrink-0 ${
+                          step > n
+                            ? 'bg-emerald-700 border-emerald-700 text-white'
+                            : step === n
+                              ? 'bg-[#05333A] border-[#05333A] text-white'
+                              : 'bg-white border-slate-300 text-slate-600'
+                        }`}
+                      >
+                        {n}
+                      </span>
+                      <span
+                        className={`text-xs sm:text-sm font-semibold ${
+                          step > n ? 'text-emerald-800' : step === n ? 'text-[#05333A]' : 'text-slate-500'
+                        }`}
+                      >
+                        {label}
+                      </span>
                     </li>
-                  );
-                })}
+                    {idx < 2 && (
+                      <div className={`h-1 flex-1 rounded-full ${step > n ? 'bg-emerald-700' : 'bg-slate-200'}`} />
+                    )}
+                  </React.Fragment>
+                ))}
               </ol>
 
               {formError && (
-                <div role="alert" className="p-3 bg-[#fffbeb] border border-[#991b1b] text-[#991b1b] text-sm font-semibold rounded-[4px]">
+                <div role="alert" className="p-3 bg-[var(--ux4g-bg-warning-soft,#fffbeb)] border border-[var(--ux4g-text-error-default,#991b1b)] text-[var(--ux4g-text-error-default,#991b1b)] text-sm font-semibold rounded-[4px]">
                   {formError}
                 </div>
               )}
 
               {step === 1 && (
                 <form onSubmit={handlePrepareDraft} className="space-y-4">
+                  {/* Spoken Voice Confirmation + Volume */}
+                  <div className="p-3 bg-[#F4F7F7] border border-slate-200 rounded-sm flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <label className="inline-flex items-center gap-2 font-semibold text-[#05333A] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={voiceConfirmEnabled}
+                        onChange={(e) => setVoiceConfirmEnabled(e.target.checked)}
+                        className="w-4 h-4 accent-[#05333A]"
+                      />
+                      <span>Spoken Voice Confirmation</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-slate-700 font-medium">
+                      <span>Volume:</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={voiceVolume}
+                        onChange={(e) => setVoiceVolume(Number(e.target.value))}
+                        className="w-24 accent-[#05333A]"
+                      />
+                      <span className="font-mono font-bold text-[#05333A]">{voiceVolume}%</span>
+                    </label>
+                  </div>
+
                   <div>
-                    <label htmlFor="u2-cat" className="block text-sm font-bold text-[#1A1A1A] mb-1">{h.catLabel}</label>
+                    <label htmlFor="u2-cat" className="block text-sm font-bold text-[#1A1A1A] mb-1">Category</label>
                     <select
                       id="u2-cat"
                       value={selectedCategory}
                       onChange={(e) => setSelectedCategory(e.target.value)}
-                      className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-[4px] bg-white text-sm"
+                      className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-sm bg-white text-sm"
                     >
-                      <option value="">{h.catOpt}</option>
-                      {tiles.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                      <option value="">Select a category (optional)</option>
+                      {CATEGORY_TILES.map((c) => <option key={c.id} value={c.label}>{c.label}</option>)}
                     </select>
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
-                      <label htmlFor="u2-desc" className="block text-sm font-bold text-[#1A1A1A]">{h.descLabel}</label>
+                      <label htmlFor="u2-desc" className="block text-sm font-bold text-[#1A1A1A]">
+                        Describe your complaint * <span className="text-xs font-medium text-slate-500 ml-1">({lang === 'mr' ? 'मराठी' : lang === 'hi' ? 'हिंदी' : 'English'})</span>
+                      </label>
                       <button
                         type="button"
                         onClick={startVoice}
-                        className="min-h-[44px] px-3 py-1.5 border border-[#0a3a40] text-[#0a3a40] rounded-[4px] text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer bg-white"
+                        className="min-h-[40px] px-3 py-1.5 border border-[#05333A] text-[#05333A] hover:bg-[#05333A] hover:text-white rounded-sm text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
                       >
-                        {listening ? <Square className="w-4 h-4 fill-current text-[#991b1b]" aria-hidden="true" /> : <Mic className="w-4 h-4" aria-hidden="true" />}
-                        <span>{cleaningVoice ? h.cleaningVoice : listening ? h.stopVoice : h.speak}</span>
+                        <Mic className="w-4 h-4" aria-hidden="true" />
+                        <span>{listening ? 'Listening...' : 'Speak'}</span>
                       </button>
                     </div>
                     <textarea
                       id="u2-desc"
-                      rows={5}
+                      rows={4}
                       value={complaintText}
                       onChange={(e) => setComplaintText(e.target.value)}
-                      placeholder={h.descPh}
-                      className="w-full p-3 border border-slate-300 rounded-[4px] text-base bg-white"
+                      placeholder={lang === 'mr' ? 'येथे तुमची तक्रार लिहा किंवा बोला...' : lang === 'hi' ? 'यहाँ अपनी शिकायत लिखें या बोलें...' : 'Write or speak your complaint in English...'}
+                      className="w-full p-3 border border-slate-300 rounded-sm text-base bg-white"
                     />
-                    <p className="text-xs text-[#4b5563] mt-1">{h.descHint}</p>
-                    {micNote && <p className="text-xs text-[#92400e] font-semibold mt-1">{micNote}</p>}
+                    {micNote && <p className="text-xs text-amber-800 font-semibold mt-1">{micNote}</p>}
                   </div>
 
+                  {/* Quick Grievance Topic Presets */}
+                  <div>
+                    <span className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">Quick Topic Presets</span>
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        ['Roads', 'Road Pothole', 'Large potholes on the main road causing traffic and safety risk.'],
+                        ['Water supply', 'Water Supply', 'No drinking water supply in our locality for the last 2 days.'],
+                        ['Sanitation', 'Garbage Overflow', 'Garbage has not been collected and is overflowing near the main chowk.'],
+                        ['Street lights', 'Streetlights', 'Multiple streetlights in our lane are non-working at night.'],
+                      ].map(([cat, label, sample]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => { setSelectedCategory(cat); setComplaintText(sample); }}
+                          className="px-3 py-1.5 rounded-sm border border-slate-300 bg-white hover:border-[#05333A] hover:bg-[#F4F7F7] text-xs font-semibold text-[#05333A] cursor-pointer"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Citizen Name & Phone */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="u2-name" className="block text-xs font-bold text-[#1A1A1A] mb-1">Citizen Full Name</label>
+                      <input
+                        id="u2-name"
+                        type="text"
+                        value={citizenNameInput}
+                        disabled={fileAnonymously}
+                        onChange={(e) => setCitizenNameInput(e.target.value)}
+                        placeholder="Full name"
+                        className="w-full min-h-[42px] px-3 py-2 border border-slate-300 rounded-sm text-sm bg-white disabled:opacity-50"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="u2-phone" className="block text-xs font-bold text-[#1A1A1A] mb-1">Contact Phone Number</label>
+                      <input
+                        id="u2-phone"
+                        type="tel"
+                        value={citizenPhoneInput}
+                        disabled={fileAnonymously}
+                        onChange={(e) => setCitizenPhoneInput(e.target.value)}
+                        placeholder="10-digit mobile number"
+                        className="w-full min-h-[42px] px-3 py-2 border border-slate-300 rounded-sm text-sm bg-white disabled:opacity-50"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Anonymous & SMS/WhatsApp Opt-In */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label className="flex items-start gap-2.5 p-3 rounded-[4px] border border-slate-300 bg-white cursor-pointer">
+                    <label className="p-3 rounded-sm border border-slate-200 bg-[#F4F7F7] flex items-start gap-2.5 cursor-pointer text-xs">
                       <input
                         type="checkbox"
                         checked={fileAnonymously}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setFileAnonymously(checked);
-                          if (checked) {
-                            setPhotoPreview(null);
-                            setGpsCoords(null);
-                            setGpsAddress('');
-                          }
-                        }}
-                        className="mt-1"
+                        onChange={(e) => setFileAnonymously(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[#05333A]"
                       />
-                      <span className="text-xs">
-                        <strong className="block text-sm text-[#1A1A1A]">{h.anonTitle}</strong>
-                        <span className="text-[#4b5563]">{h.anonDesc}</span>
+                      <span>
+                        <strong className="block text-[#05333A]">File Anonymously</strong>
+                        <span className="text-slate-600">Hide name, phone & exact spot from public view.</span>
                       </span>
                     </label>
-                    <label className="flex items-start gap-2.5 p-3 rounded-[4px] border border-slate-300 bg-white cursor-pointer">
+                    <label className="p-3 rounded-sm border border-slate-200 bg-[#F4F7F7] flex items-start gap-2.5 cursor-pointer text-xs">
                       <input
                         type="checkbox"
-                        checked={smsWhatsappOptIn}
-                        onChange={(e) => setSmsWhatsappOptIn(e.target.checked)}
-                        className="mt-1"
+                        checked={smsOptIn}
+                        onChange={(e) => setSmsOptIn(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[#05333A]"
                       />
-                      <span className="text-xs">
-                        <strong className="block text-sm text-[#1A1A1A]">{h.smsTitle}</strong>
-                        <span className="text-[#4b5563]">{h.smsDesc}</span>
+                      <span>
+                        <strong className="block text-[#05333A]">SMS / WhatsApp Opt-In</strong>
+                        <span className="text-slate-600">Receive status updates and deadline alerts.</span>
                       </span>
                     </label>
                   </div>
 
-                  {!fileAnonymously && (
-                    <div className="flex flex-wrap items-center gap-3 p-3 bg-white border border-slate-300 rounded-[4px]">
-                      <label className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 bg-[#f0f5f5] hover:bg-slate-200 border border-slate-300 rounded-[4px] text-xs font-bold text-[#05333A] cursor-pointer">
-                        <Camera className="w-4 h-4" aria-hidden="true" />
-                        <span>{photoPreview ? h.photoChange : h.photoBtn}</span>
+                  {/* Optional Geo-Tagged Photo & Live GPS */}
+                  <div className="p-3 rounded-sm border border-slate-200 bg-white space-y-2">
+                    <p className="text-xs text-[#05333A] font-semibold">
+                      Optional: Upload a <strong>geo-tagged photo</strong> (&lt;6MB) and tag live GPS to help officers verify faster.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <label className="min-h-[40px] px-3 py-1.5 rounded-sm border border-slate-300 bg-[#F4F7F7] hover:bg-slate-200 text-xs font-semibold text-[#05333A] inline-flex items-center gap-1.5 cursor-pointer">
+                        <span>{photoName ? `Attached: ${photoName}` : 'Upload Geo-Tagged Photo / PDF'}</span>
                         <input
                           type="file"
                           accept="image/*,.pdf"
                           className="hidden"
                           onChange={(e) => {
-                            setFormError('');
-                            readFileAsDataUrl(e.target.files?.[0], (val) => setPhotoPreview(val), setFormError);
+                            const f = e.target.files?.[0];
+                            if (f && f.size < 6 * 1024 * 1024) setPhotoName(f.name);
                           }}
                         />
                       </label>
-                      {photoPreview && (
-                        <div className="flex items-center gap-2">
-                          {photoPreview.startsWith('data:application/pdf') ? (
-                            <span className="text-xs font-bold text-[#05333A] inline-flex items-center gap-1">
-                              <FileText className="w-4 h-4" /> {h.pdfAttached}
-                            </span>
-                          ) : (
-                            <img src={photoPreview} alt="Complaint attachment" className="w-11 h-11 object-cover rounded border border-slate-300" />
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setPhotoPreview(null)}
-                            className="min-h-[44px] px-2 text-xs font-bold text-[#991b1b] underline cursor-pointer"
-                          >
-                            {h.photoRemove}
-                          </button>
-                        </div>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!navigator.geolocation) { setGpsText('GPS not supported'); return; }
+                          navigator.geolocation.getCurrentPosition(
+                            (pos) => setGpsText(`${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`),
+                            () => setGpsText('Location permission denied')
+                          );
+                        }}
+                        className="min-h-[40px] px-3 py-1.5 rounded-sm border border-[#05333A] text-[#05333A] hover:bg-[#05333A] hover:text-white text-xs font-semibold cursor-pointer transition"
+                      >
+                        {gpsText ? `GPS: ${gpsText}` : 'Tag Live GPS Location'}
+                      </button>
                     </div>
-                  )}
+                  </div>
 
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="min-h-[44px] px-6 py-2.5 bg-[#05333A] hover:bg-[#0A3A40] disabled:opacity-60 text-white font-bold text-sm rounded-[4px] cursor-pointer"
-                  >
-                    {submitting ? h.preparing : h.continueReview}
-                  </button>
+                  {/* Actions */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setLodgeMode('chat')}
+                      className="min-h-[44px] px-4 py-2 border border-slate-300 bg-white hover:bg-[#F4F7F7] text-[#05333A] font-semibold text-sm rounded-sm cursor-pointer"
+                    >
+                      Use AI Voice Chat Instead
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="min-h-[44px] px-6 py-2.5 bg-[#05333A] hover:bg-[#0A3A40] disabled:opacity-60 text-white font-bold text-sm rounded-sm cursor-pointer"
+                    >
+                      {submitting ? 'Preparing summary...' : 'Continue to review →'}
+                    </button>
+                  </div>
                 </form>
               )}
 
               {step === 2 && draft && (
                 <div className="space-y-4">
-                  {visionHint && (
-                    <div className="p-3 bg-[#f0f5f5] border border-[#0a3a40] rounded-[4px] flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span>
-                        <strong>{h.visionHintPrefix}</strong> {visionHint.category_name}
-                      </span>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDraft({ ...draft, category_id: visionHint.category_id, category: visionHint.category_name });
-                            setSelectedCategory(visionHint.category_name);
-                            setVisionHint(null);
-                          }}
-                          className="min-h-[44px] px-3 py-1 bg-[#05333A] text-white font-bold rounded-[4px] cursor-pointer"
-                        >
-                          {h.visionConfirm}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setVisionHint(null)}
-                          className="min-h-[44px] px-3 py-1 bg-white border border-slate-300 font-bold rounded-[4px] cursor-pointer"
-                        >
-                          {h.visionDismiss}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
                   <div>
-                    <label htmlFor="u2-summary" className="block text-sm font-bold text-[#1A1A1A] mb-1">{h.summaryLabel}</label>
+                    <label htmlFor="u2-summary" className="block text-sm font-bold text-[var(--ux4g-text-neutral-primary)] mb-1">Summary</label>
                     <textarea
                       id="u2-summary"
                       rows={4}
                       value={draft.complaint_text}
                       onChange={(e) => setDraft({ ...draft, complaint_text: e.target.value })}
-                      className="w-full p-3 border border-slate-300 rounded-[4px] text-base bg-white"
+                      className="w-full p-3 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-base"
                     />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label htmlFor="u2-taluka" className="block text-sm font-bold text-[#1A1A1A] mb-1">{h.talukaLabel}</label>
+                      <label htmlFor="u2-taluka" className="block text-sm font-bold text-[var(--ux4g-text-neutral-primary)] mb-1">Taluka *</label>
                       <input
                         id="u2-taluka"
                         type="text"
                         value={draft.taluka}
                         onChange={(e) => setDraft({ ...draft, taluka: e.target.value })}
-                        className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-[4px] bg-white"
+                        className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]"
                       />
                     </div>
                     <div>
-                      <label htmlFor="u2-loc" className="block text-sm font-bold text-[#1A1A1A] mb-1">{h.localityLabel}</label>
+                      <label htmlFor="u2-loc" className="block text-sm font-bold text-[var(--ux4g-text-neutral-primary)] mb-1">Area / Landmark</label>
                       <input
                         id="u2-loc"
                         type="text"
                         value={draft.locality}
                         onChange={(e) => setDraft({ ...draft, locality: e.target.value })}
-                        className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-[4px] bg-white"
+                        className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]"
                       />
                     </div>
                   </div>
-
-                  {!(fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag) && (
-                    <div className="p-3 bg-white border border-slate-300 rounded-[4px] flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={handleCaptureGps}
-                        disabled={gpsLoading}
-                        className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 bg-[#f0f5f5] border border-[#0a3a40] text-[#05333A] rounded-[4px] text-xs font-bold cursor-pointer"
-                      >
-                        <Navigation className="w-4 h-4" aria-hidden="true" />
-                        <span>{gpsLoading ? h.gpsUpdating : h.gpsBtn}</span>
-                      </button>
-                      {gpsCoords && (
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-mono font-bold text-[#05333A]">
-                            {h.gpsLabel} {gpsCoords.lat.toFixed(5)}, {gpsCoords.lng.toFixed(5)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => { setGpsCoords(null); setGpsAddress(''); }}
-                            className="min-h-[44px] px-2 text-[#991b1b] font-bold underline cursor-pointer"
-                          >
-                            {h.gpsRemove}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
                   <div className="flex flex-wrap gap-3">
                     <button
                       type="button"
                       onClick={() => setStep(1)}
-                      className="min-h-[44px] px-5 py-2 border border-[#0a3a40] text-[#0a3a40] bg-white rounded-[4px] text-sm font-semibold cursor-pointer"
+                      className="min-h-[44px] px-5 py-2 border border-[var(--ux4g-color-primary-600)] text-[var(--ux4g-color-primary-600)] rounded-[4px] text-sm font-semibold cursor-pointer"
                     >
-                      {h.back}
+                      Back
                     </button>
                     <button
                       type="button"
                       disabled={submitting}
                       onClick={handleSubmitFinal}
-                      className="min-h-[44px] px-6 py-2 bg-[#05333A] hover:bg-[#0A3A40] disabled:opacity-60 text-white font-bold text-sm rounded-[4px] cursor-pointer"
+                      className="min-h-[44px] px-6 py-2 bg-[var(--ux4g-color-primary-600)] hover:bg-[var(--ux4g-color-primary-700)] disabled:opacity-60 text-[var(--ux4g-text-neutral-primary)] font-bold text-sm rounded-[4px] cursor-pointer"
                     >
-                      {submitting ? h.submitting : h.submitBtn}
+                      {submitting ? 'Submitting...' : 'Submit complaint'}
                     </button>
                   </div>
                 </div>
               )}
 
               {step === 3 && submittedTicket && (
-                <div className="p-6 bg-[#f0f5f5] border border-[#166534] rounded-[4px] space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-xl font-bold text-[#166534]">
-                      {submittedTicket.repeat_detected ? h.repeatTitle : h.submittedTitle}
-                    </h2>
-                    <span className="px-2.5 py-1 rounded bg-[#fffbeb] border border-amber-300 text-amber-900 font-bold text-xs">
-                      {h.starsLabel} {'★'.repeat(submittedTicket.stars || 1)} ({submittedTicket.stars || 1}/5)
-                    </span>
-                  </div>
-                  <p className="text-sm text-[#1A1A1A]">
-                    <strong className="font-mono">{submittedTicket.grievance_id}</strong> · {h.expectedBy}{' '}
-                    <strong>{submittedTicket.sla_due_date || getDeadlinePhrase(submittedTicket, lang)}</strong>
+                <div className="p-6 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-text-success-default,#166534)] rounded-[4px] space-y-4">
+                  <h2 className="text-xl font-bold text-[var(--ux4g-text-success-default,#166534)]">Complaint submitted</h2>
+                  <p className="text-sm text-[var(--ux4g-text-neutral-primary)]">
+                    Your complaint number is <strong className="font-mono">{submittedTicket.grievance_id}</strong>.
+                    Expected resolution date: <strong>{submittedTicket.sla_due_date || 'Standard timeline'}</strong>.
                   </p>
-                  {(submittedTicket.incident_group_id || submittedTicket.suggested_incident_id) && (
-                    <div className="p-3 bg-white border border-slate-300 rounded text-xs font-semibold text-[#05333A] flex items-center gap-2">
-                      <Users size={15} aria-hidden="true" />
-                      <span>
-                        {h.groupNotice(
-                          Number(submittedTicket.other_reporters_count || 0),
-                          submittedTicket.incident_group_id || submittedTicket.suggested_incident_id
-                        )}
-                      </span>
-                    </div>
-                  )}
                   <div className="flex flex-wrap gap-3">
                     <button
                       type="button"
@@ -1524,32 +959,25 @@ export default function CitizenApp2({
                         setCopiedId(true);
                         setTimeout(() => setCopiedId(false), 2000);
                       }}
-                      className="min-h-[44px] px-4 py-2 bg-white border border-[#0a3a40] text-[#0a3a40] rounded-[4px] text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 bg-white border border-[var(--ux4g-color-primary-600)] text-[var(--ux4g-color-primary-600)] rounded-[4px] text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       {copiedId ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                      <span>{copiedId ? h.copied : h.copyNum}</span>
+                      <span>{copiedId ? 'Copied' : 'Copy number'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => downloadComplaintReceiptPdf(submittedTicket.grievance_id)}
-                      className="min-h-[44px] px-4 py-2 bg-white border border-[#0a3a40] text-[#0a3a40] rounded-[4px] text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 bg-white border border-[var(--ux4g-color-primary-600)] text-[var(--ux4g-color-primary-600)] rounded-[4px] text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
-                      <span>{h.dlReceipt}</span>
+                      <span>Download receipt</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => openTrackFor(submittedTicket.grievance_id)}
-                      className="min-h-[44px] px-4 py-2 bg-[#05333A] text-white rounded-[4px] text-sm font-semibold cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 bg-[var(--ux4g-color-primary-600)] text-white rounded-[4px] text-sm font-semibold cursor-pointer"
                     >
-                      {h.trackThis}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openLodgeWithCategory('')}
-                      className="min-h-[44px] px-4 py-2 bg-white border border-slate-300 text-[#1A1A1A] rounded-[4px] text-sm font-semibold cursor-pointer"
-                    >
-                      {h.lodgeAnother}
+                      Track this complaint
                     </button>
                   </div>
                 </div>
@@ -1562,279 +990,164 @@ export default function CitizenApp2({
 
     if (nav === 'track') {
       return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
-          <h1 className="text-2xl font-bold text-[#05333A]">{h.trackTitle}</h1>
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6 transition-all duration-200">
+          <div className="space-y-1">
+            <h1
+              className="text-2xl sm:text-3xl font-bold text-[#05333A]"
+              style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+            >
+              Track a complaint
+            </h1>
+            <p className="text-sm text-[#4A5B5E]">
+              Enter your complaint number to see live progress, target deadline, and officer updates.
+            </p>
+          </div>
           {notice && (
-            <div role="status" className="p-3 bg-[#f0f5f5] border border-[#166534] text-sm font-semibold rounded-[4px]">{notice}</div>
+            <div role="status" className="p-3.5 bg-[#F0F7F4] border border-[#B7D7C8] border-l-4 border-l-[#13805C] text-[#14533D] text-sm font-semibold rounded-sm transition-opacity duration-200">{notice}</div>
           )}
           <form
             onSubmit={(e) => { e.preventDefault(); openTrackFor(trackQuery.trim()); }}
-            className="flex flex-col sm:flex-row gap-3 items-end p-4 bg-[#f0f5f5] border border-slate-300 rounded-[4px]"
+            className="flex flex-col sm:flex-row gap-3 items-end p-5 bg-[#F4F7F7] border border-[#D6DFDF] rounded-sm transition-shadow hover:shadow-sm"
           >
             <div className="flex-1 w-full">
-              <label htmlFor="u2-track-id" className="block text-sm font-bold text-[#1A1A1A] mb-1">{h.complaintNo}</label>
+              <label htmlFor="u2-track-id" className="block text-sm font-bold text-[#05333A] mb-1.5">Complaint number</label>
               <input
                 id="u2-track-id"
                 type="text"
                 value={trackQuery}
                 onChange={(e) => setTrackQuery(e.target.value)}
-                placeholder="GRV-LIVE-0006"
-                className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-[4px] bg-white font-mono"
+                placeholder="e.g. GRV-LIVE-0006"
+                className="w-full min-h-[44px] px-3.5 py-2 border border-[#CBD5D7] rounded-sm bg-white font-mono text-sm focus:outline-none focus:border-[#05333A] focus:ring-1 focus:ring-[#05333A] transition-colors"
               />
             </div>
             {isGuest && (
               <div className="w-full sm:w-48">
-                <label htmlFor="u2-last4" className="block text-sm font-bold text-[#1A1A1A] mb-1">{h.last4Label}</label>
+                <label htmlFor="u2-last4" className="block text-sm font-bold text-[#05333A] mb-1.5">Last 4 phone digits</label>
                 <input
                   id="u2-last4"
                   type="text"
                   maxLength={4}
                   value={trackPhoneLast4}
                   onChange={(e) => setTrackPhoneLast4(e.target.value)}
-                  className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-[4px] bg-white font-mono"
+                  className="w-full min-h-[44px] px-3.5 py-2 border border-[#CBD5D7] rounded-sm bg-white font-mono text-sm focus:outline-none focus:border-[#05333A] focus:ring-1 focus:ring-[#05333A] transition-colors"
                 />
               </div>
             )}
             <button
               type="submit"
-              className="min-h-[44px] px-6 py-2 bg-[#05333A] text-white font-semibold text-sm rounded-[4px] cursor-pointer"
+              className="min-h-[44px] px-7 py-2 bg-[#05333A] hover:bg-[#0A3A40] text-white font-semibold text-sm rounded-sm cursor-pointer transition-colors duration-150 shadow-sm"
             >
-              {h.searchBtn}
+              Search
             </button>
           </form>
 
           {trackError && (
-            <p role="alert" className="text-sm text-[#991b1b] font-semibold">{trackError}</p>
+            <p role="alert" className="p-3 bg-[#FEF2F2] border border-[#E8B4B4] rounded-sm text-sm text-[#991B1B] font-semibold">{trackError}</p>
           )}
-          {trackLoading && <div className="h-24 bg-[#f0f5f5] rounded-[4px] animate-pulse" />}
+          {trackLoading && <div className="h-24 bg-[#EEF3F3] rounded-sm animate-pulse" />}
 
           {trackedTicket && !trackLoading && (
-            <div className="space-y-6">
-              {(trackedTicket.sensitive || trackedTicket.identity_hiding) && (
-                <div className="p-3.5 bg-blue-50 border border-blue-300 rounded-[4px] text-xs sm:text-sm font-semibold text-blue-950 flex items-center gap-2">
-                  <ShieldAlert size={16} aria-hidden="true" />
-                  <span>{h.protectedWarn}</span>
-                </div>
-              )}
-
-              <div className="p-4 bg-white border border-slate-300 rounded-[4px] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex-1 min-w-[240px]">
-                  <ProgressSteps activeIndex={getProgressStepIndex(trackedTicket)} />
-                </div>
-                {!isGuest && (
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => downloadComplaintReceiptPdf(trackedTicket.grievance_id)}
-                      className="min-h-[44px] px-4 py-2 bg-[#05333A] text-white rounded-[4px] text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
-                    >
-                      <Download size={14} /> {h.dlReceipt}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowReceiptFor(trackedTicket.grievance_id)}
-                      className="min-h-[44px] px-4 py-2 border border-[#0a3a40] text-[#0a3a40] bg-white rounded-[4px] text-xs font-semibold cursor-pointer"
-                    >
-                      {h.qrReceipt}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div className="overflow-x-auto border border-slate-300 rounded-[4px] bg-white">
+            <div className="space-y-6 transition-all duration-200">
+              <div className="overflow-x-auto bg-white border border-[#D6DFDF] rounded-sm shadow-sm">
                 <table className="w-full text-sm text-left">
-                  <tbody className="divide-y divide-slate-200">
-                    <tr>
-                      <th className="py-2.5 px-4 bg-[#f0f5f5] w-48 font-bold">{h.complaintNo}</th>
-                      <td className="py-2.5 px-4 font-mono font-bold">
-                        {trackedTicket.grievance_id}{' '}
-                        <span className="ml-2 px-2 py-0.5 rounded bg-[#fffbeb] border border-amber-300 text-amber-900 font-sans text-xs">
-                          {'★'.repeat(trackedTicket.stars || 1)} ({trackedTicket.stars || 1}/5)
-                        </span>
-                      </td>
-                    </tr>
-                    <tr><th className="py-2.5 px-4 bg-[#f0f5f5] font-bold">{h.deptLabel}</th><td className="py-2.5 px-4">{trackedTicket.department_id || h.pending}</td></tr>
-                    <tr><th className="py-2.5 px-4 bg-[#f0f5f5] font-bold">{h.statusLabel}</th><td className={`py-2.5 px-4 ${getStatusColorClass(trackedTicket.status)}`}>{getPlainStatusLabel(trackedTicket.status, lang)}</td></tr>
-                    <tr><th className="py-2.5 px-4 bg-[#f0f5f5] font-bold">{h.deadlineLabel}</th><td className={`py-2.5 px-4 ${getDeadlineColorClass(trackedTicket)}`}>{getDeadlinePhrase(trackedTicket, lang)}</td></tr>
-                    {(trackedTicket.original_text || trackedTicket.complaint_text) && (
-                      <tr><th className="py-2.5 px-4 bg-[#f0f5f5] font-bold">{h.origTextLabel}</th><td className="py-2.5 px-4">{trackedTicket.original_text || trackedTicket.complaint_text}</td></tr>
-                    )}
-                    {trackedTicket.resolution_text && (
-                      <tr><th className="py-2.5 px-4 bg-[#f0f5f5] font-bold">{h.resTextLabel}</th><td className="py-2.5 px-4 font-medium text-[#166534]">{trackedTicket.resolution_text}</td></tr>
-                    )}
+                  <tbody className="divide-y divide-[#E6ECEC]">
+                    <tr><th className="py-3 px-4 bg-[#F4F7F7] w-48 font-semibold text-[#05333A]">Complaint number</th><td className="py-3 px-4 font-mono font-bold text-[#05333A]">{trackedTicket.grievance_id}</td></tr>
+                    <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">Department</th><td className="py-3 px-4 text-[#202B2C]">{trackedTicket.department_id || 'Pending assignment'}</td></tr>
+                    <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">Status</th><td className={`py-3 px-4 font-semibold ${getStatusColorClass(trackedTicket.status)}`}>{getPlainStatusLabel(trackedTicket.status)}</td></tr>
+                    <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">Deadline</th><td className={`py-3 px-4 font-medium ${getDeadlineColorClass(trackedTicket)}`}>{getDeadlinePhrase(trackedTicket)}</td></tr>
                   </tbody>
                 </table>
               </div>
 
-              {(trackedTicket.incident_group_id || trackedTicket.suggested_incident_id) && (
-                <div className="p-3 bg-[#f0f5f5] border border-slate-300 rounded text-xs font-semibold text-[#05333A]">
-                  {h.groupNotice(
-                    Number(trackedTicket.other_reporters_count || 0),
-                    trackedTicket.incident_group_id || trackedTicket.suggested_incident_id
-                  )}
+              <div className="p-5 bg-white border border-[#D6DFDF] rounded-sm shadow-sm flex flex-wrap items-center justify-between gap-3">
+                <div className="flex-1 min-w-[240px]">
+                  <ProgressSteps activeIndex={getProgressStepIndex(trackedTicket)} />
                 </div>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptFor(trackedTicket.grievance_id)}
+                  className="min-h-[44px] px-4 py-2 border border-[var(--ux4g-color-primary-600)] text-[var(--ux4g-color-primary-600)] rounded-[4px] text-sm font-semibold cursor-pointer"
+                >
+                  Receipt (QR &amp; PDF)
+                </button>
+              </div>
 
-              {/* Open Citizen Info Requests */}
-              {!isGuest && trackedInfoReqs.filter((r) => r.status === 'OPEN').length > 0 && (
-                <div className="p-4 bg-[#fffbeb] border border-amber-300 rounded-[4px] space-y-3">
-                  <h2 className="text-sm font-bold text-amber-950">{h.infoOpenTitle}</h2>
-                  {trackedInfoReqs.filter((r) => r.status === 'OPEN').map((req) => (
-                    <div key={req.id} className="bg-white border border-amber-200 rounded p-3 space-y-2.5 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold">{req.type}</span>
-                        <span className="text-slate-600">{req.created_at}</span>
-                      </div>
-                      <p className="text-sm font-medium text-[#1A1A1A]">{req.note}</p>
-                      {req.type === 'PHOTO' ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <label className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 bg-[#f0f5f5] border border-slate-300 rounded font-bold cursor-pointer">
-                            <Camera size={14} /> <span>{infoPhotoAns[req.id] ? h.photoChange : h.photoBtn}</span>
-                            <input
-                              type="file"
-                              accept="image/*,.pdf"
-                              className="hidden"
-                              onChange={(e) => readFileAsDataUrl(e.target.files?.[0], (v) => setInfoPhotoAns((p) => ({ ...p, [req.id]: v })), setTrackError)}
-                            />
-                          </label>
-                          {infoPhotoAns[req.id] && (
-                            <button type="button" onClick={() => setInfoPhotoAns((p) => { const n = { ...p }; delete n[req.id]; return n; })} className="text-[#991b1b] font-bold underline cursor-pointer">
-                              {h.photoRemove}
-                            </button>
-                          )}
-                        </div>
-                      ) : req.type === 'GPS' ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={infoGpsBusyId === req.id}
-                            onClick={() => {
-                              if (!navigator?.geolocation) return setTrackError('Geolocation unavailable');
-                              setInfoGpsBusyId(req.id);
-                              navigator.geolocation.getCurrentPosition(
-                                async (pos) => {
-                                  const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude, address: '' };
-                                  try { const lm = await resolveNearestLandmark(coords.lat, coords.lng); if (lm?.address) coords.address = lm.address; } catch {}
-                                  setInfoGpsAns((p) => ({ ...p, [req.id]: coords }));
-                                  setInfoGpsBusyId(null);
-                                },
-                                () => { setInfoGpsBusyId(null); setTrackError('Unable to read GPS location.'); }
-                              );
-                            }}
-                            className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 bg-[#f0f5f5] border border-[#0a3a40] text-[#05333A] rounded font-bold cursor-pointer"
-                          >
-                            <Navigation size={14} /> <span>{infoGpsBusyId === req.id ? h.gpsUpdating : h.gpsBtn}</span>
-                          </button>
-                          {infoGpsAns[req.id] && (
-                            <span className="font-mono font-bold text-[#05333A]">
-                              {infoGpsAns[req.id].lat.toFixed(5)}, {infoGpsAns[req.id].lng.toFixed(5)}{' '}
-                              <button type="button" onClick={() => setInfoGpsAns((p) => { const n = { ...p }; delete n[req.id]; return n; })} className="text-[#991b1b] underline ml-1 cursor-pointer">
-                                {h.gpsRemove}
-                              </button>
-                            </span>
-                          )}
-                        </div>
-                      ) : (
-                        <input
-                          type="text"
-                          value={infoTextAns[req.id] || ''}
-                          onChange={(e) => setInfoTextAns((p) => ({ ...p, [req.id]: e.target.value }))}
-                          placeholder={h.ansPh}
-                          className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded text-sm"
-                        />
-                      )}
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          disabled={infoSavingId === req.id}
-                          onClick={() => handleAnswerInfoRequest(req, 'ANSWER')}
-                          className="min-h-[44px] px-4 py-2 bg-[#05333A] text-white rounded font-bold cursor-pointer"
-                        >
-                          {h.submitAns}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={infoSavingId === req.id}
-                          onClick={() => handleAnswerInfoRequest(req, 'DECLINE')}
-                          className="min-h-[44px] px-4 py-2 bg-white border border-slate-300 text-[#1A1A1A] rounded font-bold cursor-pointer"
-                        >
-                          {h.cantProvide}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Citizen Edit or Resubmit Flagged Complaint */}
-              {!isGuest && !['Resolved', 'Closed'].includes(trackedTicket.status) && (
-                <div className="p-4 bg-white border border-slate-300 rounded-[4px] space-y-3 text-xs">
-                  {trackedTicket.status === 'Flagged - Spam Review' && (
-                    <p className="font-bold text-amber-950">{h.flaggedWarn}</p>
-                  )}
-                  <div className="flex justify-between items-center">
-                    <span className="font-bold text-sm text-[#05333A] flex items-center gap-1.5">
-                      <Edit3 size={15} aria-hidden="true" />
-                      <span>{trackedTicket.status === 'Flagged - Spam Review' ? h.resubmitBtn : h.modifyBtn}</span>
-                    </span>
+              {(isAwaitingConfirmation(trackedTicket) || String(trackedTicket?.status || '').toLowerCase().includes('resolved')) && (
+                <div className="p-4 bg-emerald-50 border border-emerald-200 border-l-4 border-l-emerald-700 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-emerald-900">
+                      Your problem has been resolved by the assigned officer ({trackedTicket.department_id || 'Department'}).
+                    </p>
+                    <p className="text-xs text-emerald-800 mt-0.5">
+                      If the issue is still not solved, you can reopen the form and submit the problem again.
+                    </p>
+                  </div>
+                  {!isGuest && (
                     <button
                       type="button"
-                      onClick={() => setEditingReport((v) => !v)}
-                      className="min-h-[44px] px-3 py-1.5 bg-[#f0f5f5] border border-[#0a3a40] text-[#05333A] rounded font-bold cursor-pointer"
+                      onClick={async () => {
+                        try {
+                          await updateGrievanceStatus(trackedTicket.grievance_id, {
+                            status: 'Reopened',
+                            actor: 'CITIZEN',
+                            dispute_reason: 'Citizen reopened complaint — issue is still unresolved.',
+                          });
+                          await refreshTickets();
+                          setNotice(`Complaint ${trackedTicket.grievance_id} has been reopened and marked unresolved for officer review.`);
+                        } catch {
+                          // fallback: still allow citizen to re-submit via form
+                        }
+                        setSelectedCategory(trackedTicket.category_name || trackedTicket.category || '');
+                        setTaluka(trackedTicket.broad_location_taluka || 'Nanded');
+                        setLocality(trackedTicket.broad_location_locality || '');
+                        setComplaintText(trackedTicket.complaint_text || '');
+                        setStep(1);
+                        setLodgeMode('form');
+                        setNav('lodge');
+                      }}
+                      className="min-h-[40px] px-4 py-2 rounded-sm bg-[#05333A] hover:bg-[#0A3A40] text-white text-xs font-bold whitespace-nowrap cursor-pointer"
                     >
-                      {editingReport ? h.cancelEdit : (trackedTicket.status === 'Flagged - Spam Review' ? h.resubmitBtn : h.modifyBtn)}
+                      Not Solved? Reopen Form
                     </button>
-                  </div>
-                  {editingReport && (
-                    <form onSubmit={handleSaveCitizenEdit} className="space-y-3 pt-2 border-t border-slate-200">
-                      <textarea rows={3} value={editText} onChange={(e) => setEditText(e.target.value)} className="w-full p-2.5 border border-slate-300 rounded text-sm" />
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <input type="text" value={editTaluka} onChange={(e) => setEditTaluka(e.target.value)} placeholder={h.talukaLabel} className="min-h-[44px] px-3 py-2 border border-slate-300 rounded text-sm" />
-                        <input type="text" value={editLocality} onChange={(e) => setEditLocality(e.target.value)} placeholder={h.localityLabel} className="min-h-[44px] px-3 py-2 border border-slate-300 rounded text-sm" />
-                      </div>
-                      <button type="submit" disabled={editSaving} className="min-h-[44px] px-5 py-2 bg-[#05333A] text-white rounded font-bold cursor-pointer">
-                        {editSaving ? h.resubmitting : (trackedTicket.status === 'Flagged - Spam Review' ? h.resubmitBtn : h.saveEditBtn)}
-                      </button>
-                    </form>
                   )}
                 </div>
               )}
 
-              {!isGuest && isAwaitingConfirmation(trackedTicket) && (
-                <div className="p-4 bg-[#fffbeb] border border-slate-300 border-l-4 border-l-[#92400e] rounded-[4px] space-y-3">
-                  <p className="text-sm font-bold text-[#1A1A1A]">{h.confirmFixQ}</p>
+              {false && !isGuest && isAwaitingConfirmation(trackedTicket) && (
+                <div className="p-4 bg-[var(--ux4g-bg-warning-soft,#fffbeb)] border border-[var(--ux4g-border-color-neutral-subtle)] border-l-4 border-l-[var(--ux4g-text-warning-default,#92400e)] rounded-[4px] space-y-3">
+                  <p className="text-sm font-bold text-[var(--ux4g-text-neutral-primary)]">Has this issue been fixed?</p>
                   <div className="flex flex-wrap gap-3">
                     <button
                       type="button"
                       onClick={() => handleConfirmFix(trackedTicket, true)}
-                      className="min-h-[44px] px-4 py-2 bg-[#166534] text-white text-sm font-semibold rounded-[4px] cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 bg-[var(--ux4g-text-success-default,#166534)] text-white text-sm font-semibold rounded-[4px] cursor-pointer"
                     >
-                      {h.yesFixed}
+                      Yes, it is fixed
                     </button>
                     <button
                       type="button"
                       onClick={() => setShowDisputeBox(true)}
-                      className="min-h-[44px] px-4 py-2 bg-white border border-[#991b1b] text-[#991b1b] text-sm font-semibold rounded-[4px] cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 bg-white border border-[var(--ux4g-text-error-default,#991b1b)] text-[var(--ux4g-text-error-default,#991b1b)] text-sm font-semibold rounded-[4px] cursor-pointer"
                     >
-                      {h.noNotFixed}
+                      No, not fixed
                     </button>
                   </div>
                   {showDisputeBox && (
                     <div className="space-y-2 pt-2">
-                      <label htmlFor="u2-dispute" className="block text-xs font-bold">{h.disputeLabel}</label>
+                      <label htmlFor="u2-dispute" className="block text-xs font-bold">Reason why it is not fixed</label>
                       <textarea
                         id="u2-dispute"
                         rows={2}
                         value={disputeReason}
                         onChange={(e) => setDisputeReason(e.target.value)}
-                        className="w-full p-2 border border-slate-300 rounded-[4px] bg-white text-sm"
+                        className="w-full p-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
                       />
                       <button
                         type="button"
                         onClick={() => handleConfirmFix(trackedTicket, false)}
-                        className="min-h-[44px] px-4 py-2 bg-[#991b1b] text-white text-sm font-semibold rounded-[4px] cursor-pointer"
+                        className="min-h-[44px] px-4 py-2 bg-[var(--ux4g-text-error-default,#991b1b)] text-white text-sm font-semibold rounded-[4px] cursor-pointer"
                       >
-                        {h.reopenBtn}
+                        Reopen complaint
                       </button>
                     </div>
                   )}
@@ -1842,20 +1155,20 @@ export default function CitizenApp2({
               )}
 
               <div>
-                <h2 className="text-lg font-bold text-[#05333A] mb-2">{h.timelineTitle}</h2>
+                <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)] mb-2">Timeline</h2>
                 {trackedTimeline.length === 0 ? (
-                  <p className="text-sm text-[#4b5563]">{h.noUpdates}</p>
+                  <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">No updates recorded yet.</p>
                 ) : (
-                  <div className="overflow-x-auto border border-slate-300 rounded-[4px] bg-white">
+                  <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
                     <table className="w-full text-sm text-left">
-                      <thead className="bg-[#f0f5f5] border-b border-slate-300">
+                      <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
                         <tr>
-                          <th className="py-2.5 px-4 font-bold">{h.colDate}</th>
-                          <th className="py-2.5 px-4 font-bold">{h.colEvent}</th>
-                          <th className="py-2.5 px-4 font-bold">{h.colBy}</th>
+                          <th className="py-2.5 px-4 font-bold">Date</th>
+                          <th className="py-2.5 px-4 font-bold">Event</th>
+                          <th className="py-2.5 px-4 font-bold">By</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200">
+                      <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
                         {trackedTimeline.map((ev, i) => (
                           <tr key={ev.id || i}>
                             <td className="py-2.5 px-4 font-mono text-xs whitespace-nowrap">{ev.timestamp}</td>
@@ -1877,37 +1190,37 @@ export default function CitizenApp2({
     if (nav === 'mine') {
       return (
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[#05333A]">{h.mineTitle}</h1>
+          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">My Complaints</h1>
           {tickets.length === 0 ? (
-            <p className="text-sm text-[#4b5563]">{h.mineEmpty}</p>
+            <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">No complaints found under your account.</p>
           ) : (
-            <div className="overflow-x-auto border border-slate-300 rounded-[4px] bg-white">
+            <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
               <table className="w-full text-left border-collapse text-sm">
-                <thead className="bg-[#f0f5f5] border-b border-slate-300 text-[#05333A]">
+                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-color-primary-800)]">
                   <tr>
-                    <th className="py-3 px-4 font-bold">{h.colNum}</th>
-                    <th className="py-3 px-4 font-bold">{h.colSubj}</th>
-                    <th className="py-3 px-4 font-bold">{h.colDept}</th>
-                    <th className="py-3 px-4 font-bold">{h.colExp}</th>
-                    <th className="py-3 px-4 font-bold">{h.colStatus}</th>
-                    <th className="py-3 px-4 font-bold text-right">{h.colAction}</th>
+                    <th className="py-3 px-4 font-bold">Number</th>
+                    <th className="py-3 px-4 font-bold">Subject</th>
+                    <th className="py-3 px-4 font-bold">Department</th>
+                    <th className="py-3 px-4 font-bold">Expected by</th>
+                    <th className="py-3 px-4 font-bold">Status</th>
+                    <th className="py-3 px-4 font-bold text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200">
+                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
                   {tickets.map((item) => (
-                    <tr key={item.grievance_id} className="hover:bg-[#f0f5f5]/50">
-                      <td className="py-3 px-4 font-mono font-bold text-[#0a3a40]">{item.grievance_id}</td>
+                    <tr key={item.grievance_id} className="hover:bg-[var(--ux4g-color-primary-50)]/50">
+                      <td className="py-3 px-4 font-mono font-bold text-[var(--ux4g-color-primary-600)]">{item.grievance_id}</td>
                       <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
-                      <td className="py-3 px-4">{item.department_id || h.pending}</td>
-                      <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>{getDeadlinePhrase(item, lang)}</td>
-                      <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</td>
+                      <td className="py-3 px-4">{item.department_id || 'Pending'}</td>
+                      <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>{getDeadlinePhrase(item)}</td>
+                      <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status)}</td>
                       <td className="py-3 px-4 text-right">
                         <button
                           type="button"
                           onClick={() => openTrackFor(item.grievance_id)}
-                          className="text-[#0a3a40] font-semibold hover:underline cursor-pointer"
+                          className="px-3.5 py-1.5 rounded-sm bg-[#05333A] hover:bg-[#0A3A40] text-white text-xs font-bold cursor-pointer transition"
                         >
-                          {h.view}
+                          View
                         </button>
                       </td>
                     </tr>
@@ -1923,7 +1236,7 @@ export default function CitizenApp2({
     if (nav === 'community') {
       return (
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8">
-          <h1 className="text-2xl font-bold text-[#05333A] mb-4">{h.commTitle}</h1>
+          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)] mb-4">Community Issues</h1>
           <CommunityFeed currentUser={currentUser} />
         </div>
       );
@@ -1931,12 +1244,23 @@ export default function CitizenApp2({
 
     return (
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-        <h1 className="text-2xl font-bold text-[#05333A]">{h.helpTitle}</h1>
-        <div className="divide-y divide-slate-300 border-t border-b border-slate-300 bg-white px-4">
-          {h.faqs.map(([q, a]) => (
+        <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">Help &amp; Frequently Asked Questions</h1>
+        <div className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)] border-t border-b border-[var(--ux4g-border-color-neutral-subtle)]">
+          {[
+            ['How do I lodge a complaint?', 'Open Lodge Complaint, choose Speak or chat or Fill a form, and follow the 3 steps.'],
+            ['How do I track a complaint?', 'Open Track Complaint and enter your Complaint number.'],
+            ['Can I lodge a complaint in Marathi or Hindi?', 'Yes. Use the MR, HI, or EN selector in the top utility bar.'],
+            ['What if the fix is incomplete?', 'When a complaint asks for confirmation, select "No, not fixed" and add a short reason to reopen it.'],
+            ['How do I download my receipt?', 'Open your complaint in Track Complaint and click "Receipt (QR & PDF)".'],
+            ['How do I use voice input?', 'Choose Speak or chat or click the Speak button in the form. If your microphone is blocked, type your complaint instead.'],
+            ['Are my personal details public?', 'No. Community Issues never shows citizen names, phone numbers, or exact addresses.'],
+            ['How are sensitive complaints handled?', 'Complaints involving harassment, threats, or bribery are kept private and reviewed by a human officer.'],
+            ['Can guests track a complaint?', 'Yes. Enter the Complaint number and the last 4 digits of the registered phone number.'],
+            ['Is this an official government website?', 'No. This is a demonstration system with synthetic data and simulated notifications.'],
+          ].map(([q, a]) => (
             <details key={q} className="py-3">
               <summary className="text-base font-semibold cursor-pointer min-h-[44px] flex items-center">{q}</summary>
-              <p className="text-sm text-[#4b5563] mt-1 pl-3 border-l-2 border-slate-300">{a}</p>
+              <p className="text-sm text-[var(--ux4g-text-neutral-secondary)] mt-1 pl-3 border-l-2 border-[var(--ux4g-border-color-neutral-subtle)]">{a}</p>
             </details>
           ))}
         </div>
@@ -1947,7 +1271,7 @@ export default function CitizenApp2({
   return (
     <GovShell
       currentUser={currentUser}
-      navItems={CITIZEN_NAV}
+      navItems={isGuest ? CITIZEN_NAV.filter((i) => i.id !== 'lodge' && i.id !== 'mine') : CITIZEN_NAV}
       activeNav={nav}
       onSelectNav={(id) => {
         setNotice('');
