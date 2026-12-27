@@ -1,4 +1,15 @@
-const API_BASE = '/api';
+function resolveApiBase() {
+  const raw = (
+    (typeof import.meta !== 'undefined' && import.meta.env && (import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL)) ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  if (!raw) return '/api';
+  return raw.endsWith('/api') ? raw : `${raw}/api`;
+}
+
+export const API_BASE = resolveApiBase();
 const TOKEN_KEY = 'grievance_auth_token';
 const DEFAULT_TIMEOUT_MS = 25000;
 

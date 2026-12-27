@@ -3,7 +3,7 @@ import {
   Webhook, Mail, MessageCircle, RefreshCw, Zap, AlertTriangle,
   CheckCircle2, Lock, Send
 } from 'lucide-react';
-import { authHeaders } from '../api';
+import { API_BASE, authHeaders } from '../api';
 import { SectionPanel, EmptyState, ErrorState, LoadingState } from './officer/OfficerUi';
 import { useUi } from '../context/UiContext';
 
@@ -91,7 +91,7 @@ const COPY = {
   },
 };
 
-export default function ActionCenter({ apiBase = '/api/actions' }) {
+export default function ActionCenter({ apiBase = `${API_BASE}/actions` }) {
   const { lang } = useUi();
   const c = COPY[lang] || COPY.en;
   const [webhooks, setWebhooks] = useState([]);

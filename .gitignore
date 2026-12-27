@@ -16,6 +16,9 @@ backend/backtest_results.json
 chroma_db/
 backend/chroma_db/
 backend/models_cache/
+backend/uploads/
+uploads/
+debug.log
 
 # Environment files
 .env

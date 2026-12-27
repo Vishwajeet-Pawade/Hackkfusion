@@ -386,11 +386,19 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 # Restrict CORS to configured frontend origin(s) from .env (no wildcard '*')
 def get_allowed_cors_origins() -> List[str]:
-    raw = (os.getenv("CORS_ORIGINS") or os.getenv("FRONTEND_ORIGIN") or "").strip()
-    if raw:
-        origins = [o.strip().rstrip("/") for o in raw.split(",") if o.strip() and o.strip() != "*"]
-        if origins:
-            return origins
+    origins: List[str] = []
+    seen = set()
+    for env_key in ("CORS_ORIGINS", "FRONTEND_ORIGIN", "PUBLIC_TRACKING_URL"):
+        raw = (os.getenv(env_key) or "").strip()
+        for part in raw.split(","):
+            origin = part.strip().rstrip("/")
+            if not origin or origin == "*":
+                continue
+            if origin not in seen:
+                seen.add(origin)
+                origins.append(origin)
+    if origins:
+        return origins
     return ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 
