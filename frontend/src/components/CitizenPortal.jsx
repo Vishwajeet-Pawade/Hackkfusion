@@ -20,6 +20,7 @@ import CitizenChatbot from './CitizenChatbot';
 import ComplaintTimeline from './ComplaintTimeline';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
 import StatusBadge from './StatusBadge';
+import ProgressStepper from './ProgressStepper';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 import { captureVoiceSelection, spliceVoiceSegment, setCaretPosition } from '../utils/voiceInsert';
 
@@ -2050,6 +2051,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
               )}
             </div>
           </div>
+          <ProgressStepper ticket={submittedTicket} compact />
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -2991,6 +2993,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                     {trackedTicket.sla_breach_risk && <StatusBadge variant="sla_breach_risk" />}
                   </div>
                 </div>
+                <ProgressStepper ticket={trackedTicket} compact />
                 <div>
                   <span className="text-slate-500 font-medium block">Category:</span>
                   <p className="font-bold text-slate-900">{trackedTicket.category} - {trackedTicket.subcategory}</p>

@@ -13,6 +13,7 @@ import ComplaintTimeline from '../ComplaintTimeline';
 import ComplaintReceiptModal from '../ComplaintReceiptModal';
 import EvidenceCard from '../EvidenceCard';
 import StatusBadge from '../StatusBadge';
+import ProgressStepper from '../ProgressStepper';
 import {
   LANG_CONFIG, detectLang, isTicketResolved,
   LangTag, PriorityTag, StatusTag, SlaTag,
@@ -349,6 +350,8 @@ export default function ComplaintDetailsView({
           </div>
         </div>
       </div>
+
+      <ProgressStepper ticket={ticket} />
 
       {/* ── MAIN TWO-COLUMN ENTERPRISE CASE LAYOUT ─────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

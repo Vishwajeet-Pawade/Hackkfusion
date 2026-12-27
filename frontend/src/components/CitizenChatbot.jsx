@@ -10,6 +10,7 @@ import { useUi } from '../context/UiContext';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
 import ComplaintTimeline from './ComplaintTimeline';
 import StatusBadge from './StatusBadge';
+import ProgressStepper from './ProgressStepper';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 import { captureVoiceSelection, spliceVoiceSegment, setCaretPosition } from '../utils/voiceInsert';
 
@@ -865,6 +866,8 @@ export default function CitizenChatbot({
                 </button>
               </div>
             </div>
+
+            <ProgressStepper ticket={activeManaged} compact />
 
             {mgmtMsg && (
               <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">

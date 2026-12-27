@@ -10,6 +10,7 @@ import {
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import StatusBadge from './StatusBadge';
+import ProgressStepper from './ProgressStepper';
 
 // Backend PATCH /api/grievances/{id}/status accepts any non-citizen status string
 // and maps "Resolved" / "Proposed Resolved" to "Proposed Resolved" (awaiting citizen confirmation).
@@ -313,6 +314,8 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
               </span>
             </div>
           </div>
+
+          <ProgressStepper ticket={selectedTicket} compact />
 
           <div className="flex items-start gap-2 text-xs text-slate-700 bg-slate-50 rounded-xl p-3 border border-slate-200">
             <MapPin size={15} className="text-rose-600 flex-shrink-0 mt-0.5" />
