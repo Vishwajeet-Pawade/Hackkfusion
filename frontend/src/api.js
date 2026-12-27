@@ -22,6 +22,9 @@ async function fetch(url, options = {}) {
     if (err && err.name === 'AbortError') {
       throw new Error('The server took too long to respond. Please retry.');
     }
+    if (err instanceof TypeError || /failed to fetch|networkerror/i.test(String(err?.message || ''))) {
+      throw new Error('Unable to reach the server right now. Please check your connection and try again.');
+    }
     throw err;
   } finally {
     if (timer) clearTimeout(timer);
@@ -54,6 +57,23 @@ export function authHeaders(extra = {}) {
   return headers;
 }
 
+function formatFriendlyApiError(data, status, fallbackMsg) {
+  if (status >= 500) {
+    return 'A temporary server issue occurred while processing your request. Please try again shortly.';
+  }
+  const detail = data?.detail;
+  if (typeof detail === 'string' && detail.trim()) {
+    return detail.trim();
+  }
+  if (Array.isArray(detail) && detail.length > 0) {
+    const msgs = detail
+      .map((item) => (typeof item === 'string' ? item : item?.msg))
+      .filter(Boolean);
+    if (msgs.length > 0) return msgs.join('; ');
+  }
+  return fallbackMsg || 'Request could not be completed. Please try again.';
+}
+
 async function parseJsonOrThrow(res, fallbackMsg = 'Request failed') {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -63,10 +83,10 @@ async function parseJsonOrThrow(res, fallbackMsg = 'Request failed') {
     if (res.status === 401 && hadToken && !isAuthAttempt && typeof window !== 'undefined') {
       setAuthToken('');
       window.dispatchEvent(new CustomEvent('samadhan:session-expired', {
-        detail: { message: data.detail || 'Your session has expired. Please sign in again.' },
+        detail: { message: 'Your session has expired. Please sign in again.' },
       }));
     }
-    throw new Error(data.detail || `${fallbackMsg} (${res.status})`);
+    throw new Error(formatFriendlyApiError(data, res.status, fallbackMsg));
   }
   return data;
 }
@@ -531,62 +551,46 @@ export async function fetchComplaintReceipt(grievanceId) {
   return parseJsonOrThrow(res, 'Failed to generate receipt');
 }
 
-export async function downloadComplaintReceiptPdf(grievanceId) {
-  const url = `${API_BASE}/complaints/${encodeURIComponent(grievanceId)}/receipt/pdf`;
+async function downloadAuthenticatedFile(url, filename, fallbackMsg) {
   const res = await fetch(url, { headers: authHeaders() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to download receipt PDF');
+    throw new Error(formatFriendlyApiError(err, res.status, fallbackMsg));
   }
   const blob = await res.blob();
   const downloadUrl = window.URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = downloadUrl;
-  a.download = `Demo_Receipt_${grievanceId}.pdf`;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   window.URL.revokeObjectURL(downloadUrl);
   return true;
+}
+
+export async function downloadComplaintReceiptPdf(grievanceId) {
+  const url = `${API_BASE}/complaints/${encodeURIComponent(grievanceId)}/receipt/pdf`;
+  return downloadAuthenticatedFile(url, `Demo_Receipt_${grievanceId}.pdf`, 'Failed to download receipt PDF');
 }
 
 // ── Weekly Report Download API ────────────────────────────────────────────────
 export async function downloadWeeklyReport(district = 'Nanded District') {
   const url = `${API_BASE}/reports/weekly?district=${encodeURIComponent(district)}`;
-  const res = await fetch(url, { headers: authHeaders() });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to generate weekly report');
-  }
-  const blob = await res.blob();
-  const downloadUrl = window.URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = downloadUrl;
-  a.download = `weekly_grievance_report_${new Date().toISOString().slice(0, 10)}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.URL.revokeObjectURL(downloadUrl);
-  return true;
+  return downloadAuthenticatedFile(
+    url,
+    `weekly_grievance_report_${new Date().toISOString().slice(0, 10)}.pdf`,
+    'Failed to generate weekly report'
+  );
 }
 
 export async function downloadAllDepartmentsWeeklyReport(district = 'Nanded District') {
   const url = `${API_BASE}/reports/weekly/all?district=${encodeURIComponent(district)}`;
-  const res = await fetch(url, { headers: authHeaders() });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to generate all-department weekly report');
-  }
-  const blob = await res.blob();
-  const downloadUrl = window.URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = downloadUrl;
-  a.download = `weekly_grievance_report_all_${new Date().toISOString().slice(0, 10)}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.URL.revokeObjectURL(downloadUrl);
-  return true;
+  return downloadAuthenticatedFile(
+    url,
+    `weekly_grievance_report_all_${new Date().toISOString().slice(0, 10)}.pdf`,
+    'Failed to generate all-department weekly report'
+  );
 }
 
 export async function fetchSLABacktest(params = {}) {

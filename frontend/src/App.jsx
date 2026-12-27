@@ -33,8 +33,8 @@ class ErrorBoundary extends React.Component {
             ⚠️
           </div>
           <h2 className="text-lg font-bold text-slate-900 mb-2">Portal Session Notice</h2>
-          <p className="text-xs text-slate-600 mb-4 leading-relaxed">
-            The view encountered a temporary display issue ({this.state.error?.message || 'Unexpected state'}).
+          <p className="text-xs sm:text-sm text-slate-700 mb-4 leading-relaxed">
+            This screen could not load cleanly right now. Your data is safe—please reload the page to continue.
           </p>
           <button
             onClick={() => {
