@@ -17,7 +17,7 @@ import {
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
   getDeadlineMetrics, getDeadlinePhrase, getDeadlineColorClass,
-  getPlainStatusLabel, getAgeBucket
+  getPlainStatusLabel, getAgeBucket, isTicketResolved, isAwaitingConfirmation
 } from './ui2Helpers';
 
 const ADMIN_NAV = [
@@ -40,6 +40,11 @@ const ADMIN_NAV = [
 const COPY = {
   en: {
     adminHome: 'Admin Home',
+    atAGlance: 'Complaints at a glance',
+    categoryCol: 'Category',
+    totalComplaints: 'Total complaints',
+    dueSoon: 'Due soon',
+    unassigned: 'Unassigned',
     urgentTitle: 'Action needed right now',
     unassignedDepts: 'Unassigned / Pending Routing',
     slaBreaches: 'SLA Overdue Cases',
@@ -122,6 +127,11 @@ const COPY = {
   },
   mr: {
     adminHome: 'प्रशासक मुख्यपृष्ठ',
+    atAGlance: 'तक्रारींचा गोषवारा',
+    categoryCol: 'प्रवर्ग',
+    totalComplaints: 'एकूण तक्रारी',
+    dueSoon: 'लवकरच मुदत संपणाऱ्या',
+    unassigned: 'विभाग न नेमलेल्या',
     urgentTitle: 'तात्काळ कारवाई आवश्यक',
     unassignedDepts: 'विभाग नेमणूक प्रलंबित',
     slaBreaches: 'मुदत उलटलेल्या तक्रारी',
@@ -204,6 +214,11 @@ const COPY = {
   },
   hi: {
     adminHome: 'प्रशासक होम',
+    atAGlance: 'शिकायतों का संक्षिप्त विवरण',
+    categoryCol: 'श्रेणी',
+    totalComplaints: 'कुल शिकायतें',
+    dueSoon: 'जल्द समय-सीमा समाप्त',
+    unassigned: 'बिना विभाग आवंटित',
     urgentTitle: 'तत्काल कार्रवाई आवश्यक',
     unassignedDepts: 'विभाग आवंटन लंबित',
     slaBreaches: 'अतिदेय शिकायतें',
@@ -352,12 +367,41 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
     loadAll();
   }, []);
 
-  const urgentCounts = useMemo(() => {
-    const unassigned = tickets.filter((t) => !t.department_id || t.status === 'Pending Assignment').length;
-    const overdue = tickets.filter((t) => getDeadlineMetrics(t).kind === 'overdue').length;
-    const review = tickets.filter((t) => t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review').length;
-    return { unassigned, overdue, review };
-  }, [tickets]);
+  const matchesFilterKind = (t, kind) => {
+    if (kind === 'unassigned') return !t.department_id || t.status === 'Pending Assignment';
+    if (kind === 'open') return !isTicketResolved(t) && !isAwaitingConfirmation(t);
+    if (kind === 'due_soon') {
+      if (isTicketResolved(t)) return false;
+      const m = getDeadlineMetrics(t);
+      return t.sla_alert_tier === 'ORANGE' || m.kind === 'due_today';
+    }
+    if (kind === 'overdue') return !isTicketResolved(t) && getDeadlineMetrics(t).kind === 'overdue';
+    if (kind === 'review') return t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review';
+    if (kind === 'resolved') return isTicketResolved(t);
+    return true;
+  };
+
+  const openFilteredComplaints = (kind) => {
+    setSearch('');
+    setFilterKind(kind);
+    setNav('complaints');
+  };
+
+  const counts = useMemo(() => ({
+    all: tickets.length,
+    open: tickets.filter((t) => matchesFilterKind(t, 'open')).length,
+    due_soon: tickets.filter((t) => matchesFilterKind(t, 'due_soon')).length,
+    overdue: tickets.filter((t) => matchesFilterKind(t, 'overdue')).length,
+    review: tickets.filter((t) => matchesFilterKind(t, 'review')).length,
+    resolved: tickets.filter((t) => matchesFilterKind(t, 'resolved')).length,
+    unassigned: tickets.filter((t) => matchesFilterKind(t, 'unassigned')).length,
+  }), [tickets]);
+
+  const urgentCounts = {
+    unassigned: counts.unassigned,
+    overdue: counts.overdue,
+    review: counts.review,
+  };
 
   const deptRows = useMemo(() => {
     const map = {};
@@ -388,11 +432,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
   const filteredTickets = useMemo(() => {
     const q = search.trim().toLowerCase();
     return tickets.filter((t) => {
-      const m = getDeadlineMetrics(t);
-      if (filterKind === 'open' && m.kind === 'met') return false;
-      if (filterKind === 'overdue' && m.kind !== 'overdue') return false;
-      if (filterKind === 'review' && !(t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review')) return false;
-      if (filterKind === 'resolved' && m.kind !== 'met') return false;
+      if (!matchesFilterKind(t, filterKind)) return false;
       if (q) {
         const hay = [t.grievance_id, t.ai_summary, t.complaint_text, t.department_id, t.broad_location_taluka]
           .filter(Boolean)
@@ -547,6 +587,14 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
 
   const renderContent = () => {
     if (nav === 'home') {
+      const summaryRows = [
+        [c.totalComplaints, counts.all, 'all'],
+        [c.open, counts.open, 'open'],
+        [c.dueSoon, counts.due_soon, 'due_soon'],
+        [c.overdue, counts.overdue, 'overdue'],
+        [c.review, counts.review, 'review'],
+        [c.resolved, counts.resolved, 'resolved'],
+      ];
       return (
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-8">
           <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.adminHome}</h1>
@@ -557,28 +605,66 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <button
                 type="button"
-                onClick={() => { setFilterKind('open'); setNav('complaints'); }}
-                className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white hover:bg-[var(--ux4g-color-primary-50)] text-left cursor-pointer"
+                onClick={() => openFilteredComplaints('unassigned')}
+                aria-label={`${c.unassignedDepts}: ${urgentCounts.unassigned}`}
+                className="min-h-[44px] p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white hover:bg-[var(--ux4g-color-primary-50)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] focus-visible:bg-[var(--ux4g-color-primary-50)] text-left cursor-pointer"
               >
                 <div className="text-xs font-bold text-slate-600">{c.unassignedDepts}</div>
                 <div className="text-2xl font-bold text-[var(--ux4g-color-primary-800)] mt-1 tabular-nums">{urgentCounts.unassigned}</div>
               </button>
               <button
                 type="button"
-                onClick={() => { setFilterKind('overdue'); setNav('complaints'); }}
-                className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white hover:bg-rose-50 text-left cursor-pointer"
+                onClick={() => openFilteredComplaints('overdue')}
+                aria-label={`${c.slaBreaches}: ${urgentCounts.overdue}`}
+                className="min-h-[44px] p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white hover:bg-rose-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-800 focus-visible:bg-rose-50 text-left cursor-pointer"
               >
                 <div className="text-xs font-bold text-slate-600">{c.slaBreaches}</div>
                 <div className="text-2xl font-bold text-rose-800 mt-1 tabular-nums">{urgentCounts.overdue}</div>
               </button>
               <button
                 type="button"
-                onClick={() => { setFilterKind('review'); setNav('complaints'); }}
-                className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white hover:bg-amber-50 text-left cursor-pointer"
+                onClick={() => openFilteredComplaints('review')}
+                aria-label={`${c.spamBacklog}: ${urgentCounts.review}`}
+                className="min-h-[44px] p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white hover:bg-amber-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-800 focus-visible:bg-amber-50 text-left cursor-pointer"
               >
                 <div className="text-xs font-bold text-slate-600">{c.spamBacklog}</div>
                 <div className="text-2xl font-bold text-amber-800 mt-1 tabular-nums">{urgentCounts.review}</div>
               </button>
+            </div>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)]">{c.atAGlance}</h2>
+            <div className="max-w-xl border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] overflow-hidden">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-color-primary-800)]">
+                  <tr>
+                    <th className="py-2.5 px-4 font-bold">{c.categoryCol}</th>
+                    <th className="py-2.5 px-4 font-bold text-right">{c.countCol}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+                  {summaryRows.map(([label, val, kind]) => (
+                    <tr key={kind} className="bg-white">
+                      <td colSpan={2} className="p-0">
+                        <button
+                          type="button"
+                          onClick={() => openFilteredComplaints(kind)}
+                          aria-label={`${label}: ${val}`}
+                          className="group w-full min-h-[44px] flex items-center justify-between gap-4 py-3 px-4 text-left text-[var(--ux4g-text-neutral-primary)] hover:bg-[var(--ux4g-color-primary-50)] hover:text-[var(--ux4g-color-primary-800)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ux4g-color-primary-800)] focus-visible:bg-[var(--ux4g-color-primary-50)] focus-visible:text-[var(--ux4g-color-primary-800)] transition-colors cursor-pointer"
+                        >
+                          <span className="font-medium break-words group-hover:underline group-focus-visible:underline">
+                            {label}
+                          </span>
+                          <span className="shrink-0 text-right tabular-nums text-[var(--ux4g-color-primary-600)] group-hover:text-[var(--ux4g-color-primary-800)] group-focus-visible:text-[var(--ux4g-color-primary-800)] font-bold underline">
+                            {val}
+                          </span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </section>
 
@@ -694,11 +780,13 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
               onChange={(e) => setFilterKind(e.target.value)}
               className="min-h-[42px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
             >
-              <option value="all">{c.all}</option>
-              <option value="open">{c.open}</option>
-              <option value="overdue">{c.overdue}</option>
-              <option value="review">{c.review}</option>
-              <option value="resolved">{c.resolved}</option>
+              <option value="all">{c.all} ({counts.all})</option>
+              <option value="unassigned">{c.unassigned} ({counts.unassigned})</option>
+              <option value="open">{c.open} ({counts.open})</option>
+              <option value="due_soon">{c.dueSoon} ({counts.due_soon})</option>
+              <option value="overdue">{c.overdue} ({counts.overdue})</option>
+              <option value="review">{c.review} ({counts.review})</option>
+              <option value="resolved">{c.resolved} ({counts.resolved})</option>
             </select>
           </div>
           {filteredTickets.length === 0 ? (

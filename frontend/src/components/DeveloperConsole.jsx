@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Terminal, Activity, RefreshCw, Clock, Trash2,
   Shield, Database, FileText, Lock
@@ -9,16 +9,108 @@ import {
 } from '../api';
 import { useUi } from '../context/UiContext';
 import StatusBadge from './StatusBadge';
+import {
+  isTicketResolved,
+  isAwaitingConfirmation,
+  getDeadlineMetrics,
+} from '../ui2/ui2Helpers';
+
+const SUMMARY_COPY = {
+  en: {
+    atAGlance: 'Tickets at a glance',
+    categoryCol: 'Category',
+    countCol: 'Count',
+    all: 'Total complaints',
+    open: 'Open',
+    due_soon: 'Due soon',
+    overdue: 'Overdue',
+    review: 'Needs review',
+    resolved: 'Resolved',
+    showing: 'Filter:',
+    showAll: 'Show all',
+    noMatch: 'No masked tickets match this filter.',
+    ticketCount: (n) => `${n} ticket(s)`,
+  },
+  mr: {
+    atAGlance: 'तक्रारींचा गोषवारा',
+    categoryCol: 'प्रवर्ग',
+    countCol: 'संख्या',
+    all: 'एकूण तक्रारी',
+    open: 'प्रलंबित / सुरू',
+    due_soon: 'लवकरच मुदत संपणाऱ्या',
+    overdue: 'मुदतबाह्य',
+    review: 'मानवी तपासणी आवश्यक',
+    resolved: 'निराकरण पूर्ण',
+    showing: 'फिल्टर:',
+    showAll: 'सर्व दाखवा',
+    noMatch: 'या फिल्टरनुसार कोणतीही गोपनीय तक्रार नाही.',
+    ticketCount: (n) => `${n} तक्रार(री)`,
+  },
+  hi: {
+    atAGlance: 'शिकायतों का संक्षिप्त विवरण',
+    categoryCol: 'श्रेणी',
+    countCol: 'संख्या',
+    all: 'कुल शिकायतें',
+    open: 'सक्रिय / खुली',
+    due_soon: 'जल्द समय-सीमा समाप्त',
+    overdue: 'अतिदेय (विलंबित)',
+    review: 'समीक्षा आवश्यक',
+    resolved: 'निस्तारित',
+    showing: 'फ़िल्टर:',
+    showAll: 'सभी दिखाएँ',
+    noMatch: 'इस फ़िल्टर से कोई गोपनीय शिकायत नहीं मिली।',
+    ticketCount: (n) => `${n} शिकायत(तें)`,
+  },
+};
+
+function matchesFilterKind(ticket, kind) {
+  if (kind === 'open') return !isTicketResolved(ticket) && !isAwaitingConfirmation(ticket);
+  if (kind === 'due_soon') {
+    if (isTicketResolved(ticket)) return false;
+    const m = getDeadlineMetrics(ticket);
+    return ticket.sla_alert_tier === 'ORANGE' || m.kind === 'due_today';
+  }
+  if (kind === 'overdue') return !isTicketResolved(ticket) && getDeadlineMetrics(ticket).kind === 'overdue';
+  if (kind === 'review') {
+    return ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || ticket.status === 'Flagged - Spam Review';
+  }
+  if (kind === 'resolved') return isTicketResolved(ticket);
+  return true;
+}
 
 export default function DeveloperConsole() {
-  const { notify, confirmAction, t } = useUi();
+  const { notify, confirmAction, t, lang } = useUi();
+  const c = SUMMARY_COPY[lang] || SUMMARY_COPY.en;
+  const ticketsSectionRef = useRef(null);
   const [health, setHealth] = useState(null);
   const [logs, setLogs] = useState([]);
   const [tickets, setTickets] = useState([]);
+  const [filterKind, setFilterKind] = useState('all');
   const [expireId, setExpireId] = useState('');
   const [msg, setMsg] = useState('');
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
+
+  const counts = useMemo(() => ({
+    all: tickets.length,
+    open: tickets.filter((tk) => matchesFilterKind(tk, 'open')).length,
+    due_soon: tickets.filter((tk) => matchesFilterKind(tk, 'due_soon')).length,
+    overdue: tickets.filter((tk) => matchesFilterKind(tk, 'overdue')).length,
+    review: tickets.filter((tk) => matchesFilterKind(tk, 'review')).length,
+    resolved: tickets.filter((tk) => matchesFilterKind(tk, 'resolved')).length,
+  }), [tickets]);
+
+  const filteredTickets = useMemo(
+    () => tickets.filter((tk) => matchesFilterKind(tk, filterKind)),
+    [tickets, filterKind]
+  );
+
+  const openFilteredTickets = (kind) => {
+    setFilterKind(kind);
+    if (ticketsSectionRef.current) {
+      ticketsSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -177,17 +269,84 @@ export default function DeveloperConsole() {
         </div>
       )}
 
+      {/* Clickable Summary Counts (uses already-masked developer ticket list) */}
+      {!loading && !loadError && (
+      <section className="bg-white rounded-xl border border-slate-300 p-4 space-y-3 shadow-xs">
+        <h2 className="text-sm font-bold text-slate-900">{c.atAGlance}</h2>
+        <div className="max-w-xl border border-slate-200 rounded-[4px] overflow-hidden">
+          <table className="w-full text-sm text-left">
+            <thead className="bg-slate-100 border-b border-slate-200 text-slate-900">
+              <tr>
+                <th className="py-2.5 px-4 font-bold">{c.categoryCol}</th>
+                <th className="py-2.5 px-4 font-bold text-right">{c.countCol}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {[
+                ['all', c.all, counts.all],
+                ['open', c.open, counts.open],
+                ['due_soon', c.due_soon, counts.due_soon],
+                ['overdue', c.overdue, counts.overdue],
+                ['review', c.review, counts.review],
+                ['resolved', c.resolved, counts.resolved],
+              ].map(([kind, label, val]) => {
+                const isActive = filterKind === kind;
+                return (
+                  <tr key={kind} className={isActive ? 'bg-slate-100' : 'bg-white'}>
+                    <td colSpan={2} className="p-0">
+                      <button
+                        type="button"
+                        aria-pressed={isActive}
+                        aria-label={`${label}: ${val}`}
+                        onClick={() => openFilteredTickets(kind)}
+                        className="group w-full min-h-[44px] flex items-center justify-between gap-4 py-2.5 px-4 text-left text-slate-900 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-slate-900 focus-visible:bg-slate-100 transition-colors cursor-pointer"
+                      >
+                        <span className={`${isActive ? 'font-bold underline' : 'font-medium'} break-words group-hover:underline group-focus-visible:underline`}>
+                          {label}
+                        </span>
+                        <span className="shrink-0 text-right tabular-nums text-blue-800 font-bold underline">
+                          {val}
+                        </span>
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      )}
+
       {/* Protected-Masked Live Tickets View */}
-      <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-3 shadow-xs">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+      <div ref={ticketsSectionRef} className="bg-white rounded-xl border border-slate-300 p-4 space-y-3 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
           <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
             <Lock size={14} className="text-amber-700" /> {t('liveTicketsMasked')}
           </h3>
-          <span className="text-xs text-slate-500">{tickets.length} ticket(s)</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {filterKind !== 'all' && (
+              <>
+                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-semibold border border-slate-300">
+                  {c.showing} {c[filterKind]}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFilterKind('all')}
+                  className="min-h-[32px] px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-900 font-semibold hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer"
+                >
+                  {c.showAll}
+                </button>
+              </>
+            )}
+            <span className="text-slate-600 tabular-nums">{c.ticketCount(filteredTickets.length)}</span>
+          </div>
         </div>
 
         {tickets.length === 0 ? (
           <div className="py-8 text-center text-xs text-slate-500">No live tickets in database.</div>
+        ) : filteredTickets.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-600">{c.noMatch}</div>
         ) : (
           <>
             <div className="hidden md:block overflow-x-auto max-h-64 overflow-y-auto">
@@ -202,7 +361,7 @@ export default function DeveloperConsole() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {tickets.map((t) => (
+                  {filteredTickets.map((t) => (
                     <tr key={t.grievance_id}>
                       <td className="px-3 py-2 font-mono font-bold">{t.grievance_id}</td>
                       <td className="px-3 py-2">
@@ -222,7 +381,7 @@ export default function DeveloperConsole() {
             </div>
 
             <div className="md:hidden divide-y divide-slate-200 max-h-72 overflow-y-auto">
-              {tickets.map((t) => (
+              {filteredTickets.map((t) => (
                 <div key={t.grievance_id} className="py-3 space-y-1 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono font-bold text-slate-900">{t.grievance_id}</span>
