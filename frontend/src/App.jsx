@@ -7,6 +7,7 @@ import AdminDashboard from './components/AdminDashboard';
 import DeveloperConsole from './components/DeveloperConsole';
 import FieldWorkerView from './components/FieldWorkerView';
 import Footer from './components/Footer';
+import HelpFaqModal from './components/HelpFaqModal';
 import { UiProvider, useUi } from './context/UiContext';
 import {
   fetchCategories, fetchDepartments, fetchLiveGrievances,
@@ -70,7 +71,7 @@ function getPathForPortal(portal) {
 }
 
 function AppShell() {
-  const { setSessionNotice, t } = useUi();
+  const { setSessionNotice, t, helpOpen, closeHelp } = useUi();
   const [currentUser, setCurrentUser] = useState(null);
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -229,6 +230,7 @@ function AppShell() {
         <ErrorBoundary>
           {renderRoleView()}
         </ErrorBoundary>
+        <HelpFaqModal isOpen={helpOpen} onClose={closeHelp} />
       </ErrorBoundary>
     );
   }
@@ -267,6 +269,7 @@ function AppShell() {
         </main>
 
         <Footer />
+        <HelpFaqModal isOpen={helpOpen} onClose={closeHelp} />
       </div>
     </ErrorBoundary>
   );

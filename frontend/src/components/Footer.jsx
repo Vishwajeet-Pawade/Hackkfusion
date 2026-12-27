@@ -1,9 +1,11 @@
 import React from 'react';
-import { Landmark, Phone, Mail, Clock, ShieldCheck, MapPin, ExternalLink, FileText, CheckCircle2 } from 'lucide-react';
+import { Landmark, Phone, Mail, Clock, ShieldCheck, MapPin, HelpCircle } from 'lucide-react';
 import { useUi } from '../context/UiContext';
+import { HELPLINE_CONTACT } from '../data/helpFaq';
 
 export default function Footer({ onNavigateTab }) {
-  const { notify, t } = useUi();
+  const { lang, openHelp, t } = useUi();
+  const locale = lang === 'mr' ? 'mr' : lang === 'hi' ? 'hi' : 'en';
   return (
     <footer className="bg-civic-900 text-slate-300 border-t-4 border-civic-700 mt-16">
       {/* Main 4-Column Footer */}
@@ -127,17 +129,29 @@ export default function Footer({ onNavigateTab }) {
                 <span>Nanded District Demo Scope · Prototype Testbed</span>
               </div>
               <div className="flex items-center gap-2">
-                <Phone className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                <Phone className="w-4 h-4 text-amber-400 flex-shrink-0" aria-hidden="true" />
+                <span>Helpline: <strong className="text-white">{HELPLINE_CONTACT.phone}</strong></span>
+              </div>
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 flex-shrink-0" aria-hidden="true" />
                 <span>Status: <strong className="text-white">Demo - not an official government service</strong></span>
               </div>
               <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4 text-blue-400 flex-shrink-0" />
-                <span>Simulated Alerts: <strong className="text-white">demo-dept@example.invalid</strong></span>
+                <Mail className="w-4 h-4 text-blue-300 flex-shrink-0" aria-hidden="true" />
+                <span>Support Email: <strong className="text-white">{HELPLINE_CONTACT.email}</strong></span>
               </div>
               <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-amber-400 flex-shrink-0" />
-                <span>Office Hours: Mon - Fri, 09:45 AM - 06:15 PM</span>
+                <Clock className="w-4 h-4 text-amber-400 flex-shrink-0" aria-hidden="true" />
+                <span>Office Hours: {HELPLINE_CONTACT.hours[locale]}</span>
               </div>
+              <button
+                type="button"
+                onClick={openHelp}
+                className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 mt-1 rounded-lg bg-civic-800 hover:bg-civic-700 text-white border border-civic-600 text-xs font-bold cursor-pointer transition"
+              >
+                <HelpCircle className="w-4 h-4" aria-hidden="true" />
+                <span>Open Help &amp; FAQs</span>
+              </button>
             </div>
           </div>
 
@@ -146,20 +160,20 @@ export default function Footer({ onNavigateTab }) {
 
       {/* Bottom Copyright & Policies Bar */}
       <div className="border-t border-slate-800 bg-black/60 py-5">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-300 gap-3">
           <p className="text-center sm:text-left">
             &copy; 2026 Nanded District Grievance AI Prototype. <strong>Demo - not an official government service</strong>.
           </p>
-          <div className="flex flex-wrap items-center justify-center gap-4 text-[11px]">
-            <span className="hover:text-slate-200 cursor-pointer">Website Policies</span>
+          <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
+            <span>Helpline: <strong className="text-white">{HELPLINE_CONTACT.shortPhone}</strong></span>
             <span>·</span>
-            <span className="hover:text-slate-200 cursor-pointer">Terms of Service</span>
-            <span>·</span>
-            <span className="hover:text-slate-200 cursor-pointer">Privacy Policy</span>
-            <span>·</span>
-            <span className="hover:text-slate-200 cursor-pointer">Right to Information (RTI)</span>
-            <span>·</span>
-            <span className="hover:text-slate-200 cursor-pointer">Help & FAQs</span>
+            <button
+              type="button"
+              onClick={openHelp}
+              className="min-h-[44px] px-2 text-slate-200 hover:text-white underline font-semibold cursor-pointer"
+            >
+              Help &amp; FAQs
+            </button>
           </div>
         </div>
       </div>

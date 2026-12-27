@@ -21,27 +21,9 @@ import ComplaintTimeline from './ComplaintTimeline';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
 import StatusBadge from './StatusBadge';
 import ProgressStepper from './ProgressStepper';
+import { HELPLINE_CONTACT, getHelpFaqItems } from '../data/helpFaq';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 import { captureVoiceSelection, spliceVoiceSegment, setCaretPosition } from '../utils/voiceInsert';
-
-const CITIZEN_FAQ_ITEMS = [
-  {
-    q: 'How do I file a civic grievance in Marathi, Hindi, or English?',
-    a: 'Sign in with a citizen account and use either the Multilingual AI Chatbot or Standard Form Filing. Your original words in Marathi, Hindi, or English are preserved verbatim alongside an administrative summary.',
-  },
-  {
-    q: 'What does "N other citizens reported the same issue; you are in the same group" mean?',
-    a: 'When multiple citizens report the exact same civic problem at the same location within an active window, our automated check links the reports under a single Incident Group ID so officers can act faster while keeping every citizen’s tracking ID separate and private.',
-  },
-  {
-    q: 'How does Guest Tracking protect citizen privacy?',
-    a: 'Guests can browse non-sensitive community issues, read FAQs, and verify status/timeline for a specific ticket only by providing both the Grievance ID and the last 4 digits of the registered phone number. Names, phone numbers, complaint narratives, photos, and GPS coordinates are never shown in Guest mode.',
-  },
-  {
-    q: 'What if my complaint is flagged for review or SLA target passes?',
-    a: 'Flagged complaints are never deleted — you can edit and resubmit on the same ticket ID. If a resolution is marked complete before field work finishes, you can dispute it to reopen the case with elevated priority.',
-  },
-];
 
 export default function CitizenPortal({ categories, currentUser, liveTickets = [], onTicketSubmitted }) {
   const { lang: uiLang, setLang: setUiLang, notify, confirmAction, t } = useUi();
@@ -1952,15 +1934,21 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
         </div>
       ) : portalTab === 'faq' ? (
         <div className="bg-white rounded-2xl border border-slate-300 p-6 shadow-xs space-y-4">
-          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <HelpCircle className="w-5 h-5 text-blue-800" />
-            <span>Citizen Grievance Portal — Help &amp; FAQs</span>
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <HelpCircle className="w-5 h-5 text-civic-800" aria-hidden="true" />
+              <span>{t('faq')}</span>
+            </h2>
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-civic-50 border border-civic-200 text-xs font-bold text-civic-950">
+              <Phone className="w-3.5 h-3.5 text-accent-700" aria-hidden="true" />
+              <span>{HELPLINE_CONTACT.phone}</span>
+            </div>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {CITIZEN_FAQ_ITEMS.map((item, idx) => (
+            {getHelpFaqItems(uiLang).map((item, idx) => (
               <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5">
-                <h3 className="text-xs font-bold text-slate-900">{item.q}</h3>
-                <p className="text-xs text-slate-600 leading-relaxed">{item.a}</p>
+                <h3 className="text-xs sm:text-sm font-bold text-slate-900">{item.q}</h3>
+                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">{item.a}</p>
               </div>
             ))}
           </div>

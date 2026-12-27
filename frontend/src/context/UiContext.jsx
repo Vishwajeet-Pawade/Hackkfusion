@@ -478,6 +478,9 @@ export function UiProvider({ children, onSessionExpired }) {
 
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
   const [sessionNotice, setSessionNotice] = useState('');
+  const [helpOpen, setHelpOpen] = useState(false);
+  const openHelp = useCallback(() => setHelpOpen(true), []);
+  const closeHelp = useCallback(() => setHelpOpen(false), []);
   const [toasts, setToasts] = useState([]);
   const [dialog, setDialog] = useState(null);
   const [reasonInput, setReasonInput] = useState('');
@@ -624,6 +627,9 @@ export function UiProvider({ children, onSessionExpired }) {
         setSessionNotice,
         notify,
         confirmAction,
+        helpOpen,
+        openHelp,
+        closeHelp,
       }}
     >
       {/* Global Offline Warning Banner */}
