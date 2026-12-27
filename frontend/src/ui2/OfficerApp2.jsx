@@ -194,6 +194,21 @@ const COPY = {
     detailsCol: 'Details',
     alertsTitle: 'Alerts & Messages',
     noAlerts: 'No new alerts right now.',
+    unreadBadge: (n) => `${n} unread`,
+    newBadge: 'New',
+    readBadge: 'Read',
+    markReadBtn: 'Mark as read',
+    markAllReadBtn: 'Mark all as read',
+    viewAllAlertsBtn: 'View all alerts',
+    openComplaintBtn: 'Open complaint',
+    newComplaintTitle: 'New complaint arrived',
+    newComplaintMsg: (gid, cat) => (cat ? `${gid} (${cat}) assigned to your queue.` : `${gid} arrived in your queue.`),
+    latestAlertLabel: 'Latest unread:',
+    closePanelBtn: 'Close alerts',
+    toggleAlertsAria: (n) => (n > 0 ? `Alerts, ${n} unread` : 'Alerts, no unread messages'),
+    citizenReplyTitle: 'Citizen replied to information request',
+    citizenEditTitle: 'Citizen edited complaint report',
+    citizenUpdateTitle: 'Citizen updated grievance',
     reportsTitle: 'Reports',
     reportsDescOfficer: 'Download the weekly department & district grievance summary PDF.',
     reportsDescSup: 'Download the all-departments consolidated district weekly PDF report.',
@@ -366,6 +381,21 @@ const COPY = {
     detailsCol: 'तपशील',
     alertsTitle: 'सूचना व संदेश',
     noAlerts: 'सध्या नवीन सूचना नाहीत.',
+    unreadBadge: (n) => `${n} न वाचलेल्या`,
+    newBadge: 'नवीन',
+    readBadge: 'वाचलेले',
+    markReadBtn: 'वाचले म्हणून चिन्हांकित करा',
+    markAllReadBtn: 'सर्व वाचले म्हणून चिन्हांकित करा',
+    viewAllAlertsBtn: 'सर्व सूचना पहा',
+    openComplaintBtn: 'तक्रार उघडा',
+    newComplaintTitle: 'नवीन तक्रार आली आहे',
+    newComplaintMsg: (gid, cat) => (cat ? `${gid} (${cat}) तुमच्या यादीत जोडली गेली.` : `${gid} तुमच्या यादीत आली आहे.`),
+    latestAlertLabel: 'नवीनतम न वाचलेली:',
+    closePanelBtn: 'सूचना बंद करा',
+    toggleAlertsAria: (n) => (n > 0 ? `सूचना, ${n} न वाचलेल्या` : 'सूचना, न वाचलेले संदेश नाहीत'),
+    citizenReplyTitle: 'नागरिकाने माहिती विनंतीला उत्तर दिले',
+    citizenEditTitle: 'नागरिकाने तक्रारीत बदल केले',
+    citizenUpdateTitle: 'नागरिकाने तक्रार अद्ययावत केली',
     reportsTitle: 'अहवाल',
     reportsDescOfficer: 'विभाग व जिल्ह्याचा साप्ताहिक PDF अहवाल डाउनलोड करा.',
     reportsDescSup: 'सर्व विभागांचा एकत्रित साप्ताहिक जिल्हा PDF अहवाल डाउनलोड करा.',
@@ -538,6 +568,21 @@ const COPY = {
     detailsCol: 'विवरण',
     alertsTitle: 'अलर्ट और संदेश',
     noAlerts: 'अभी कोई नया अलर्ट नहीं है।',
+    unreadBadge: (n) => `${n} अपठित`,
+    newBadge: 'नया',
+    readBadge: 'पठित',
+    markReadBtn: 'पढ़ा हुआ चिह्नित करें',
+    markAllReadBtn: 'सभी को पढ़ा हुआ चिह्नित करें',
+    viewAllAlertsBtn: 'सभी अलर्ट देखें',
+    openComplaintBtn: 'शिकायत खोलें',
+    newComplaintTitle: 'नई शिकायत आई है',
+    newComplaintMsg: (gid, cat) => (cat ? `${gid} (${cat}) आपकी सूची में जोड़ी गई।` : `${gid} आपकी सूची में आई है।`),
+    latestAlertLabel: 'नवीनतम अपठित:',
+    closePanelBtn: 'अलर्ट बंद करें',
+    toggleAlertsAria: (n) => (n > 0 ? `अलर्ट, ${n} अपठित` : 'अलर्ट, कोई अपठित संदेश नहीं'),
+    citizenReplyTitle: 'नागरिक ने जानकारी अनुरोध का उत्तर दिया',
+    citizenEditTitle: 'नागरिक ने शिकायत रिपोर्ट संपादित की',
+    citizenUpdateTitle: 'नागरिक ने शिकायत अपडेट की',
     reportsTitle: 'रिपोर्ट',
     reportsDescOfficer: 'साप्ताहिक जिला एवं विभाग शिकायत सारांश PDF डाउनलोड करें।',
     reportsDescSup: 'सभी विभागों की समेकित साप्ताहिक जिला PDF रिपोर्ट डाउनलोड करें।',
@@ -601,7 +646,33 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const [auditLogs, setAuditLogs] = useState([]);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditActor, setAuditActor] = useState('ALL');
+  const userNotifKey = currentUser?.user_id || currentUser?.username || 'anon';
+  const readStorageKey = `samadhan_officer_notif_read_${userNotifKey}`;
+  const newAlertsStorageKey = `samadhan_officer_new_alerts_${userNotifKey}`;
+  const knownTicketIdsRef = useRef(new Set());
+  const hasBaselineRef = useRef(false);
+  const alertsBarRef = useRef(null);
+
   const [alerts, setAlerts] = useState([]);
+  const [newComplaintAlerts, setNewComplaintAlerts] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(newAlertsStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [readAlertIds, setReadAlertIds] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(readStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      return new Set();
+    }
+  });
+  const [alertsPanelOpen, setAlertsPanelOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -635,6 +706,92 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const [afterFixPhotoName, setAfterFixPhotoName] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    hasBaselineRef.current = false;
+    knownTicketIdsRef.current = new Set();
+    try {
+      const rawRead = window.localStorage.getItem(readStorageKey);
+      const parsedRead = rawRead ? JSON.parse(rawRead) : [];
+      setReadAlertIds(new Set(Array.isArray(parsedRead) ? parsedRead : []));
+    } catch {
+      setReadAlertIds(new Set());
+    }
+    try {
+      const rawNew = window.localStorage.getItem(newAlertsStorageKey);
+      const parsedNew = rawNew ? JSON.parse(rawNew) : [];
+      setNewComplaintAlerts(Array.isArray(parsedNew) ? parsedNew : []);
+    } catch {
+      setNewComplaintAlerts([]);
+    }
+  }, [readStorageKey, newAlertsStorageKey]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setAlertsPanelOpen(false);
+    };
+    const onMouseDown = (e) => {
+      if (alertsBarRef.current && !alertsBarRef.current.contains(e.target)) {
+        setAlertsPanelOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onMouseDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onMouseDown);
+    };
+  }, []);
+
+  const persistReadIds = (nextSet) => {
+    setReadAlertIds(nextSet);
+    try {
+      window.localStorage.setItem(readStorageKey, JSON.stringify([...nextSet]));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const persistNewAlerts = (nextList) => {
+    const capped = nextList.slice(0, 40);
+    setNewComplaintAlerts(capped);
+    try {
+      window.localStorage.setItem(newAlertsStorageKey, JSON.stringify(capped));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const detectNewComplaints = (deptFiltered, { notifyNew = true } = {}) => {
+    const known = knownTicketIdsRef.current;
+    if (!hasBaselineRef.current) {
+      knownTicketIdsRef.current = new Set(deptFiltered.map((t) => t.grievance_id).filter(Boolean));
+      hasBaselineRef.current = true;
+      return;
+    }
+    const arrived = [];
+    for (const t of deptFiltered) {
+      const gid = t?.grievance_id;
+      if (!gid || known.has(gid)) continue;
+      known.add(gid);
+      if (notifyNew) {
+        arrived.push({
+          id: `new-complaint-${gid}`,
+          kind: 'NEW_COMPLAINT',
+          grievance_id: gid,
+          category: t.category || '',
+          timestamp: t.submission_date || new Date().toISOString().replace('T', ' ').slice(0, 19),
+        });
+      }
+    }
+    if (arrived.length > 0) {
+      const prev = newAlertsRef.current || [];
+      persistNewAlerts([
+        ...arrived,
+        ...prev.filter((existing) => !arrived.some((a) => a.id === existing.id)),
+      ]);
+    }
+  };
+
   const loadData = async () => {
     setLoading(true);
     setError('');
@@ -650,6 +807,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       const deptFiltered = currentUser?.role === 'officer' && currentUser?.department_id
         ? safe.filter((t) => t.department_id === currentUser.department_id)
         : safe;
+      detectNewComplaints(deptFiltered, { notifyNew: true });
       setTickets(deptFiltered);
       setClusters(Array.isArray(cl?.clusters) ? cl.clusters : []);
       setAuditLogs(Array.isArray(al) ? al : []);
@@ -664,7 +822,131 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
 
   useEffect(() => {
     loadData();
-  }, [currentUser?.department_id, isSupervisor]);
+  }, [currentUser?.department_id, isSupervisor, userNotifKey]);
+
+  // Silent background polling (never blinks, never interrupts form state or focus)
+  const newAlertsRef = useRef(newComplaintAlerts);
+  useEffect(() => {
+    newAlertsRef.current = newComplaintAlerts;
+  }, [newComplaintAlerts]);
+
+  useEffect(() => {
+    let active = true;
+    const poll = async () => {
+      if (!active || document.hidden || !hasBaselineRef.current) return;
+      try {
+        const [list, notif] = await Promise.all([
+          fetchLiveGrievances().catch(() => null),
+          fetchNotifications().catch(() => null),
+        ]);
+        if (!active) return;
+        if (Array.isArray(list)) {
+          const deptFiltered = currentUser?.role === 'officer' && currentUser?.department_id
+            ? list.filter((t) => t.department_id === currentUser.department_id)
+            : list;
+          const known = knownTicketIdsRef.current;
+          const arrived = [];
+          for (const t of deptFiltered) {
+            const gid = t?.grievance_id;
+            if (!gid || known.has(gid)) continue;
+            known.add(gid);
+            arrived.push({
+              id: `new-complaint-${gid}`,
+              kind: 'NEW_COMPLAINT',
+              grievance_id: gid,
+              category: t.category || '',
+              timestamp: t.submission_date || new Date().toISOString().replace('T', ' ').slice(0, 19),
+            });
+          }
+          if (arrived.length > 0) {
+            const prev = newAlertsRef.current || [];
+            persistNewAlerts([
+              ...arrived,
+              ...prev.filter((existing) => !arrived.some((a) => a.id === existing.id)),
+            ]);
+          }
+          setTickets(deptFiltered);
+        }
+        if (Array.isArray(notif?.notifications)) {
+          setAlerts(notif.notifications);
+        }
+      } catch {
+        // Silent poll failures never interrupt officer work
+      }
+    };
+    const timer = window.setInterval(poll, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [currentUser?.department_id, currentUser?.role, newAlertsStorageKey]);
+
+  const getAlertTitle = (n) => {
+    if (n.kind === 'NEW_COMPLAINT') return c.newComplaintTitle;
+    if (n.action === 'INFO_REQUEST_ANSWERED' || n.action === 'INFO_REQUEST_DECLINED') return c.citizenReplyTitle;
+    if (n.action === 'CITIZEN_REPORT_EDITED') return c.citizenEditTitle;
+    if (n.kind === 'CITIZEN_UPDATE') return c.citizenUpdateTitle;
+    return n.title || c.citizenUpdateTitle;
+  };
+
+  const getAlertMessage = (n) => {
+    if (n.kind === 'NEW_COMPLAINT') return c.newComplaintMsg(n.grievance_id, n.category);
+    return n.message || '';
+  };
+
+  const allAlerts = useMemo(() => {
+    const merged = [...newComplaintAlerts, ...alerts];
+    const seen = new Set();
+    const deduped = [];
+    for (const item of merged) {
+      if (!item?.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      deduped.push({
+        ...item,
+        isUnread: !readAlertIds.has(item.id),
+      });
+    }
+    deduped.sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+    return deduped;
+  }, [newComplaintAlerts, alerts, readAlertIds]);
+
+  const unreadCount = useMemo(
+    () => allAlerts.filter((n) => n.isUnread).length,
+    [allAlerts]
+  );
+
+  const latestUnread = useMemo(
+    () => allAlerts.find((n) => n.isUnread) || null,
+    [allAlerts]
+  );
+
+  const markAlertRead = (id) => {
+    if (!id || readAlertIds.has(id)) return;
+    const next = new Set(readAlertIds);
+    next.add(id);
+    persistReadIds(next);
+  };
+
+  const markAllAlertsRead = () => {
+    const next = new Set(readAlertIds);
+    let changed = false;
+    for (const n of allAlerts) {
+      if (!next.has(n.id)) {
+        next.add(n.id);
+        changed = true;
+      }
+    }
+    if (changed) persistReadIds(next);
+  };
+
+  const openAlertComplaint = (alertItem) => {
+    if (!alertItem) return;
+    markAlertRead(alertItem.id);
+    setAlertsPanelOpen(false);
+    if (alertItem.grievance_id) {
+      openDetail(alertItem.grievance_id);
+    }
+  };
 
   const matchesFilterKind = (t, kind) => {
     if (kind === 'open') return !isTicketResolved(t) && !isAwaitingConfirmation(t);
@@ -1983,24 +2265,85 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     if (nav === 'alerts') {
       return (
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.alertsTitle}</h1>
-          {alerts.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.alertsTitle}</h1>
+              <span
+                className={`inline-flex items-center px-2.5 py-0.5 rounded-[4px] text-xs font-bold tabular-nums ${
+                  unreadCount > 0 ? 'bg-rose-700 text-white' : 'bg-slate-200 text-slate-800'
+                }`}
+              >
+                {c.unreadBadge(unreadCount)}
+              </span>
+            </div>
+            {unreadCount > 0 && (
+              <button
+                type="button"
+                onClick={markAllAlertsRead}
+                className="min-h-[44px] px-4 py-2 border border-[var(--ux4g-color-primary-800)] bg-white text-[var(--ux4g-color-primary-800)] hover:bg-[var(--ux4g-color-primary-50)] rounded-[4px] text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+              >
+                {c.markAllReadBtn}
+              </button>
+            )}
+          </div>
+          {allAlerts.length === 0 ? (
             <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{c.noAlerts}</p>
           ) : (
-            <div className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
-              {alerts.map((n) => (
-                <div key={n.id} className="p-4 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="font-bold text-sm">{n.title}</div>
-                    <p className="text-xs text-[var(--ux4g-text-neutral-secondary)]">{n.message}</p>
-                  </div>
+            <div className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white overflow-hidden">
+              {allAlerts.map((n) => (
+                <div
+                  key={n.id}
+                  className={`p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
+                    n.isUnread ? 'bg-[var(--ux4g-color-primary-50)]/60 border-l-4 border-l-rose-700' : 'bg-white'
+                  }`}
+                >
                   <button
                     type="button"
-                    onClick={() => openDetail(n.grievance_id)}
-                    className="text-sm font-semibold text-[var(--ux4g-color-primary-600)] underline cursor-pointer"
+                    onClick={() => openAlertComplaint(n)}
+                    className="min-h-[44px] flex-1 min-w-0 text-left space-y-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
                   >
-                    {n.grievance_id}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`px-2 py-0.5 rounded-[4px] text-[11px] font-bold ${
+                        n.isUnread ? 'bg-rose-700 text-white' : 'bg-slate-200 text-slate-800'
+                      }`}>
+                        {n.isUnread ? c.newBadge : c.readBadge}
+                      </span>
+                      <span className="font-bold text-sm text-[var(--ux4g-color-primary-800)] hover:underline">
+                        {getAlertTitle(n)}
+                      </span>
+                      {n.grievance_id && (
+                        <span className="font-mono text-xs font-semibold text-[var(--ux4g-color-primary-600)] underline">
+                          {n.grievance_id}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-[var(--ux4g-text-neutral-secondary)] break-words">
+                      {getAlertMessage(n)}
+                    </p>
+                    {n.timestamp && (
+                      <div className="text-[11px] font-mono text-slate-600">{n.timestamp}</div>
+                    )}
                   </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {n.grievance_id && (
+                      <button
+                        type="button"
+                        onClick={() => openAlertComplaint(n)}
+                        className="min-h-[44px] px-3 py-1.5 bg-[var(--ux4g-color-primary-800)] hover:bg-[var(--ux4g-color-primary-600)] text-white rounded-[4px] text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                      >
+                        {c.openComplaintBtn}
+                      </button>
+                    )}
+                    {n.isUnread && (
+                      <button
+                        type="button"
+                        onClick={() => markAlertRead(n.id)}
+                        className="min-h-[44px] px-3 py-1.5 border border-[var(--ux4g-border-color-neutral-subtle)] bg-white text-[var(--ux4g-text-neutral-primary)] hover:bg-slate-50 rounded-[4px] text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                      >
+                        {c.markReadBtn}
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -2058,6 +2401,114 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       onOpenProfile={() => setShowProfile(true)}
       onLogout={onLogout}
     >
+      {/* Persistent non-intrusive alerts bar (officer-only; keeps GovShell untouched) */}
+      <div
+        ref={alertsBarRef}
+        className="bg-white border-b border-[var(--ux4g-border-color-neutral-subtle)] no-print"
+      >
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="sr-only" aria-live="polite">
+            {unreadCount > 0 ? c.toggleAlertsAria(unreadCount) : ''}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+            <button
+              type="button"
+              aria-expanded={alertsPanelOpen}
+              aria-label={c.toggleAlertsAria(unreadCount)}
+              onClick={() => setAlertsPanelOpen((v) => !v)}
+              className="min-h-[40px] px-3 py-1.5 rounded-[4px] border border-[var(--ux4g-border-color-neutral-subtle)] bg-white hover:bg-[var(--ux4g-color-primary-50)] text-[var(--ux4g-color-primary-800)] text-xs font-bold inline-flex items-center gap-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer shrink-0"
+            >
+              <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0 fill-none stroke-current" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              <span>{c.alertsTitle}</span>
+              <span
+                className={`min-w-[1.25rem] px-1.5 py-0.5 rounded-[4px] text-[11px] font-bold tabular-nums text-center leading-none ${
+                  unreadCount > 0 ? 'bg-rose-700 text-white' : 'bg-slate-200 text-slate-800'
+                }`}
+              >
+                {unreadCount}
+              </span>
+            </button>
+            {latestUnread && (
+              <button
+                type="button"
+                onClick={() => openAlertComplaint(latestUnread)}
+                className="min-h-[40px] text-left text-xs text-[var(--ux4g-text-neutral-primary)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] min-w-0 truncate cursor-pointer"
+              >
+                <span className="font-bold text-rose-800">{c.latestAlertLabel}</span>{' '}
+                <span>{getAlertTitle(latestUnread)}</span>{' '}
+                {latestUnread.grievance_id && (
+                  <span className="font-mono font-semibold text-[var(--ux4g-color-primary-700)] underline">
+                    ({latestUnread.grievance_id})
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+          {unreadCount > 0 && (
+            <button
+              type="button"
+              onClick={markAllAlertsRead}
+              className="min-h-[36px] px-2.5 py-1 text-xs font-semibold text-[var(--ux4g-color-primary-700)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer shrink-0"
+            >
+              {c.markAllReadBtn}
+            </button>
+          )}
+        </div>
+
+        {alertsPanelOpen && (
+          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 pb-3">
+            <div className="border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white overflow-hidden">
+              <div className="px-3 py-2 bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-[var(--ux4g-color-primary-800)]">
+                  {c.alertsTitle} ({c.unreadBadge(unreadCount)})
+                </span>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => { setAlertsPanelOpen(false); setNav('alerts'); }}
+                    className="font-semibold text-[var(--ux4g-color-primary-700)] underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                  >
+                    {c.viewAllAlertsBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlertsPanelOpen(false)}
+                    className="font-semibold text-slate-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                  >
+                    {c.closePanelBtn}
+                  </button>
+                </div>
+              </div>
+              {allAlerts.length === 0 ? (
+                <p className="p-3 text-xs text-[var(--ux4g-text-neutral-secondary)]">{c.noAlerts}</p>
+              ) : (
+                <div className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)] max-h-72 overflow-y-auto">
+                  {allAlerts.slice(0, 6).map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => openAlertComplaint(n)}
+                      className={`w-full min-h-[44px] px-3 py-2.5 text-left hover:bg-[var(--ux4g-color-primary-50)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer ${
+                        n.isUnread ? 'border-l-4 border-l-rose-700 bg-[var(--ux4g-color-primary-50)]/40' : 'bg-white'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-[var(--ux4g-color-primary-800)]">{getAlertTitle(n)}</span>
+                        {n.grievance_id && <span className="font-mono font-semibold text-[var(--ux4g-color-primary-600)]">{n.grievance_id}</span>}
+                      </div>
+                      <p className="text-xs text-[var(--ux4g-text-neutral-secondary)] break-words mt-0.5">{getAlertMessage(n)}</p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
       {renderContent()}
       <OfficerAccountModal isOpen={showProfile} onClose={() => setShowProfile(false)} currentUser={currentUser} />
       <ComplaintReceiptModal grievanceId={showReceiptFor} isOpen={Boolean(showReceiptFor)} onClose={() => setShowReceiptFor(null)} />
