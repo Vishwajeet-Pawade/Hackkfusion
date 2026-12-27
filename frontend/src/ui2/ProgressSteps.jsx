@@ -1,57 +1,60 @@
 import React from 'react';
+import { useUi } from '../context/UiContext';
 
-const STEPS = ['Received', 'Assigned', 'In progress', 'Fixed'];
+const STEPS_BY_LANG = {
+  en: ['Filed', 'Triaged', 'Assigned', 'Work Done', 'Confirmed'],
+  mr: ['नोंदवले', 'वर्गीकृत', 'नेमलेले', 'काम पूर्ण', 'निश्चित पूर्ण'],
+  hi: ['दर्ज', 'समीक्षित', 'आवंटित', 'कार्य पूर्ण', 'पुष्ट पूर्ण'],
+};
+
+const LABEL_TITLE = {
+  en: 'Complaint progress',
+  mr: 'तक्रार प्रगती',
+  hi: 'शिकायत प्रगति',
+};
 
 export default function ProgressSteps({ activeIndex = 0 }) {
-  const clamped = Math.min(Math.max(activeIndex, 0), STEPS.length - 1);
+  const { lang } = useUi();
+  const steps = STEPS_BY_LANG[lang] || STEPS_BY_LANG.en;
+  const aria = LABEL_TITLE[lang] || LABEL_TITLE.en;
+
   return (
-    <ol
-      aria-label="Complaint progress"
-      className="flex items-start justify-between gap-1 sm:gap-2 w-full"
-    >
-      {STEPS.map((label, idx) => {
-        const done = idx < clamped || clamped === STEPS.length - 1;
-        const current = clamped !== STEPS.length - 1 && idx === clamped;
+    <ol aria-label={aria} className="flex items-center justify-between gap-1 sm:gap-2 w-full">
+      {steps.map((label, idx) => {
+        const done = idx < activeIndex || activeIndex === 4;
+        const current = activeIndex !== 4 && idx === activeIndex;
         return (
-          <li key={label} className="flex-1 min-w-0 flex flex-col items-center text-center">
+          <li key={label} aria-current={current ? 'step' : undefined} className="flex-1 min-w-0 flex flex-col items-center text-center">
             <div className="w-full flex items-center">
               <div
-                className={`h-1.5 flex-1 rounded-l-full ${
-                  idx === 0
-                    ? 'bg-transparent'
-                    : idx <= clamped
-                      ? 'bg-[#13805C]'
-                      : 'bg-[#DDE4E4]'
+                className={`h-1 flex-1 ${
+                  idx === 0 ? 'bg-transparent' : idx <= activeIndex ? 'bg-[#166534]' : 'bg-slate-300'
                 }`}
               />
               <span
-                className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold border-2 flex-shrink-0 ${
+                className={`w-6 h-6 rounded-[4px] flex items-center justify-center text-xs font-bold border flex-shrink-0 ${
                   done
-                    ? 'bg-[#13805C] border-[#13805C] text-white'
+                    ? 'bg-[#166534] border-[#166534] text-white'
                     : current
-                      ? 'bg-[#F4C542] border-[#F4C542] text-[#202B2C]'
-                      : 'bg-white border-[#DDE4E4] text-[#667477]'
+                      ? 'bg-[#0a3a40] border-[#05333a] text-white'
+                      : 'bg-white border-slate-300 text-slate-700'
                 }`}
               >
                 {idx + 1}
               </span>
               <div
-                className={`h-1.5 flex-1 rounded-r-full ${
-                  idx === STEPS.length - 1
-                    ? 'bg-transparent'
-                    : idx < clamped
-                      ? 'bg-[#13805C]'
-                      : 'bg-[#DDE4E4]'
+                className={`h-1 flex-1 ${
+                  idx === steps.length - 1 ? 'bg-transparent' : idx < activeIndex ? 'bg-[#166534]' : 'bg-slate-300'
                 }`}
               />
             </div>
             <span
-              className={`mt-2 text-[11px] sm:text-xs leading-tight truncate max-w-full ${
+              className={`mt-1.5 text-[11px] sm:text-xs leading-tight truncate max-w-full ${
                 done
-                  ? 'text-[#13805C] font-semibold'
+                  ? 'text-[#166534] font-semibold'
                   : current
-                    ? 'text-[#202B2C] font-bold'
-                    : 'text-[#667477] font-medium'
+                    ? 'text-[#1a1a1a] font-bold'
+                    : 'text-[#4b5563]'
               }`}
             >
               {label}

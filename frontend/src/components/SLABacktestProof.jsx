@@ -5,8 +5,59 @@ import {
 } from 'lucide-react';
 import { fetchSLABacktest } from '../api';
 import { SectionPanel, LoadingState, ErrorState } from './officer/OfficerUi';
+import { useUi } from '../context/UiContext';
+
+const BT_COPY = {
+  en: {
+    loading: 'Computing time-split backtest proof on unseen cases (zero leakage)...',
+    errTitle: 'Unable to Load Backtest Proof',
+    errMsg: 'Failed to fetch backtest results.',
+    notice: 'Synthetic demo data — validates the time-split evaluation methodology, not production empirical accuracy.',
+    title: 'SLA Weather Forecast: Time-Split Backtest & Validation',
+    subtitle: 'Chronological evaluation on unseen test cases at ticket intake (Day 0, u = 0); lookup tables fitted exclusively on oldest 75% history.',
+    smoothing: (on) => `Bayesian Smoothing (k=5): ${on ? 'ON' : 'OFF'}`,
+    badgeProof: 'DAY-0 VALIDATION PROOF',
+    badgeEst: 'LABEL: ESTIMATE',
+    trainSet: 'Train Set (Oldest 75%)',
+    testSet: 'Test Set (Newest 25%)',
+    leadTime: 'Warning Lead Time',
+    alertFreq: 'Alert Frequency',
+  },
+  mr: {
+    loading: 'अदृश्य प्रकरणांवर वेळ-विभागित चाचणी गणना सुरू आहे...',
+    errTitle: 'बॅकटेस्ट अहवाल लोड करता आला नाही',
+    errMsg: 'बॅकटेस्ट निकाल आणण्यात अयशस्वी.',
+    notice: 'कृत्रिम नमुना डेटा — ही पद्धतीची अचूकता तपासणी आहे, प्रत्यक्ष उत्पादन आकडेवारी नाही.',
+    title: 'SLA पूर्वानुमान: वेळ-विभागित पडताळणी अहवाल',
+    subtitle: 'तक्रार नोंदणीच्या दिवशी (Day 0) भविष्यातील प्रकरणांचे मूल्यमापन; ७५% जुन्या नोंदींवर आधारित.',
+    smoothing: (on) => `बायेशियन स्मूथिंग (k=5): ${on ? 'सुरू' : 'बंद'}`,
+    badgeProof: 'दिवस-० पडताळणी',
+    badgeEst: 'अंदाज अहवाल',
+    trainSet: 'प्रशिक्षण संच (जुन्या ७५%)',
+    testSet: 'चाचणी संच (नवीन २५%)',
+    leadTime: 'आगाऊ सूचना कालावधी',
+    alertFreq: 'सूचना वारंवारता',
+  },
+  hi: {
+    loading: 'अनदेखे मामलों पर समय-विभाजित बैकटैस्ट गणना हो रही है...',
+    errTitle: 'बैकटैस्ट रिपोर्ट लोड नहीं हो सकी',
+    errMsg: 'बैकटैस्ट परिणाम लाने में विफल।',
+    notice: 'सिंथेटिक डेमो डेटा — यह समय-विभाजित मूल्यांकन पद्धति की जांच है, वास्तविक उत्पादन डेटा नहीं।',
+    title: 'SLA पूर्वानुमान: समय-विभाजित सत्यापन रिपोर्ट',
+    subtitle: 'शिकायत दर्ज होने के दिन (Day 0) मूल्यांकन; पुराने 75% इतिहास पर आधारित।',
+    smoothing: (on) => `बायेसियन स्मूथिंग (k=5): ${on ? 'चालू' : 'बंद'}`,
+    badgeProof: 'दिन-0 सत्यापन प्रमाण',
+    badgeEst: 'लेबल: अनुमान',
+    trainSet: 'प्रशिक्षण सेट (पुराने 75%)',
+    testSet: 'परीक्षण सेट (नए 25%)',
+    leadTime: 'पूर्व चेतावनी समय',
+    alertFreq: 'अलर्ट आवृत्ति',
+  },
+};
 
 export default function SLABacktestProof() {
+  const { lang } = useUi();
+  const c = BT_COPY[lang] || BT_COPY.en;
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -20,7 +71,7 @@ export default function SLABacktestProof() {
       setData(res);
     } catch (err) {
       console.error(err);
-      setError('Failed to fetch backtest results.');
+      setError(c.errMsg);
     } finally {
       setLoading(false);
     }
@@ -32,15 +83,15 @@ export default function SLABacktestProof() {
 
   if (loading && !data) {
     return (
-      <LoadingState message="Computing time-split backtest proof on unseen cases (zero leakage)..." />
+      <LoadingState message={c.loading} />
     );
   }
 
   if (error || !data) {
     return (
       <ErrorState
-        title="Unable to Load Backtest Proof"
-        message={error || 'Backtest metrics unavailable.'}
+        title={c.errTitle}
+        message={error || c.errMsg}
         onRetry={() => loadData(useSmoothing)}
       />
     );
@@ -70,17 +121,17 @@ export default function SLABacktestProof() {
   const recCI = perfModel?.recall_95_ci ? `[${(perfModel.recall_95_ci[0] * 100).toFixed(1)}% - ${(perfModel.recall_95_ci[1] * 100).toFixed(1)}%]` : 'N/A';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Synthetic Notice */}
       <div className="bg-amber-50 border border-amber-200 text-amber-950 px-4 py-3 rounded-lg text-xs font-semibold flex items-center gap-2">
         <AlertTriangle className="w-4 h-4 text-amber-700 flex-shrink-0" />
-        <span>Synthetic demo data — validates the time-split evaluation methodology, not production empirical accuracy.</span>
+        <span>{c.notice}</span>
       </div>
 
       {/* Header Card */}
       <SectionPanel
-        title="SLA Weather Forecast: Time-Split Backtest & Validation"
-        subtitle="Chronological evaluation on unseen test cases at ticket intake (Day 0, u = 0); lookup tables fitted exclusively on oldest 75% history."
+        title={c.title}
+        subtitle={c.subtitle}
         icon={ShieldCheck}
         headerRight={
           <div className="flex flex-wrap items-center gap-2">
@@ -93,7 +144,7 @@ export default function SLABacktestProof() {
                   : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
               }`}
             >
-              Bayesian Smoothing (k=5): {useSmoothing ? 'ON' : 'OFF'}
+              {c.smoothing(useSmoothing)}
             </button>
             <button
               type="button"
@@ -108,10 +159,10 @@ export default function SLABacktestProof() {
       >
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="px-2 py-0.5 rounded font-bold bg-emerald-50 text-emerald-900 border border-emerald-200">
-            DAY-0 VALIDATION PROOF
+            {c.badgeProof}
           </span>
           <span className="px-2 py-0.5 rounded font-bold bg-amber-50 text-amber-900 border border-amber-300">
-            LABEL: ESTIMATE
+            {c.badgeEst}
           </span>
           <span className="text-slate-700 font-mono">
             {data.disclaimer || 'Estimate based on historical synthetic dataset; not a guarantee.'}
@@ -120,55 +171,55 @@ export default function SLABacktestProof() {
       </SectionPanel>
 
       {/* Dataset Split Summary */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-        <div className="bg-white px-3 py-2 rounded-sm border border-[#DCE3E3]">
-          <div className="flex items-center justify-between text-[#4A5B5E] text-sm font-semibold">
-            <span>Train Set (Oldest 75%)</span>
-            <Calendar className="w-4 h-4 text-[#64748B]" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+          <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
+            <span>{c.trainSet}</span>
+            <Calendar className="w-3.5 h-3.5 text-slate-400" />
           </div>
-          <div className="text-[1.6rem] font-extrabold text-[#073B3E] leading-tight mt-0.5 officer-tabular">{summary.train_cases_count} cases</div>
-          <div className="text-xs text-[#556466] truncate">{summary.train_time_window}</div>
-          <div className="text-xs text-[#13805C] font-semibold officer-tabular">Breach Rate: {(summary.train_breach_rate * 100).toFixed(1)}%</div>
+          <div className="text-xl font-extrabold text-slate-900 mt-1.5 officer-tabular">{summary.train_cases_count} cases</div>
+          <div className="text-[11px] text-slate-400 mt-0.5 truncate">{summary.train_time_window}</div>
+          <div className="text-[11px] text-emerald-700 font-semibold mt-1 officer-tabular">Breach Rate: {(summary.train_breach_rate * 100).toFixed(1)}%</div>
         </div>
 
-        <div className="bg-white px-3 py-2 rounded-sm border border-[#DCE3E3]">
-          <div className="flex items-center justify-between text-[#4A5B5E] text-sm font-semibold">
-            <span>Test Set (Newest 25%)</span>
-            <Target className="w-4 h-4 text-blue-600" />
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+          <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
+            <span>{c.testSet}</span>
+            <Target className="w-3.5 h-3.5 text-blue-600" />
           </div>
-          <div className="text-[1.6rem] font-extrabold text-[#073B3E] leading-tight mt-0.5 officer-tabular">{summary.test_cases_count} cases</div>
-          <div className="text-xs text-[#556466] truncate">{summary.test_time_window}</div>
-          <div className="text-xs text-blue-700 font-semibold officer-tabular">Breach Rate: {(summary.test_breach_rate * 100).toFixed(1)}%</div>
+          <div className="text-xl font-extrabold text-slate-900 mt-1.5 officer-tabular">{summary.test_cases_count} cases</div>
+          <div className="text-[11px] text-slate-400 mt-0.5 truncate">{summary.test_time_window}</div>
+          <div className="text-[11px] text-blue-700 font-semibold mt-1 officer-tabular">Breach Rate: {(summary.test_breach_rate * 100).toFixed(1)}%</div>
         </div>
 
-        <div className="bg-white px-3 py-2 rounded-sm border border-[#DCE3E3]">
-          <div className="flex items-center justify-between text-[#4A5B5E] text-sm font-semibold">
-            <span>Warning Lead Time</span>
-            <Clock className="w-4 h-4 text-[#13805C]" />
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+          <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
+            <span>{c.leadTime}</span>
+            <Clock className="w-3.5 h-3.5 text-emerald-600" />
           </div>
-          <div className="text-[1.6rem] font-extrabold text-[#13805C] leading-tight mt-0.5 officer-tabular">
+          <div className="text-xl font-extrabold text-emerald-700 mt-1.5 officer-tabular">
             {perfModel?.avg_warning_lead_time_days} Days
           </div>
-          <div className="text-xs text-[#556466]">Equals ticket SLA window</div>
-          <div className="text-xs text-[#556466] font-mono">Day-0 intake evaluation</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Equals ticket SLA window</div>
+          <div className="text-[11px] text-slate-400 font-mono mt-1">Day-0 intake evaluation</div>
         </div>
 
-        <div className="bg-white px-3 py-2 rounded-sm border border-[#DCE3E3]">
-          <div className="flex items-center justify-between text-[#4A5B5E] text-sm font-semibold">
-            <span>Alert Frequency</span>
-            <Zap className="w-4 h-4 text-amber-500" />
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+          <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
+            <span>{c.alertFreq}</span>
+            <Zap className="w-3.5 h-3.5 text-amber-500" />
           </div>
-          <div className="text-[1.6rem] font-extrabold text-[#073B3E] leading-tight mt-0.5 officer-tabular">
+          <div className="text-xl font-extrabold text-slate-900 mt-1.5 officer-tabular">
             {perfModel?.alerts_per_week} / wk
           </div>
-          <div className="text-xs text-[#556466]">Over {summary.test_duration_weeks} test weeks</div>
-          <div className="text-xs text-[#334144] font-semibold officer-tabular">Total Alerts: {perfModel?.total_alerts}</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Over {summary.test_duration_weeks} test weeks</div>
+          <div className="text-[11px] text-slate-600 font-semibold mt-1 officer-tabular">Total Alerts: {perfModel?.total_alerts}</div>
         </div>
       </div>
 
       {/* Main Performance Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        <div className="bg-white p-5 rounded-sm border border-[#DCE3E3]">
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Precision</span>
             <span className="px-2 py-0.5 text-[11px] font-mono bg-slate-100 text-slate-600 rounded">95% CI: {precCI}</span>
@@ -185,7 +236,7 @@ export default function SLABacktestProof() {
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-sm border border-[#DCE3E3]">
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Discrimination (ROC-AUC)</span>
             <span className="px-2 py-0.5 text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 rounded">Ranking Metric</span>
@@ -202,7 +253,7 @@ export default function SLABacktestProof() {
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-sm border border-[#DCE3E3]">
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Recall & F1</span>
             <span className="px-2 py-0.5 text-[11px] font-mono bg-slate-100 text-slate-600 rounded">95% CI: {recCI}</span>
@@ -222,7 +273,7 @@ export default function SLABacktestProof() {
       </div>
 
       {/* Tier Discrimination Table */}
-      <div className="bg-white p-5 rounded-sm border border-[#DCE3E3]">
+      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
           <div>
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -306,7 +357,7 @@ export default function SLABacktestProof() {
 
       {/* Confusion Matrix & Baselines */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-white p-5 rounded-sm border border-[#DCE3E3]">
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <BarChart2 className="w-4 h-4 text-blue-700" />
@@ -316,22 +367,22 @@ export default function SLABacktestProof() {
           </div>
 
           <div className="grid grid-cols-2 gap-3 text-center officer-tabular">
-            <div className="bg-[#F0F7F4] border border-[#B7D7C8] p-3.5 rounded-sm">
+            <div className="bg-emerald-50/70 border border-emerald-200 p-4 rounded-xl">
               <span className="text-[11px] font-bold text-emerald-800 uppercase block">True Positives (TP)</span>
               <span className="text-2xl font-extrabold text-emerald-700 mt-1 block">{cm.TP}</span>
               <span className="text-[11px] text-emerald-700 mt-1 block">Warned Breaches</span>
             </div>
-            <div className="bg-[#FFFBEB] border border-[#E6D199] p-3.5 rounded-sm">
+            <div className="bg-amber-50/70 border border-amber-200 p-4 rounded-xl">
               <span className="text-[11px] font-bold text-amber-800 uppercase block">False Positives (FP)</span>
               <span className="text-2xl font-extrabold text-amber-700 mt-1 block">{cm.FP}</span>
               <span className="text-[11px] text-amber-700 mt-1 block">On-Time Alerts</span>
             </div>
-            <div className="bg-[#FEF2F2] border border-[#E8B4B4] p-3.5 rounded-sm">
+            <div className="bg-rose-50/70 border border-rose-200 p-4 rounded-xl">
               <span className="text-[11px] font-bold text-rose-800 uppercase block">False Negatives (FN)</span>
               <span className="text-2xl font-extrabold text-rose-700 mt-1 block">{cm.FN}</span>
               <span className="text-[11px] text-rose-700 mt-1 block">Unpredicted at Day 0</span>
             </div>
-            <div className="bg-[#F4F7F7] border border-[#DCE3E3] p-3.5 rounded-sm">
+            <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
               <span className="text-[11px] font-bold text-slate-600 uppercase block">True Negatives (TN)</span>
               <span className="text-2xl font-extrabold text-slate-700 mt-1 block">{cm.TN}</span>
               <span className="text-[11px] text-slate-500 mt-1 block">Cleared Normal</span>
@@ -342,7 +393,7 @@ export default function SLABacktestProof() {
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-sm border border-[#DCE3E3] flex flex-col justify-between">
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs flex flex-col justify-between">
           <div>
             <h3 className="text-sm font-bold text-slate-900 mb-3 flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-emerald-600" />
@@ -401,7 +452,7 @@ export default function SLABacktestProof() {
       </div>
 
       {/* Fallback Hierarchy Distribution */}
-      <div className="bg-white p-5 rounded-sm border border-[#DCE3E3]">
+      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <Layers className="w-4 h-4 text-blue-700" />
@@ -466,7 +517,7 @@ export default function SLABacktestProof() {
 
       {/* Sample Unseen Test Predictions */}
       {data.sample_test_predictions && data.sample_test_predictions.length > 0 && (
-        <div className="bg-white p-5 rounded-sm border border-[#DCE3E3]">
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs">
           <h3 className="text-sm font-bold text-slate-900 mb-3">Sample Unseen Test Predictions (Day 0)</h3>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">

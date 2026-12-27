@@ -49,6 +49,25 @@ def build_qr_drawing(data_text: str, size: float = 110) -> Drawing:
     return d
 
 
+def resolve_tracking_url(grievance_id: str, base_url: str = "") -> str:
+    """Resolve the public citizen tracking URL from env settings or request fallback."""
+    configured = (
+        os.getenv("PUBLIC_TRACKING_URL")
+        or os.getenv("PUBLIC_APP_URL")
+        or os.getenv("FRONTEND_ORIGIN")
+        or ""
+    ).strip()
+    if configured:
+        # Handle comma-separated FRONTEND_ORIGIN values cleanly by picking the first URL
+        first_url = configured.split(",")[0].strip().rstrip("/")
+        if first_url:
+            if first_url.endswith("/track"):
+                return f"{first_url}/{grievance_id}"
+            return f"{first_url}/track/{grievance_id}"
+    root = (base_url or "").strip().rstrip("/")
+    return f"{root}/track/{grievance_id}" if root else f"http://localhost:8000/track/{grievance_id}"
+
+
 def get_receipt_data(db: Session, grievance_id: str, base_url: str = "") -> Dict[str, Any]:
     """
     Fetches grievance details and compiles structured receipt data,
@@ -66,8 +85,7 @@ def get_receipt_data(db: Session, grievance_id: str, base_url: str = "") -> Dict
     subcat_name = cat_obj.subcategory if cat_obj else (ticket.subcategory or "General")
 
     # Tracking URL
-    root = (base_url or "").rstrip("/")
-    tracking_url = f"{root}/track/{grievance_id}" if root else f"http://localhost:8000/track/{grievance_id}"
+    tracking_url = resolve_tracking_url(grievance_id, base_url=base_url)
 
     # Generate QR Code SVG Data URL for frontend display
     d = build_qr_drawing(tracking_url, size=140)

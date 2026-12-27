@@ -2,6 +2,8 @@ import React, { useEffect } from 'react';
 import {
   Clock, AlertTriangle, RefreshCw, Inbox, X
 } from 'lucide-react';
+import { useUi } from '../../context/UiContext';
+import { getPlainStatusLabel, getDeadlinePhrase } from '../../ui2/ui2Helpers';
 
 // ── Language Metadata & Detection ───────────────────────────────────────────
 export const LANG_CONFIG = {
@@ -141,10 +143,11 @@ export function PriorityTag({ priority }) {
 }
 
 export function StatusTag({ status }) {
+  const { lang } = useUi();
   const st = status || 'In Progress';
   let dotClass = 'bg-blue-700';
   let boxClass = 'bg-blue-50/70 text-slate-900 border-blue-200';
-  let label = st;
+  const label = getPlainStatusLabel(st, lang);
 
   if (st === 'Resolved' || st === 'Closed') {
     dotClass = 'bg-emerald-700';
@@ -152,7 +155,6 @@ export function StatusTag({ status }) {
   } else if (st === 'Resolved - awaiting citizen confirmation' || st === 'Proposed Resolved' || st === 'AUTO_RESOLVED') {
     dotClass = 'bg-teal-700';
     boxClass = 'bg-teal-50 text-teal-950 border-teal-200';
-    label = st === 'Resolved - awaiting citizen confirmation' ? 'Awaiting citizen confirm' : st;
   } else if (st === 'Reopened - Dispute Under Review') {
     dotClass = 'bg-rose-700';
     boxClass = 'bg-rose-50 text-rose-950 border-rose-300 font-semibold';
@@ -176,11 +178,12 @@ export function StatusTag({ status }) {
 }
 
 export function SlaTag({ ticket }) {
+  const { lang } = useUi();
   const info = getSlaDaysLeftInfo(ticket);
   return (
     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs border officer-tabular ${info.toneClass}`}>
       <Clock size={12} className="flex-shrink-0" />
-      <span>{info.label}</span>
+      <span>{getDeadlinePhrase(ticket, lang)}</span>
     </span>
   );
 }
@@ -264,6 +267,8 @@ export function EmptyState({ title = 'No records available', description, action
 }
 
 export function ErrorState({ title = 'Unable to load data', message, onRetry }) {
+  const { lang } = useUi();
+  const retryLbl = lang === 'mr' ? 'पुन्हा प्रयत्न करा' : lang === 'hi' ? 'पुनः प्रयास करें' : 'Retry';
   return (
     <div className="bg-rose-50 border border-rose-200 rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-950">
       <div className="flex items-start gap-3">
@@ -279,7 +284,7 @@ export function ErrorState({ title = 'Unable to load data', message, onRetry }) 
           onClick={onRetry}
           className="min-h-[44px] px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer flex-shrink-0"
         >
-          <RefreshCw size={14} /> Retry
+          <RefreshCw size={14} /> {retryLbl}
         </button>
       )}
     </div>

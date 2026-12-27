@@ -8,11 +8,12 @@ import {
   fetchLiveGrievances, fetchGrievanceById, fetchAuditLogs, fetchAdminOfficers,
   createOfficerAccount, toggleOfficerStatus, updateOfficerAccount, resetOfficerPassword,
   assignGrievance, updateGrievanceStatus, confirmIncidentGroup, releaseFlaggedGrievance,
-  downloadAllDepartmentsWeeklyReport, fetchPerformanceLeaderboard, fetchSupervisorBottlenecks
+  downloadAllDepartmentsWeeklyReport, downloadAuditLogExport, fetchPerformanceLeaderboard, fetchSupervisorBottlenecks
 } from '../api';
 import { useUi } from '../context/UiContext';
 import { TicketReportCard } from './OfficerDashboard';
 import LocationDetailsModal from './LocationDetailsModal';
+import StatusBadge from './StatusBadge';
 
 export default function AdminDashboard({ departments = [] }) {
   const { notify, confirmAction, t } = useUi();
@@ -292,6 +293,7 @@ export default function AdminDashboard({ departments = [] }) {
         temporary_password: offTempPw,
         username: offUsername.trim() || undefined,
         phone: offPhone.trim() || undefined,
+        force_password_change: true,
       });
       const text = `Created officer ${created.name} (username: ${created.username}, dept: ${created.department_id})`;
       setMsg(text);
@@ -349,7 +351,7 @@ export default function AdminDashboard({ departments = [] }) {
     }
     try {
       await resetOfficerPassword(resetPwOfficer.user_id, newPasswordInput);
-      const text = `Password reset for officer ${resetPwOfficer.username}. Existing sessions revoked.`;
+      const text = `Temporary password set for officer ${resetPwOfficer.username}. Officer must change password on next login.`;
       setMsg(text);
       notify({ type: 'success', message: text });
       setResetPwOfficer(null);
@@ -382,6 +384,39 @@ export default function AdminDashboard({ departments = [] }) {
       notify({ type: 'error', message: err.message || 'Failed to update officer status' });
     }
   };
+
+  const [ticketFocusFilter, setTicketFocusFilter] = useState('ALL'); // 'ALL' | 'SLA_BREACH' | 'SPAM_BACKLOG'
+
+  const actionBacklog = useMemo(() => {
+    const activeDeptIds = new Set(
+      officers
+        .filter((o) => o && o.is_active !== false && o.department_id)
+        .map((o) => o.department_id)
+    );
+    const unassignedDepartments = departments.filter(
+      (d) => d && d.department_id && !activeDeptIds.has(d.department_id)
+    );
+    const slaBreaches = [];
+    const spamBacklog = [];
+    for (const t of tickets) {
+      if (!t) continue;
+      const st = String(t.status || '').toLowerCase();
+      const isClosed = st === 'resolved' || st === 'closed' || st.includes('awaiting') || st === 'proposed resolved' || st === 'auto_resolved' || st.startsWith('rejected');
+      if (t.status === 'Flagged - Spam Review' || (t.spam_flagged && !isClosed)) {
+        spamBacklog.push(t);
+      }
+      if (!isClosed && (t.is_overdue || t.sla_alert_tier === 'RED' || t.sla_breach_risk)) {
+        slaBreaches.push(t);
+      }
+    }
+    return { unassignedDepartments, slaBreaches, spamBacklog };
+  }, [departments, officers, tickets]);
+
+  const visibleAdminTickets = useMemo(() => {
+    if (ticketFocusFilter === 'SLA_BREACH') return actionBacklog.slaBreaches;
+    if (ticketFocusFilter === 'SPAM_BACKLOG') return actionBacklog.spamBacklog;
+    return tickets;
+  }, [tickets, ticketFocusFilter, actionBacklog]);
 
   const adminStats = useMemo(() => {
     const now = Date.now();
@@ -474,6 +509,7 @@ export default function AdminDashboard({ departments = [] }) {
           {[
             ['overview', t('adminHome'), BarChart2],
             ['tickets', `${t('allTicketsTab')} (${tickets.length})`, FileText],
+            ['performance', t('performanceTab'), Trophy],
             ['officers', `${t('officerAccountsTab')} (${officers.length})`, Users],
             ['audit', `${t('auditLog')} (${auditLogs.length})`, Eye],
           ].map(([id, label, Icon]) => (
@@ -482,7 +518,11 @@ export default function AdminDashboard({ departments = [] }) {
               type="button"
               role="tab"
               aria-selected={tab === id}
-              onClick={() => { closeTicketDetail(); setTab(id); }}
+              onClick={() => {
+                closeTicketDetail();
+                if (id === 'tickets') setTicketFocusFilter('ALL');
+                setTab(id);
+              }}
               className={`min-h-[44px] flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-lg border-b-2 transition cursor-pointer ${
                 tab === id
                   ? 'border-blue-700 text-blue-900 bg-blue-50'
@@ -548,6 +588,73 @@ export default function AdminDashboard({ departments = [] }) {
           onRejectSpam={handleAdminRejectSpam}
         />
       ) : tab === 'overview' ? (
+        <div className="space-y-6">
+          {/* Top Primary Focus: Only the 3 Things Needing Action Right Now */}
+          <div className="bg-white rounded-xl border border-slate-300 p-5 shadow-2xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-950">Actions Needing Attention Right Now</h2>
+                <p className="text-xs sm:text-sm text-slate-600">
+                  Unassigned departments, deadline breaches, and flagged spam backlog. Detailed performance and full queues live under tabs.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setTicketFocusFilter('SLA_BREACH'); setTab('tickets'); }}
+                className="min-h-[44px] px-5 py-2.5 bg-accent-700 hover:bg-accent-800 text-white rounded-lg text-sm font-bold cursor-pointer whitespace-nowrap"
+              >
+                Open Action Queue
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <button
+                type="button"
+                onClick={() => setTab('officers')}
+                className="min-h-[44px] bg-slate-50 rounded-xl border-2 border-amber-300 hover:border-amber-500 p-5 text-left transition cursor-pointer"
+              >
+                <div className="text-xs font-bold uppercase tracking-wider text-amber-900">1. Unassigned Departments</div>
+                <div className="text-3xl font-extrabold text-slate-950 mt-2 officer-tabular">
+                  {actionBacklog.unassignedDepartments.length}
+                </div>
+                <p className="text-xs text-slate-700 mt-1.5">
+                  {actionBacklog.unassignedDepartments.length === 0
+                    ? 'Every department has at least one active officer.'
+                    : `No active officer: ${actionBacklog.unassignedDepartments.slice(0, 3).map((d) => d.department_id).join(', ')}${actionBacklog.unassignedDepartments.length > 3 ? '…' : ''}`}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { setTicketFocusFilter('SLA_BREACH'); setTab('tickets'); }}
+                className="min-h-[44px] bg-slate-50 rounded-xl border-2 border-rose-300 hover:border-rose-500 p-5 text-left transition cursor-pointer"
+              >
+                <div className="text-xs font-bold uppercase tracking-wider text-rose-900">2. SLA Breaches</div>
+                <div className="text-3xl font-extrabold text-rose-800 mt-2 officer-tabular">
+                  {actionBacklog.slaBreaches.length}
+                </div>
+                <p className="text-xs text-slate-700 mt-1.5">
+                  Overdue or high deadline-risk complaints requiring immediate review.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { setTicketFocusFilter('SPAM_BACKLOG'); setTab('tickets'); }}
+                className="min-h-[44px] bg-slate-50 rounded-xl border-2 border-civic-300 hover:border-civic-700 p-5 text-left transition cursor-pointer"
+              >
+                <div className="text-xs font-bold uppercase tracking-wider text-civic-800">3. Spam-Review Backlog</div>
+                <div className="text-3xl font-extrabold text-slate-950 mt-2 officer-tabular">
+                  {actionBacklog.spamBacklog.length}
+                </div>
+                <p className="text-xs text-slate-700 mt-1.5">
+                  Held submissions awaiting human confirmation or rejection.
+                </p>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : tab === 'performance' ? (
         <div className="space-y-6">
           {/* 4 Summary KPI Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -706,8 +813,22 @@ export default function AdminDashboard({ departments = [] }) {
         </div>
       ) : tab === 'tickets' ? (
         <div className="bg-white rounded-xl border border-slate-300 shadow-xs overflow-hidden">
-          {tickets.length === 0 ? (
-            <div className="px-4 py-10 text-center text-xs text-slate-500">No live tickets yet.</div>
+          {ticketFocusFilter !== 'ALL' && (
+            <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-slate-900">
+                Filtered Queue: {ticketFocusFilter === 'SLA_BREACH' ? 'SLA Breaches' : 'Spam-Review Backlog'} ({visibleAdminTickets.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setTicketFocusFilter('ALL')}
+                className="min-h-[36px] px-3 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-900 font-semibold cursor-pointer"
+              >
+                Show All Tickets
+              </button>
+            </div>
+          )}
+          {visibleAdminTickets.length === 0 ? (
+            <div className="px-4 py-10 text-center text-xs text-slate-500">No matching tickets in this view.</div>
           ) : (
             <>
               {/* Desktop Table */}
@@ -726,7 +847,7 @@ export default function AdminDashboard({ departments = [] }) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {tickets.map((t) => (
+                    {visibleAdminTickets.map((t) => (
                       <tr key={t.grievance_id} className="hover:bg-slate-50">
                         <td className="px-4 py-3 font-mono font-bold text-blue-900">{t.grievance_id}</td>
                         <td className="px-4 py-3">
@@ -744,25 +865,16 @@ export default function AdminDashboard({ departments = [] }) {
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="font-semibold text-slate-900">{t.status}</div>
+                          <StatusBadge ticket={t} />
                           {t.spam_flagged && t.spam_reason && (
-                            <div className="text-[10px] text-amber-800 font-medium max-w-[200px] truncate" title={t.spam_reason}>
+                            <div className="text-xs text-amber-900 font-medium max-w-[200px] truncate mt-1" title={t.spam_reason}>
                               {t.spam_reason}
                             </div>
-                          )}
-                          {t.ai_auto_closed && (
-                            <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-900 border border-teal-200">
-                              AI-closed
-                            </span>
                           )}
                         </td>
                         <td className="px-4 py-3">
                           <div>{t.sla_due_date}</div>
-                          {t.sla_breach_risk && (
-                            <span className="text-rose-700 font-bold flex items-center gap-1 text-[10px]">
-                              <AlertTriangle size={10} /> SLA Breach Risk
-                            </span>
-                          )}
+                          {t.sla_breach_risk && <StatusBadge variant="sla_breach_risk" className="mt-1" />}
                         </td>
                         <td className="px-4 py-3 text-right">
                           <button
@@ -781,15 +893,16 @@ export default function AdminDashboard({ departments = [] }) {
 
               {/* Mobile Stacked Cards (<768px) */}
               <div className="md:hidden divide-y divide-slate-200">
-                {tickets.map((t) => (
+                {visibleAdminTickets.map((t) => (
                   <div key={t.grievance_id} className="p-4 space-y-2.5 text-xs">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="font-mono font-bold text-blue-900">{t.grievance_id}</span>
                       <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-semibold">{t.priority}</span>
                     </div>
                     <div className="font-bold text-slate-900">{t.citizen_name || 'Citizen'} · {t.category}</div>
-                    <div className="text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
-                      <span>Status: <strong>{t.status}</strong></span>
+                    <div className="text-slate-600 flex flex-wrap items-center gap-2">
+                      <StatusBadge ticket={t} />
+                      {t.sla_breach_risk && <StatusBadge variant="sla_breach_risk" />}
                       <span>Due: <strong>{t.sla_due_date || 'Standard SLA'}</strong></span>
                     </div>
                     <button
@@ -827,7 +940,7 @@ export default function AdminDashboard({ departments = [] }) {
             <div>
               <label htmlFor="admin-off-dept" className="block text-xs font-bold text-slate-700 mb-1">Department</label>
               <div className="relative flex items-center">
-                <Building2 size={14} className="text-slate-400 absolute left-2.5 pointer-events-none" />
+                <Building2 size={14} className="text-slate-600 absolute left-2.5 pointer-events-none" aria-hidden="true" />
                 <select
                   id="admin-off-dept"
                   value={offDept}
@@ -920,15 +1033,22 @@ export default function AdminDashboard({ departments = [] }) {
                               {deptObj && <div className="text-[11px] text-slate-500">{deptObj.department_name}</div>}
                             </td>
                             <td className="px-4 py-3">
-                              {o.is_active ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[11px]">
-                                  <CheckCircle2 size={11} /> Active
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-bold text-[11px]">
-                                  <Ban size={11} /> Disabled
-                                </span>
-                              )}
+                              <div className="flex flex-wrap items-center gap-1">
+                                {o.is_active ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-xs">
+                                    <CheckCircle2 size={11} /> Active
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-bold text-xs">
+                                    <Ban size={11} /> Disabled
+                                  </span>
+                                )}
+                                {o.must_change_password && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-bold text-xs">
+                                    PW Change Pending
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-4 py-3">
                               <div className="flex flex-wrap gap-1.5">
@@ -1047,7 +1167,7 @@ export default function AdminDashboard({ departments = [] }) {
             <div>
               <label htmlFor="audit-ticket-filter" className="block font-bold text-slate-700 mb-1">Ticket ID / Action</label>
               <div className="relative">
-                <Search size={13} className="absolute left-3 top-3.5 text-slate-400" />
+                <Search size={13} className="absolute left-3 top-3.5 text-slate-600" aria-hidden="true" />
                 <input
                   id="audit-ticket-filter"
                   type="text"
@@ -1072,9 +1192,23 @@ export default function AdminDashboard({ departments = [] }) {
               <button
                 type="button"
                 onClick={() => { setAuditActorFilter('ALL'); setAuditTicketFilter(''); setAuditDateFilter(''); }}
-                className="w-full min-h-[44px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-lg border border-slate-300 cursor-pointer"
+                className="min-h-[44px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-lg border border-slate-300 cursor-pointer"
               >
                 Reset ({filteredAuditLogs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadAuditLogExport('csv', { actor: auditActorFilter }).catch((e) => notify({ type: 'error', message: e.message }))}
+                className="min-h-[44px] px-3 py-2 bg-white hover:bg-slate-50 text-slate-900 font-bold rounded-lg border border-slate-300 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download size={13} /> CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadAuditLogExport('pdf', { actor: auditActorFilter }).catch((e) => notify({ type: 'error', message: e.message }))}
+                className="min-h-[44px] px-3 py-2 bg-white hover:bg-slate-50 text-slate-900 font-bold rounded-lg border border-slate-300 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download size={13} /> PDF
               </button>
             </div>
           </div>
@@ -1086,7 +1220,7 @@ export default function AdminDashboard({ departments = [] }) {
               <div key={l.log_id} className="p-3.5 rounded-lg border border-slate-200 bg-slate-50 text-xs space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-slate-900">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-slate-900 text-white text-[10px]">{l.actor}</span>
+                    <span className="px-2 py-0.5 rounded bg-slate-900 text-white text-xs">{l.actor}</span>
                     <span>{l.tool_action}</span>
                     {l.grievance_id && (
                       <button
@@ -1188,11 +1322,11 @@ export default function AdminDashboard({ departments = [] }) {
                 <X size={16} />
               </button>
             </div>
-            <p className="text-slate-600">
-              Set a new password for <strong>{resetPwOfficer.name}</strong> (<code>@{resetPwOfficer.username}</code>). The password is saved hashed and will never be shown back.
+            <p className="text-slate-700 leading-relaxed">
+              Set a temporary password for <strong>{resetPwOfficer.name}</strong> (<code>@{resetPwOfficer.username}</code>). Active sessions will be revoked and the officer will be required to change this password on their next login.
             </p>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">New Password (min 6 characters)</label>
+              <label className="block font-bold text-slate-700 mb-1">Temporary Password (min 6 characters)</label>
               <input
                 type="password"
                 required

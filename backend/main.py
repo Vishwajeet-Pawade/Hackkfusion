@@ -35,7 +35,7 @@ from schemas import (
     AssignRequest, StatusUpdateRequest, ConfirmGroupRequest, SpamResubmitRequest,
     WorkOrderRequest, AuditLogOut, IntakeRequest, IntakeResponse,
     CitizenSignupRequest, LoginRequest, CitizenOTPRequest, CitizenOTPVerifyRequest,
-    AuthUserOut, AuthSessionOut,
+    AuthUserOut, AuthSessionOut, ChangePasswordRequest,
     OfficerCreateRequest, OfficerUpdateRequest, OfficerResetPasswordRequest,
     OfficerStatusToggleRequest, OfficerAccountOut,
     VoiceCleanupRequest, VoiceCleanupResponse,
@@ -279,6 +279,10 @@ def ensure_schema_migrations():
             "chat_sessions",
             [("citizen_user_id", "VARCHAR", "VARCHAR")],
         )
+        _add_missing_columns(
+            "users",
+            [("must_change_password", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}")],
+        )
     except Exception as e:
         print(f"[Migration] Note: {e}")
 
@@ -382,11 +386,19 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 # Restrict CORS to configured frontend origin(s) from .env (no wildcard '*')
 def get_allowed_cors_origins() -> List[str]:
-    raw = (os.getenv("CORS_ORIGINS") or os.getenv("FRONTEND_ORIGIN") or "").strip()
-    if raw:
-        origins = [o.strip().rstrip("/") for o in raw.split(",") if o.strip() and o.strip() != "*"]
-        if origins:
-            return origins
+    origins: List[str] = []
+    seen = set()
+    for env_key in ("CORS_ORIGINS", "FRONTEND_ORIGIN", "PUBLIC_TRACKING_URL"):
+        raw = (os.getenv(env_key) or "").strip()
+        for part in raw.split(","):
+            origin = part.strip().rstrip("/")
+            if not origin or origin == "*":
+                continue
+            if origin not in seen:
+                seen.add(origin)
+                origins.append(origin)
+    if origins:
+        return origins
     return ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 
@@ -4142,6 +4154,78 @@ def get_audit_logs(
     return rows
 
 
+@app.get("/api/audit-logs/export")
+def export_audit_logs(
+    format: str = Query("csv", description="Export format: csv or pdf"),
+    grievance_id: Optional[str] = None,
+    actor: Optional[str] = None,
+    limit: int = Query(500, ge=1, le=2000),
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor")),
+):
+    """Exports audit logs in CSV or PDF with the exact same role/department scoping as /api/reports/weekly."""
+    from report_generator import generate_audit_log_csv, generate_audit_log_pdf
+
+    fmt = (format or "csv").strip().lower()
+    if fmt not in ("csv", "pdf"):
+        raise HTTPException(status_code=400, detail="Unsupported export format. Use 'csv' or 'pdf'.")
+
+    query = db.query(AuditLog)
+    scope_label = "All Departments"
+    if isinstance(current_user, AuthPrincipal) and current_user.role == "officer":
+        if not current_user.department_id:
+            raise HTTPException(status_code=403, detail="Officer has no assigned department.")
+        scope_label = f"Department {current_user.department_id}"
+        dept_ids = {
+            t.grievance_id
+            for t in db.query(LiveGrievance.grievance_id)
+            .filter(LiveGrievance.department_id == current_user.department_id)
+            .all()
+        }
+        query = query.filter(AuditLog.grievance_id.in_(dept_ids))
+
+    if grievance_id:
+        query = query.filter(AuditLog.grievance_id == grievance_id)
+    if actor:
+        query = query.filter(AuditLog.actor == actor)
+
+    rows = query.order_by(desc(AuditLog.log_id)).limit(limit).all()
+    protected_ids = {
+        t.grievance_id
+        for t in db.query(LiveGrievance.grievance_id).filter(
+            (LiveGrievance.sensitive == True) | (LiveGrievance.identity_hiding == True)
+        ).all()
+    }
+    serialized: List[Dict[str, Any]] = []
+    for r in rows:
+        item = AuditLogOut.model_validate(r).model_dump()
+        if r.grievance_id in protected_ids and item.get("reasoning"):
+            item["reasoning"] = policy_agent.mask_pii(item["reasoning"])["masked_text"]
+        serialized.append(item)
+
+    stamp = datetime.now().strftime("%Y%m%d")
+    if fmt == "pdf":
+        pdf_bytes = generate_audit_log_pdf(serialized, scope_label=scope_label)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f"attachment; filename=audit_log_export_{stamp}.pdf",
+                "Access-Control-Expose-Headers": "Content-Disposition",
+            },
+        )
+
+    csv_bytes = generate_audit_log_csv(serialized)
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename=audit_log_export_{stamp}.csv",
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
+
+
 # -------------------------------------------------------------
 # Role-Based Auth, Admin & Developer Endpoints
 # -------------------------------------------------------------
@@ -4260,6 +4344,7 @@ def login(
         username=user_row.username,
         phone=user_row.phone,
         department_id=user_row.department_id,
+        must_change_password=bool(getattr(user_row, "must_change_password", False)),
     )
     token = create_auth_session(db, principal)
     AuditLogger.log(
@@ -4453,10 +4538,61 @@ def get_me(current_user: AuthPrincipal = Depends(get_current_user)):
     return AuthUserOut(**current_user.model_dump())
 
 
+@app.post("/api/auth/change-password", response_model=AuthUserOut)
+def change_own_password(
+    payload: ChangePasswordRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(get_current_user),
+):
+    """Allows signed-in database users to change their password and clear must_change_password."""
+    if current_user.user_id in ("ENV-ADMIN", "ENV-DEV", "MCP-SERVICE") or current_user.role == "guest":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password changes are only supported for database-managed user accounts.",
+        )
+
+    user_row = db.query(User).filter(User.user_id == current_user.user_id).first()
+    if not user_row or not user_row.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled or unavailable.")
+
+    cur_pw = payload.current_password or ""
+    new_pw = payload.new_password or ""
+    if not verify_password(cur_pw, user_row.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect.")
+    if len(new_pw) < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters.")
+    if new_pw == cur_pw:
+        raise HTTPException(status_code=400, detail="New password must be different from your temporary password.")
+
+    user_row.password_hash = hash_password(new_pw)
+    user_row.must_change_password = False
+    db.commit()
+    db.refresh(user_row)
+
+    AuditLogger.log(
+        db=db,
+        actor=user_row.role.upper(),
+        grievance_id=None,
+        tool_action="AUTH_PASSWORD_CHANGED",
+        policy_rule="USER_SELF_SERVICE_PASSWORD_UPDATE",
+        reasoning=f"User {user_row.user_id} ({user_row.username}) changed password.",
+        confidence=None,
+    )
+    return AuthUserOut(
+        user_id=user_row.user_id,
+        role=user_row.role,
+        name=user_row.name,
+        username=user_row.username,
+        phone=user_row.phone,
+        department_id=user_row.department_id,
+        must_change_password=False,
+    )
+
+
 @app.get("/api/admin/officers", response_model=List[OfficerAccountOut])
 def list_officers(
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("admin"))
+    current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
     return db.query(User).filter(User.role == "officer").order_by(desc(User.created_at)).all()
 
@@ -4465,9 +4601,9 @@ def list_officers(
 def create_officer(
     payload: OfficerCreateRequest,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("admin"))
+    current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
-    """Admin-only creation of Officer accounts."""
+    """Admin/Supervisor creation of Officer accounts."""
     name = (payload.name or "").strip()
     dept_id = (payload.department_id or "").strip()
     temp_pw = payload.temporary_password or ""
@@ -4510,6 +4646,7 @@ def create_officer(
         department_id=dept_id,
         password_hash=hash_password(temp_pw),
         is_active=True,
+        must_change_password=bool(getattr(payload, "force_password_change", False)),
         created_by=current_user.username,
         created_at=now_str,
     )
@@ -4519,14 +4656,35 @@ def create_officer(
 
     AuditLogger.log(
         db=db,
-        actor="ADMIN",
+        actor=current_user.role.upper(),
         grievance_id=None,
         tool_action="ADMIN_CREATE_OFFICER",
-        policy_rule="ADMIN_ONLY_OFFICER_PROVISIONING",
+        policy_rule="SUPERVISOR_ROLE_OFFICER_PROVISIONING",
         reasoning=f"Created officer account {uid} ({raw_uname}) for department {dept_id}.",
         confidence=None,
     )
     return officer_row
+
+
+def _get_manageable_officer(db: Session, current_user: AuthPrincipal, user_id: str) -> User:
+    if user_id in ("ENV-ADMIN", "ENV-DEV", "MCP-SERVICE"):
+        raise HTTPException(
+            status_code=403,
+            detail="Supervisors cannot manage or reset privileged accounts."
+            if current_user.role == "supervisor"
+            else "Built-in privileged accounts cannot be modified here.",
+        )
+    target = db.query(User).filter(User.user_id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Officer account not found.")
+    if target.role != "officer":
+        raise HTTPException(
+            status_code=403,
+            detail="Supervisors cannot manage or reset admin or non-officer accounts."
+            if current_user.role == "supervisor"
+            else "Only officer accounts can be managed via this endpoint.",
+        )
+    return target
 
 
 @app.patch("/api/admin/officers/{user_id}", response_model=OfficerAccountOut)
@@ -4534,12 +4692,10 @@ def update_officer(
     user_id: str,
     payload: OfficerUpdateRequest,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("admin"))
+    current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
-    """Admin-only edit of officer name, department, phone, and username."""
-    officer = db.query(User).filter(User.user_id == user_id, User.role == "officer").first()
-    if not officer:
-        raise HTTPException(status_code=404, detail="Officer account not found.")
+    """Admin/Supervisor edit of officer name, department, phone, and username."""
+    officer = _get_manageable_officer(db, current_user, user_id)
 
     changed_fields = []
     if payload.name is not None:
@@ -4601,10 +4757,10 @@ def update_officer(
 
     AuditLogger.log(
         db=db,
-        actor="ADMIN",
+        actor=current_user.role.upper(),
         grievance_id=None,
         tool_action="ADMIN_UPDATE_OFFICER",
-        policy_rule="ADMIN_ACCOUNT_GOVERNANCE",
+        policy_rule="SUPERVISOR_ROLE_ACCOUNT_GOVERNANCE",
         reasoning=f"Updated officer {officer.user_id} ({officer.username}): {', '.join(changed_fields) if changed_fields else 'no field changes'}.",
         confidence=None,
     )
@@ -4616,35 +4772,35 @@ def reset_officer_password(
     user_id: str,
     payload: OfficerResetPasswordRequest,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("admin"))
+    current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
-    """Admin-only password reset for an officer account. Never logs or returns the password."""
-    officer = db.query(User).filter(User.user_id == user_id, User.role == "officer").first()
-    if not officer:
-        raise HTTPException(status_code=404, detail="Officer account not found.")
+    """Admin/Supervisor password reset for an officer account with forced change on next login. Never logs or returns the password."""
+    officer = _get_manageable_officer(db, current_user, user_id)
 
     new_pw = payload.new_password or ""
     if len(new_pw) < 6:
         raise HTTPException(status_code=400, detail="New password must be at least 6 characters.")
 
     officer.password_hash = hash_password(new_pw)
+    officer.must_change_password = bool(payload.force_change)
     db.commit()
     revoke_user_sessions(db, officer.user_id)
 
     AuditLogger.log(
         db=db,
-        actor="ADMIN",
+        actor=current_user.role.upper(),
         grievance_id=None,
         tool_action="ADMIN_RESET_OFFICER_PASSWORD",
-        policy_rule="ADMIN_ACCOUNT_GOVERNANCE",
-        reasoning=f"Password reset for officer {officer.user_id} ({officer.username}) by admin {current_user.username}. Existing sessions revoked.",
+        policy_rule="SUPERVISOR_ROLE_ACCOUNT_GOVERNANCE",
+        reasoning=f"Temporary password reset for officer {officer.user_id} ({officer.username}) by {current_user.username}. Forced change={officer.must_change_password}.",
         confidence=None,
     )
     return {
         "status": "password_reset",
         "user_id": officer.user_id,
         "username": officer.username,
-        "message": "Officer password has been updated. Existing sessions were revoked.",
+        "must_change_password": officer.must_change_password,
+        "message": "Temporary password set. Officer must change password on next login.",
     }
 
 
@@ -4653,11 +4809,9 @@ def toggle_officer_status(
     user_id: str,
     payload: OfficerStatusToggleRequest,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("admin"))
+    current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
-    officer = db.query(User).filter(User.user_id == user_id, User.role == "officer").first()
-    if not officer:
-        raise HTTPException(status_code=404, detail="Officer account not found.")
+    officer = _get_manageable_officer(db, current_user, user_id)
 
     officer.is_active = bool(payload.is_active)
     db.commit()
@@ -4668,10 +4822,10 @@ def toggle_officer_status(
 
     AuditLogger.log(
         db=db,
-        actor="ADMIN",
+        actor=current_user.role.upper(),
         grievance_id=None,
         tool_action="ADMIN_TOGGLE_OFFICER",
-        policy_rule="ADMIN_ACCOUNT_GOVERNANCE",
+        policy_rule="SUPERVISOR_ROLE_ACCOUNT_GOVERNANCE",
         reasoning=f"Officer {officer.user_id} ({officer.username}) is_active set to {officer.is_active}.",
         confidence=None,
     )
@@ -4801,7 +4955,7 @@ def download_weekly_pdf_report(
 def download_weekly_all_departments_pdf_report(
     district: str = "Nanded District",
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("admin", "supervisor"))
+    current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
     """Supervisor/Admin-only all-department weekly AI PDF report."""
     from report_generator import generate_weekly_pdf_report

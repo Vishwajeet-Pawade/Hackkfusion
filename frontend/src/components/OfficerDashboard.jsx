@@ -22,11 +22,13 @@ import {
   fetchLiveGrievances, fetchGrievanceById, confirmIncidentGroup,
   assignGrievance, updateGrievanceStatus, fetchAuditLogs,
   fetchClusterReport, fetchClusterMembers, downloadWeeklyReport,
-  downloadAllDepartmentsWeeklyReport, addTimelineMilestone,
+  downloadAllDepartmentsWeeklyReport, downloadAuditLogExport, addTimelineMilestone,
   releaseFlaggedGrievance, fetchNotifications
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import { useUi } from '../context/UiContext';
+import TrustBanner from './TrustBanner';
+import StatusBadge from './StatusBadge';
 
 // Re-export ComplaintDetailsView as TicketReportCard so AdminDashboard stays compatible.
 export const TicketReportCard = ComplaintDetailsView;
@@ -265,12 +267,12 @@ function TicketCard({
               </div>
             </div>
             <div className="sm:col-span-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">SLA Pre-Mortem Advisory</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Early Deadline Risk Advisory</div>
               <div className="mt-0.5 text-slate-800 leading-relaxed">
                 {ticket.sla_premortem_explanation
                   || (ticket.sla_alert_tier
-                    ? `[ESTIMATE] Risk tier ${ticket.sla_alert_tier} (${ticket.sla_fallback_level || 'L3_category'}). Review with ${deptName}.`
-                    : 'No elevated SLA pre-mortem advisory.')}
+                    ? `[ESTIMATE] Risk level ${ticket.sla_alert_tier}. Review with ${deptName}.`
+                    : 'No elevated deadline risk advisory.')}
               </div>
             </div>
             <div>
@@ -286,7 +288,7 @@ function TicketCard({
                   <span className="inline-flex flex-wrap items-center gap-2">
                     <span>Suggested: <span className="font-mono font-semibold">{ticket.suggested_incident_id}</span></span>
                     {onConfirmGroup && (
-                      <button type="button" onClick={() => onConfirmGroup(ticket)} className="text-[#05333A] hover:underline font-bold cursor-pointer">
+                      <button type="button" onClick={() => onConfirmGroup(ticket)} className="text-blue-700 hover:underline font-bold cursor-pointer">
                         Confirm
                       </button>
                     )}
@@ -329,7 +331,7 @@ function TicketCard({
             <button
               type="button"
               onClick={() => onSelectTicket(ticket)}
-              className="min-h-[44px] px-3.5 py-2 text-xs font-semibold bg-[#05333A] hover:bg-[#0A3A40] text-white rounded-md transition-colors cursor-pointer"
+              className="min-h-[44px] px-3.5 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-md transition-colors cursor-pointer"
             >
               View Details
             </button>
@@ -432,7 +434,7 @@ function ClusterMembersPanel({
       <div className="p-5">
         <div className="flex items-center justify-between mb-4">
           <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
-            <Users size={15} className="text-[#05333A]" />
+            <Users size={15} className="text-blue-700" />
             <span>Individual Citizen Submissions ({memberCount})</span>
           </h4>
           <span className="text-xs text-slate-600">Select View Details on any submission to open its case dossier</span>
@@ -572,7 +574,7 @@ function ClusterPanel({
           {/* Filters */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 bg-slate-50 p-3.5 rounded-md border border-slate-200">
             <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5 flex-shrink-0">
-              <Filter size={13} className="text-[#05333A]" /> Filter:
+              <Filter size={13} className="text-blue-700" /> Filter:
             </span>
 
             <div className="flex-1 min-w-[190px] relative flex items-center">
@@ -592,7 +594,7 @@ function ClusterPanel({
             </div>
 
             <div className="flex-1 min-w-[190px] relative flex items-center">
-              <Building2 size={14} className="absolute left-3 text-[#05333A] pointer-events-none" />
+              <Building2 size={14} className="absolute left-3 text-blue-700 pointer-events-none" />
               <select
                 aria-label="Filter clusters by category"
                 value={categoryFilter}
@@ -646,7 +648,7 @@ function ClusterPanel({
                     className="w-full text-left p-4 bg-white hover:bg-slate-50 border border-slate-200 hover:border-blue-400 rounded-lg transition-colors group cursor-pointer block"
                   >
                     <div className="flex items-start sm:items-center gap-4">
-                      <div className="w-14 h-14 rounded-md bg-[#05333A] text-white flex flex-col items-center justify-center flex-shrink-0 officer-tabular">
+                      <div className="w-14 h-14 rounded-md bg-slate-900 text-white flex flex-col items-center justify-center flex-shrink-0 officer-tabular">
                         <span className="text-lg font-extrabold leading-none">{count}</span>
                         <span className="text-[10px] uppercase font-bold text-slate-300 tracking-wider mt-1">Reports</span>
                       </div>
@@ -659,11 +661,7 @@ function ClusterPanel({
                             <MapPin size={12} className="text-rose-600" />
                             {cluster.locality || cluster.taluka}
                           </span>
-                          {hasBreach && (
-                            <span className="text-xs text-rose-900 bg-rose-50 border border-rose-300 px-2 py-0.5 rounded font-bold inline-flex items-center gap-1">
-                              <AlertTriangle size={11} /> SLA Breach Risk
-                            </span>
-                          )}
+                          {hasBreach && <StatusBadge variant="sla_breach_risk" />}
                         </div>
 
                         <div className="flex items-center gap-2.5 text-xs text-slate-700 mt-1 flex-wrap officer-tabular">
@@ -763,6 +761,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const [showOfficerDossier, setShowOfficerDossier] = useState(false);
   const [officerNotifs, setOfficerNotifs] = useState([]);
   const [showNotifPopover, setShowNotifPopover] = useState(false);
+  const [showSummaryStats, setShowSummaryStats] = useState(false);
   const isSupervisor = currentUser?.role === 'supervisor';
 
   const loadOfficerNotifications = async () => {
@@ -1302,21 +1301,36 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const pendingGroupsCount = new Set(safeTickets.map((item) => item?.incident_group_id).filter(Boolean)).size;
 
   const urgentTickets = useMemo(() => {
+    const PRIORITY_RANK = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
     return safeTickets
-      .filter((item) =>
+      .filter((item) => item && !isTicketResolved(item))
+      .sort((a, b) => {
+        const sa = getSlaDaysLeftInfo(a);
+        const sb = getSlaDaysLeftInfo(b);
+        if (sa.severityRank !== sb.severityRank) return sa.severityRank - sb.severityRank;
+        if (sa.daysLeft !== sb.daysLeft) return sa.daysLeft - sb.daysLeft;
+        const pa = PRIORITY_RANK[(a.priority || 'MEDIUM').toUpperCase()] ?? 2;
+        const pb = PRIORITY_RANK[(b.priority || 'MEDIUM').toUpperCase()] ?? 2;
+        if (pa !== pb) return pa - pb;
+        return String(b.submission_date || '').localeCompare(String(a.submission_date || ''));
+      })
+      .slice(0, 10);
+  }, [safeTickets]);
+
+  const supervisorAlerts = useMemo(() => {
+    const unassignedTickets = safeTickets.filter(
+      (item) =>
         item &&
-        item.status !== 'Resolved' &&
-        (
-          item.is_overdue ||
-          item.sla_alert_tier === 'RED' ||
-          item.sla_alert_tier === 'ORANGE' ||
-          item.sla_breach_risk ||
-          item.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' ||
-          item.priority === 'CRITICAL' ||
-          item.dispute_count > 0
-        )
-      )
-      .slice(0, 6);
+        !isTicketResolved(item) &&
+        (!item.department_id || String(item.status_note || '').toLowerCase().includes('no officer'))
+    );
+    const slaBreaches = safeTickets.filter(
+      (item) => item && !isTicketResolved(item) && (item.is_overdue || item.sla_alert_tier === 'RED' || item.sla_breach_risk)
+    );
+    const spamBacklog = safeTickets.filter(
+      (item) => item && (item.status === 'Flagged - Spam Review' || (item.spam_flagged && !isTicketResolved(item)))
+    );
+    return { unassignedTickets, slaBreaches, spamBacklog };
   }, [safeTickets]);
 
   const officerDeptName = useMemo(() => {
@@ -1336,13 +1350,13 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   ].filter(item => !isSupervisor || (item.id !== 'similar' && item.id !== 'backtest'));
 
   const pageMeta = {
-    overview:    { title: isSupervisor ? 'Supervisor Dashboard' : t('dashboardTab'), sub: 'Situational awareness, urgent triage, and active incident monitoring' },
+    overview:    { title: isSupervisor ? t('supervisorDashboardTitle') : t('dashboardTab'), sub: 'Situational awareness, urgent triage, and active incident monitoring' },
     all:         { title: t('allComplaintsTab'), sub: isSupervisor ? 'Filter, inspect, and resolve grievances across all departments' : 'Filter, inspect, assign, and resolve department grievances' },
     similar:     { title: t('incidentClustersTab'), sub: 'Multilingual duplicate clusters linked without erasing citizen records' },
     map:         { title: t('hotspotMapTab'), sub: 'Geospatial distribution and high-density complaint zones across Nanded District' },
     actions:     { title: t('actionCenterTab'), sub: 'Departmental webhook dispatches, notifications, and SLA escalation' },
     performance: { title: t('performanceTab'), sub: isSupervisor ? 'Departmental SLA rankings across Nanded District' : 'Departmental SLA rankings and Taluka × Category bottleneck matrix' },
-    backtest:    { title: t('backtestTab'), sub: 'Zero-leakage Day-0 historical validation and risk-tier discrimination' },
+    backtest:    { title: t('backtestTab'), sub: 'Historical verification of early deadline warnings on past complaints' },
     reports:     { title: t('reportsAuditTab'), sub: 'Weekly AI PDF reports and verifiable governance audit trail' },
   };
 
@@ -1366,8 +1380,8 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
     <div className="officer-workbench min-h-screen bg-[#F1F5F9] text-slate-900 flex flex-col lg:flex-row">
       {/* ── Left Navigation Sidebar (Desktop) ── */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-3 bg-[#05333A] text-white">
-          <div className="w-9 h-9 rounded-md bg-[#05333A] text-white flex items-center justify-center flex-shrink-0">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-3 bg-slate-900 text-white">
+          <div className="w-9 h-9 rounded-md bg-blue-700 text-white flex items-center justify-center flex-shrink-0">
             <Landmark size={18} />
           </div>
           <div className="min-w-0">
@@ -1387,19 +1401,19 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 key={item.id}
                 type="button"
                 onClick={() => switchTab(item.id)}
-                className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2 rounded-sm text-sm transition cursor-pointer ${
+                className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2 rounded-md text-sm transition cursor-pointer ${
                   active
-                    ? 'bg-[#F4F7F7] text-[#05333A] font-bold border-l-[3px] border-l-[#05333A] border-y border-r border-y-slate-200 border-r-slate-200'
-                    : 'text-slate-800 font-medium hover:bg-slate-50 hover:text-[#05333A] border border-transparent'
+                    ? 'bg-blue-50 text-slate-950 font-bold border-l-[3px] border-l-blue-700 border-y border-r border-y-blue-200/70 border-r-blue-200/70'
+                    : 'text-slate-800 font-medium hover:bg-slate-50 hover:text-slate-950 border border-transparent'
                 }`}
               >
                 <span className="flex items-center gap-2.5 truncate">
-                  <item.icon size={16} className={active ? 'text-[#05333A]' : 'text-slate-600'} />
+                  <item.icon size={16} className={active ? 'text-blue-700' : 'text-slate-600'} />
                   <span className="truncate">{item.label}</span>
                 </span>
                 {typeof item.badge === 'number' && (
                   <span className={`px-2 py-0.5 rounded text-[11px] font-bold officer-tabular ${
-                    active ? 'bg-[#05333A] text-white' : 'bg-slate-100 text-slate-800 border border-slate-200'
+                    active ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-800 border border-slate-200'
                   }`}>
                     {item.badge}
                   </span>
@@ -1431,7 +1445,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-950 truncate">{currentUser?.name || 'Duty Officer'}</span>
-                <span className="px-1.5 py-0.5 text-[11px] font-mono font-bold bg-[#05333A] text-white rounded">
+                <span className="px-1.5 py-0.5 text-[11px] font-mono font-bold bg-slate-900 text-white rounded">
                   {currentUser?.department_id || 'ALL'}
                 </span>
               </div>
@@ -1459,9 +1473,9 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       {/* ── Mobile Sidebar Drawer ── */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex" role="dialog" aria-modal="true" aria-label="Officer mobile menu">
-          <div className="fixed inset-0 bg-[#05333A]/55" onClick={() => setMobileNavOpen(false)} />
+          <div className="fixed inset-0 bg-slate-900/55" onClick={() => setMobileNavOpen(false)} />
           <div className="relative w-72 max-w-[85vw] bg-white h-full shadow-xl flex flex-col z-10">
-            <div className="px-4 py-4 border-b border-slate-200 bg-[#05333A] text-white flex items-center justify-between">
+            <div className="px-4 py-4 border-b border-slate-200 bg-slate-900 text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <Landmark size={18} />
                 <span className="font-bold text-sm">{t('officerConsoleSub')}</span>
@@ -1512,7 +1526,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     type="button"
                     onClick={() => setLang(item.id)}
                     className={`flex-1 min-h-[44px] rounded text-xs font-bold transition cursor-pointer ${
-                      lang === item.id ? 'bg-[#05333A] text-white' : 'text-slate-700 hover:bg-white'
+                      lang === item.id ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-white'
                     }`}
                   >
                     {item.label}
@@ -1541,7 +1555,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 <button
                   type="button"
                   onClick={onLogout}
-                  className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold bg-[#05333A] text-white rounded-md cursor-pointer"
+                  className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold bg-slate-900 text-white rounded-md cursor-pointer"
                 >
                   {t('signOut')}
                 </button>
@@ -1555,6 +1569,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Top Command Bar */}
         <header className="sticky top-0 z-20 bg-white border-b border-slate-200">
+          <TrustBanner departmentLabel={isSupervisor ? 'Supervisor Oversight' : (officerDeptName || currentUser?.department_id || '')} />
           <div className="px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <button
@@ -1600,7 +1615,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     onClick={() => setLang(item.id)}
                     aria-pressed={lang === item.id}
                     className={`min-h-[40px] min-w-[40px] px-2.5 rounded text-xs font-bold transition cursor-pointer ${
-                      lang === item.id ? 'bg-[#05333A] text-white' : 'text-slate-700 hover:text-slate-950'
+                      lang === item.id ? 'bg-slate-900 text-white' : 'text-slate-700 hover:text-slate-950'
                     }`}
                   >
                     {item.label}
@@ -1630,10 +1645,10 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 rounded-md text-xs font-semibold transition cursor-pointer"
                   aria-label="Open alerts and notifications"
                 >
-                  <Bell size={14} className={combinedAlerts.length > 0 ? 'text-[#05333A]' : 'text-slate-700'} />
+                  <Bell size={14} className={combinedAlerts.length > 0 ? 'text-blue-700' : 'text-slate-700'} />
                   <span className="hidden md:inline">{t('alerts')}</span>
                   {combinedAlerts.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded bg-[#05333A] text-white text-[11px] font-bold leading-none officer-tabular">
+                    <span className="px-1.5 py-0.5 rounded bg-blue-700 text-white text-[11px] font-bold leading-none officer-tabular">
                       {combinedAlerts.length}
                     </span>
                   )}
@@ -1689,7 +1704,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 onClick={handleDownloadReport}
                 disabled={downloadingReport}
                 aria-label="Download Weekly PDF Report"
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#05333A] hover:bg-[#0A3A40] disabled:bg-slate-400 text-white rounded-md text-xs font-semibold transition cursor-pointer"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 text-white rounded-md text-xs font-semibold transition cursor-pointer"
               >
                 {downloadingReport ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
                 <span className="hidden sm:inline">{downloadingReport ? 'Generating...' : t('weeklyPdf')}</span>
@@ -1721,7 +1736,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   type="button"
                   aria-label="Sign out"
                   onClick={onLogout}
-                  className="hidden sm:inline-flex lg:hidden min-h-[44px] min-w-[44px] items-center justify-center px-3 py-2 bg-[#05333A] text-white rounded-md text-xs font-semibold cursor-pointer"
+                  className="hidden sm:inline-flex lg:hidden min-h-[44px] min-w-[44px] items-center justify-center px-3 py-2 bg-slate-900 text-white rounded-md text-xs font-semibold cursor-pointer"
                 >
                   <LogOut size={14} />
                 </button>
@@ -1780,7 +1795,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               {/* Officer / Supervisor Jurisdiction Bar */}
               <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-md bg-[#05333A] text-white flex items-center justify-center flex-shrink-0">
+                  <div className="w-10 h-10 rounded-md bg-slate-900 text-white flex items-center justify-center flex-shrink-0">
                     <ShieldCheck size={19} />
                   </div>
                   <div>
@@ -1805,86 +1820,65 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   <button
                     type="button"
                     onClick={() => switchTab('all')}
-                    className="min-h-[44px] px-4 py-2 text-xs sm:text-sm font-semibold bg-[#05333A] hover:bg-[#0A3A40] text-white rounded-md cursor-pointer inline-flex items-center gap-1.5"
+                    className="min-h-[44px] px-5 py-2.5 text-sm font-bold bg-accent-700 hover:bg-accent-800 text-white rounded-md cursor-pointer inline-flex items-center gap-1.5"
                   >
                     {t('openFullQueue')} <ArrowUpRight size={15} />
                   </button>
                 </div>
               </div>
 
-              {/* 4 KPI Summary Cards */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <button
-                  type="button"
-                  onClick={() => { setQueueTab('all'); setPolicyFilter(''); setStatusFilter(''); setPriorityFilter(''); setAtRiskOnly(false); switchTab('all'); }}
-                  className="min-h-[44px] bg-white rounded-lg border border-slate-200 hover:border-blue-400 p-4 text-left transition cursor-pointer shadow-2xs"
-                >
-                  <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
-                    <span>{t('totalComplaints')}</span>
-                    <FileText size={15} className="text-[#05333A]" />
-                  </div>
-                  <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{total}</div>
-                  <div className="text-xs text-slate-700 mt-1">{resolvedCount} {t('resolved').toLowerCase()}</div>
-                </button>
+              {/* Supervisor Home: 3 Things Needing Action Right Now */}
+              {isSupervisor && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4" aria-label="Supervisor urgent actions">
+                  <button
+                    type="button"
+                    onClick={() => { setQueueTab('needs_action'); setAtRiskOnly(false); switchTab('all'); }}
+                    className="min-h-[44px] bg-white rounded-lg border-2 border-amber-300 hover:border-amber-500 p-4 text-left transition cursor-pointer shadow-2xs"
+                  >
+                    <div className="text-xs font-bold uppercase tracking-wider text-amber-900">Unassigned Departments</div>
+                    <div className="text-2xl font-extrabold text-slate-950 mt-1.5 officer-tabular">
+                      {supervisorAlerts.unassignedTickets.length}
+                    </div>
+                    <div className="text-xs text-slate-700 mt-1">Open tickets with no active officer</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setQueueTab('due_soon'); setAtRiskOnly(true); switchTab('all'); }}
+                    className="min-h-[44px] bg-white rounded-lg border-2 border-rose-300 hover:border-rose-500 p-4 text-left transition cursor-pointer shadow-2xs"
+                  >
+                    <div className="text-xs font-bold uppercase tracking-wider text-rose-900">SLA Breaches</div>
+                    <div className="text-2xl font-extrabold text-rose-800 mt-1.5 officer-tabular">
+                      {supervisorAlerts.slaBreaches.length}
+                    </div>
+                    <div className="text-xs text-slate-700 mt-1">Overdue or high breach-risk cases</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setQueueTab('needs_action'); setAtRiskOnly(false); switchTab('all'); }}
+                    className="min-h-[44px] bg-white rounded-lg border-2 border-civic-300 hover:border-civic-700 p-4 text-left transition cursor-pointer shadow-2xs"
+                  >
+                    <div className="text-xs font-bold uppercase tracking-wider text-civic-800">Spam-Review Backlog</div>
+                    <div className="text-2xl font-extrabold text-slate-950 mt-1.5 officer-tabular">
+                      {supervisorAlerts.spamBacklog.length}
+                    </div>
+                    <div className="text-xs text-slate-700 mt-1">Flagged complaints awaiting review</div>
+                  </button>
+                </div>
+              )}
 
-                <button
-                  type="button"
-                  onClick={() => { setQueueTab('needs_action'); setPolicyFilter(''); setAtRiskOnly(false); switchTab('all'); }}
-                  className="min-h-[44px] bg-white rounded-lg border border-slate-200 hover:border-amber-400 p-4 text-left transition cursor-pointer shadow-2xs"
-                >
-                  <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
-                    <span>{t('needsActionQueue')}</span>
-                    <ShieldAlert size={15} className="text-amber-700" />
-                  </div>
-                  <div className="text-2xl font-extrabold text-amber-900 mt-2 officer-tabular">{queueCounts.needs_action}</div>
-                  <div className="text-xs text-slate-700 mt-1">{humanReview} policy-gated / reopened</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => { setQueueTab('due_soon'); setSearchQuery(''); setLocationFilter(''); setStatusFilter(''); setPolicyFilter(''); setPriorityFilter(''); setTimeFilter('ALL'); setAtRiskOnly(true); switchTab('all'); }}
-                  className="min-h-[44px] bg-white rounded-lg border border-slate-200 hover:border-rose-400 p-4 text-left transition cursor-pointer shadow-2xs"
-                >
-                  <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
-                    <span>{t('dueSoonOverdue')}</span>
-                    <AlertTriangle size={15} className="text-rose-700" />
-                  </div>
-                  <div className="text-2xl font-extrabold text-rose-800 mt-2 officer-tabular">{queueCounts.due_soon}</div>
-                  <div className="text-xs text-slate-700 mt-1">{breachRisk} SLA risk alerts</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => !isSupervisor && switchTab('similar')}
-                  disabled={isSupervisor}
-                  className={`min-h-[44px] bg-white rounded-lg border border-slate-200 p-4 text-left transition shadow-2xs ${
-                    isSupervisor ? 'opacity-70 cursor-default' : 'hover:border-blue-400 cursor-pointer'
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
-                    <span>{t('incidentClustersTab')}</span>
-                    <Layers size={15} className="text-[#05333A]" />
-                  </div>
-                  <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{pendingGroupsCount}</div>
-                  <div className="text-xs text-slate-700 mt-1">
-                    {isSupervisor ? 'Cluster drill-down is officer/admin only' : 'Grouped civic reports'}
-                  </div>
-                </button>
-              </div>
-
-              {/* Overview Split */}
+              {/* Primary Focus: Urgency-Sorted Ticket Queue First & Biggest */}
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
                 <SectionPanel
                   className="xl:col-span-2"
-                  title="Priority & Deadline Attention"
-                  subtitle="Open cases flagged for SLA deadline risk, mandatory officer review, critical severity, or citizen dispute"
+                  title="Active Ticket Queue (Sorted by Urgency)"
+                  subtitle="Overdue, urgent deadline, human-review, and disputed cases shown first"
                   icon={AlertTriangle}
                   bodyClassName="p-0"
                   headerRight={
                     <button
                       type="button"
                       onClick={() => switchTab('all')}
-                      className="min-h-[36px] text-xs font-bold text-blue-800 hover:text-blue-950 cursor-pointer"
+                      className="min-h-[44px] px-3 text-xs font-bold text-accent-700 hover:text-accent-900 cursor-pointer"
                     >
                       View all ({total}) →
                     </button>
@@ -1895,8 +1889,8 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   ) : urgentTickets.length === 0 ? (
                     <div className="p-10 text-center text-xs text-slate-700">
                       <CheckCircle2 size={24} className="text-emerald-700 mx-auto mb-2" />
-                      <p className="font-bold text-sm text-slate-900">No urgent SLA or human-review items pending.</p>
-                      <p className="mt-1">All active department complaints are currently within SLA parameters.</p>
+                      <p className="font-bold text-sm text-slate-900">No active tickets pending right now.</p>
+                      <p className="mt-1">All department complaints have been processed.</p>
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-200">
@@ -1930,14 +1924,14 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                               <button
                                 type="button"
                                 onClick={() => openTicketDetail(item)}
-                                className="min-h-[40px] px-3 py-1.5 bg-[#05333A] hover:bg-slate-800 text-white rounded-md text-xs font-semibold cursor-pointer"
+                                className="min-h-[44px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-semibold cursor-pointer"
                               >
                                 Inspect
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setResolveModal(item)}
-                                className="min-h-[40px] px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 rounded-md text-xs font-semibold cursor-pointer"
+                                className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 rounded-md text-xs font-semibold cursor-pointer"
                               >
                                 Resolve
                               </button>
@@ -2022,11 +2016,84 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                         onClick={() => switchTab('reports')}
                         className="min-h-[44px] p-3 rounded-md border border-slate-200 hover:bg-slate-50 text-left text-xs font-bold text-slate-900 cursor-pointer flex items-center gap-2"
                       >
-                        <FileBarChart2 size={15} className="text-[#05333A]" /> Reports &amp; Audit
+                        <FileBarChart2 size={15} className="text-blue-700" /> Reports &amp; Audit
                       </button>
                     </div>
                   </SectionPanel>
                 </div>
+              </div>
+
+              {/* Collapsible Summary Metrics Panel (below primary queue) */}
+              <div className="bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden">
+                <button
+                  type="button"
+                  aria-expanded={showSummaryStats}
+                  onClick={() => setShowSummaryStats((v) => !v)}
+                  className="w-full min-h-[44px] px-4 py-3 flex items-center justify-between text-left text-xs font-bold uppercase tracking-wider text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <span>Summary Counts ({total} Total · {queueCounts.needs_action} Needs Action · {queueCounts.due_soon} Due Soon)</span>
+                  <ChevronDown size={16} className={`transition-transform ${showSummaryStats ? 'rotate-180' : ''}`} />
+                </button>
+                {showSummaryStats && (
+                  <div className="p-4 pt-1 grid grid-cols-2 lg:grid-cols-4 gap-4 border-t border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => { setQueueTab('all'); setPolicyFilter(''); setStatusFilter(''); setPriorityFilter(''); setAtRiskOnly(false); switchTab('all'); }}
+                      className="min-h-[44px] bg-slate-50 rounded-lg border border-slate-200 hover:border-blue-400 p-4 text-left transition cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
+                        <span>{t('totalComplaints')}</span>
+                        <FileText size={15} className="text-blue-700" />
+                      </div>
+                      <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{total}</div>
+                      <div className="text-xs text-slate-700 mt-1">{resolvedCount} {t('resolved').toLowerCase()}</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => { setQueueTab('needs_action'); setPolicyFilter(''); setAtRiskOnly(false); switchTab('all'); }}
+                      className="min-h-[44px] bg-slate-50 rounded-lg border border-slate-200 hover:border-amber-400 p-4 text-left transition cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
+                        <span>{t('needsActionQueue')}</span>
+                        <ShieldAlert size={15} className="text-amber-700" />
+                      </div>
+                      <div className="text-2xl font-extrabold text-amber-900 mt-2 officer-tabular">{queueCounts.needs_action}</div>
+                      <div className="text-xs text-slate-700 mt-1">{humanReview} manual review / reopened</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => { setQueueTab('due_soon'); setSearchQuery(''); setLocationFilter(''); setStatusFilter(''); setPolicyFilter(''); setPriorityFilter(''); setTimeFilter('ALL'); setAtRiskOnly(true); switchTab('all'); }}
+                      className="min-h-[44px] bg-slate-50 rounded-lg border border-slate-200 hover:border-rose-400 p-4 text-left transition cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
+                        <span>{t('dueSoonOverdue')}</span>
+                        <AlertTriangle size={15} className="text-rose-700" />
+                      </div>
+                      <div className="text-2xl font-extrabold text-rose-800 mt-2 officer-tabular">{queueCounts.due_soon}</div>
+                      <div className="text-xs text-slate-700 mt-1">{breachRisk} SLA risk alerts</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => !isSupervisor && switchTab('similar')}
+                      disabled={isSupervisor}
+                      className={`min-h-[44px] bg-slate-50 rounded-lg border border-slate-200 p-4 text-left transition ${
+                        isSupervisor ? 'opacity-70 cursor-default' : 'hover:border-blue-400 cursor-pointer'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
+                        <span>{t('incidentClustersTab')}</span>
+                        <Layers size={15} className="text-blue-700" />
+                      </div>
+                      <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{pendingGroupsCount}</div>
+                      <div className="text-xs text-slate-700 mt-1">
+                        {isSupervisor ? 'Cluster drill-down is officer/admin only' : 'Grouped civic reports'}
+                      </div>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           ) : viewTab === 'backtest' && !isSupervisor ? (
@@ -2061,7 +2128,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     type="button"
                     onClick={handleDownloadReport}
                     disabled={downloadingReport}
-                    className="min-h-[44px] px-4 py-2 bg-[#05333A] hover:bg-[#0A3A40] disabled:bg-slate-400 text-white rounded-md text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                    className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 text-white rounded-md text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
                   >
                     {downloadingReport ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
                     <span>{downloadingReport ? 'Generating PDF...' : 'Download Weekly PDF Report'}</span>
@@ -2076,7 +2143,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               {/* System & Officer Audit Log */}
               <SectionPanel
                 title="System & Officer Audit Log"
-                subtitle="Immutable governance trail of AI triage, policy gate evaluations, and human officer actions"
+                subtitle="Complete record of automated routing checks and human officer actions"
                 icon={ShieldCheck}
                 bodyClassName="p-0"
                 headerRight={
@@ -2102,6 +2169,20 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     </select>
                     <button
                       type="button"
+                      onClick={() => downloadAuditLogExport('csv', { grievance_id: auditSearchFilter.trim() }).catch((e) => notify({ type: 'error', message: e.message }))}
+                      className="min-h-[44px] px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-md text-xs font-semibold text-slate-900 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download size={13} /> Export CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => downloadAuditLogExport('pdf', { grievance_id: auditSearchFilter.trim() }).catch((e) => notify({ type: 'error', message: e.message }))}
+                      className="min-h-[44px] px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-md text-xs font-semibold text-slate-900 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download size={13} /> Export PDF
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => loadAuditLogs('')}
                       className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-md text-xs font-semibold text-slate-900 inline-flex items-center gap-1.5 cursor-pointer"
                     >
@@ -2124,7 +2205,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                               log.actor === 'AI_SYSTEM' || log.actor === 'SYSTEM'
                                 ? 'bg-blue-50 text-blue-900 border border-blue-200'
                                 : log.actor === 'HUMAN_OFFICER'
-                                  ? 'bg-[#05333A] text-white'
+                                  ? 'bg-slate-900 text-white'
                                   : 'bg-emerald-50 text-emerald-900 border border-emerald-200'
                             }`}>
                               {log.actor === 'AI_SYSTEM' ? 'AUTOMATED_SYSTEM' : log.actor}
@@ -2171,7 +2252,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                       onClick={() => setQueueTab(tab.id)}
                       className={`min-h-[44px] px-3.5 py-2 rounded-md text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer ${
                         active
-                          ? 'bg-[#05333A] text-white'
+                          ? 'bg-slate-900 text-white'
                           : 'bg-slate-50 text-slate-800 hover:bg-slate-100 border border-slate-200'
                       }`}
                     >
@@ -2249,7 +2330,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   </div>
 
                   <div className="min-h-[44px] flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-md px-2.5 py-1.5">
-                    <Clock size={13} className="text-[#05333A] flex-shrink-0" />
+                    <Clock size={13} className="text-blue-700 flex-shrink-0" />
                     <select
                       aria-label="Filter by timeframe"
                       value={timeFilter}
@@ -2309,19 +2390,19 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     </select>
                   </div>
 
-                  {/* Policy Gate Filter */}
+                  {/* Routing Filter */}
                   <div className="min-h-[44px] flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-md px-2.5 py-1.5">
                     <ShieldAlert size={13} className="text-amber-600 flex-shrink-0" />
                     <select
-                      aria-label="Filter by routing gate"
+                      aria-label="Filter by routing decision"
                       value={policyFilter}
                       onChange={(e) => setPolicyFilter(e.target.value)}
                       className="text-xs font-semibold bg-transparent outline-none pr-1 text-slate-900 cursor-pointer"
                     >
-                      <option value="">All Routing Gates</option>
+                      <option value="">All Routing Decisions</option>
                       <option value="HUMAN_REVIEW_REQUIRED">Officer Review Required</option>
                       <option value="AUTO_ROUTED">Auto Routed</option>
-                      <option value="AUTO_RESOLVED">Auto Resolved</option>
+                      <option value="AUTO_RESOLVED">Automatically Resolved</option>
                     </select>
                   </div>
 
@@ -2453,7 +2534,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                                     <button
                                       type="button"
                                       onClick={() => openTicketDetail(row)}
-                                      className="min-h-[44px] px-3.5 py-2 bg-[#05333A] hover:bg-[#0A3A40] text-white rounded-md text-xs font-semibold cursor-pointer"
+                                      className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-md text-xs font-semibold cursor-pointer"
                                     >
                                       {t('viewBtn')}
                                     </button>
@@ -2503,7 +2584,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       {/* ── Audit Drawer ── */}
       {showAuditDrawer && (
         <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Official Audit Log">
-          <div className="absolute inset-0 bg-[#05333A]/50" onClick={() => setShowAuditDrawer(false)} />
+          <div className="absolute inset-0 bg-slate-900/50" onClick={() => setShowAuditDrawer(false)} />
           <div className="relative w-full max-w-md bg-white h-full shadow-2xl flex flex-col border-l border-slate-300">
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-white">
               <div>
@@ -2529,7 +2610,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
                       log.actor === 'AI_SYSTEM' || log.actor === 'SYSTEM' ? 'bg-blue-50 text-blue-900 border border-blue-200' :
-                      log.actor === 'HUMAN_OFFICER' ? 'bg-[#05333A] text-white' :
+                      log.actor === 'HUMAN_OFFICER' ? 'bg-slate-900 text-white' :
                       'bg-emerald-50 text-emerald-900 border border-emerald-200'
                     }`}>{log.actor === 'AI_SYSTEM' ? 'AUTOMATED_SYSTEM' : log.actor}</span>
                     <span className="text-slate-600 text-[11px] font-mono officer-tabular">{log.timestamp}</span>
@@ -2563,7 +2644,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               type="button"
               disabled={reassignSubmitting || !targetDept || !officerNotes.trim()}
               onClick={handleAssignSubmit}
-              className="min-h-[44px] px-4 py-2 text-xs bg-[#05333A] hover:bg-[#0A3A40] disabled:bg-slate-400 text-white rounded-md font-semibold cursor-pointer"
+              className="min-h-[44px] px-4 py-2 text-xs bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 text-white rounded-md font-semibold cursor-pointer"
             >
               {reassignSubmitting ? 'Transferring...' : 'Confirm Transfer'}
             </button>
@@ -2705,7 +2786,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
           <button
             type="button"
             onClick={() => setPhotoModalUrl(null)}
-            className="min-h-[44px] px-4 py-2 bg-[#05333A] text-white rounded-md text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+            className="min-h-[44px] px-4 py-2 bg-slate-900 text-white rounded-md text-xs font-semibold hover:bg-slate-800 cursor-pointer"
           >
             Close Inspection
           </button>

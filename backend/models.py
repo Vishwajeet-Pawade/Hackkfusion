@@ -174,6 +174,7 @@ class User(Base):
     department_id = Column(String, nullable=True)
     password_hash = Column(String, nullable=False)
     is_active = Column(Boolean, nullable=False, default=True)
+    must_change_password = Column(Boolean, nullable=False, default=False)
     created_by = Column(String, nullable=True)
     created_at = Column(String, nullable=False)
 
