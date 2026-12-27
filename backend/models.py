@@ -135,6 +135,8 @@ class LiveGrievance(Base):
     spam_rules = Column(Text, nullable=True)
     abusive_language_flag = Column(Boolean, nullable=False, default=False)
     sms_whatsapp_opt_in = Column(Boolean, nullable=False, default=True)
+    status_note = Column(Text, nullable=True)
+    last_no_officer_alert_at = Column(String, nullable=True)
 
 class Reminder(Base):
     __tablename__ = "reminders"
@@ -253,6 +255,16 @@ class IdCounter(Base):
 
     counter_name = Column(String, primary_key=True)
     next_val = Column(Integer, nullable=False, default=1)
+
+
+class SchedulerLock(Base):
+    """Database lease lock ensuring only one SLA scheduler sweep runs at a time."""
+    __tablename__ = "scheduler_locks"
+
+    lock_name = Column(String, primary_key=True)
+    owner_id = Column(String, nullable=False)
+    acquired_at = Column(Float, nullable=False)
+    expires_at = Column(Float, nullable=False)
 
 
 class CitizenOTP(Base):

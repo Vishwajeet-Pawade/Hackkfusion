@@ -157,8 +157,56 @@ def test_backtest_api_endpoint_and_json_persistence(officer_headers):
     assert "predictive_model_performance" in data
     assert "baseline_comparisons" in data
     
-    # Verify file saved
-    backend_dir = Path(__file__).resolve().parent.parent
-    json_path = backend_dir / "backtest_results.json"
-    assert json_path.exists(), "backtest_results.json was not created on disk!"
-    assert json_path.stat().st_size > 500
+    # Verify file saved to the isolated temp path (never the real backend/backtest_results.json)
+    temp_json_path = Path(os.environ["BACKTEST_RESULTS_PATH"])
+    assert temp_json_path.exists(), "Temp backtest JSON was not created on disk!"
+    assert temp_json_path.stat().st_size > 500
+
+
+def test_backtest_cache_force_recompute_and_atomic_write(officer_headers, tmp_path, monkeypatch):
+    """Caches backtest by (train_ratio, enable_smoothing), bypasses on force_recompute=true, and writes atomically."""
+    import main
+
+    temp_out = tmp_path / "bt_atomic.json"
+    monkeypatch.setenv("BACKTEST_RESULTS_PATH", str(temp_out))
+    main.sla_predictor._backtest_cache.clear()
+
+    write_calls = []
+    orig_replace = os.replace
+    def spy_replace(src, dst):
+        write_calls.append((str(src), str(dst)))
+        return orig_replace(src, dst)
+    monkeypatch.setattr(os, "replace", spy_replace)
+
+    client = TestClient(app)
+    r1 = client.get("/api/sla/backtest?train_ratio=0.75&enable_smoothing=false", headers=officer_headers)
+    assert r1.status_code == 200
+    assert len(write_calls) == 1
+    assert write_calls[0][1] == str(temp_out)
+    assert temp_out.exists()
+    ts1 = r1.json()["timestamp"]
+
+    # Repeat same params -> cache hit, no recompute / no disk write
+    r2 = client.get("/api/sla/backtest?train_ratio=0.75&enable_smoothing=false", headers=officer_headers)
+    assert r2.status_code == 200
+    assert len(write_calls) == 1
+    assert r2.json()["timestamp"] == ts1
+
+    # Different enable_smoothing -> separate cache key, recomputes & writes atomically
+    r3 = client.get("/api/sla/backtest?train_ratio=0.75&enable_smoothing=true", headers=officer_headers)
+    assert r3.status_code == 200
+    assert len(write_calls) == 2
+
+    # Different train_ratio -> separate cache key, recomputes & writes atomically
+    r4 = client.get("/api/sla/backtest?train_ratio=0.80&enable_smoothing=false", headers=officer_headers)
+    assert r4.status_code == 200
+    assert len(write_calls) == 3
+
+    # force_recompute=true -> bypasses cache and rewrites atomically
+    r5 = client.get("/api/sla/backtest?train_ratio=0.75&enable_smoothing=false&force_recompute=true", headers=officer_headers)
+    assert r5.status_code == 200
+    assert len(write_calls) == 4
+
+    # No stray .tmp files left behind
+    stray = [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+    assert stray == []

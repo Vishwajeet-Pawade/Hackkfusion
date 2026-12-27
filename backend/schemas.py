@@ -139,6 +139,7 @@ class GrievanceOut(BaseModel):
     spam_rules: Optional[str] = None
     abusive_language_flag: bool = False
     sms_whatsapp_opt_in: bool = True
+    status_note: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -276,6 +277,9 @@ class IntakeRequest(BaseModel):
     language: Optional[str] = "en" # en, hi, mr, auto
     audio_base64: Optional[str] = None
     filename: Optional[str] = None
+    photo_url: Optional[str] = None
+    sensitive: Optional[bool] = None
+    identity_hiding: Optional[bool] = None
 
 class IntakeResponse(BaseModel):
     description: str
@@ -283,6 +287,9 @@ class IntakeResponse(BaseModel):
     translation_note: Optional[str] = None
     category_id_suggestion: Optional[str] = None
     category_name_suggestion: Optional[str] = None
+    photo_category_hint_id: Optional[str] = None
+    photo_category_hint_name: Optional[str] = None
+    photo_category_hint_reason: Optional[str] = None
     broad_location_taluka: Optional[str] = None
     broad_location_locality: Optional[str] = None
     district_suggestion: Optional[str] = None

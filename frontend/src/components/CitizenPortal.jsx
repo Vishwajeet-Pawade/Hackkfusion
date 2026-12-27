@@ -5,7 +5,7 @@ import {
   Globe, Users, Link2, Info, Camera, Navigation, Trash2, ExternalLink,
   User, Phone, Landmark, HelpCircle, ArrowRight, Volume2, VolumeX, ThumbsUp,
   Square, Play, RotateCcw, Activity, FileAudio, Upload, Bot, FileText, Calendar, QrCode,
-  Bell, Edit3, Copy, Home
+  Bell, Edit3, Copy, Home, Sparkles
 } from 'lucide-react';
 import {
   analyzeIntake, cleanupVoiceTranscript, submitGrievance, fetchGrievanceById,
@@ -193,6 +193,8 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
 
   // Photo Evidence & GPS Tagging
   const [photoPreview, setPhotoPreview] = useState(null);
+  const [photoCategoryHint, setPhotoCategoryHint] = useState(null);
+  const photoHintReqRef = useRef(0);
   const [gpsCoords, setGpsCoords] = useState(null);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsAddress, setGpsAddress] = useState('');
@@ -590,10 +592,28 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
 
   const applyDraftResponse = (res) => {
     if (!res) return null;
+    const isSensitive = Boolean(res.sensitive_flag) || Boolean(res.identity_hiding_flag) || Boolean(fileAnonymously);
+    const keepConfirmed =
+      photoCategoryHint?.confirmed &&
+      photoCategoryHint?.id &&
+      !isSensitive;
+    if (res.photo_category_hint_id && !isSensitive) {
+      setPhotoCategoryHint((prev) => ({
+        id: res.photo_category_hint_id,
+        name: res.photo_category_hint_name || res.photo_category_hint_id,
+        reason: res.photo_category_hint_reason || '',
+        confirmed: Boolean(prev?.confirmed && prev?.id === res.photo_category_hint_id),
+      }));
+    } else if (isSensitive) {
+      setPhotoCategoryHint(null);
+    }
     const normalized = {
       ...res,
       description: res.description || res.original_text || inputText.trim(),
-      category_name_suggestion: res.category_name_suggestion || res.category_id_suggestion || 'General Grievance',
+      category_id_suggestion: keepConfirmed ? photoCategoryHint.id : res.category_id_suggestion,
+      category_name_suggestion: keepConfirmed
+        ? photoCategoryHint.name
+        : (res.category_name_suggestion || res.category_id_suggestion || 'General Grievance'),
       urgency: res.urgency || 'MEDIUM',
       missing_details: Array.isArray(res.missing_details) ? res.missing_details : [],
       detected_language: res.detected_language || language || 'en',
@@ -923,9 +943,34 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
       return;
     }
     setIntakeError(null);
+    setPhotoCategoryHint(null);
     const reader = new FileReader();
     reader.onload = (event) => {
-      setPhotoPreview(event.target?.result);
+      const result = event.target?.result;
+      setPhotoPreview(result);
+      if (result && isImg && !fileAnonymously) {
+        const reqId = ++photoHintReqRef.current;
+        analyzeIntake({
+          text: (inputText || '').trim() || undefined,
+          language,
+          photo_url: result,
+          identity_hiding: false,
+        })
+          .then((res) => {
+            if (photoHintReqRef.current !== reqId) return;
+            if (res?.photo_category_hint_id && !res?.sensitive_flag && !res?.identity_hiding_flag) {
+              setPhotoCategoryHint({
+                id: res.photo_category_hint_id,
+                name: res.photo_category_hint_name || res.photo_category_hint_id,
+                reason: res.photo_category_hint_reason || '',
+                confirmed: false,
+              });
+            }
+          })
+          .catch(() => {
+            /* Skip silently if Gemini fails */
+          });
+      }
     };
     reader.readAsDataURL(file);
   };
@@ -970,7 +1015,9 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
     try {
       const res = await analyzeIntake({
         text: textToAnalyze,
-        language
+        language,
+        photo_url: fileAnonymously ? null : photoPreview,
+        identity_hiding: fileAnonymously,
       });
       if (!res || typeof res !== 'object') {
         throw new Error('Empty response from intake service.');
@@ -1009,7 +1056,9 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
       setExtractedDraft(null);
       setFormStep(1);
       setInputText('');
+      photoHintReqRef.current += 1;
       setPhotoPreview(null);
+      setPhotoCategoryHint(null);
       setGpsCoords(null);
       setGpsAddress('');
       setPlaceProblem('');
@@ -2431,7 +2480,9 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                         const checked = e.target.checked;
                         setFileAnonymously(checked);
                         if (checked) {
+                          photoHintReqRef.current += 1;
                           setPhotoPreview(null);
+                          setPhotoCategoryHint(null);
                           setGpsCoords(null);
                           setGpsAddress('');
                         }
@@ -2538,7 +2589,14 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 </div>
 
                 {/* Photo & GPS Capture Buttons */}
-                <div className="pt-2 border-t border-slate-200 flex flex-wrap gap-2.5 items-center">
+                <div className="pt-2 border-t border-slate-200 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#05333A] bg-[#F4F7F7] border border-[#05333A]/20 rounded-sm px-3 py-2">
+                    <Camera className="w-4 h-4 text-[#0A3A40] flex-shrink-0" />
+                    <span>
+                      Please upload a <strong>geo-tagged photo</strong> (with real location metadata) and tag your live GPS location so we can verify whether the complaint and image are genuine.
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2.5 items-center">
                   <input
                     type="file"
                     accept="image/*,.pdf"
@@ -2550,10 +2608,10 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                     type="button"
                     disabled={fileAnonymously}
                     onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-900 text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer"
+                    className="min-h-[44px] px-3.5 py-2 rounded-sm border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-900 text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer"
                   >
-                    <Camera className="w-4 h-4 text-emerald-700" />
-                    <span>{photoPreview ? 'Change Attachment' : 'Upload Photo / PDF (<6MB)'}</span>
+                    <Camera className="w-4 h-4 text-[#0A3A40]" />
+                    <span>{photoPreview ? 'Change Attachment' : 'Upload Geo-Tagged Photo / PDF (<6MB)'}</span>
                   </button>
 
                   <button
@@ -2569,6 +2627,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                     )}
                     <span>{gpsCoords ? 'Update GPS Location' : 'Tag Live GPS Location'}</span>
                   </button>
+                  </div>
                 </div>
 
                 {(photoPreview || gpsCoords) && (
@@ -2590,7 +2649,11 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                         <button
                           type="button"
                           aria-label="Remove attachment"
-                          onClick={() => setPhotoPreview(null)}
+                          onClick={() => {
+                            photoHintReqRef.current += 1;
+                            setPhotoPreview(null);
+                            setPhotoCategoryHint(null);
+                          }}
                           className="min-w-[36px] min-h-[36px] -top-2 -right-2 absolute p-1 bg-rose-700 text-white rounded-full hover:bg-rose-800 shadow flex items-center justify-center"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -2613,6 +2676,53 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           <span>Remove</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {photoCategoryHint && photoPreview && !fileAnonymously && (
+                  <div className="mt-2 p-3 rounded-xl border border-indigo-200 bg-indigo-50/90 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <span className="font-bold text-indigo-950 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-indigo-700" />
+                        Photo Category Suggestion: {photoCategoryHint.name}
+                      </span>
+                      {photoCategoryHint.reason && (
+                        <p className="text-[11px] text-indigo-900">{photoCategoryHint.reason}</p>
+                      )}
+                    </div>
+                    {photoCategoryHint.confirmed ? (
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-bold border border-emerald-300">
+                        Confirmed by you
+                      </span>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPhotoCategoryHint({ ...photoCategoryHint, confirmed: true });
+                            setExtractedDraft((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    category_id_suggestion: photoCategoryHint.id,
+                                    category_name_suggestion: photoCategoryHint.name,
+                                  }
+                                : prev
+                            );
+                          }}
+                          className="min-h-[36px] px-3 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white font-bold cursor-pointer"
+                        >
+                          Confirm &amp; Use Category
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPhotoCategoryHint(null)}
+                          className="min-h-[36px] px-2.5 py-1 rounded-lg border border-indigo-300 text-indigo-900 font-semibold hover:bg-indigo-100 cursor-pointer"
+                        >
+                          Dismiss
                         </button>
                       </div>
                     )}
@@ -2706,6 +2816,41 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   <div className="bg-white p-3 rounded-xl border border-amber-200">
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide block mb-1">Department Category</span>
                     <p className="font-bold text-emerald-900">{extractedDraft.category_name_suggestion || extractedDraft.category_id_suggestion}</p>
+                    {photoCategoryHint &&
+                      photoPreview &&
+                      !fileAnonymously &&
+                      !extractedDraft.sensitive_flag &&
+                      !photoCategoryHint.confirmed &&
+                      photoCategoryHint.id !== extractedDraft.category_id_suggestion && (
+                        <div className="mt-2 p-2 rounded-lg bg-indigo-50 border border-indigo-200 text-[11px] space-y-1.5">
+                          <p className="font-bold text-indigo-950">
+                            Photo suggests: {photoCategoryHint.name}
+                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPhotoCategoryHint({ ...photoCategoryHint, confirmed: true });
+                                setExtractedDraft({
+                                  ...extractedDraft,
+                                  category_id_suggestion: photoCategoryHint.id,
+                                  category_name_suggestion: photoCategoryHint.name,
+                                });
+                              }}
+                              className="px-2 py-1 rounded bg-indigo-700 hover:bg-indigo-800 text-white font-bold cursor-pointer"
+                            >
+                              Confirm &amp; Use Category
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPhotoCategoryHint(null)}
+                              className="px-2 py-1 rounded border border-indigo-300 text-indigo-900 hover:bg-indigo-100 cursor-pointer"
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        </div>
+                      )}
                   </div>
                   <div className="bg-white p-3 rounded-xl border border-amber-200">
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide block mb-1">Confirmed Location</span>

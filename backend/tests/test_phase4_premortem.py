@@ -376,7 +376,9 @@ def test_api_premortem_endpoint_and_db_persistence(db_session, officer_headers):
     orig_client = main.sla_predictor.client
     main.sla_predictor.client = None
     try:
-        response = client.post("/api/sla/premortem/TEST-LIVE-PM-01", headers=officer_headers)
+        from auth import create_auth_session, AuthPrincipal
+        sup_tok = create_auth_session(db_session, AuthPrincipal(user_id="USR-TEST-SUP-PM1", role="supervisor", name="Test Supervisor", username="test_sup_pm1"))
+        response = client.post("/api/sla/premortem/TEST-LIVE-PM-01", headers={"Authorization": f"Bearer {sup_tok}"})
         assert response.status_code == 200
         data = response.json()
 
@@ -613,8 +615,23 @@ def test_premortem_regenerates_when_stored_facts_differ(db_session, predictor, o
         db_session.add(ticket)
         db_session.commit()
 
-        # Calling GET /api/sla/risk/TEST-STALE-FACTS-01 must detect mismatch and regenerate
-        res = client.get("/api/sla/risk/TEST-STALE-FACTS-01", headers=officer_headers)
+        # Calling GET /api/sla/risk/TEST-STALE-FACTS-01 must detect mismatch and regenerate (D003 officer)
+        from models import User
+        from auth import hash_password, create_auth_session, AuthPrincipal
+        db_session.merge(User(
+            user_id="USR-TEST-D3-STALE",
+            role="officer",
+            name="D003 Officer",
+            username="test_d3_stale",
+            department_id="D003",
+            password_hash=hash_password("TempPass#123"),
+            is_active=True,
+            created_by="PYTEST",
+            created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        ))
+        db_session.commit()
+        d3_tok = create_auth_session(db_session, AuthPrincipal(user_id="USR-TEST-D3-STALE", role="officer", name="D003 Officer", username="test_d3_stale", department_id="D003"))
+        res = client.get("/api/sla/risk/TEST-STALE-FACTS-01", headers={"Authorization": f"Bearer {d3_tok}"})
         assert res.status_code == 200
         data = res.json()
         new_exp = data["premortem_explanation"]
@@ -660,7 +677,22 @@ def test_premortem_numbers_match_risk_endpoint_facts(db_session, predictor, offi
         db_session.add(ticket)
         db_session.commit()
 
-        res = client.get("/api/sla/risk/TEST-NUM-MATCH-01", headers=officer_headers)
+        from models import User
+        from auth import hash_password, create_auth_session, AuthPrincipal
+        db_session.merge(User(
+            user_id="USR-TEST-D3-NUM",
+            role="officer",
+            name="D003 Officer",
+            username="test_d3_num",
+            department_id="D003",
+            password_hash=hash_password("TempPass#123"),
+            is_active=True,
+            created_by="PYTEST",
+            created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        ))
+        db_session.commit()
+        d3_tok = create_auth_session(db_session, AuthPrincipal(user_id="USR-TEST-D3-NUM", role="officer", name="D003 Officer", username="test_d3_num", department_id="D003"))
+        res = client.get("/api/sla/risk/TEST-NUM-MATCH-01", headers={"Authorization": f"Bearer {d3_tok}"})
         assert res.status_code == 200
         data = res.json()
         exp = data["premortem_explanation"]

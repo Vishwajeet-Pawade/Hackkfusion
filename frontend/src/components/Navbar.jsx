@@ -9,6 +9,16 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
   const [showOfficerModal, setShowOfficerModal] = useState(false);
   const { lang, setLang, theme, toggleTheme, fontScale, setFontScale, highContrast, toggleHighContrast, t } = useUi();
 
+  const roleColors = {
+    citizen: 'bg-blue-100 text-blue-900 border-blue-300',
+    guest: 'bg-slate-100 text-slate-800 border-slate-300',
+    officer: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+    field_worker: 'bg-teal-100 text-teal-900 border-teal-300',
+    supervisor: 'bg-indigo-100 text-indigo-900 border-indigo-300',
+    admin: 'bg-amber-100 text-amber-900 border-amber-300',
+    developer: 'bg-slate-800 text-emerald-300 border-slate-700',
+  };
+
   return (
     <header className="bg-white border-b border-slate-300">
       {/* 1. GIGW 3.0 Top Utility Bar */}

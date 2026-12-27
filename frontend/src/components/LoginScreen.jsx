@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Landmark, User, Shield, Lock, Phone, KeyRound,
   LogIn, UserPlus, AlertCircle, RefreshCw, Settings
@@ -6,11 +6,20 @@ import {
 import { loginUser, signupCitizen, guestLogin, requestCitizenOtp, verifyCitizenOtp } from '../api';
 import { useUi } from '../context/UiContext';
 
-export default function LoginScreen({ onAuthenticated }) {
+export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen', onPortalChange }) {
   const { t, notify } = useUi();
-  const [portalChoice, setPortalChoice] = useState('citizen'); // 'citizen' | 'officer' | 'other'
+  // Three portal choices: Citizen, Officer (Officer / Supervisor / Field Worker), Other (Admin / Developer).
+  const [portalChoice, setPortalChoice] = useState(initialPortal); // 'citizen' | 'officer' | 'other'
   const [isSignup, setIsSignup] = useState(false);
   const [citizenAuthMode, setCitizenAuthMode] = useState('password'); // 'password' | 'otp'
+
+  useEffect(() => {
+    setPortalChoice(initialPortal);
+    setErrorMsg('');
+    if (initialPortal !== 'citizen') {
+      setIsSignup(false);
+    }
+  }, [initialPortal]);
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -36,6 +45,9 @@ export default function LoginScreen({ onAuthenticated }) {
     if (choice !== 'citizen') {
       setIsSignup(false);
       setCitizenAuthMode('password');
+    }
+    if (onPortalChange) {
+      onPortalChange(choice);
     }
   };
 
@@ -81,6 +93,9 @@ export default function LoginScreen({ onAuthenticated }) {
       setErrorMsg(err.message || 'OTP verification failed.');
     } finally {
       setLoading(false);
+    }
+    if (onPortalChange) {
+      onPortalChange(choice);
     }
   };
 
@@ -514,11 +529,11 @@ export default function LoginScreen({ onAuthenticated }) {
               </div>
             ) : portalChoice === 'officer' ? (
               <p className="text-xs text-slate-600 text-center pt-2 border-t border-slate-200">
-                Officer accounts are provisioned by District Administration.
+                For officer, supervisor, and field worker accounts. Provisioned by District Administration.
               </p>
             ) : (
               <p className="text-xs text-slate-600 text-center pt-2 border-t border-slate-200">
-                Enter your Admin or Developer credentials to continue.
+                For admin and developer accounts. Enter your username and password to continue.
               </p>
             )}
           </form>

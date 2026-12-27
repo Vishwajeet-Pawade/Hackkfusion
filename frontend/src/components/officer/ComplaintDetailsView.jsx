@@ -36,6 +36,7 @@ export default function ComplaintDetailsView({
   onRejectSpam,
   onAddNote,
   onInspectCluster,
+  isSupervisor = false,
 }) {
   const { t, notify, confirmAction } = useUi();
 
@@ -334,14 +335,16 @@ export default function ComplaintDetailsView({
                 <span>{t('markAsFixed')}</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setShowReceiptModal(true)}
-              className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs sm:text-sm font-semibold transition cursor-pointer"
-            >
-              <FileText size={15} />
-              <span>{t('receiptQr')}</span>
-            </button>
+            {!isSupervisor && (
+              <button
+                type="button"
+                onClick={() => setShowReceiptModal(true)}
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs sm:text-sm font-semibold transition cursor-pointer"
+              >
+                <FileText size={15} />
+                <span>{t('receiptQr')}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -587,7 +590,7 @@ export default function ComplaintDetailsView({
                   )}
                 </dl>
 
-                <EvidenceCard grievanceId={ticket.grievance_id} />
+                {!isSupervisor && <EvidenceCard grievanceId={ticket.grievance_id} />}
               </div>
             )}
           </div>
@@ -675,13 +678,15 @@ export default function ComplaintDetailsView({
               )}
 
               {/* Chronological Lifecycle Timeline */}
-              <ComplaintTimeline
-                grievanceId={ticket.grievance_id}
-                role="officer"
-                variant="officer"
-                currentStatus={ticket.status || ''}
-                onMilestoneAdded={onRetry}
-              />
+              {!isSupervisor && (
+                <ComplaintTimeline
+                  grievanceId={ticket.grievance_id}
+                  role="officer"
+                  variant="officer"
+                  currentStatus={ticket.status || ''}
+                  onMilestoneAdded={onRetry}
+                />
+              )}
             </div>
           </SectionPanel>
         </div>
@@ -753,20 +758,22 @@ export default function ComplaintDetailsView({
                   <span>{addingNote ? 'Saving Note...' : t('addUpdateNote')}</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInfoReqError('');
-                    if (isProtected && (infoReqType === 'GPS' || infoReqType === 'PHOTO')) {
-                      setInfoReqType('DETAILS');
-                    }
-                    setShowInfoReqForm((v) => !v);
-                  }}
-                  className="w-full min-h-[44px] px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 rounded-md text-sm font-semibold flex items-center justify-start gap-2.5 transition cursor-pointer"
-                >
-                  <Bell size={15} className="text-amber-800" />
-                  <span>{t('requestInfo')}</span>
-                </button>
+                {!isSupervisor && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInfoReqError('');
+                      if (isProtected && (infoReqType === 'GPS' || infoReqType === 'PHOTO')) {
+                        setInfoReqType('DETAILS');
+                      }
+                      setShowInfoReqForm((v) => !v);
+                    }}
+                    className="w-full min-h-[44px] px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 rounded-md text-sm font-semibold flex items-center justify-start gap-2.5 transition cursor-pointer"
+                  >
+                    <Bell size={15} className="text-amber-800" />
+                    <span>{t('requestInfo')}</span>
+                  </button>
+                )}
 
                 {onAudit && (
                   <button
@@ -816,7 +823,7 @@ export default function ComplaintDetailsView({
               )}
 
               {/* Inline Request Additional Info Drawer */}
-              {showInfoReqForm && (
+              {!isSupervisor && showInfoReqForm && (
                 <form onSubmit={handleSubmitInfoRequest} className="mt-3 p-3.5 bg-amber-50/70 border border-amber-200 rounded-md space-y-2.5 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-amber-950">Ask Citizen for More Information</span>

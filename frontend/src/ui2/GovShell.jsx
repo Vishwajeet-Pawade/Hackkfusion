@@ -2,6 +2,76 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useUi } from '../context/UiContext';
 import Footer from '../components/Footer';
 
+const SHELL_COPY = {
+  en: {
+    portalName: 'Nanded District Grievance Portal',
+    subtitle: 'Public Grievance Portal — Nanded District',
+    contrast: 'Contrast',
+    myProfile: 'My Profile',
+    signOut: 'Sign out',
+    menu: 'Menu',
+    closeMenu: 'Close Menu',
+    skip: 'Skip to main content',
+  },
+  mr: {
+    portalName: 'नांदेड जिल्हा तक्रार निवारण पोर्टल',
+    subtitle: 'सार्वजनिक तक्रार निवारण पोर्टल — नांदेड जिल्हा',
+    contrast: 'कॉन्ट्रास्ट',
+    myProfile: 'माझी प्रोफाइल',
+    signOut: 'लॉग आउट',
+    menu: 'मेनू',
+    closeMenu: 'मेनू बंद करा',
+    skip: 'मुख्य सामग्रीकडे जा',
+  },
+  hi: {
+    portalName: 'नांदेड़ जिला शिकायत निवारण पोर्टल',
+    subtitle: 'सार्वजनिक शिकायत निवारण पोर्टल — नांदेड़ जिला',
+    contrast: 'कॉन्ट्रास्ट',
+    myProfile: 'मेरी प्रोफाइल',
+    signOut: 'साइन आउट',
+    menu: 'मेनू',
+    closeMenu: 'मेनू बंद करें',
+    skip: 'मुख्य सामग्री पर जाएं',
+  },
+};
+
+const NAV_LABELS = {
+  mr: {
+    'Home': 'मुख्यपृष्ठ',
+    'Lodge Complaint': 'तक्रार नोंदवा',
+    'Track Complaint': 'तक्रार ट्रॅक करा',
+    'My Complaints': 'माझ्या तक्रारी',
+    'Community Issues': 'समुदाय समस्या',
+    'Help': 'मदत',
+    'Complaints': 'तक्रारी',
+    'Duplicate Groups': 'दुबार गट',
+    'Map': 'नकाशा',
+    'Reports': 'अहवाल',
+    'Performance': 'कामगिरी',
+    'Alerts': 'सूचना',
+    'Officers': 'अधिकारी',
+    'Departments': 'विभाग',
+    'Audit Log': 'ऑडिट लॉग',
+  },
+  hi: {
+    'Home': 'होम',
+    'Lodge Complaint': 'शिकायत दर्ज करें',
+    'Track Complaint': 'शिकायत ट्रैक करें',
+    'My Complaints': 'मेरी शिकायतें',
+    'Community Issues': 'सामुदायिक समस्याएं',
+    'Help': 'मदद',
+    'Complaints': 'शिकायतें',
+    'Duplicate Groups': 'डुप्लिकेट समूह',
+    'Map': 'मानचित्र',
+    'Reports': 'रिपोर्ट',
+    'Performance': 'प्रदर्शन',
+    'Alerts': 'अलर्ट',
+    'Officers': 'अधिकारी',
+    'Departments': 'विभाग',
+    'Audit Log': 'ऑडिट लॉग',
+  },
+};
+
 export default function GovShell({
   currentUser,
   navItems = [],
@@ -12,6 +82,8 @@ export default function GovShell({
   children,
 }) {
   const { lang, setLang, fontScale, setFontScale, highContrast, toggleHighContrast } = useUi();
+  const s = SHELL_COPY[lang] || SHELL_COPY.en;
+  const trNav = (label) => (NAV_LABELS[lang] && NAV_LABELS[lang][label]) || label;
   const [menuOpen, setMenuOpen] = useState(false);
   const [openDropdown, setOpenDropdown] = useState(null);
   const navRef = useRef(null);
@@ -39,10 +111,10 @@ export default function GovShell({
       <div className="bg-[#05333A] text-white text-xs no-print">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-8 py-2 flex flex-wrap items-center justify-between gap-2">
           <a href="#main-content" className="sr-only focus:not-sr-only underline font-semibold text-white">
-            Skip to main content
+            {s.skip}
           </a>
           <span className="truncate opacity-95 font-medium">
-            Nanded District Grievance Portal
+            {s.portalName}
           </span>
           <div className="flex flex-wrap items-center gap-3">
             <div className="inline-flex border border-white/25 rounded-sm overflow-hidden" role="group" aria-label="Language">
@@ -85,7 +157,7 @@ export default function GovShell({
                   : 'border-white/25 text-white hover:bg-white/10'
               }`}
             >
-              Contrast
+              {s.contrast}
             </button>
           </div>
         </div>
@@ -103,7 +175,7 @@ export default function GovShell({
                 SamadhanAI
               </span>
               <span className="text-sm sm:text-base font-medium text-slate-700">
-                Public Grievance Portal — Nanded District
+                {s.subtitle}
               </span>
             </div>
           </div>
@@ -120,7 +192,7 @@ export default function GovShell({
                   onClick={onOpenProfile}
                   className="min-h-[40px] px-3.5 py-1.5 rounded-sm border border-slate-300 text-[#05333A] hover:bg-[#F4F7F7] text-sm font-semibold cursor-pointer"
                 >
-                  My Profile
+                  {s.myProfile}
                 </button>
               )}
               {onLogout && (
@@ -129,7 +201,7 @@ export default function GovShell({
                   onClick={onLogout}
                   className="min-h-[40px] px-4 py-1.5 rounded-sm border border-[#05333A] text-[#05333A] hover:bg-[#05333A] hover:text-white text-sm font-semibold cursor-pointer transition-colors duration-150"
                 >
-                  Sign out
+                  {s.signOut}
                 </button>
               )}
             </div>
@@ -148,7 +220,7 @@ export default function GovShell({
                   onClick={() => setMenuOpen((v) => !v)}
                   className="min-h-[44px] px-4 py-2 border border-white/40 rounded-sm text-sm font-semibold text-white cursor-pointer"
                 >
-                  {menuOpen ? 'Close Menu' : 'Menu'}
+                  {menuOpen ? s.closeMenu : s.menu}
                 </button>
               </div>
 
@@ -174,7 +246,7 @@ export default function GovShell({
                               : 'border-transparent text-white/90 hover:text-white hover:bg-white/10'
                           }`}
                         >
-                          {item.label} ▾
+                          {trNav(item.label)} ▾
                         </button>
                         {isOpen && (
                           <ul
@@ -194,7 +266,7 @@ export default function GovShell({
                                     activeNav === child.id ? 'font-bold text-[#05333A] bg-[#F4F7F7]' : 'text-[#1A1A1A]'
                                   }`}
                                 >
-                                  {child.label}
+                                  {trNav(child.label)}
                                 </button>
                               </li>
                             ))}
@@ -219,7 +291,7 @@ export default function GovShell({
                             : 'border-transparent text-white/90 hover:text-white hover:bg-white/10'
                         }`}
                       >
-                        {item.label}
+                        {trNav(item.label)}
                       </button>
                     </li>
                   );
@@ -233,7 +305,7 @@ export default function GovShell({
                     if (Array.isArray(item.children) && item.children.length > 0) {
                       return (
                         <li key={item.id} className="space-y-1 pt-1">
-                          <div className="px-3 py-1 text-xs font-bold uppercase text-white/75">{item.label}</div>
+                          <div className="px-3 py-1 text-xs font-bold uppercase text-white/75">{trNav(item.label)}</div>
                           {item.children.map((child) => (
                             <button
                               key={child.id}
@@ -248,7 +320,7 @@ export default function GovShell({
                                   : 'border-transparent text-white/90 hover:bg-white/10'
                               }`}
                             >
-                              {child.label}
+                              {trNav(child.label)}
                             </button>
                           ))}
                         </li>
@@ -270,7 +342,7 @@ export default function GovShell({
                               : 'border-transparent text-white/90 hover:bg-white/10'
                           }`}
                         >
-                          {item.label}
+                          {trNav(item.label)}
                         </button>
                       </li>
                     );

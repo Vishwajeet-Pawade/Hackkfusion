@@ -55,6 +55,7 @@ def test_alembic_upgrade_head_on_fresh_temp_sqlite(tmp_path):
         "id_counters",
         "action_webhook_logs",
         "action_notification_logs",
+        "background_jobs",
         "alembic_version",
     ):
         assert expected in tables, f"Missing table {expected} after alembic upgrade head"

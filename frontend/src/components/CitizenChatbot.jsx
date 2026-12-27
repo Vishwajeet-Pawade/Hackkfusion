@@ -5,7 +5,7 @@ import {
   Sparkles, Camera, Eye, Upload, ThumbsUp, Users, ExternalLink, HelpCircle, Navigation, Trash2,
   Volume2, VolumeX, Copy
 } from 'lucide-react';
-import { sendChatMessage, confirmChatbotComplaint, cleanupVoiceTranscript, fetchChatbotTts, fetchInfoRequests, respondToInfoRequest, editCitizenGrievance, resubmitFlaggedGrievance, updateGrievanceStatus, downloadComplaintReceiptPdf } from '../api';
+import { sendChatMessage, confirmChatbotComplaint, analyzeIntake, cleanupVoiceTranscript, fetchChatbotTts, fetchInfoRequests, respondToInfoRequest, editCitizenGrievance, resubmitFlaggedGrievance, updateGrievanceStatus, downloadComplaintReceiptPdf } from '../api';
 import { useUi } from '../context/UiContext';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
 import ComplaintTimeline from './ComplaintTimeline';
@@ -55,6 +55,8 @@ export default function CitizenChatbot({
 
   // Photo & location attachments + intake preferences
   const [photoPreview, setPhotoPreview] = useState(null);
+  const [photoCategoryHint, setPhotoCategoryHint] = useState(null);
+  const photoHintReqRef = useRef(0);
   const [gpsCoords, setGpsCoords] = useState(null);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsAddress, setGpsAddress] = useState('');
@@ -735,7 +737,9 @@ export default function CitizenChatbot({
     setDuplicateWarning(null);
     setSelectedIncidentGroup(null);
     setSubmittedTicket(null);
+    photoHintReqRef.current += 1;
     setPhotoPreview(null);
+    setPhotoCategoryHint(null);
     setGpsCoords(null);
     setGpsAddress('');
     setFileAnonymously(false);
@@ -1239,14 +1243,14 @@ export default function CitizenChatbot({
 
             {/* Requested Photo & Live GPS Evidence */}
             <div className="pt-2.5 border-t border-slate-200 space-y-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-900 bg-blue-50/70 border border-blue-200 rounded-lg px-2.5 py-1.5">
-                <Camera size={13} className="text-blue-700 flex-shrink-0" />
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#05333A] bg-[#F4F7F7] border border-[#05333A]/20 rounded-sm px-2.5 py-1.5">
+                <Camera size={13} className="text-[#0A3A40] flex-shrink-0" />
                 <span>
                   {language === 'mr'
-                    ? 'कृपया समस्येचा फोटो (Attach Photo) आणि थेट GPS लोकेशन जोडा, जेणेकरून अधिकारी लवकर कारवाई करू शकतील.'
+                    ? 'कृपया खरा जिओ-टॅग (Geo-tagged) केलेला फोटो अपलोड करा आणि थेट GPS लोकेशन जोडा, जेणेकरून तक्रार खरी असल्याची पडताळणी करता येईल.'
                     : language === 'hi'
-                    ? 'कृपया समस्या की फोटो (Attach Photo) और लाइव GPS लोकेशन जोड़ें ताकि अधिकारी त्वरित कार्रवाई कर सकें।'
-                    : 'Please attach a Photo and tag your Live GPS Location below so officers can verify and resolve faster.'}
+                    ? 'कृपया असली जियो-टैग (Geo-tagged) की हुई फोटो अपलोड करें और लाइव GPS लोकेशन जोड़ें, ताकि शिकायत के असली होने की पुष्टि की जा सके।'
+                    : 'Please upload a real geo-tagged photo (with location metadata) and tag your live GPS location so we can verify whether the complaint is genuine.'}
                 </span>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1271,8 +1275,36 @@ export default function CitizenChatbot({
                       return;
                     }
                     setDraftError('');
+                    setPhotoCategoryHint(null);
                     const reader = new FileReader();
-                    reader.onload = () => setPhotoPreview(reader.result);
+                    reader.onload = () => {
+                      const result = reader.result;
+                      setPhotoPreview(result);
+                      if (result && isImg && !fileAnonymously && !collectedDraft?.sensitive_flag) {
+                        const reqId = ++photoHintReqRef.current;
+                        analyzeIntake({
+                          text: collectedDraft?.original_text || collectedDraft?.description || '',
+                          language,
+                          photo_url: result,
+                          identity_hiding: false,
+                          sensitive: Boolean(collectedDraft?.sensitive_flag),
+                        })
+                          .then((res) => {
+                            if (photoHintReqRef.current !== reqId) return;
+                            if (res?.photo_category_hint_id && !res?.sensitive_flag && !res?.identity_hiding_flag) {
+                              setPhotoCategoryHint({
+                                id: res.photo_category_hint_id,
+                                name: res.photo_category_hint_name || res.photo_category_hint_id,
+                                reason: res.photo_category_hint_reason || '',
+                                confirmed: false,
+                              });
+                            }
+                          })
+                          .catch(() => {
+                            /* Skip silently if Gemini fails */
+                          });
+                      }
+                    };
                     reader.readAsDataURL(file);
                   }}
                   className="hidden"
@@ -1303,7 +1335,7 @@ export default function CitizenChatbot({
                       <img src={photoPreview} alt="Attached evidence" className="w-6 h-6 rounded object-cover border border-emerald-300" />
                     )}
                     {photoPreview.startsWith('data:application/pdf') ? 'PDF attached' : 'Photo attached'}
-                    <button type="button" onClick={() => setPhotoPreview(null)} aria-label="Remove attachment" className="min-w-[36px] min-h-[36px] flex items-center justify-center text-rose-700 hover:text-rose-900 cursor-pointer">
+                    <button type="button" onClick={() => { photoHintReqRef.current += 1; setPhotoPreview(null); setPhotoCategoryHint(null); }} aria-label="Remove attachment" className="min-w-[36px] min-h-[36px] flex items-center justify-center text-rose-700 hover:text-rose-900 cursor-pointer">
                       <Trash2 size={14} />
                     </button>
                   </span>
@@ -1326,6 +1358,54 @@ export default function CitizenChatbot({
                   </span>
                 )}
               </div>
+
+              {photoCategoryHint && photoPreview && !fileAnonymously && !collectedDraft?.sensitive_flag && (
+                <div className="w-full p-2.5 rounded-xl border border-indigo-200 bg-indigo-50 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-indigo-950 flex items-center gap-1">
+                      <Sparkles size={13} className="text-indigo-700" />
+                      Photo Category Suggestion: {photoCategoryHint.name}
+                    </span>
+                    {photoCategoryHint.reason && (
+                      <p className="text-indigo-900">{photoCategoryHint.reason}</p>
+                    )}
+                  </div>
+                  {photoCategoryHint.confirmed ? (
+                    <span className="px-2 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-bold border border-emerald-300">
+                      Confirmed
+                    </span>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhotoCategoryHint({ ...photoCategoryHint, confirmed: true });
+                          setCollectedDraft((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  category_id: photoCategoryHint.id,
+                                  category: photoCategoryHint.name,
+                                  category_name: photoCategoryHint.name,
+                                }
+                              : prev
+                          );
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white font-bold cursor-pointer"
+                      >
+                        Confirm &amp; Use Category
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPhotoCategoryHint(null)}
+                        className="px-2 py-1 rounded-lg border border-indigo-300 text-indigo-900 hover:bg-indigo-100 cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-2">
                 <button

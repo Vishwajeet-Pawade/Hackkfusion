@@ -4,7 +4,7 @@ import os
 from typing import List, Optional
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
-DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-2.5-flash-lite"
+DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash"
 
 
 def get_gemini_model() -> str:

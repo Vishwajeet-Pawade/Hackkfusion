@@ -9,6 +9,7 @@ import DeveloperConsole from './components/DeveloperConsole';
 import CitizenApp2 from './ui2/CitizenApp2';
 import OfficerApp2 from './ui2/OfficerApp2';
 import AdminApp2 from './ui2/AdminApp2';
+import FieldWorkerView from './components/FieldWorkerView';
 import Footer from './components/Footer';
 import { UiProvider, useUi } from './context/UiContext';
 import {
@@ -54,6 +55,24 @@ class ErrorBoundary extends React.Component {
   }
 }
 
+function normalizePath(rawPath = '/') {
+  const cleaned = String(rawPath || '/').replace(/\/+$/, '');
+  return cleaned || '/';
+}
+
+function getInitialPortalForPath(pathname) {
+  const p = normalizePath(pathname);
+  if (p === '/officer/login') return 'officer';
+  if (p === '/admin/login') return 'other';
+  return 'citizen';
+}
+
+function getPathForPortal(portal) {
+  if (portal === 'officer') return '/officer/login';
+  if (portal === 'other') return '/admin/login';
+  return '/';
+}
+
 function AppShell() {
   const { setSessionNotice, t } = useUi();
   const [currentUser, setCurrentUser] = useState(null);
@@ -63,6 +82,24 @@ function AppShell() {
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [bootError, setBootError] = useState('');
   const [showAuth, setShowAuth] = useState(false);
+  const [pathname, setPathname] = useState(() => normalizePath(window.location.pathname));
+
+  const navigate = (nextPath, { replace = false } = {}) => {
+    const target = normalizePath(nextPath);
+    if (normalizePath(window.location.pathname) !== target) {
+      if (replace) window.history.replaceState({}, '', target);
+      else window.history.pushState({}, '', target);
+    }
+    setPathname(target);
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      setPathname(normalizePath(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const loadMasterAndSession = useCallback(async () => {
     setLoadingInitial(true);
@@ -107,6 +144,9 @@ function AppShell() {
     setSessionNotice('');
     setShowAuth(false);
     setCurrentUser(user);
+    if (pathname === '/officer/login' || pathname === '/admin/login') {
+      navigate('/', { replace: true });
+    }
     if (user?.role === 'guest') {
       setLiveTickets([]);
       return;
@@ -124,6 +164,7 @@ function AppShell() {
     setCurrentUser(null);
     setShowAuth(false);
     setLiveTickets([]);
+    navigate('/', { replace: true });
   };
 
   const handleTicketSubmitted = (newTicket) => {
@@ -140,9 +181,17 @@ function AppShell() {
 
   const useOldUi = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ui') === 'old';
 
+  const renderLoginScreen = () => (
+    <LoginScreen
+      onAuthenticated={handleAuthenticated}
+      initialPortal={getInitialPortalForPath(pathname)}
+      onPortalChange={(portal) => navigate(getPathForPortal(portal))}
+    />
+  );
+
   const renderRoleView = () => {
     if (!currentUser) {
-      if (!showAuth) {
+      if (!showAuth && !useOldUi) {
         return (
           <LandingPageUx4g
             categories={categories}
@@ -154,14 +203,16 @@ function AppShell() {
       }
       return (
         <div className="space-y-4">
-          <button
-            type="button"
-            onClick={() => setShowAuth(false)}
-            className="min-h-[44px] px-4 py-2 text-sm font-semibold text-[#1F3A6E] bg-white border border-slate-300 rounded hover:bg-[#F7F8FA] cursor-pointer"
-          >
-            &larr; Back to Home
-          </button>
-          <LoginScreen onAuthenticated={handleAuthenticated} />
+          {!useOldUi && (
+            <button
+              type="button"
+              onClick={() => setShowAuth(false)}
+              className="min-h-[44px] px-4 py-2 text-sm font-semibold text-[#05333A] bg-white border border-slate-300 rounded-sm hover:bg-[#F4F7F7] cursor-pointer"
+            >
+              &larr; Back to Home
+            </button>
+          )}
+          {renderLoginScreen()}
         </div>
       );
     }
@@ -186,7 +237,7 @@ function AppShell() {
         />
       );
     }
-    if (currentUser.role === 'officer') {
+    if (currentUser.role === 'officer' || currentUser.role === 'supervisor') {
       if (!useOldUi) {
         return (
           <OfficerApp2
@@ -220,15 +271,24 @@ function AppShell() {
     if (currentUser.role === 'developer') {
       return <DeveloperConsole />;
     }
-    return <LoginScreen onAuthenticated={handleAuthenticated} />;
+    if (currentUser.role === 'field_worker') {
+      return (
+        <FieldWorkerView
+          currentUser={currentUser}
+          departments={departments}
+        />
+      );
+    }
+    return renderLoginScreen();
   };
 
+  const isOfficerSession = !loadingInitial && (currentUser?.role === 'officer' || currentUser?.role === 'supervisor');
   const usesOwnShell =
     !loadingInitial &&
     (
       (!currentUser && !showAuth && !useOldUi) ||
-      (!useOldUi && ['citizen', 'guest', 'officer', 'admin'].includes(currentUser?.role)) ||
-      (useOldUi && currentUser?.role === 'officer')
+      (!useOldUi && ['citizen', 'guest', 'officer', 'supervisor', 'admin'].includes(currentUser?.role)) ||
+      (useOldUi && isOfficerSession)
     );
 
   if (usesOwnShell) {

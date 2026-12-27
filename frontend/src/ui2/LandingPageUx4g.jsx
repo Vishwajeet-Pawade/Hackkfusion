@@ -50,6 +50,60 @@ const NOTICES = [
   },
 ];
 
+const LANDING_COPY = {
+  en: {
+    portalName: 'Nanded District Grievance Portal',
+    aboutPortal: 'About this portal',
+    departments: 'Departments',
+    search: 'Search',
+    typesAZ: 'Complaint Types A-Z',
+    howToGuides: 'How-To Guides',
+    contactUs: 'Contact Us',
+    signIn: 'Sign in',
+    district: 'Nanded District',
+    heroTitle: 'Welcome to SamadhanAI',
+    heroSub: 'Your starting place to report civic issues in Marathi, Hindi, or English for Nanded District and track every update.',
+    lodgeCta: 'Lodge a Complaint',
+    trackCta: 'Track a Complaint',
+    quickServices: 'Quick Services',
+    aboutText: 'Official-style civic grievance intake portal for Nanded District supporting Marathi, Hindi, and English with tracking, routing, and privacy masking.',
+  },
+  mr: {
+    portalName: 'नांदेड जिल्हा तक्रार निवारण पोर्टल',
+    aboutPortal: 'या पोर्टलबद्दल',
+    departments: 'विभाग',
+    search: 'शोधा',
+    typesAZ: 'तक्रार प्रकार अ-ज्ञ',
+    howToGuides: 'मार्गदर्शक सूचना',
+    contactUs: 'संपर्क साधा',
+    signIn: 'लॉगिन करा',
+    district: 'नांदेड जिल्हा',
+    heroTitle: 'समाधानAI मध्ये आपले स्वागत आहे',
+    heroSub: 'नांदेड जिल्ह्यासाठी मराठी, हिंदी किंवा इंग्रजीमध्ये नागरी समस्या नोंदवा आणि प्रत्येक अपडेट ट्रॅक करा.',
+    lodgeCta: 'तक्रार नोंदवा',
+    trackCta: 'तक्रार ट्रॅक करा',
+    quickServices: 'त्वरित सेवा',
+    aboutText: 'नांदेड जिल्ह्यासाठी मराठी, हिंदी आणि इंग्रजीमध्ये तक्रार नोंदणी, ट्रॅकिंग आणि गोपनीयता संरक्षणासह नागरी तक्रार पोर्टल.',
+  },
+  hi: {
+    portalName: 'नांदेड़ जिला शिकायत निवारण पोर्टल',
+    aboutPortal: 'इस पोर्टल के बारे में',
+    departments: 'विभाग',
+    search: 'खोजें',
+    typesAZ: 'शिकायत प्रकार A-Z',
+    howToGuides: 'दिशानिर्देश',
+    contactUs: 'संपर्क करें',
+    signIn: 'साइन इन करें',
+    district: 'नांदेड़ जिला',
+    heroTitle: 'समाधानAI में आपका स्वागत है',
+    heroSub: 'नांदेड़ जिले के लिए मराठी, हिंदी या अंग्रेजी में नागरिक समस्याएं दर्ज करें और हर अपडेट ट्रैक करें।',
+    lodgeCta: 'शिकायत दर्ज करें',
+    trackCta: 'शिकायत ट्रैक करें',
+    quickServices: 'त्वरित सेवाएं',
+    aboutText: 'नांदेड़ जिले के लिए मराठी, हिंदी और अंग्रेजी में शिकायत दर्ज करने, ट्रैकिंग और गोपनीयता सुरक्षा वाला नागरिक पोर्टल।',
+  },
+};
+
 export default function LandingPageUx4g({
   categories = [],
   onLodgeComplaint,
@@ -57,6 +111,7 @@ export default function LandingPageUx4g({
   onOfficerLogin,
 }) {
   const { lang, setLang, fontScale, setFontScale, highContrast, toggleHighContrast } = useUi();
+  const c = LANDING_COPY[lang] || LANDING_COPY.en;
   const [page, setPage] = useState('home'); // 'home' | 'types' | 'type-detail' | 'contact' | 'sitemap'
   const [selectedType, setSelectedType] = useState(null);
   const [typeSearch, setTypeSearch] = useState('');
@@ -124,7 +179,7 @@ export default function LandingPageUx4g({
               Skip to main content
             </a>
             <span className="truncate opacity-95">
-              Nanded District Grievance Portal
+              {c.portalName}
             </span>
             <button
               type="button"
@@ -132,7 +187,7 @@ export default function LandingPageUx4g({
               onClick={() => setShowAboutBar((v) => !v)}
               className="inline-flex items-center gap-1 font-bold hover:underline cursor-pointer text-white"
             >
-              <span>About this portal</span>
+              <span>{c.aboutPortal}</span>
               <ChevronDown size={13} aria-hidden="true" />
             </button>
           </div>
@@ -162,7 +217,7 @@ export default function LandingPageUx4g({
               onClick={() => setPage('types')}
               className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold cursor-pointer text-white hover:underline"
             >
-              <span>Departments</span>
+              <span>{c.departments}</span>
             </button>
 
             <button
@@ -171,14 +226,14 @@ export default function LandingPageUx4g({
               className="inline-flex items-center gap-1 text-xs font-semibold cursor-pointer text-white hover:underline"
             >
               <Search size={13} aria-hidden="true" />
-              <span>Search</span>
+              <span>{c.search}</span>
             </button>
           </div>
         </div>
 
         {showAboutBar && (
           <div className="mt-2 py-2.5 px-4 border-t border-white/20 text-xs max-w-[1280px] mx-auto text-white/95">
-            Official-style civic grievance intake portal for Nanded District supporting Marathi, Hindi, and English with tracking, routing, and privacy masking.
+            {c.aboutText}
           </div>
         )}
       </div>
@@ -188,10 +243,10 @@ export default function LandingPageUx4g({
         <div className="max-w-[1280px] mx-auto px-4 sm:px-8 py-4 flex flex-col md:flex-row items-center justify-between gap-4">
           <nav aria-label="Left navigation" className="flex items-center gap-8 text-sm font-semibold text-[#1A1A1A]">
             <button type="button" onClick={() => setPage('types')} className="cursor-pointer hover:text-[#05333A] hover:underline">
-              Complaint Types A-Z
+              {c.typesAZ}
             </button>
             <button type="button" onClick={() => { setPage('home'); setTimeout(() => document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' }), 50); }} className="cursor-pointer hover:text-[#05333A] hover:underline">
-              How-To Guides
+              {c.howToGuides}
             </button>
           </nav>
 
@@ -207,22 +262,22 @@ export default function LandingPageUx4g({
             >
               SamadhanAI
             </span>
-            <span className="text-[11px] uppercase tracking-widest text-slate-500">Nanded District</span>
+            <span className="text-[11px] uppercase tracking-widest text-slate-500">{c.district}</span>
           </button>
 
           <nav aria-label="Right navigation" className="flex flex-wrap items-center justify-center gap-6 text-sm font-semibold text-[#1A1A1A]">
             <button type="button" onClick={() => setPage('types')} className="cursor-pointer hover:text-[#05333A] hover:underline">
-              Departments
+              {c.departments}
             </button>
             <button type="button" onClick={() => setPage('contact')} className="cursor-pointer hover:text-[#05333A] hover:underline">
-              Contact Us
+              {c.contactUs}
             </button>
             <button
               type="button"
               onClick={onOfficerLogin}
               className="px-4 py-1.5 rounded-sm border border-[#05333A] text-[#05333A] hover:bg-[#05333A] hover:text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition"
             >
-              Sign in
+              {c.signIn}
             </button>
           </nav>
         </div>
@@ -252,10 +307,10 @@ export default function LandingPageUx4g({
                     className="text-4xl sm:text-5xl font-bold leading-tight text-[#0B1F22]"
                     style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
                   >
-                    Welcome to SamadhanAI
+                    {c.heroTitle}
                   </h1>
                   <p className="mt-4 text-base sm:text-lg leading-relaxed text-slate-600 max-w-md">
-                    Your starting place to report civic issues in Marathi, Hindi, or English for Nanded District and track every update.
+                    {c.heroSub}
                   </p>
                   <div className="mt-7 flex flex-wrap items-center gap-5">
                     <button
@@ -263,7 +318,7 @@ export default function LandingPageUx4g({
                       onClick={() => onLodgeComplaint('')}
                       className="inline-flex items-center gap-3 px-6 py-3 rounded-sm border border-[#05333A]/60 text-[#05333A] hover:bg-[#05333A] hover:text-white font-semibold text-xs uppercase tracking-[0.12em] cursor-pointer transition min-h-[48px]"
                     >
-                      <span>Lodge a Complaint</span>
+                      <span>{c.lodgeCta}</span>
                       <ArrowRight size={16} aria-hidden="true" />
                     </button>
                     <button
@@ -271,7 +326,7 @@ export default function LandingPageUx4g({
                       onClick={onTrackComplaint}
                       className="text-sm font-semibold underline cursor-pointer text-[#05333A] hover:text-[#0A3A40]"
                     >
-                      Track a Complaint
+                      {c.trackCta}
                     </button>
                   </div>
                 </div>
@@ -281,7 +336,7 @@ export default function LandingPageUx4g({
             {/* Quick Services (6 cards) */}
             <section className="max-w-[1200px] mx-auto px-4 sm:px-8 pt-10 pb-2">
               <h2 className="text-2xl font-bold mb-4 text-[#05333A]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
-                Quick Services
+                {c.quickServices}
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {QUICK_SERVICES.map((qs) => (

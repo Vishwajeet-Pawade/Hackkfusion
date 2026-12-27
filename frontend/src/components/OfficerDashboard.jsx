@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  ShieldAlert, AlertTriangle, Users, RefreshCw, CheckCircle2, Eye,
+  ShieldAlert, AlertTriangle, Users, User, RefreshCw, CheckCircle2, Eye,
   X, ChevronRight, ChevronDown, Layers, Lock, Sparkles,
   MessageSquare, MapPin, Calendar, ArrowLeft, Filter,
   Camera, Clock, Building2, Search, ShieldCheck, Zap, Trophy,
@@ -22,12 +22,23 @@ import {
   fetchLiveGrievances, fetchGrievanceById, confirmIncidentGroup,
   assignGrievance, updateGrievanceStatus, fetchAuditLogs,
   fetchClusterReport, fetchClusterMembers, downloadWeeklyReport,
+  downloadAllDepartmentsWeeklyReport, addTimelineMilestone,
   releaseFlaggedGrievance, fetchNotifications
 } from '../api';
+import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import { useUi } from '../context/UiContext';
 
 // Re-export ComplaintDetailsView as TicketReportCard so AdminDashboard stays compatible.
 export const TicketReportCard = ComplaintDetailsView;
+
+function isAtRiskTicket(ticket) {
+  return Boolean(
+    ticket?.sla_breach_risk ||
+    ticket?.is_overdue ||
+    ticket?.sla_alert_tier === 'RED' ||
+    ticket?.sla_alert_tier === 'ORANGE'
+  );
+}
 
 // ── Ticket Card (Clean Administrative Record Card for Mobile & Card Mode) ─────
 function TicketCard({
@@ -712,6 +723,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const [categoryFilter, setCategoryFilter] = useState('');
   const [locationFilter, setLocationFilter] = useState('');
   const [timeFilter, setTimeFilter] = useState('ALL');
+  const [atRiskOnly, setAtRiskOnly] = useState(false);
   const [sortBy, setSortBy] = useState('sla_first');
   const [desktopViewMode, setDesktopViewMode] = useState('table'); // table | cards
   const [viewTab, setViewTab] = useState('overview'); // overview | all | similar | map | actions | performance | backtest | reports
@@ -740,13 +752,18 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const [reassignSubmitting, setReassignSubmitting] = useState(false);
   const [resolveModal, setResolveModal] = useState(null);
   const [resolutionText, setResolutionText] = useState('');
-  const [resolvePhotoName, setResolvePhotoName] = useState('');
-  const [resolveSubmitting, setResolveSubmitting] = useState(false);
+  const [resolveSaving, setResolveSaving] = useState(false);
+  const [resolveError, setResolveError] = useState('');
+  const [resolveFeedback, setResolveFeedback] = useState('');
+  const [afterFixPhoto, setAfterFixPhoto] = useState('');
+  const [afterFixPhotoName, setAfterFixPhotoName] = useState('');
+  const [afterFixPhotoError, setAfterFixPhotoError] = useState('');
   const [downloadingReport, setDownloadingReport] = useState(false);
   const [selectedLocationTicket, setSelectedLocationTicket] = useState(null);
   const [showOfficerDossier, setShowOfficerDossier] = useState(false);
   const [officerNotifs, setOfficerNotifs] = useState([]);
   const [showNotifPopover, setShowNotifPopover] = useState(false);
+  const isSupervisor = currentUser?.role === 'supervisor';
 
   const loadOfficerNotifications = async () => {
     try {
@@ -775,12 +792,22 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
     activeDetailIdRef.current = gid;
     setDetailTargetId(gid);
     setDetailError(null);
-    setDetailLoading(true);
-    if (typeof ticketOrId === 'object' && ticketOrId !== null) {
-      setSelectedTicketDetail(ticketOrId);
-    } else {
-      setSelectedTicketDetail(null);
+    const localTicket = (typeof ticketOrId === 'object' && ticketOrId !== null)
+      ? ticketOrId
+      : (Array.isArray(tickets) ? tickets.find(t => t?.grievance_id === gid) || null : null);
+    setSelectedTicketDetail(localTicket);
+
+    // Backend GET /api/grievances/{id} excludes role 'supervisor' (returns 403);
+    // use the ticket loaded from GET /api/grievances instead.
+    if (isSupervisor) {
+      setDetailLoading(false);
+      if (!localTicket) {
+        setDetailError(`Ticket ${gid} is not loaded in the current queue.`);
+      }
+      return;
     }
+
+    setDetailLoading(true);
     try {
       const fresh = await fetchGrievanceById(gid);
       if (activeDetailIdRef.current === gid) {
@@ -808,7 +835,11 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const handleDownloadReport = async () => {
     setDownloadingReport(true);
     try {
-      await downloadWeeklyReport('Nanded District');
+      if (isSupervisor) {
+        await downloadAllDepartmentsWeeklyReport('Nanded District');
+      } else {
+        await downloadWeeklyReport('Nanded District');
+      }
       notify({ type: 'success', message: 'Weekly PDF report generated and downloaded.' });
     } catch (err) {
       notify({ type: 'error', message: 'Failed to generate PDF report: ' + (err.message || 'Please check backend is running.') });
@@ -827,7 +858,9 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       if (locationFilter) params.location = locationFilter;
       const [data, clusterRes] = await Promise.all([
         fetchLiveGrievances(params),
-        fetchClusterReport(2).catch(() => ({ clusters: [] })),
+        isSupervisor
+          ? Promise.resolve({ clusters: [] })
+          : fetchClusterReport(2).catch(() => ({ clusters: [] })),
       ]);
       loadOfficerNotifications();
       const list = Array.isArray(data) ? data : [];
@@ -920,30 +953,95 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
     }
   };
 
-  const handleResolveSubmit = async () => {
-    if (!resolveModal || !resolutionText.trim() || resolveSubmitting) return;
-    setResolveSubmitting(true);
+  const clearAfterFixPhoto = () => {
+    setAfterFixPhoto('');
+    setAfterFixPhotoName('');
+    setAfterFixPhotoError('');
+  };
+
+  const handleAfterFixPhotoChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAfterFixPhotoError('');
     try {
-      const finalResolutionText = resolvePhotoName
-        ? `${resolutionText.trim()} [Verification photo attached: ${resolvePhotoName}]`
-        : resolutionText.trim();
-      const updated = await updateGrievanceStatus(resolveModal.grievance_id, {
+      const dataUrl = await readAfterFixPhoto(file);
+      setAfterFixPhoto(dataUrl);
+      setAfterFixPhotoName(file.name);
+    } catch (err) {
+      setAfterFixPhoto('');
+      setAfterFixPhotoName('');
+      setAfterFixPhotoError(err?.message || 'Invalid image file.');
+    }
+  };
+
+  const handleResolveSubmit = async () => {
+    if (!resolveModal || resolveSaving) return;
+    if (!resolutionText.trim()) {
+      setResolveError('Please enter a resolution note before confirming.');
+      return;
+    }
+    setResolveSaving(true);
+    setResolveError('');
+    setResolveFeedback('');
+    try {
+      const noteText = resolutionText.trim();
+      const targetId = resolveModal.grievance_id;
+      const finalResolutionText = afterFixPhotoName
+        ? `${noteText} [Verification photo attached: ${afterFixPhotoName}]`
+        : noteText;
+      const updated = await updateGrievanceStatus(targetId, {
         status: 'Resolved',
         actor: 'HUMAN_OFFICER',
-        resolution_text: finalResolutionText
+        resolution_text: finalResolutionText,
       });
-      if (selectedTicketDetail && selectedTicketDetail.grievance_id === resolveModal.grievance_id) {
+      let photoLogged = false;
+      let photoErrMsg = '';
+      if (afterFixPhoto) {
+        try {
+          await addTimelineMilestone(targetId, {
+            new_status: 'Proposed Resolved',
+            stage_name: 'After-Fix Photo (Proposed Resolved)',
+            description: noteText || 'After-fix photo attached for proposed resolution.',
+            supporting_photo_url: afterFixPhoto,
+            updated_by: currentUser?.name || 'Duty Officer',
+            updated_by_role: (currentUser?.role || 'officer').toUpperCase(),
+            is_public: true,
+          });
+          photoLogged = true;
+        } catch (photoErr) {
+          photoErrMsg = photoErr?.message || 'Unknown error';
+        }
+      }
+      if (selectedTicketDetail && selectedTicketDetail.grievance_id === targetId) {
         setSelectedTicketDetail(updated);
       }
-      notify({ type: 'success', message: `Resolution proposed for ${resolveModal.grievance_id}. Citizen notified to confirm.` });
       setResolveModal(null);
       setResolutionText('');
-      setResolvePhotoName('');
+      clearAfterFixPhoto();
+      if (photoErrMsg) {
+        setResolveFeedback(`Status updated for ${targetId} (${updated.status}), but after-fix photo failed: ${photoErrMsg}`);
+        notify({ type: 'warning', message: `Status updated for ${targetId}, but after-fix photo upload failed.` });
+      } else {
+        setResolveFeedback(
+          photoLogged
+            ? `Status updated for ${targetId} (${updated.status}) and after-fix photo saved.`
+            : `Resolution proposed for ${targetId} (${updated.status}). Citizen notified to confirm.`
+        );
+        notify({
+          type: 'success',
+          message: photoLogged
+            ? `Resolution proposed for ${targetId} with after-fix photo.`
+            : `Resolution proposed for ${targetId}. Citizen notified to confirm.`,
+        });
+      }
       loadTickets();
     } catch (err) {
-      notify({ type: 'error', message: err.message || 'Failed to resolve.' });
+      const msg = err?.message || 'Failed to update status.';
+      setResolveError(msg);
+      notify({ type: 'error', message: msg });
     } finally {
-      setResolveSubmitting(false);
+      setResolveSaving(false);
     }
   };
 
@@ -1071,6 +1169,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
     const matches = safeTickets.filter((item) => {
       if (!item) return false;
+      if (atRiskOnly && !isAtRiskTicket(item)) return false;
       if (priorityFilter && (item.priority || '').toUpperCase() !== priorityFilter) return false;
       if (categoryFilter && item.category !== categoryFilter) return false;
 
@@ -1143,7 +1242,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       if (pa !== pb) return pa - pb;
       return String(b.submission_date || '').localeCompare(String(a.submission_date || ''));
     });
-  }, [safeTickets, searchQuery, priorityFilter, categoryFilter, queueTab, timeFilter, sortBy]);
+  }, [safeTickets, searchQuery, priorityFilter, categoryFilter, queueTab, timeFilter, sortBy, atRiskOnly]);
 
   const availableLocations = useMemo(() => {
     const fromTickets = safeTickets.flatMap((item) => [item?.district, item?.broad_location_taluka]).filter(Boolean);
@@ -1198,7 +1297,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
   const total = safeTickets.length;
   const humanReview = safeTickets.filter((item) => item?.policy_gate_status === 'HUMAN_REVIEW_REQUIRED').length;
-  const breachRisk = safeTickets.filter((item) => item?.sla_breach_risk || item?.is_overdue || item?.sla_alert_tier === 'RED' || item?.sla_alert_tier === 'ORANGE').length;
+  const breachRisk = safeTickets.filter(isAtRiskTicket).length;
   const resolvedCount = safeTickets.filter((item) => String(item?.status || '').toLowerCase().includes('resolved')).length;
   const pendingGroupsCount = new Set(safeTickets.map((item) => item?.incident_group_id).filter(Boolean)).size;
 
@@ -1234,21 +1333,26 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
     { id: 'performance', label: t('performanceTab'),       icon: Trophy },
     { id: 'backtest',    label: t('backtestTab'),          icon: Sparkles },
     { id: 'reports',     label: t('reportsAuditTab'),      icon: FileBarChart2 },
-  ];
+  ].filter(item => !isSupervisor || (item.id !== 'similar' && item.id !== 'backtest'));
 
   const pageMeta = {
-    overview:    { title: t('dashboardTab'), sub: 'Situational awareness, urgent triage, and active incident monitoring' },
-    all:         { title: t('allComplaintsTab'), sub: 'Filter, inspect, assign, and resolve department grievances' },
+    overview:    { title: isSupervisor ? 'Supervisor Dashboard' : t('dashboardTab'), sub: 'Situational awareness, urgent triage, and active incident monitoring' },
+    all:         { title: t('allComplaintsTab'), sub: isSupervisor ? 'Filter, inspect, and resolve grievances across all departments' : 'Filter, inspect, assign, and resolve department grievances' },
     similar:     { title: t('incidentClustersTab'), sub: 'Multilingual duplicate clusters linked without erasing citizen records' },
     map:         { title: t('hotspotMapTab'), sub: 'Geospatial distribution and high-density complaint zones across Nanded District' },
     actions:     { title: t('actionCenterTab'), sub: 'Departmental webhook dispatches, notifications, and SLA escalation' },
-    performance: { title: t('performanceTab'), sub: 'Departmental SLA rankings and Taluka × Category bottleneck matrix' },
+    performance: { title: t('performanceTab'), sub: isSupervisor ? 'Departmental SLA rankings across Nanded District' : 'Departmental SLA rankings and Taluka × Category bottleneck matrix' },
     backtest:    { title: t('backtestTab'), sub: 'Zero-leakage Day-0 historical validation and risk-tier discrimination' },
     reports:     { title: t('reportsAuditTab'), sub: 'Weekly AI PDF reports and verifiable governance audit trail' },
   };
 
   const activeMeta = (selectedTicketDetail || detailTargetId || detailError || detailLoading)
-    ? { title: `Case Dossier · ${selectedTicketDetail?.grievance_id || detailTargetId || ''}`, sub: 'Complaint record, citizen privacy protections, AI evidence & lifecycle history' }
+    ? {
+        title: `Case Dossier · ${selectedTicketDetail?.grievance_id || detailTargetId || ''}`,
+        sub: isSupervisor
+          ? 'Complaint record, SLA assessment & citizen information request status'
+          : 'Complaint record, citizen privacy protections, AI evidence & lifecycle history',
+      }
     : (pageMeta[viewTab] || pageMeta.overview);
 
   const switchTab = (tabId) => {
@@ -1268,7 +1372,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
           </div>
           <div className="min-w-0">
             <div className="font-bold text-sm text-white truncate">{t('civicOperations')}</div>
-            <div className="text-xs text-slate-300 truncate">{t('officerConsoleSub')}</div>
+            <div className="text-xs text-slate-300 truncate">{isSupervisor ? 'Nanded Supervisor Console' : t('officerConsoleSub')}</div>
           </div>
         </div>
 
@@ -1305,26 +1409,40 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
           })}
         </nav>
 
-        {/* Officer Session Footer */}
+        {/* Session Footer */}
         <div className="p-3 border-t border-slate-200 space-y-2 bg-slate-50">
-          <button
-            type="button"
-            onClick={() => setShowOfficerDossier(true)}
-            className="w-full text-left p-3 rounded-md bg-white border border-slate-200 hover:border-blue-400 transition cursor-pointer"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-950 truncate">{currentUser?.name || 'Duty Officer'}</span>
-              <span className="px-1.5 py-0.5 text-[11px] font-mono font-bold bg-slate-900 text-white rounded">
-                {currentUser?.department_id || 'ALL'}
-              </span>
+          {isSupervisor ? (
+            <div className="w-full text-left p-3 rounded-md bg-white border border-slate-200">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-950 truncate">{currentUser?.name || 'Supervisor'}</span>
+                <span className="px-1.5 py-0.5 text-[11px] font-mono font-bold bg-indigo-700 text-white rounded">
+                  ALL
+                </span>
+              </div>
+              <div className="text-xs text-slate-700 truncate mt-0.5">
+                All Departments · Supervisor
+              </div>
             </div>
-            <div className="text-xs text-slate-700 truncate mt-0.5">
-              {officerDeptName || 'All Departments'}
-            </div>
-            <div className="text-xs font-semibold text-blue-800 mt-1.5 flex items-center gap-1">
-              <ShieldCheck size={13} /> {t('viewAccountDossier')}
-            </div>
-          </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowOfficerDossier(true)}
+              className="w-full text-left p-3 rounded-md bg-white border border-slate-200 hover:border-blue-400 transition cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-950 truncate">{currentUser?.name || 'Duty Officer'}</span>
+                <span className="px-1.5 py-0.5 text-[11px] font-mono font-bold bg-slate-900 text-white rounded">
+                  {currentUser?.department_id || 'ALL'}
+                </span>
+              </div>
+              <div className="text-xs text-slate-700 truncate mt-0.5">
+                {officerDeptName || 'All Departments'}
+              </div>
+              <div className="text-xs font-semibold text-blue-800 mt-1.5 flex items-center gap-1">
+                <ShieldCheck size={13} /> {t('viewAccountDossier')}
+              </div>
+            </button>
+          )}
 
           {onLogout && (
             <button
@@ -1410,13 +1528,15 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 {theme === 'dark' ? <Sun size={14} className="text-amber-400" /> : <Moon size={14} className="text-slate-700" />}
                 <span>{theme === 'dark' ? t('lightMode') : t('darkMode')}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => { setMobileNavOpen(false); setShowOfficerDossier(true); }}
-                className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold bg-slate-100 border border-slate-200 rounded-md text-slate-900 text-left cursor-pointer"
-              >
-                {t('viewAccountDossier')}
-              </button>
+              {!isSupervisor && (
+                <button
+                  type="button"
+                  onClick={() => { setMobileNavOpen(false); setShowOfficerDossier(true); }}
+                  className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold bg-slate-100 border border-slate-200 rounded-md text-slate-900 text-left cursor-pointer"
+                >
+                  {t('viewAccountDossier')}
+                </button>
+              )}
               {onLogout && (
                 <button
                   type="button"
@@ -1445,6 +1565,17 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               >
                 <Menu size={18} />
               </button>
+              {viewTab !== 'overview' && !(selectedTicketDetail || detailTargetId || detailError || detailLoading) && (
+                <button
+                  type="button"
+                  onClick={() => switchTab('overview')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition cursor-pointer flex-shrink-0"
+                  title="Back to Dashboard"
+                >
+                  <ArrowLeft size={14} />
+                  <span className="hidden sm:inline">Back</span>
+                </button>
+              )}
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h1 className="text-base sm:text-lg font-bold text-slate-950 truncate">{activeMeta.title}</h1>
@@ -1574,6 +1705,17 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 <span className="hidden md:inline">{t('refresh')}</span>
               </button>
 
+              {!isSupervisor && (
+                <button
+                  type="button"
+                  onClick={() => setShowOfficerDossier(true)}
+                  aria-label="Account dossier"
+                  className="lg:hidden min-h-[44px] min-w-[44px] inline-flex items-center justify-center px-2.5 py-2 bg-slate-100 text-slate-800 border border-slate-300 rounded-md text-xs font-semibold cursor-pointer"
+                >
+                  <User size={14} />
+                </button>
+              )}
+
               {onLogout && (
                 <button
                   type="button"
@@ -1590,6 +1732,22 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
         {/* Main Workspace Body */}
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1400px] w-full mx-auto">
+          {resolveFeedback && (
+            <div className="mb-4 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-3">
+              <span className="flex items-center gap-2">
+                <CheckCircle2 size={15} className="text-emerald-700 flex-shrink-0" />
+                <span>{resolveFeedback}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setResolveFeedback('')}
+                className="p-1 rounded hover:bg-emerald-100 text-emerald-800 cursor-pointer"
+                aria-label="Dismiss message"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
           {(selectedTicketDetail || detailTargetId || detailError || detailLoading) ? (
             <ComplaintDetailsView
               ticket={selectedTicketDetail}
@@ -1601,23 +1759,25 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               onBack={() => { closeTicketDetail(); loadTickets(); }}
               onViewLocation={setSelectedLocationTicket}
               onResolve={setResolveModal}
-              onReassign={setReassignModal}
+              onReassign={isSupervisor ? undefined : setReassignModal}
               onAudit={(gid) => { setAuditGrievanceId(gid); loadAuditLogs(gid); setShowAuditDrawer(true); }}
-              onConfirmGroup={handleConfirmGroup}
+              onConfirmGroup={isSupervisor ? undefined : handleConfirmGroup}
               onStatusChange={handleQuickStatusChange}
-              onReleaseSpam={handleReleaseSpam}
-              onRejectSpam={handleRejectSpam}
+              onReleaseSpam={isSupervisor ? undefined : handleReleaseSpam}
+              onRejectSpam={isSupervisor ? undefined : handleRejectSpam}
               onAddNote={() => loadTickets()}
               onInspectCluster={(gid) => {
+                if (isSupervisor) return;
                 const found = clustersPreview.find((c) => c.incident_group_id === gid);
                 closeTicketDetail();
                 setSelectedClusterInit(found || { incident_group_id: gid });
                 setViewTab('similar');
               }}
+              isSupervisor={isSupervisor}
             />
           ) : viewTab === 'overview' ? (
             <div className="space-y-6">
-              {/* Officer Jurisdiction Bar */}
+              {/* Officer / Supervisor Jurisdiction Bar */}
               <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-md bg-slate-900 text-white flex items-center justify-center flex-shrink-0">
@@ -1625,21 +1785,23 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   </div>
                   <div>
                     <div className="text-xs font-semibold text-slate-600">
-                      Duty Officer · <span className="font-mono text-slate-900">@{currentUser?.username || 'officer'}</span>
+                      {isSupervisor ? 'Active Supervisor' : 'Duty Officer'} · <span className="font-mono text-slate-900">@{currentUser?.username || (isSupervisor ? 'supervisor' : 'officer')}</span>
                     </div>
                     <div className="text-sm font-bold text-slate-950">
-                      {currentUser?.name || 'Duty Officer'} — {officerDeptName ? `${officerDeptName} (${currentUser.department_id})` : 'All Departments'}
+                      {currentUser?.name || (isSupervisor ? 'Supervisor' : 'Duty Officer')} — {isSupervisor ? 'All Departments' : (officerDeptName ? `${officerDeptName} (${currentUser.department_id})` : 'All Departments')}
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setShowOfficerDossier(true)}
-                    className="min-h-[44px] px-3.5 py-2 text-xs font-semibold bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 rounded-md cursor-pointer"
-                  >
-                    Account Dossier
-                  </button>
+                  {!isSupervisor && (
+                    <button
+                      type="button"
+                      onClick={() => setShowOfficerDossier(true)}
+                      className="min-h-[44px] px-3.5 py-2 text-xs font-semibold bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 rounded-md cursor-pointer"
+                    >
+                      Account Dossier
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => switchTab('all')}
@@ -1654,7 +1816,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <button
                   type="button"
-                  onClick={() => { setQueueTab('all'); setPolicyFilter(''); setStatusFilter(''); setPriorityFilter(''); switchTab('all'); }}
+                  onClick={() => { setQueueTab('all'); setPolicyFilter(''); setStatusFilter(''); setPriorityFilter(''); setAtRiskOnly(false); switchTab('all'); }}
                   className="min-h-[44px] bg-white rounded-lg border border-slate-200 hover:border-blue-400 p-4 text-left transition cursor-pointer shadow-2xs"
                 >
                   <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
@@ -1667,7 +1829,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
                 <button
                   type="button"
-                  onClick={() => { setQueueTab('needs_action'); setPolicyFilter(''); switchTab('all'); }}
+                  onClick={() => { setQueueTab('needs_action'); setPolicyFilter(''); setAtRiskOnly(false); switchTab('all'); }}
                   className="min-h-[44px] bg-white rounded-lg border border-slate-200 hover:border-amber-400 p-4 text-left transition cursor-pointer shadow-2xs"
                 >
                   <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
@@ -1680,7 +1842,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
                 <button
                   type="button"
-                  onClick={() => { setQueueTab('due_soon'); setPolicyFilter(''); switchTab('all'); }}
+                  onClick={() => { setQueueTab('due_soon'); setSearchQuery(''); setLocationFilter(''); setStatusFilter(''); setPolicyFilter(''); setPriorityFilter(''); setTimeFilter('ALL'); setAtRiskOnly(true); switchTab('all'); }}
                   className="min-h-[44px] bg-white rounded-lg border border-slate-200 hover:border-rose-400 p-4 text-left transition cursor-pointer shadow-2xs"
                 >
                   <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
@@ -1693,15 +1855,20 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
                 <button
                   type="button"
-                  onClick={() => switchTab('similar')}
-                  className="min-h-[44px] bg-white rounded-lg border border-slate-200 hover:border-blue-400 p-4 text-left transition cursor-pointer shadow-2xs"
+                  onClick={() => !isSupervisor && switchTab('similar')}
+                  disabled={isSupervisor}
+                  className={`min-h-[44px] bg-white rounded-lg border border-slate-200 p-4 text-left transition shadow-2xs ${
+                    isSupervisor ? 'opacity-70 cursor-default' : 'hover:border-blue-400 cursor-pointer'
+                  }`}
                 >
                   <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
                     <span>{t('incidentClustersTab')}</span>
                     <Layers size={15} className="text-blue-700" />
                   </div>
                   <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{pendingGroupsCount}</div>
-                  <div className="text-xs text-slate-700 mt-1">Grouped civic reports</div>
+                  <div className="text-xs text-slate-700 mt-1">
+                    {isSupervisor ? 'Cluster drill-down is officer/admin only' : 'Grouped civic reports'}
+                  </div>
                 </button>
               </div>
 
@@ -1784,46 +1951,48 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
 
                 {/* Right Col */}
                 <div className="space-y-5">
-                  <SectionPanel
-                    title="Active Incident Clusters"
-                    icon={Layers}
-                    headerRight={
-                      <button
-                        type="button"
-                        onClick={() => switchTab('similar')}
-                        className="text-xs font-bold text-blue-800 hover:text-blue-950 cursor-pointer"
-                      >
-                        See all →
-                      </button>
-                    }
-                  >
-                    {clustersPreview.length === 0 ? (
-                      <p className="text-xs text-slate-600 py-4 text-center">No multi-report clusters active right now.</p>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {clustersPreview.slice(0, 4).map((c) => (
-                          <button
-                            key={c.incident_group_id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedClusterInit(c);
-                              setViewTab('similar');
-                            }}
-                            className="w-full text-left p-3 rounded-md border border-slate-200 hover:border-blue-400 hover:bg-slate-50 transition cursor-pointer"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-xs font-bold text-blue-900">{c.incident_group_id}</span>
-                              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200 text-[11px] font-bold officer-tabular">
-                                {c.complaint_count || c.count} reports
-                              </span>
-                            </div>
-                            <div className="text-xs font-bold text-slate-900 mt-1 truncate">{c.category}</div>
-                            <div className="text-xs text-slate-600 truncate">{c.locality || c.taluka}</div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </SectionPanel>
+                  {!isSupervisor && (
+                    <SectionPanel
+                      title="Active Incident Clusters"
+                      icon={Layers}
+                      headerRight={
+                        <button
+                          type="button"
+                          onClick={() => switchTab('similar')}
+                          className="text-xs font-bold text-blue-800 hover:text-blue-950 cursor-pointer"
+                        >
+                          See all →
+                        </button>
+                      }
+                    >
+                      {clustersPreview.length === 0 ? (
+                        <p className="text-xs text-slate-600 py-4 text-center">No multi-report clusters active right now.</p>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {clustersPreview.slice(0, 4).map((c) => (
+                            <button
+                              key={c.incident_group_id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedClusterInit(c);
+                                setViewTab('similar');
+                              }}
+                              className="w-full text-left p-3 rounded-md border border-slate-200 hover:border-blue-400 hover:bg-slate-50 transition cursor-pointer"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-xs font-bold text-blue-900">{c.incident_group_id}</span>
+                                <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200 text-[11px] font-bold officer-tabular">
+                                  {c.complaint_count || c.count} reports
+                                </span>
+                              </div>
+                              <div className="text-xs font-bold text-slate-900 mt-1 truncate">{c.category}</div>
+                              <div className="text-xs text-slate-600 truncate">{c.locality || c.taluka}</div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </SectionPanel>
+                  )}
 
                   <SectionPanel title="Quick Operations Modules">
                     <div className="grid grid-cols-2 gap-2">
@@ -1860,15 +2029,15 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 </div>
               </div>
             </div>
-          ) : viewTab === 'backtest' ? (
+          ) : viewTab === 'backtest' && !isSupervisor ? (
             <SLABacktestProof />
           ) : viewTab === 'performance' ? (
-            <PerformanceTracker />
+            <PerformanceTracker showBottlenecks={!isSupervisor} />
           ) : viewTab === 'map' ? (
             <HotspotMap onViewDetails={openTicketDetail} />
           ) : viewTab === 'actions' ? (
             <ActionCenter />
-          ) : viewTab === 'similar' ? (
+          ) : viewTab === 'similar' && !isSupervisor ? (
             <ClusterPanel
               departments={departments}
               initialCluster={selectedClusterInit}
@@ -2140,7 +2309,44 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     </select>
                   </div>
 
-                  {(searchQuery || locationFilter || statusFilter || policyFilter || priorityFilter || categoryFilter || timeFilter !== 'ALL' || queueTab !== 'all') && (
+                  {/* Policy Gate Filter */}
+                  <div className="min-h-[44px] flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-md px-2.5 py-1.5">
+                    <ShieldAlert size={13} className="text-amber-600 flex-shrink-0" />
+                    <select
+                      aria-label="Filter by routing gate"
+                      value={policyFilter}
+                      onChange={(e) => setPolicyFilter(e.target.value)}
+                      className="text-xs font-semibold bg-transparent outline-none pr-1 text-slate-900 cursor-pointer"
+                    >
+                      <option value="">All Routing Gates</option>
+                      <option value="HUMAN_REVIEW_REQUIRED">Officer Review Required</option>
+                      <option value="AUTO_ROUTED">Auto Routed</option>
+                      <option value="AUTO_RESOLVED">Auto Resolved</option>
+                    </select>
+                  </div>
+
+                  {/* At-Risk Only Toggle */}
+                  <button
+                    type="button"
+                    aria-pressed={atRiskOnly}
+                    onClick={() => setAtRiskOnly((prev) => !prev)}
+                    className={`min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-semibold transition cursor-pointer ${
+                      atRiskOnly
+                        ? 'bg-rose-700 text-white border-rose-700 hover:bg-rose-800'
+                        : 'bg-rose-50/70 text-rose-900 border-rose-200 hover:bg-rose-100'
+                    }`}
+                    title="Show only tickets that are overdue, SLA breach risk, RED, or ORANGE"
+                  >
+                    <AlertTriangle size={13} className={atRiskOnly ? 'text-white' : 'text-rose-700'} />
+                    <span>At-risk only</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[11px] font-bold officer-tabular ${
+                      atRiskOnly ? 'bg-rose-800 text-white' : 'bg-white text-rose-800 border border-rose-200'
+                    }`}>
+                      {breachRisk}
+                    </span>
+                  </button>
+
+                  {(searchQuery || locationFilter || statusFilter || policyFilter || priorityFilter || categoryFilter || timeFilter !== 'ALL' || queueTab !== 'all' || atRiskOnly) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2152,6 +2358,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                         setPriorityFilter('');
                         setCategoryFilter('');
                         setTimeFilter('ALL');
+                        setAtRiskOnly(false);
                       }}
                       className="min-h-[44px] px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-100 text-slate-900 rounded-md text-xs font-semibold cursor-pointer"
                     >
@@ -2180,6 +2387,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     setPriorityFilter('');
                     setCategoryFilter('');
                     setTimeFilter('ALL');
+                    setAtRiskOnly(false);
                   }}
                 />
               ) : (
@@ -2275,9 +2483,9 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                         key={item.grievance_id}
                         ticket={item}
                         departments={departments}
-                        onConfirmGroup={handleConfirmGroup}
+                        onConfirmGroup={isSupervisor ? undefined : handleConfirmGroup}
                         onAudit={(gid) => { setAuditGrievanceId(gid); loadAuditLogs(gid); setShowAuditDrawer(true); }}
-                        onReassign={setReassignModal}
+                        onReassign={isSupervisor ? undefined : setReassignModal}
                         onResolve={setResolveModal}
                         onViewPhoto={setPhotoModalUrl}
                         onSelectTicket={openTicketDetail}
@@ -2394,7 +2602,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       {/* ── Resolve Modal ── */}
       <EnterpriseModal
         isOpen={Boolean(resolveModal)}
-        onClose={() => { setResolveModal(null); setResolvePhotoName(''); }}
+        onClose={() => { if (!resolveSaving) { setResolveModal(null); setResolveError(''); clearAfterFixPhoto(); } }}
         title="Mark as Resolved / Propose Redressal"
         subtitle={resolveModal ? `Case ID: ${resolveModal.grievance_id}` : ''}
         maxWidth="max-w-md"
@@ -2402,18 +2610,19 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
           <>
             <button
               type="button"
-              onClick={() => { setResolveModal(null); setResolvePhotoName(''); }}
-              className="min-h-[44px] px-4 py-2 text-xs font-semibold border border-slate-300 bg-white text-slate-900 rounded-md hover:bg-slate-100 cursor-pointer"
+              disabled={resolveSaving}
+              onClick={() => { setResolveModal(null); setResolveError(''); clearAfterFixPhoto(); }}
+              className="min-h-[44px] px-4 py-2 text-xs font-semibold border border-slate-300 bg-white text-slate-900 rounded-md hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="button"
-              disabled={resolveSubmitting || !resolutionText.trim()}
+              disabled={resolveSaving}
               onClick={handleResolveSubmit}
-              className="min-h-[44px] px-4 py-2 text-xs bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-400 text-white rounded-md font-semibold cursor-pointer"
+              className="min-h-[44px] px-4 py-2 text-xs bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-400 disabled:cursor-not-allowed text-white rounded-md font-semibold cursor-pointer"
             >
-              {resolveSubmitting ? 'Saving...' : 'Confirm Resolution'}
+              {resolveSaving ? 'Saving...' : 'Confirm Resolution'}
             </button>
           </>
         }
@@ -2425,38 +2634,63 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               id="resolve-note"
               value={resolutionText}
               onChange={(e) => setResolutionText(e.target.value)}
+              disabled={resolveSaving}
               placeholder="Record official department action taken for redressal..."
               rows={4}
-              className="w-full border border-slate-300 rounded-md p-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:ring-2 focus:ring-emerald-700 resize-none"
+              className="w-full border border-slate-300 rounded-md p-2.5 text-xs sm:text-sm text-slate-900 outline-none focus:ring-2 focus:ring-emerald-700 resize-none disabled:bg-slate-50"
             />
           </div>
-          <div>
-            <label htmlFor="resolve-photo" className="block text-xs font-bold text-slate-800 mb-1">
-              Optional Work-Done Photo Proof (&lt; 6 MB)
-            </label>
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="resolve-photo" className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <Camera size={14} className="text-emerald-700" />
+                <span>After-Fix Photo Proof (optional · max 6 MB)</span>
+              </label>
+              {afterFixPhoto && (
+                <button
+                  type="button"
+                  disabled={resolveSaving}
+                  onClick={clearAfterFixPhoto}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 hover:text-rose-900 disabled:opacity-50 cursor-pointer"
+                >
+                  <X size={12} /> Remove
+                </button>
+              )}
+            </div>
             <input
               id="resolve-photo"
               type="file"
               accept="image/*"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (!file) {
-                  setResolvePhotoName('');
-                  return;
-                }
-                if (file.size > 6 * 1024 * 1024) {
-                  notify({ type: 'error', message: 'Verification photo must be smaller than 6 MB.' });
-                  e.target.value = '';
-                  return;
-                }
-                setResolvePhotoName(file.name);
-              }}
-              className="block w-full text-xs text-slate-700 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-slate-50 file:text-slate-900 hover:file:bg-slate-100 cursor-pointer"
+              disabled={resolveSaving}
+              onChange={handleAfterFixPhotoChange}
+              className="block w-full text-xs text-slate-700 file:mr-3 file:py-2 file:px-3 file:rounded-md file:border file:border-slate-300 file:text-xs file:font-semibold file:bg-white file:text-slate-900 hover:file:bg-slate-100 disabled:opacity-50 cursor-pointer"
             />
-            {resolvePhotoName && (
-              <p className="text-xs text-emerald-800 font-semibold mt-1">Attached: {resolvePhotoName}</p>
+            {afterFixPhotoError && (
+              <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold">
+                {afterFixPhotoError}
+              </div>
             )}
+            {afterFixPhoto && (
+              <div className="space-y-1">
+                <img
+                  src={afterFixPhoto}
+                  alt="After-fix preview"
+                  className="w-full max-h-48 object-contain rounded-lg border border-slate-200 bg-white"
+                />
+                {afterFixPhotoName && (
+                  <p className="text-[11px] text-emerald-800 font-semibold truncate">Attached: {afterFixPhotoName}</p>
+                )}
+              </div>
+            )}
+            <p className="text-[11px] text-slate-600">
+              Stored on the timeline only; never overwrites the citizen&apos;s original photo.
+            </p>
           </div>
+          {resolveError && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+              {resolveError}
+            </div>
+          )}
         </div>
       </EnterpriseModal>
 

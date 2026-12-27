@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Route, Droplets, Zap, Lightbulb, Trash2, HeartPulse, GraduationCap, MoreHorizontal, Mic, Copy, Check, Download
 } from 'lucide-react';
+import { useUi } from '../context/UiContext';
 import GovShell from './GovShell';
 import TownIllustration from './TownIllustration';
 import ProgressSteps from './ProgressSteps';
@@ -39,6 +40,69 @@ const CITIZEN_NAV = [
   { id: 'help', label: 'Help' },
 ];
 
+const HOME_COPY = {
+  en: {
+    greeting: 'Namaste',
+    subtitle: 'Report a civic issue or follow your complaint.',
+    lodgeBtn: 'Lodge a complaint',
+    trackBtn: 'Track a complaint',
+    whatReport: 'What do you want to report?',
+    recentTitle: 'My recent complaints',
+    viewAll: 'View all',
+    noTickets: 'You have not lodged any complaints yet.',
+    colNum: 'Number',
+    colSubj: 'Subject',
+    colDept: 'Department',
+    colExp: 'Expected by',
+    colStatus: 'Status',
+    confirmPrompt: 'Please confirm the fix for',
+    replyPrompt: 'An officer has asked for your reply on',
+    yesFixed: 'Yes, it is fixed',
+    noNotFixed: 'No, not fixed',
+    reply: 'Reply',
+  },
+  mr: {
+    greeting: 'नमस्ते',
+    subtitle: 'नागरी समस्या नोंदवा किंवा तुमच्या तक्रारीचा पाठपुरावा करा.',
+    lodgeBtn: 'तक्रार नोंदवा',
+    trackBtn: 'तक्रार ट्रॅक करा',
+    whatReport: 'तुम्हाला कोणती समस्या नोंदवायची आहे?',
+    recentTitle: 'माझ्या अलीकडील तक्रारी',
+    viewAll: 'सर्व पहा',
+    noTickets: 'तुम्ही अद्याप कोणतीही तक्रार नोंदवलेली नाही.',
+    colNum: 'क्रमांक',
+    colSubj: 'विषय',
+    colDept: 'विभाग',
+    colExp: 'अपेक्षित तारीख',
+    colStatus: 'स्थिती',
+    confirmPrompt: 'कृपया या तक्रारीच्या निराकरणाची पुष्टी करा:',
+    replyPrompt: 'अधिकाऱ्याने या तक्रारीवर तुमचे उत्तर मागितले आहे:',
+    yesFixed: 'होय, दुरुस्त झाले आहे',
+    noNotFixed: 'नाही, दुरुस्त झालेले नाही',
+    reply: 'उत्तर द्या',
+  },
+  hi: {
+    greeting: 'नमस्ते',
+    subtitle: 'नागरिक समस्या दर्ज करें या अपनी शिकायत की स्थिति देखें।',
+    lodgeBtn: 'शिकायत दर्ज करें',
+    trackBtn: 'शिकायत ट्रैक करें',
+    whatReport: 'आप किस समस्या की रिपोर्ट करना चाहते हैं?',
+    recentTitle: 'मेरी हाल की शिकायतें',
+    viewAll: 'सभी देखें',
+    noTickets: 'आपने अभी तक कोई शिकायत दर्ज नहीं की है।',
+    colNum: 'संख्या',
+    colSubj: 'विषय',
+    colDept: 'विभाग',
+    colExp: 'अपेक्षित तिथि',
+    colStatus: 'स्थिति',
+    confirmPrompt: 'कृपया इस शिकायत के समाधान की पुष्टि करें:',
+    replyPrompt: 'अधिकारी ने इस शिकायत पर आपका जवाब मांगा है:',
+    yesFixed: 'हाँ, ठीक हो गया है',
+    noNotFixed: 'नहीं, ठीक नहीं हुआ',
+    reply: 'जवाब दें',
+  },
+};
+
 export default function CitizenApp2({
   currentUser,
   categories = [],
@@ -46,6 +110,8 @@ export default function CitizenApp2({
   onTicketSubmitted,
   onLogout,
 }) {
+  const { lang } = useUi();
+  const h = HOME_COPY[lang] || HOME_COPY.en;
   const isGuest = currentUser?.role === 'guest';
   const [nav, setNav] = useState('home');
   const [tickets, setTickets] = useState(Array.isArray(liveTickets) ? liveTickets : []);
@@ -282,26 +348,26 @@ export default function CitizenApp2({
           <section className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
             <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 sm:py-10 flex flex-col md:flex-row items-center justify-between gap-8">
               <div className="max-w-xl space-y-3">
-                <h1 className="text-2xl sm:text-3xl font-bold text-[var(--ux4g-color-primary-800)]">
-                  Namaste, {firstName}
+                <h1 className="text-2xl sm:text-3xl font-bold text-[var(--ux4g-color-primary-800)]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+                  {h.greeting}, {firstName}
                 </h1>
                 <p className="text-base text-[var(--ux4g-text-neutral-primary)]">
-                  Report a civic issue or follow your complaint.
+                  {h.subtitle}
                 </p>
                 <div className="flex flex-wrap gap-3 pt-2">
                   <button
                     type="button"
                     onClick={() => openLodgeWithCategory('')}
-                    className="min-h-[44px] px-5 py-2.5 rounded-[4px] bg-[var(--ux4g-color-primary-600)] hover:bg-[var(--ux4g-color-primary-700)] text-[var(--ux4g-text-neutral-primary)] font-bold text-sm cursor-pointer transition-colors duration-150"
+                    className="min-h-[44px] px-5 py-2.5 rounded-sm bg-[#05333A] hover:bg-[#0A3A40] text-white font-bold text-sm cursor-pointer transition-colors duration-150"
                   >
-                    Lodge a complaint
+                    {h.lodgeBtn}
                   </button>
                   <button
                     type="button"
                     onClick={() => setNav('track')}
-                    className="min-h-[44px] px-5 py-2.5 rounded-[4px] bg-white border border-[var(--ux4g-color-primary-600)] text-[var(--ux4g-color-primary-600)] hover:bg-[var(--ux4g-color-primary-50)] font-semibold text-sm cursor-pointer transition-colors duration-150"
+                    className="min-h-[44px] px-5 py-2.5 rounded-sm bg-white border border-[#05333A] text-[#05333A] hover:bg-[#F4F7F7] font-semibold text-sm cursor-pointer transition-colors duration-150"
                   >
-                    Track a complaint
+                    {h.trackBtn}
                   </button>
                 </div>
               </div>
@@ -323,8 +389,8 @@ export default function CitizenApp2({
               <section className="bg-[var(--ux4g-bg-warning-soft, #fffbeb)] border border-[var(--ux4g-border-color-neutral-subtle)] border-l-4 border-l-[var(--ux4g-text-warning-default, #92400e)] rounded-[4px] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-sm font-semibold text-[var(--ux4g-text-neutral-primary)]">
                   {actionNeededItem.type === 'confirm'
-                    ? `Please confirm the fix for ${actionNeededItem.ticket.grievance_id}`
-                    : `An officer has asked for your reply on ${actionNeededItem.ticket.grievance_id}`}
+                    ? `${h.confirmPrompt} ${actionNeededItem.ticket.grievance_id}`
+                    : `${h.replyPrompt} ${actionNeededItem.ticket.grievance_id}`}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {actionNeededItem.type === 'confirm' ? (
@@ -334,7 +400,7 @@ export default function CitizenApp2({
                         onClick={() => handleConfirmFix(actionNeededItem.ticket, true)}
                         className="min-h-[44px] px-4 py-2 rounded-[4px] bg-[var(--ux4g-text-success-default, #166534)] text-white text-sm font-semibold cursor-pointer"
                       >
-                        Yes, it is fixed
+                        {h.yesFixed}
                       </button>
                       <button
                         type="button"
@@ -344,16 +410,16 @@ export default function CitizenApp2({
                         }}
                         className="min-h-[44px] px-4 py-2 rounded-[4px] bg-white border border-[var(--ux4g-text-error-default, #991b1b)] text-[var(--ux4g-text-error-default, #991b1b)] text-sm font-semibold cursor-pointer"
                       >
-                        No, not fixed
+                        {h.noNotFixed}
                       </button>
                     </>
                   ) : (
                     <button
                       type="button"
                       onClick={() => openTrackFor(actionNeededItem.ticket.grievance_id)}
-                      className="min-h-[44px] px-4 py-2 rounded-[4px] bg-[var(--ux4g-color-primary-600)] text-[var(--ux4g-text-neutral-primary)] text-sm font-bold cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 rounded-sm bg-[#05333A] text-white text-sm font-bold cursor-pointer"
                     >
-                      Reply
+                      {h.reply}
                     </button>
                   )}
                 </div>
@@ -362,7 +428,7 @@ export default function CitizenApp2({
 
             {/* 3. Category Tiles (4 desktop, 2 phones) */}
             <section>
-              <h2 className="text-xl font-bold text-[var(--ux4g-color-primary-800)] mb-4">What do you want to report?</h2>
+              <h2 className="text-xl font-bold text-[var(--ux4g-color-primary-800)] mb-4" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{h.whatReport}</h2>
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 {CATEGORY_TILES.map((tile) => {
                   const Icon = tile.icon;
@@ -388,14 +454,14 @@ export default function CitizenApp2({
             {!isGuest && (
               <section>
                 <div className="flex items-center justify-between gap-2 mb-3">
-                  <h2 className="text-xl font-bold text-[var(--ux4g-color-primary-800)]">My recent complaints</h2>
+                  <h2 className="text-xl font-bold text-[var(--ux4g-color-primary-800)]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{h.recentTitle}</h2>
                   {tickets.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setNav('mine')}
                       className="text-sm font-semibold text-[var(--ux4g-color-primary-600)] hover:underline cursor-pointer"
                     >
-                      View all ({tickets.length})
+                      {h.viewAll} ({tickets.length})
                     </button>
                   )}
                 </div>
@@ -404,7 +470,7 @@ export default function CitizenApp2({
                   <div className="h-24 bg-[var(--ux4g-color-primary-50)] rounded-[4px] animate-pulse" />
                 ) : recent.length === 0 ? (
                   <p className="text-sm text-[var(--ux4g-text-neutral-secondary)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] p-4">
-                    You have not lodged any complaints yet.
+                    {h.noTickets}
                   </p>
                 ) : (
                   <>
@@ -413,11 +479,11 @@ export default function CitizenApp2({
                       <table className="w-full text-left border-collapse text-sm">
                         <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-color-primary-800)]">
                           <tr>
-                            <th className="py-3 px-4 font-bold">Number</th>
-                            <th className="py-3 px-4 font-bold">Subject</th>
-                            <th className="py-3 px-4 font-bold">Department</th>
-                            <th className="py-3 px-4 font-bold">Expected by</th>
-                            <th className="py-3 px-4 font-bold">Status</th>
+                            <th className="py-3 px-4 font-bold">{h.colNum}</th>
+                            <th className="py-3 px-4 font-bold">{h.colSubj}</th>
+                            <th className="py-3 px-4 font-bold">{h.colDept}</th>
+                            <th className="py-3 px-4 font-bold">{h.colExp}</th>
+                            <th className="py-3 px-4 font-bold">{h.colStatus}</th>
                             <th className="py-3 px-4 font-bold text-right">Action</th>
                           </tr>
                         </thead>
