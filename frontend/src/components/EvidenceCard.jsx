@@ -23,7 +23,7 @@ function VerdictBadge({ verdict }) {
   }
   return (
     <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-bold bg-slate-100 text-slate-800 border border-slate-300">
-      <HelpCircle size={13} className="text-slate-600" /> NO PRECEDENT
+      <HelpCircle size={13} className="text-slate-600" /> NO SIMILAR CASES
     </span>
   );
 }
@@ -75,7 +75,7 @@ export default function EvidenceCard({ grievanceId }) {
       <div className="bg-white border border-slate-200 rounded-md p-5 text-center text-xs text-slate-700">
         <div className="flex items-center justify-center gap-2 font-semibold">
           <Sparkles className="w-4 h-4 text-blue-700 animate-spin" />
-          <span>Retrieving RAG historical evidence, SLA model metrics, and explainable priority...</span>
+          <span>Loading past similar cases, timeline forecast, and priority details...</span>
         </div>
       </div>
     );
@@ -84,7 +84,7 @@ export default function EvidenceCard({ grievanceId }) {
   if (error || !data) {
     return (
       <div className="bg-amber-50 border border-amber-200 rounded-md p-4 text-xs font-medium text-amber-950">
-        Evidence Retrieval: {error || 'No historical precedent data available for this case.'}
+        Case Evidence: {error || 'No past case comparison data available for this ticket.'}
       </div>
     );
   }
@@ -98,10 +98,10 @@ export default function EvidenceCard({ grievanceId }) {
       <div className="bg-white rounded-md p-4 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-bold text-slate-900">
-            Supporting AI Evidence &amp; Precedent Analysis
+            Supporting AI Evidence &amp; Past Case Comparison
           </h3>
           <p className="text-xs text-slate-600 mt-0.5">
-            Vector retrieval from resolved historical complaints &amp; multi-factor scoring breakdown (advisory only).
+            Comparison with resolved past complaints &amp; priority scoring breakdown (advisory only).
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -194,7 +194,7 @@ export default function EvidenceCard({ grievanceId }) {
           {evidence?.reasons?.length > 0 && (
             <div className="space-y-1 text-xs">
               <span className="text-slate-700 text-[11px] uppercase font-bold tracking-wider">
-                Precedent Consistency
+                Comparison Factors
               </span>
               <ul className="text-xs text-slate-700 space-y-1">
                 {evidence.reasons.map((r, i) => (
@@ -214,16 +214,16 @@ export default function EvidenceCard({ grievanceId }) {
         <div className="flex items-center justify-between border-b border-slate-200 pb-2">
           <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
             <History size={14} className="text-blue-700" />
-            <span>Comparable Past Cases (Vector Precedents)</span>
+            <span>Comparable Past Cases</span>
           </h4>
           <span className="text-xs font-semibold text-slate-700 officer-tabular">
-            {similar_cases.length} Precedent(s)
+            {similar_cases.length} Similar Case(s)
           </span>
         </div>
 
         {similar_cases.length === 0 ? (
           <p className="text-xs text-slate-600 italic py-2">
-            No comparable historical cases met the vector similarity threshold.
+            No comparable past cases matched closely enough.
           </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

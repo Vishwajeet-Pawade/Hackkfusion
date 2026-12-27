@@ -20,7 +20,7 @@ export default function SLABacktestProof() {
       setData(res);
     } catch (err) {
       console.error(err);
-      setError('Failed to fetch backtest results.');
+      setError('Failed to fetch SLA verification report.');
     } finally {
       setLoading(false);
     }
@@ -32,15 +32,15 @@ export default function SLABacktestProof() {
 
   if (loading && !data) {
     return (
-      <LoadingState message="Computing time-split backtest proof on unseen cases (zero leakage)..." />
+      <LoadingState message="Computing SLA forecast verification on past complaints..." />
     );
   }
 
   if (error || !data) {
     return (
       <ErrorState
-        title="Unable to Load Backtest Proof"
-        message={error || 'Backtest metrics unavailable.'}
+        title="Unable to Load SLA Verification Report"
+        message={error || 'SLA verification metrics unavailable.'}
         onRetry={() => loadData(useSmoothing)}
       />
     );
@@ -79,8 +79,8 @@ export default function SLABacktestProof() {
 
       {/* Header Card */}
       <SectionPanel
-        title="SLA Weather Forecast: Time-Split Backtest & Validation"
-        subtitle="Chronological evaluation on unseen test cases at ticket intake (Day 0, u = 0); lookup tables fitted exclusively on oldest 75% history."
+        title="SLA Deadline Forecast: Historical Verification"
+        subtitle="Evaluation of early warning risk on past cases at intake, using older 75% records as reference."
         icon={ShieldCheck}
         headerRight={
           <div className="flex flex-wrap items-center gap-2">
@@ -93,12 +93,12 @@ export default function SLABacktestProof() {
                   : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
               }`}
             >
-              Bayesian Smoothing (k=5): {useSmoothing ? 'ON' : 'OFF'}
+              Small-Sample Smoothing: {useSmoothing ? 'ON' : 'OFF'}
             </button>
             <button
               type="button"
               onClick={() => loadData(useSmoothing)}
-              aria-label="Recompute backtest"
+              aria-label="Recompute verification"
               className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center bg-white hover:bg-slate-50 border border-slate-300 rounded-md text-slate-800 transition cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -243,7 +243,7 @@ export default function SLABacktestProof() {
             <thead>
               <tr className="border-b border-slate-200 text-slate-500">
                 <th className="py-2.5 font-semibold">Predicted Tier</th>
-                <th className="py-2.5 font-semibold">Cutoff Threshold</th>
+                <th className="py-2.5 font-semibold">Risk Score Range</th>
                 <th className="py-2.5 font-semibold text-center">Tickets</th>
                 <th className="py-2.5 font-semibold text-center">Actual Breaches</th>
                 <th className="py-2.5 font-semibold">Actual Breach Rate</th>

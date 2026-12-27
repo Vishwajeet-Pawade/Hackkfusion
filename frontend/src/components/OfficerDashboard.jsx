@@ -267,12 +267,12 @@ function TicketCard({
               </div>
             </div>
             <div className="sm:col-span-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">SLA Pre-Mortem Advisory</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Early Deadline Risk Advisory</div>
               <div className="mt-0.5 text-slate-800 leading-relaxed">
                 {ticket.sla_premortem_explanation
                   || (ticket.sla_alert_tier
-                    ? `[ESTIMATE] Risk tier ${ticket.sla_alert_tier} (${ticket.sla_fallback_level || 'L3_category'}). Review with ${deptName}.`
-                    : 'No elevated SLA pre-mortem advisory.')}
+                    ? `[ESTIMATE] Risk level ${ticket.sla_alert_tier}. Review with ${deptName}.`
+                    : 'No elevated deadline risk advisory.')}
               </div>
             </div>
             <div>
@@ -1356,7 +1356,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
     map:         { title: t('hotspotMapTab'), sub: 'Geospatial distribution and high-density complaint zones across Nanded District' },
     actions:     { title: t('actionCenterTab'), sub: 'Departmental webhook dispatches, notifications, and SLA escalation' },
     performance: { title: t('performanceTab'), sub: isSupervisor ? 'Departmental SLA rankings across Nanded District' : 'Departmental SLA rankings and Taluka × Category bottleneck matrix' },
-    backtest:    { title: t('backtestTab'), sub: 'Zero-leakage Day-0 historical validation and risk-tier discrimination' },
+    backtest:    { title: t('backtestTab'), sub: 'Historical verification of early deadline warnings on past complaints' },
     reports:     { title: t('reportsAuditTab'), sub: 'Weekly AI PDF reports and verifiable governance audit trail' },
   };
 
@@ -2143,7 +2143,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               {/* System & Officer Audit Log */}
               <SectionPanel
                 title="System & Officer Audit Log"
-                subtitle="Immutable governance trail of AI triage, policy gate evaluations, and human officer actions"
+                subtitle="Complete record of automated routing checks and human officer actions"
                 icon={ShieldCheck}
                 bodyClassName="p-0"
                 headerRight={
@@ -2376,19 +2376,19 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     </select>
                   </div>
 
-                  {/* Policy Gate Filter */}
+                  {/* Routing Filter */}
                   <div className="min-h-[44px] flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-md px-2.5 py-1.5">
                     <ShieldAlert size={13} className="text-amber-600 flex-shrink-0" />
                     <select
-                      aria-label="Filter by routing gate"
+                      aria-label="Filter by routing decision"
                       value={policyFilter}
                       onChange={(e) => setPolicyFilter(e.target.value)}
                       className="text-xs font-semibold bg-transparent outline-none pr-1 text-slate-900 cursor-pointer"
                     >
-                      <option value="">All Routing Gates</option>
+                      <option value="">All Routing Decisions</option>
                       <option value="HUMAN_REVIEW_REQUIRED">Officer Review Required</option>
                       <option value="AUTO_ROUTED">Auto Routed</option>
-                      <option value="AUTO_RESOLVED">Auto Resolved</option>
+                      <option value="AUTO_RESOLVED">Automatically Resolved</option>
                     </select>
                   </div>
 

@@ -30,7 +30,7 @@ const CITIZEN_FAQ_ITEMS = [
   },
   {
     q: 'What does "N other citizens reported the same issue; you are in the same group" mean?',
-    a: 'When multiple citizens report the exact same civic problem at the same location within an active window, our 9-stage matcher links the reports under a single Incident Group ID so officers can act faster while keeping every citizen’s tracking ID separate and private.',
+    a: 'When multiple citizens report the exact same civic problem at the same location within an active window, our automated check links the reports under a single Incident Group ID so officers can act faster while keeping every citizen’s tracking ID separate and private.',
   },
   {
     q: 'How does Guest Tracking protect citizen privacy?',
@@ -2847,7 +2847,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   <div className="bg-white p-3 rounded-xl border border-amber-200 flex flex-wrap items-center gap-3">
                     {fileAnonymously && (
                       <span className="text-xs font-bold text-blue-900 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">
-                        Anonymous Filing Active (PII Redacted)
+                        Anonymous Filing Active (Identity Hidden)
                       </span>
                     )}
                     {photoPreview && (
@@ -2881,7 +2881,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   {extractedDraft.identity_hiding_flag && (
                     <span className="flex items-center space-x-1 px-3 py-1 rounded-full bg-blue-100 text-blue-900 font-bold text-xs border border-blue-300">
                       <Eye className="w-3.5 h-3.5" />
-                      <span>PII Identity Redaction Active</span>
+                      <span>Identity Protection Active</span>
                     </span>
                   )}
                   <span className={`px-3 py-1 rounded-full font-bold text-xs ${

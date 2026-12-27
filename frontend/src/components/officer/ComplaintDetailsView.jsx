@@ -572,12 +572,12 @@ export default function ComplaintDetailsView({
                 <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white border border-slate-200 rounded-md p-4">
                   <MetaField label="AI Classification" value={`${ticket.category || 'Unknown'}${ticket.subcategory ? ` → ${ticket.subcategory}` : ''}`} />
                   <MetaField label="Routing Recommendation" value={deptDisplay} />
-                  <MetaField label="Model Confidence (Not a Guarantee)" value={confidencePct} mono />
-                  <MetaField label="Policy Gate Decision" value={ticket.policy_gate_status || 'AUTO_ROUTED'} mono />
+                  <MetaField label="Suggestion Confidence (Advisory)" value={confidencePct} mono />
+                  <MetaField label="Review Decision" value={ticket.policy_gate_status || 'AUTO_ROUTED'} mono />
                   {ticket.policy_gate_reason && (
                     <MetaField
                       span2
-                      label="Routing & Policy Gate Rationale"
+                      label="Routing & Review Reason"
                       value={ticket.policy_gate_reason}
                       valueClassName="font-normal leading-relaxed"
                     />
@@ -585,7 +585,7 @@ export default function ComplaintDetailsView({
                   {ticket.sla_premortem_explanation && (
                     <MetaField
                       span2
-                      label="SLA Pre-Mortem Risk Estimate"
+                      label="Early Deadline Risk Estimate"
                       value={ticket.sla_premortem_explanation}
                       valueClassName="font-normal leading-relaxed"
                     />

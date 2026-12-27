@@ -212,7 +212,7 @@ export default function ActionCenter({ apiBase = '/api/actions' }) {
                       <span>{n.grievance_id}</span>
                       {n.recipient_address?.includes('MASKED') && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-sans text-[11px] font-semibold">
-                          <Lock className="w-3 h-3" /> PII Masked
+                          <Lock className="w-3 h-3" /> Identity Masked
                         </span>
                       )}
                     </span>

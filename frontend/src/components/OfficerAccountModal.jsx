@@ -96,7 +96,7 @@ export default function OfficerAccountModal({ isOpen, onClose, currentUser }) {
             <FileCheck2 className="w-4 h-4 text-emerald-700" />
             <div>
               <span className="font-bold text-emerald-950 block">Role-Based Access Enforcement</span>
-              <span className="text-[11px] text-emerald-900">Department isolation &amp; protected-case PII masking enforced server-side</span>
+              <span className="text-[11px] text-emerald-900">Department isolation &amp; protected-case identity masking enforced server-side</span>
             </div>
           </div>
           <span className="text-[11px] font-bold uppercase px-2 py-0.5 bg-emerald-800 text-white rounded">Verified</span>
