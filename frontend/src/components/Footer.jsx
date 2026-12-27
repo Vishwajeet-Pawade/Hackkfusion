@@ -5,10 +5,7 @@ import { useUi } from '../context/UiContext';
 export default function Footer({ onNavigateTab }) {
   const { notify, t } = useUi();
   return (
-    <footer className="bg-slate-950 text-slate-300 border-t-2 border-slate-800 mt-16">
-      {/* Tricolor Accent Top Bar */}
-      <div className="h-1.5 bg-gradient-to-r from-orange-500 via-white to-emerald-600" />
-
+    <footer className="bg-civic-900 text-slate-300 border-t-4 border-civic-700 mt-16">
       {/* Main 4-Column Footer */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">

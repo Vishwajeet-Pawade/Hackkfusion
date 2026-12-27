@@ -20,9 +20,9 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white border-b border-slate-300 shadow-xs">
-      {/* Demo Notice Accent */}
-      <div className="h-1 bg-gradient-to-r from-amber-500 via-blue-700 to-emerald-600" />
+    <header className="sticky top-0 z-40 bg-white border-b border-civic-300">
+      {/* Solid Official Civic Top Rule */}
+      <div className="h-1 bg-civic-800" />
 
       {/* Compact Top Utility Strip */}
       <div className="bg-slate-900 text-slate-200 px-3 sm:px-6 lg:px-8 py-1.5 border-b border-slate-800">
