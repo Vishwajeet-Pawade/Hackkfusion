@@ -13,6 +13,7 @@ import {
 import { useUi } from '../context/UiContext';
 import { TicketReportCard } from './OfficerDashboard';
 import LocationDetailsModal from './LocationDetailsModal';
+import StatusBadge from './StatusBadge';
 
 export default function AdminDashboard({ departments = [] }) {
   const { notify, confirmAction, t } = useUi();
@@ -863,25 +864,16 @@ export default function AdminDashboard({ departments = [] }) {
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="font-semibold text-slate-900">{t.status}</div>
+                          <StatusBadge ticket={t} />
                           {t.spam_flagged && t.spam_reason && (
-                            <div className="text-[10px] text-amber-800 font-medium max-w-[200px] truncate" title={t.spam_reason}>
+                            <div className="text-[10px] text-amber-800 font-medium max-w-[200px] truncate mt-1" title={t.spam_reason}>
                               {t.spam_reason}
                             </div>
-                          )}
-                          {t.ai_auto_closed && (
-                            <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-900 border border-teal-200">
-                              AI-closed
-                            </span>
                           )}
                         </td>
                         <td className="px-4 py-3">
                           <div>{t.sla_due_date}</div>
-                          {t.sla_breach_risk && (
-                            <span className="text-rose-700 font-bold flex items-center gap-1 text-[10px]">
-                              <AlertTriangle size={10} /> SLA Breach Risk
-                            </span>
-                          )}
+                          {t.sla_breach_risk && <StatusBadge variant="sla_breach_risk" className="mt-1" />}
                         </td>
                         <td className="px-4 py-3 text-right">
                           <button
@@ -907,8 +899,9 @@ export default function AdminDashboard({ departments = [] }) {
                       <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-semibold">{t.priority}</span>
                     </div>
                     <div className="font-bold text-slate-900">{t.citizen_name || 'Citizen'} · {t.category}</div>
-                    <div className="text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
-                      <span>Status: <strong>{t.status}</strong></span>
+                    <div className="text-slate-600 flex flex-wrap items-center gap-2">
+                      <StatusBadge ticket={t} />
+                      {t.sla_breach_risk && <StatusBadge variant="sla_breach_risk" />}
                       <span>Due: <strong>{t.sla_due_date || 'Standard SLA'}</strong></span>
                     </div>
                     <button

@@ -8,6 +8,7 @@ import {
   expireTicketSla, resetDevDatabase
 } from '../api';
 import { useUi } from '../context/UiContext';
+import StatusBadge from './StatusBadge';
 
 export default function DeveloperConsole() {
   const { notify, confirmAction, t } = useUi();
@@ -208,7 +209,10 @@ export default function DeveloperConsole() {
                         <span className="font-semibold">{t.citizen_name}</span>
                         {t.sensitive && <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">PROTECTED</span>}
                       </td>
-                      <td className="px-3 py-2">{t.status}</td>
+                      <td className="px-3 py-2">
+                        <StatusBadge ticket={t} />
+                        {t.sla_breach_risk && <StatusBadge variant="sla_breach_risk" className="ml-1" />}
+                      </td>
                       <td className="px-3 py-2">{t.stars || 1}/5</td>
                       <td className="px-3 py-2">{t.sla_due_date}</td>
                     </tr>
@@ -225,8 +229,8 @@ export default function DeveloperConsole() {
                     {t.sensitive && <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">PROTECTED</span>}
                   </div>
                   <div className="font-semibold text-slate-800">{t.citizen_name}</div>
-                  <div className="text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
-                    <span>{t.status}</span>
+                  <div className="text-slate-600 flex flex-wrap items-center gap-2 text-[11px]">
+                    <StatusBadge ticket={t} />
                     <span>Stars: {t.stars || 1}/5</span>
                     <span>Due: {t.sla_due_date || 'N/A'}</span>
                   </div>

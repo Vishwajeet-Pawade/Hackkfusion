@@ -12,6 +12,7 @@ import { useUi } from '../../context/UiContext';
 import ComplaintTimeline from '../ComplaintTimeline';
 import ComplaintReceiptModal from '../ComplaintReceiptModal';
 import EvidenceCard from '../EvidenceCard';
+import StatusBadge from '../StatusBadge';
 import {
   LANG_CONFIG, detectLang, isTicketResolved,
   LangTag, PriorityTag, StatusTag, SlaTag,
@@ -549,7 +550,8 @@ export default function ComplaintDetailsView({
                     <span>·</span>
                     <span>Model Confidence: {confidencePct}</span>
                     <span>·</span>
-                    <span>Gate: {ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' ? 'Human Review Required' : (ticket.policy_gate_status || 'Auto-Routed')}</span>
+                    <span>Routing:</span>
+                    <StatusBadge variant={ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' ? 'human_review' : 'auto_routed'} />
                   </div>
                 </div>
               </div>

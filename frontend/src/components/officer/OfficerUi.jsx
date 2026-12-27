@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import {
   Clock, AlertTriangle, RefreshCw, Inbox, X
 } from 'lucide-react';
+import StatusBadge from '../StatusBadge';
 
 // ── Language Metadata & Detection ───────────────────────────────────────────
 export const LANG_CONFIG = {
@@ -140,39 +141,8 @@ export function PriorityTag({ priority }) {
   );
 }
 
-export function StatusTag({ status }) {
-  const st = status || 'In Progress';
-  let dotClass = 'bg-blue-700';
-  let boxClass = 'bg-blue-50/70 text-slate-900 border-blue-200';
-  let label = st;
-
-  if (st === 'Resolved' || st === 'Closed') {
-    dotClass = 'bg-emerald-700';
-    boxClass = 'bg-emerald-50 text-emerald-950 border-emerald-200';
-  } else if (st === 'Resolved - awaiting citizen confirmation' || st === 'Proposed Resolved' || st === 'AUTO_RESOLVED') {
-    dotClass = 'bg-teal-700';
-    boxClass = 'bg-teal-50 text-teal-950 border-teal-200';
-    label = st === 'Resolved - awaiting citizen confirmation' ? 'Awaiting citizen confirm' : st;
-  } else if (st === 'Reopened - Dispute Under Review') {
-    dotClass = 'bg-rose-700';
-    boxClass = 'bg-rose-50 text-rose-950 border-rose-300 font-semibold';
-  } else if (st === 'Flagged - Spam Review') {
-    dotClass = 'bg-amber-700';
-    boxClass = 'bg-amber-50 text-amber-950 border-amber-300 font-semibold';
-  } else if (st.startsWith('Rejected')) {
-    dotClass = 'bg-slate-600';
-    boxClass = 'bg-slate-100 text-slate-800 border-slate-300';
-  }
-
-  return (
-    <span
-      title={st}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-semibold border ${boxClass}`}
-    >
-      <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${dotClass}`} aria-hidden="true" />
-      <span>{label}</span>
-    </span>
-  );
+export function StatusTag({ status, ticket = null }) {
+  return <StatusBadge status={status} ticket={ticket} />;
 }
 
 export function SlaTag({ ticket }) {

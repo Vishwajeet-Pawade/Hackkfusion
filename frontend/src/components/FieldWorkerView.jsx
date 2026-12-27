@@ -9,6 +9,7 @@ import {
   addTimelineMilestone,
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
+import StatusBadge from './StatusBadge';
 
 // Backend PATCH /api/grievances/{id}/status accepts any non-citizen status string
 // and maps "Resolved" / "Proposed Resolved" to "Proposed Resolved" (awaiting citizen confirmation).
@@ -306,9 +307,7 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${getStatusPillClass(selectedTicket.status)}`}>
-                {selectedTicket.status}
-              </span>
+              <StatusBadge ticket={selectedTicket} />
               <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold uppercase ${getPriorityPillClass(selectedTicket.priority)}`}>
                 {selectedTicket.priority || 'MEDIUM'}
               </span>
@@ -671,9 +670,7 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-xs font-extrabold text-blue-900">{t.grievance_id}</span>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold ${getStatusPillClass(t.status)}`}>
-                      {t.status}
-                    </span>
+                    <StatusBadge ticket={t} />
                     <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase ${getPriorityPillClass(t.priority)}`}>
                       {t.priority || 'MEDIUM'}
                     </span>

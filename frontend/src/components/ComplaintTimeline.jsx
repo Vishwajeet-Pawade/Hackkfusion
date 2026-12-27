@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { fetchComplaintTimeline, addTimelineMilestone } from '../api';
 import { useUi } from '../context/UiContext';
+import StatusBadge from './StatusBadge';
 
 const PROGRESS_STAGES = [
   { key: 'filed', label: 'Filed' },
@@ -389,9 +390,7 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', varia
                       {getRoleBadge(event.updated_by_role)}
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getStatusBadgeColor(event.new_status)}`}>
-                        {event.new_status}
-                      </span>
+                      <StatusBadge status={event.new_status} />
                       <span className="text-[10px] text-slate-500 font-mono">
                         {event.timestamp}
                       </span>

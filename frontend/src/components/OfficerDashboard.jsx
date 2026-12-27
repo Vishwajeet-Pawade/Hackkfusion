@@ -28,6 +28,7 @@ import {
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import { useUi } from '../context/UiContext';
 import TrustBanner from './TrustBanner';
+import StatusBadge from './StatusBadge';
 
 // Re-export ComplaintDetailsView as TicketReportCard so AdminDashboard stays compatible.
 export const TicketReportCard = ComplaintDetailsView;
@@ -660,11 +661,7 @@ function ClusterPanel({
                             <MapPin size={12} className="text-rose-600" />
                             {cluster.locality || cluster.taluka}
                           </span>
-                          {hasBreach && (
-                            <span className="text-xs text-rose-900 bg-rose-50 border border-rose-300 px-2 py-0.5 rounded font-bold inline-flex items-center gap-1">
-                              <AlertTriangle size={11} /> SLA Breach Risk
-                            </span>
-                          )}
+                          {hasBreach && <StatusBadge variant="sla_breach_risk" />}
                         </div>
 
                         <div className="flex items-center gap-2.5 text-xs text-slate-700 mt-1 flex-wrap officer-tabular">

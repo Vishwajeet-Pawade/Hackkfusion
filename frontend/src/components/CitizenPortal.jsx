@@ -19,6 +19,7 @@ import CitizenAccountModal from './CitizenAccountModal';
 import CitizenChatbot from './CitizenChatbot';
 import ComplaintTimeline from './ComplaintTimeline';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
+import StatusBadge from './StatusBadge';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 import { captureVoiceSelection, spliceVoiceSegment, setCaretPosition } from '../utils/voiceInsert';
 
@@ -1498,9 +1499,8 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                         <span className="font-mono font-bold text-xs text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
                           {tItem.grievance_id}
                         </span>
-                        <span className="text-xs font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                          {toPlainCitizenStatus(tItem)}
-                        </span>
+                        <StatusBadge ticket={tItem} />
+                        {tItem.sla_breach_risk && <StatusBadge variant="sla_breach_risk" />}
                       </div>
                       <p className="text-sm font-semibold text-slate-900 line-clamp-2">
                         {tItem.original_text || tItem.original_complaint_text || tItem.complaint_text}
@@ -1612,14 +1612,8 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={`px-3 py-1 rounded-full font-bold text-xs ${
-                    trackedTicket.status === 'Resolved' ? 'bg-emerald-100 text-emerald-900' :
-                    trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved' ? 'bg-teal-100 text-teal-900' :
-                    trackedTicket.status?.includes('Dispute') ? 'bg-rose-100 text-rose-900' :
-                    'bg-blue-100 text-blue-900'
-                  }`}>
-                    {toPlainCitizenStatus(trackedTicket)}
-                  </span>
+                  <StatusBadge ticket={trackedTicket} size="md" />
+                  {trackedTicket.sla_breach_risk && <StatusBadge variant="sla_breach_risk" />}
                   <button
                     type="button"
                     onClick={() => openTicketManage(trackedTicket)}
@@ -1846,9 +1840,8 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                           <span className="text-[11px] text-slate-500">{t.broad_location_taluka || ''} {t.broad_location_locality ? `· ${t.broad_location_locality}` : ''}</span>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-white border border-slate-300 text-slate-800">
-                            {toPlainCitizenStatus(t)}
-                          </span>
+                          <StatusBadge ticket={t} />
+                          {t.sla_breach_risk && <StatusBadge variant="sla_breach_risk" />}
                           <button
                             type="button"
                             onClick={() => openTicketTrack(t)}
@@ -2993,14 +2986,10 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                       {'★'.repeat(trackedTicket.stars || 1)}{'☆'.repeat(Math.max(0, 5 - (trackedTicket.stars || 1)))} ({trackedTicket.stars || 1}/5)
                     </span>
                   </div>
-                  <span className={`px-2.5 py-0.5 rounded-full font-bold text-xs ${
-                    trackedTicket.status === 'Resolved' ? 'bg-emerald-100 text-emerald-900' :
-                    trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved' ? 'bg-teal-100 text-teal-900' :
-                    trackedTicket.status?.includes('Dispute') ? 'bg-rose-100 text-rose-900' :
-                    'bg-blue-100 text-blue-900'
-                  }`}>
-                    {trackedTicket.status}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge ticket={trackedTicket} />
+                    {trackedTicket.sla_breach_risk && <StatusBadge variant="sla_breach_risk" />}
+                  </div>
                 </div>
                 <div>
                   <span className="text-slate-500 font-medium block">Category:</span>

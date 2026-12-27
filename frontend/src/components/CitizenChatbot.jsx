@@ -9,6 +9,7 @@ import { sendChatMessage, confirmChatbotComplaint, analyzeIntake, cleanupVoiceTr
 import { useUi } from '../context/UiContext';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
 import ComplaintTimeline from './ComplaintTimeline';
+import StatusBadge from './StatusBadge';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 import { captureVoiceSelection, spliceVoiceSegment, setCaretPosition } from '../utils/voiceInsert';
 
@@ -840,9 +841,7 @@ export default function CitizenChatbot({
                 <span className="font-bold text-xs sm:text-sm text-slate-900">
                   Managing AI Chatbot Complaint · <span className="font-mono text-blue-900">{activeManaged.grievance_id}</span>
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-900 border border-blue-200">
-                  {activeManaged.status}
-                </span>
+                <StatusBadge ticket={activeManaged} />
               </div>
               <div className="flex items-center gap-2">
                 {onTrackTicket && (
