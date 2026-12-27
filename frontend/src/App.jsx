@@ -5,6 +5,7 @@ import CitizenPortal from './components/CitizenPortal';
 import OfficerDashboard from './components/OfficerDashboard';
 import AdminDashboard from './components/AdminDashboard';
 import DeveloperConsole from './components/DeveloperConsole';
+import DesignPlayground from './design-playground/DesignPlayground';
 import Footer from './components/Footer';
 import {
   fetchCategories, fetchDepartments, fetchLiveGrievances,
@@ -50,6 +51,11 @@ class ErrorBoundary extends React.Component {
 }
 
 export default function App() {
+  const isPlayground =
+    typeof window !== 'undefined' &&
+    (window.location.pathname.startsWith('/playground') ||
+      window.location.hash.startsWith('#/playground') ||
+      new URLSearchParams(window.location.search).get('playground') === '1');
   const [currentUser, setCurrentUser] = useState(null);
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -79,8 +85,12 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (isPlayground) {
+      setLoadingInitial(false);
+      return;
+    }
     loadMasterAndSession();
-  }, []);
+  }, [isPlayground]);
 
   const handleAuthenticated = async (user) => {
     setCurrentUser(user);
@@ -141,6 +151,14 @@ export default function App() {
     }
     return <LoginScreen onAuthenticated={handleAuthenticated} />;
   };
+
+  if (isPlayground) {
+    return (
+      <ErrorBoundary>
+        <DesignPlayground />
+      </ErrorBoundary>
+    );
+  }
 
   const isOfficerSession = !loadingInitial && currentUser?.role === 'officer';
 
