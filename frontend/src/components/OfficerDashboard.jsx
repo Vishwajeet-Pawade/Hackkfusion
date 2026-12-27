@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  ShieldAlert, AlertTriangle, Users, RefreshCw, CheckCircle2, Eye,
+  ShieldAlert, AlertTriangle, Users, User, RefreshCw, CheckCircle2, Eye,
   X, ChevronRight, ChevronDown, Layers, Lock, Sparkles,
   MessageSquare, MapPin, Calendar, ArrowLeft, Filter,
   Camera, Clock, Building2, Search, ShieldCheck, Zap, Trophy,
