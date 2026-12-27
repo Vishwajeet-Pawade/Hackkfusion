@@ -451,7 +451,7 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
           <button
             type="submit"
             disabled={statusSaving}
-            className="w-full py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-sm font-bold cursor-pointer"
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-accent-700 hover:bg-accent-800 disabled:bg-slate-300 text-white text-sm font-bold cursor-pointer"
           >
             {statusSaving ? 'Saving...' : `Save Status: ${nextStatus}`}
           </button>

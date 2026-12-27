@@ -1349,27 +1349,31 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
               </button>
             </div>
 
-            {/* Two Big Primary Actions */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setManagedFormTicket(null);
-                  setSubmittedTicket(null);
-                  setFormStep(1);
-                  setPortalTab('submit');
-                }}
-                className="min-h-[88px] p-5 rounded-2xl bg-blue-700 hover:bg-blue-600 text-left text-white border border-blue-500 transition cursor-pointer flex items-center justify-between gap-4 shadow-sm"
-              >
-                <div>
-                  <span className="text-lg font-extrabold block">{t('fileComplaintTitle')}</span>
-                  <span className="text-xs sm:text-sm text-blue-100 block mt-0.5">{t('fileComplaintDesc')}</span>
-                </div>
-                <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center flex-shrink-0">
-                  <Mic className="w-6 h-6" />
-                </div>
-              </button>
+            {/* Single Dominant Primary Action: File a Complaint */}
+            <button
+              type="button"
+              onClick={() => {
+                setManagedFormTicket(null);
+                setSubmittedTicket(null);
+                setFormStep(1);
+                setPortalTab('submit');
+              }}
+              className="w-full min-h-[112px] p-6 rounded-2xl bg-accent-700 hover:bg-accent-800 text-left text-white border border-accent-600 transition cursor-pointer flex items-center justify-between gap-4 shadow-sm"
+            >
+              <div className="space-y-1">
+                <span className="text-xl sm:text-2xl font-bold block">{t('fileComplaintTitle')}</span>
+                <span className="text-sm text-teal-50 block">{t('fileComplaintDesc')}</span>
+                <span className="text-xs text-teal-100 block pt-0.5">
+                  You will receive a tracking number right away and can check progress anytime.
+                </span>
+              </div>
+              <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center flex-shrink-0">
+                <Mic className="w-6 h-6" aria-hidden="true" />
+              </div>
+            </button>
 
+            {/* Secondary Actions */}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => {
@@ -1379,33 +1383,25 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   }
                   setPortalTab('citizen_track');
                 }}
-                className="min-h-[88px] p-5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-left text-white border border-slate-600 transition cursor-pointer flex items-center justify-between gap-4 shadow-sm"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs sm:text-sm font-bold text-white cursor-pointer inline-flex items-center gap-2"
               >
-                <div>
-                  <span className="text-lg font-extrabold block">{t('trackComplaintTitle')}</span>
-                  <span className="text-xs sm:text-sm text-slate-300 block mt-0.5">{t('trackComplaintDesc')}</span>
-                </div>
-                <div className="w-11 h-11 rounded-xl bg-white/10 flex items-center justify-center flex-shrink-0">
-                  <Clock className="w-6 h-6 text-amber-400" />
-                </div>
+                <Clock size={16} className="text-slate-300" aria-hidden="true" />
+                <span>{t('trackComplaintTitle')}</span>
               </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => setPortalTab('chatbot')}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-bold text-slate-100 cursor-pointer inline-flex items-center gap-2"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-bold text-slate-100 cursor-pointer inline-flex items-center gap-2"
               >
-                <Bot size={16} className="text-blue-400" />
+                <Bot size={16} className="text-blue-400" aria-hidden="true" />
                 <span>{t('openAiAssistant')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setPortalTab('community')}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-bold text-slate-100 cursor-pointer inline-flex items-center gap-2"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-bold text-slate-100 cursor-pointer inline-flex items-center gap-2"
               >
-                <ThumbsUp size={16} className="text-emerald-400" />
+                <ThumbsUp size={16} className="text-slate-300" aria-hidden="true" />
                 <span>{t('browseCommunityFeed')}</span>
               </button>
             </div>

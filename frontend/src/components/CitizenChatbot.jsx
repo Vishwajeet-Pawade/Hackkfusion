@@ -1416,7 +1416,7 @@ export default function CitizenChatbot({
                   type="button"
                   onClick={handleConfirmSubmission}
                   disabled={loading}
-                  className="min-h-[44px] px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-xl font-bold text-xs sm:text-sm transition shadow-sm cursor-pointer flex items-center gap-1.5 disabled:bg-slate-400"
+                  className="min-h-[44px] px-5 py-2.5 bg-accent-700 hover:bg-accent-800 text-white rounded-xl font-bold text-sm transition shadow-sm cursor-pointer flex items-center gap-1.5 disabled:bg-slate-400"
                 >
                   {loading ? <RefreshCw size={15} className="animate-spin" /> : <Check size={16} />}
                   <span>Confirm &amp; Register</span>
