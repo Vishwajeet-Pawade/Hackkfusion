@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import DateTime, case, cast, func, literal
@@ -180,7 +180,7 @@ def get_performance_leaderboard(
     return leaderboard
 
 
-def _aggregate_bottlenecks_table(db: Session, model, now_str: str):
+def _aggregate_bottlenecks_table(db: Session, model, now_str: str, department_id: Optional[str] = None):
     taluka_col = func.coalesce(func.nullif(func.trim(model.broad_location_taluka), ""), "Unspecified")
     cat_id_col = func.coalesce(func.nullif(func.trim(model.category_id), ""), "UNKNOWN")
     cat_name_col = func.coalesce(model.category, model.category_id, "UNKNOWN")
@@ -196,33 +196,36 @@ def _aggregate_bottlenecks_table(db: Session, model, now_str: str):
     resolved_breach = is_resolved & res_days.isnot(None) & (res_days > sla_limit)
     breach_cond = resolved_breach | open_breach
 
-    return (
-        db.query(
-            taluka_col.label("taluka"),
-            cat_id_col.label("category_id"),
-            cat_name_col.label("category"),
-            func.count().label("total"),
-            func.sum(case((~is_resolved, 1), else_=0)).label("open_count"),
-            func.sum(case((is_resolved, 1), else_=0)).label("resolved_count"),
-            func.sum(case((breach_cond, 1), else_=0)).label("breach_count"),
-            func.coalesce(
-                func.sum(case((is_resolved & res_days.isnot(None), res_days), else_=0.0)),
-                0.0,
-            ).label("total_days"),
-            func.sum(case((is_resolved & res_days.isnot(None), 1), else_=0)).label("resolved_days_n"),
-        )
-        .group_by(taluka_col, cat_id_col, cat_name_col)
-        .all()
+    q = db.query(
+        taluka_col.label("taluka"),
+        cat_id_col.label("category_id"),
+        cat_name_col.label("category"),
+        func.count().label("total"),
+        func.sum(case((~is_resolved, 1), else_=0)).label("open_count"),
+        func.sum(case((is_resolved, 1), else_=0)).label("resolved_count"),
+        func.sum(case((breach_cond, 1), else_=0)).label("breach_count"),
+        func.coalesce(
+            func.sum(case((is_resolved & res_days.isnot(None), res_days), else_=0.0)),
+            0.0,
+        ).label("total_days"),
+        func.sum(case((is_resolved & res_days.isnot(None), 1), else_=0)).label("resolved_days_n"),
     )
+    if department_id:
+        q = q.filter(model.department_id == department_id)
+    return q.group_by(taluka_col, cat_id_col, cat_name_col).all()
 
 
-def compute_taluka_category_bottlenecks(db: Session, limit: int = 40) -> Dict[str, Any]:
+def compute_taluka_category_bottlenecks(
+    db: Session,
+    limit: int = 40,
+    department_id: Optional[str] = None,
+) -> Dict[str, Any]:
     """Aggregates grievances by (taluka, category) using SQL GROUP BY to surface supervisory bottlenecks."""
     cells: Dict[tuple, Dict[str, Any]] = {}
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     for model in (LiveGrievance, GrievanceHistory):
-        for row in _aggregate_bottlenecks_table(db, model, now_str):
+        for row in _aggregate_bottlenecks_table(db, model, now_str, department_id=department_id):
             taluka = (row.taluka or "Unspecified").strip() or "Unspecified"
             cat_id = (row.category_id or "UNKNOWN").strip()
             cat_name = (row.category or cat_id).strip()
@@ -271,7 +274,16 @@ def compute_taluka_category_bottlenecks(db: Session, limit: int = 40) -> Dict[st
 def get_taluka_category_bottlenecks(
     limit: int = 40,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "developer")),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin", "developer")),
 ):
-    """Supervisor bottleneck table: grievances aggregated by taluka x category."""
-    return compute_taluka_category_bottlenecks(db, limit=max(1, min(limit, 100)))
+    """Bottleneck table: grievances aggregated by taluka x category (dept-scoped for officers)."""
+    dept_scope = None
+    if current_user.role == "officer":
+        if not current_user.department_id:
+            return {"rows": [], "total_cells": 0}
+        dept_scope = current_user.department_id
+    return compute_taluka_category_bottlenecks(
+        db,
+        limit=max(1, min(limit, 100)),
+        department_id=dept_scope,
+    )

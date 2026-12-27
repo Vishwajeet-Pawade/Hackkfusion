@@ -65,9 +65,20 @@ def get_receipt_data(db: Session, grievance_id: str, base_url: str = "") -> Dict
     cat_name = cat_obj.category if cat_obj else (ticket.category or "Civic Infrastructure")
     subcat_name = cat_obj.subcategory if cat_obj else (ticket.subcategory or "General")
 
-    # Tracking URL
-    root = (base_url or "").rstrip("/")
-    tracking_url = f"{root}/track/{grievance_id}" if root else f"http://localhost:8000/track/{grievance_id}"
+    # Tracking URL: prefer configured PUBLIC_BASE_URL / APP_PUBLIC_URL over request localhost
+    configured_public = (
+        os.getenv("PUBLIC_BASE_URL")
+        or os.getenv("APP_PUBLIC_URL")
+        or ""
+    ).strip().rstrip("/")
+    req_root = (base_url or "").strip().rstrip("/")
+    if configured_public:
+        root = configured_public
+    elif req_root and "127.0.0.1" not in req_root and "localhost" not in req_root:
+        root = req_root
+    else:
+        root = req_root or "http://localhost:8000"
+    tracking_url = f"{root}/track/{grievance_id}"
 
     # Generate QR Code SVG Data URL for frontend display
     d = build_qr_drawing(tracking_url, size=140)

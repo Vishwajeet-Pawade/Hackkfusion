@@ -1907,7 +1907,11 @@ def create_grievance_internal(
         is_guard_or_sensitive = bool(sensitive or identity_hiding or guard_res.get("triggered"))
         is_d020_fallback = (dept_id == "D020") or (category_id in ("C028", "C029"))
         is_weak_evidence = evidence_data.get("verdict") != "STRONG"
-        allow_auto_res = (bool(cat_obj.auto_resolution_allowed) if cat_obj else False) and not is_d020_fallback
+        allow_auto_res = (
+            (bool(cat_obj.auto_resolution_allowed) if cat_obj else False)
+            and not is_d020_fallback
+            and category_id not in ("C001", "C002", "C003", "C004", "C005")
+        )
 
         if (
             not is_guard_or_sensitive
@@ -2234,7 +2238,13 @@ def create_grievance_internal(
                 grievance_id=new_id,
                 previous_status="Submitted",
                 new_status=live_ticket.status,
-                stage_name="Department Triage & Allocation" if live_ticket.status == "Assigned" else "Triage & Review",
+                stage_name=(
+                    "Auto-Resolution Proposed"
+                    if live_ticket.status == "Resolved - awaiting citizen confirmation"
+                    else "Department Triage & Allocation"
+                    if live_ticket.status == "Assigned"
+                    else "Triage & Review"
+                ),
                 description=(
                     f"Confidential case queued in Department {live_ticket.department_id} for human officer review."
                     if is_protected
@@ -2545,6 +2555,16 @@ def update_status(
         ticket.resolution_actor = actor
         if payload.citizen_feedback:
             ticket.citizen_feedback = payload.citizen_feedback
+
+        # Close any open InfoRequests so a Proposed Resolved ticket never has dangling requests
+        open_reqs = (
+            db.query(InfoRequest)
+            .filter(InfoRequest.grievance_id == grievance_id, InfoRequest.status == "OPEN")
+            .all()
+        )
+        for req in open_reqs:
+            req.status = "RESOLVED"
+            req.answered_at = now_str
 
         db.commit()
         db.refresh(ticket)
@@ -3232,6 +3252,34 @@ def get_role_notifications(
                 "timestamp": sn.created_at,
                 "is_unread": True,
             })
+
+    # Also surface recent new complaints in the officer's department
+    recent_tickets = sorted(
+        dept_tickets,
+        key=lambda t: str(t.submission_date or ""),
+        reverse=True,
+    )[:15]
+    for rt in recent_tickets:
+        if rt.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
+            continue
+        is_prot = bool(rt.sensitive or rt.identity_hiding)
+        items.append({
+            "id": f"new-{rt.grievance_id}",
+            "kind": "NEW_COMPLAINT",
+            "action": "GRIEVANCE_CREATED",
+            "grievance_id": rt.grievance_id,
+            "category": rt.category,
+            "status": rt.status,
+            "department_id": rt.department_id,
+            "title": f"New {rt.priority or 'MEDIUM'} complaint: {rt.category or rt.grievance_id}",
+            "message": (
+                f"Confidential grievance queued in {rt.department_id} ({rt.broad_location_taluka or 'Nanded'})."
+                if is_prot
+                else (rt.ai_summary or rt.complaint_text or "")[:140]
+            ),
+            "timestamp": rt.submission_date,
+            "is_unread": rt.status in ("Pending Review", "In Progress", "Assigned"),
+        })
 
     items.sort(key=lambda item: str(item.get("timestamp") or ""), reverse=True)
     return {"unread_count": len(items), "notifications": items[:40]}
@@ -4303,13 +4351,32 @@ def request_citizen_otp(payload: CitizenOTPRequest, db: Session = Depends(get_db
         confidence=None,
     )
 
+    existing_citizen = (
+        db.query(User)
+        .filter(User.role == "citizen", User.phone.in_(contact_lookup_candidates(phone_norm)))
+        .first()
+    )
+    is_demo_account = (
+        existing_citizen is None
+        or (existing_citizen.created_by or "") in ("SEED_DEMO", "DEMO_SEED", "PYTEST", "OTP_DEMO")
+    )
+    allow_demo_otp = (
+        os.getenv("EXPOSE_DEMO_OTP", "true").strip().lower() != "false"
+        and is_demo_account
+    )
+
     resp: Dict[str, Any] = {
         "status": "otp_sent",
         "phone": phone_norm,
         "expires_in_seconds": 300,
-        "message": "6-digit verification OTP sent to your mobile number (demo mode).",
+        "is_demo_otp": allow_demo_otp,
+        "message": (
+            "6-digit demo verification OTP generated (demo mode)."
+            if allow_demo_otp
+            else "6-digit verification OTP sent to your mobile number."
+        ),
     }
-    if os.getenv("EXPOSE_DEMO_OTP", "true").strip().lower() != "false":
+    if allow_demo_otp:
         resp["demo_otp"] = otp_code
     return resp
 
