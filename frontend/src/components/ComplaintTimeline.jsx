@@ -70,7 +70,56 @@ function computeStageIndex(timeline = [], currentStatus = '') {
 
 export default function ComplaintTimeline({ grievanceId, role = 'citizen', variant = 'citizen', currentStatus = '', onMilestoneAdded }) {
   const isOfficerVariant = variant === 'officer';
-  const { notify } = useUi();
+  const { lang, notify } = useUi();
+  const ct = lang === 'mr' ? {
+    aiGov: 'AI प्रशासन',
+    deptOff: 'विभाग अधिकारी',
+    citizen: 'नागरिक',
+    loading: 'तक्रार प्रगती टप्पे लोड होत आहेत...',
+    title: 'तक्रार प्रगती इतिहास',
+    logBtn: 'टप्पा नोंदवा',
+    cancelBtn: 'रद्द करा',
+    stages: ['नोंदवले', 'वर्गीकृत', 'नेमलेले', 'काम पूर्ण', 'निश्चित पूर्ण'],
+    recAction: 'विभाग कार्यवाही नोंदवा',
+    stageTitle: 'टप्पा शीर्षक',
+    updStatus: 'स्थिती अद्ययावत करा',
+    descLabel: 'कारवाईचे वर्णन *',
+    remLabel: 'शेरा (ऐच्छिक)',
+    visibleCitizen: 'नागरिक ट्रॅकिंग पोर्टलवर दिसावे',
+    commitBtn: 'नोंद जतन करा',
+  } : lang === 'hi' ? {
+    aiGov: 'AI प्रशासन',
+    deptOff: 'विभाग अधिकारी',
+    citizen: 'नागरिक',
+    loading: 'शिकायत प्रगति चरण लोड हो रहे हैं...',
+    title: 'शिकायत समयरेखा',
+    logBtn: 'चरण जोड़ें',
+    cancelBtn: 'रद्द करें',
+    stages: ['दर्ज', 'समीक्षित', 'आवंटित', 'कार्य पूर्ण', 'पुष्ट पूर्ण'],
+    recAction: 'विभागीय कार्रवाई दर्ज करें',
+    stageTitle: 'चरण शीर्षक',
+    updStatus: 'स्थिति अपडेट करें',
+    descLabel: 'आधिकारिक कार्रवाई विवरण *',
+    remLabel: 'टिप्पणी (वैकल्पिक)',
+    visibleCitizen: 'नागरिक ट्रैकिंग पोर्टल पर दिखाएं',
+    commitBtn: 'चरण सहेजें',
+  } : {
+    aiGov: 'AI Governance',
+    deptOff: 'Department Officer',
+    citizen: 'Citizen',
+    loading: 'Loading complaint lifecycle milestones...',
+    title: 'Complaint Timeline',
+    logBtn: 'Log Milestone',
+    cancelBtn: 'Cancel Entry',
+    stages: ['Filed', 'Triaged', 'Assigned', 'Work Done', 'Confirmed'],
+    recAction: 'Record Departmental Action',
+    stageTitle: 'Stage Title',
+    updStatus: 'Update Status To',
+    descLabel: 'Official Action Description *',
+    remLabel: 'Internal / Public Remarks',
+    visibleCitizen: 'Visible to citizen tracking portal',
+    commitBtn: 'Commit Milestone',
+  };
   const [timeline, setTimeline] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -146,7 +195,7 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', varia
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200">
           <ShieldCheck size={11} className="text-amber-700" />
-          <span>AI Governance</span>
+          <span>{ct.aiGov}</span>
         </span>
       );
     }
@@ -154,14 +203,14 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', varia
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-900 border border-blue-200">
           <Building2 size={11} className="text-blue-700" />
-          <span>Department Officer</span>
+          <span>{ct.deptOff}</span>
         </span>
       );
     }
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200">
         <UserCheck size={11} className="text-emerald-700" />
-        <span>Citizen</span>
+        <span>{ct.citizen}</span>
       </span>
     );
   };
@@ -170,7 +219,7 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', varia
     return (
       <div className="py-8 flex items-center justify-center space-x-2 text-slate-600 text-sm">
         <RefreshCw className="w-4 h-4 animate-spin text-blue-700" />
-        <span>Loading complaint lifecycle milestones...</span>
+        <span>{ct.loading}</span>
       </div>
     );
   }
@@ -191,7 +240,7 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', varia
         <div className="flex items-center gap-2">
           <Clock className={`w-4 h-4 ${isOfficerVariant ? 'text-blue-700' : 'text-blue-900'}`} />
           <h4 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
-            Complaint Timeline
+            {ct.title}
           </h4>
           <span className={`text-xs px-2 py-0.5 rounded font-bold font-mono ${isOfficerVariant ? 'bg-slate-100 text-slate-800 border border-slate-300' : 'bg-slate-200 text-slate-800'}`}>
             {timeline.length}
@@ -207,18 +256,16 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', varia
             }`}
           >
             <Plus className="w-4 h-4" />
-            <span>{showAddForm ? 'Cancel Entry' : 'Log Milestone'}</span>
+            <span>{showAddForm ? ct.cancelBtn : ct.logBtn}</span>
           </button>
         )}
       </div>
 
-      {/* 5-Stage Horizontal Progress Stepper (Plain-language citizen labels) */}
+      {/* 5-Stage Horizontal Progress Stepper */}
       {(() => {
         const activeIdx = computeStageIndex(timeline, currentStatus);
         const isConfirmed = activeIdx === 4;
-        const plainLabels = isOfficerVariant
-          ? ['Filed', 'Triaged', 'In Progress', 'Work Done', 'Closed']
-          : ['Received', 'Triaged', 'Being Worked On', 'Fixed - Confirm', 'Confirmed'];
+        const plainLabels = ct.stages;
         return (
           <div className={`bg-slate-50 border border-slate-200 px-2.5 sm:px-4 py-3.5 ${isOfficerVariant ? 'rounded-md' : 'rounded-xl'}`}>
             <div className="flex items-center justify-between">
@@ -271,11 +318,11 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', varia
         <form onSubmit={handleAddMilestone} className="p-4 bg-slate-50 rounded-xl border border-slate-300 space-y-3 text-xs">
           <div className="font-bold text-slate-900 flex items-center gap-1.5">
             <FileText size={14} className="text-blue-800" />
-            <span>Record Departmental Action</span>
+            <span>{ct.recAction}</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Stage Title</label>
+              <label className="block font-bold text-slate-700 mb-1">{ct.stageTitle}</label>
               <select
                 value={stageName}
                 onChange={(e) => setStageName(e.target.value)}
@@ -290,7 +337,7 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', varia
               </select>
             </div>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Update Status To</label>
+              <label className="block font-bold text-slate-700 mb-1">{ct.updStatus}</label>
               <select
                 value={newStatus}
                 onChange={(e) => setNewStatus(e.target.value)}
@@ -304,23 +351,23 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', varia
             </div>
           </div>
           <div>
-            <label className="block font-bold text-slate-700 mb-1">Official Action Description *</label>
+            <label className="block font-bold text-slate-700 mb-1">{ct.descLabel}</label>
             <textarea
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="e.g. Field engineer inspected site. Material dispatched for road resurfacing..."
+              placeholder="..."
               className="w-full p-2.5 border border-slate-300 rounded-lg bg-white outline-none focus:ring-1 focus:ring-blue-600"
               required
             />
           </div>
           <div>
-            <label className="block font-bold text-slate-700 mb-1">Internal / Public Remarks</label>
+            <label className="block font-bold text-slate-700 mb-1">{ct.remLabel}</label>
             <input
               type="text"
               value={remarks}
               onChange={(e) => setRemarks(e.target.value)}
-              placeholder="Optional notes or contractor references..."
+              placeholder="..."
               className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white outline-none focus:ring-1 focus:ring-blue-600"
             />
           </div>
@@ -332,14 +379,14 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', varia
                 onChange={(e) => setIsPublic(e.target.checked)}
                 className="rounded text-blue-600"
               />
-              <span>Visible to citizen tracking portal</span>
+              <span>{ct.visibleCitizen}</span>
             </label>
             <button
               type="submit"
               disabled={submitting || !description.trim()}
               className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-lg font-bold transition disabled:bg-slate-300 cursor-pointer shadow-xs"
             >
-              {submitting ? 'Recording...' : 'Commit Milestone'}
+              {submitting ? '...' : ct.commitBtn}
             </button>
           </div>
         </form>
@@ -348,7 +395,7 @@ export default function ComplaintTimeline({ grievanceId, role = 'citizen', varia
       {/* Timeline Steps View */}
       {timeline.length === 0 ? (
         <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-center text-xs text-slate-500">
-          No lifecycle events recorded for this complaint yet.
+          {ct.loading.replace('...', '')}
         </div>
       ) : (
         <div className="relative pl-6 sm:pl-8 space-y-6 before:absolute before:left-3 sm:before:left-4 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-300">

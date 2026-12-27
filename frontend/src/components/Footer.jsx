@@ -1,171 +1,92 @@
-import React from 'react';
-import { Landmark, Phone, Mail, Clock, ShieldCheck, MapPin, ExternalLink, FileText, CheckCircle2 } from 'lucide-react';
+import React, { useState } from 'react';
+import InfoPagesModal from './InfoPagesModal';
 import { useUi } from '../context/UiContext';
+import { HELPLINE_CONTACT } from '../data/helpFaq';
 
-export default function Footer({ onNavigateTab }) {
-  const { notify, t } = useUi();
+const FOOTER_I18N = {
+  en: {
+    subtitle: 'Demonstration system - not an official government portal. Nanded District Public Grievance Prototype.',
+    helplineLbl: 'Helpline:',
+    browsers: 'Supported browsers: Chrome, Edge, Firefox, Safari (desktop & mobile). Use browser Print (Ctrl+P) for A4 copy.',
+    version: 'Last updated: 27 Dec 2026 | Version 2.0 (Demo)',
+    links: {
+      about: 'About',
+      faq: 'Help / FAQs',
+      contact: 'Contact & Helpline',
+      accessibility: 'Accessibility Statement',
+      policies: 'Website Policies',
+      privacy: 'Privacy Notice',
+    },
+  },
+  mr: {
+    subtitle: 'नमुना प्रणाली - अधिकृत शासकीय पोर्टल नाही. नांदेड जिल्हा सार्वजनिक तक्रार निवारण प्रोटोटाइप.',
+    helplineLbl: 'हेल्पलाइन:',
+    browsers: 'समर्थित ब्राउझर: Chrome, Edge, Firefox, Safari. A4 प्रतीसाठी प्रिंट (Ctrl+P) वापरा.',
+    version: 'अद्ययावत: २७ डिसेंबर २०२६ | आवृत्ती २.० (डेमो)',
+    links: {
+      about: 'पोर्टलबद्दल',
+      faq: 'मदत / सामान्य प्रश्न',
+      contact: 'संपर्क व हेल्पलाइन',
+      accessibility: 'सुलभता निवेदन',
+      policies: 'वेबसाइट धोरणे',
+      privacy: 'गोपनीयता सूचना',
+    },
+  },
+  hi: {
+    subtitle: 'डेमो प्रणाली - आधिकारिक सरकारी पोर्टल नहीं। नांदेड़ जिला जनशिकायत निवारण प्रोटोटाइप।',
+    helplineLbl: 'हेल्पलाइन:',
+    browsers: 'समर्थित ब्राउज़र: Chrome, Edge, Firefox, Safari। A4 प्रति के लिए प्रिंट (Ctrl+P) उपयोग करें।',
+    version: 'अद्यतन: 27 दिसंबर 2026 | संस्करण 2.0 (डेमो)',
+    links: {
+      about: 'परिचय',
+      faq: 'सहायता / सामान्य प्रश्न',
+      contact: 'संपर्क व हेल्पलाइन',
+      accessibility: 'सुगम्यता विवरण',
+      policies: 'वेबसाइट नीतियां',
+      privacy: 'गोपनीयता सूचना',
+    },
+  },
+};
+
+export default function Footer() {
+  const { lang, openHelp } = useUi();
+  const f = FOOTER_I18N[lang] || FOOTER_I18N.en;
+  const [activeInfoPage, setActiveInfoPage] = useState(null);
+
+  const linkKeys = ['about', 'faq', 'contact', 'accessibility', 'policies', 'privacy'];
+
   return (
-    <footer className="bg-slate-950 text-slate-300 border-t-2 border-slate-800 mt-16">
-      {/* Tricolor Accent Top Bar */}
-      <div className="h-1.5 bg-gradient-to-r from-orange-500 via-white to-emerald-600" />
-
-      {/* Main 4-Column Footer */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
-
-          {/* Col 1: Government Identity & Mission */}
-          <div className="space-y-4">
-            <div className="flex items-center space-x-3">
-              <div className="w-12 h-12 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-center text-amber-400 shadow-md">
-                <Landmark className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-extrabold text-white text-base leading-tight">{t('brandTitle')}</h3>
-                <p className="text-xs text-amber-400 font-bold">{t('demoStrip')}</p>
-              </div>
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Interactive AI prototype demonstrating multilingual civic grievance intake, clustering, and SLA tracking for Nanded District.
+    <footer className="bg-white border-t-2 border-[#05333A] text-[#1A1A1A] mt-12 no-print">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-300 pb-5">
+          <div>
+            <div className="text-lg font-bold text-[#05333A]">SamadhanAI</div>
+            <p className="text-xs text-[#4B5563] mt-0.5">{f.subtitle}</p>
+            <p className="text-xs text-[#05333A] font-semibold mt-1">
+              {f.helplineLbl} {HELPLINE_CONTACT.phone} · {HELPLINE_CONTACT.email}
             </p>
-            <div className="pt-2 flex items-center space-x-2 text-xs text-emerald-400 font-semibold">
-              <ShieldCheck className="w-4 h-4" />
-              <span>Demo Prototype Environment</span>
-            </div>
           </div>
+          <nav aria-label="Footer links" className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+            {linkKeys.map((key) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => (key === 'faq' && openHelp ? openHelp() : setActiveInfoPage(key))}
+                className="min-h-[44px] text-[#05333A] hover:underline font-semibold cursor-pointer"
+              >
+                {f.links[key]}
+              </button>
+            ))}
+          </nav>
+        </div>
 
-          {/* Col 2: Citizen Services */}
-          <div className="space-y-3">
-            <h4 className="text-sm font-bold text-white uppercase tracking-wider border-b border-slate-800 pb-2">
-              {t('citizenServicesFooter')}
-            </h4>
-            <ul className="space-y-2 text-xs text-slate-300">
-              <li>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab && onNavigateTab('citizen')}
-                  className="hover:text-white transition flex items-center gap-1.5 cursor-pointer text-left"
-                >
-                  <span className="text-blue-400">›</span> Submit New Public Grievance
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab && onNavigateTab('citizen')}
-                  className="hover:text-white transition flex items-center gap-1.5 cursor-pointer text-left"
-                >
-                  <span className="text-blue-400">›</span> Track Existing Grievance Status
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab && onNavigateTab('citizen')}
-                  className="hover:text-white transition flex items-center gap-1.5 cursor-pointer text-left"
-                >
-                  <span className="text-blue-400">›</span> Dispute / Reopen Resolution
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab && onNavigateTab('officer')}
-                  className="hover:text-white transition flex items-center gap-1.5 cursor-pointer text-left"
-                >
-                  <span className="text-blue-400">›</span> Department Officer Login
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => notify({
-                    type: 'info',
-                    message: 'Demo Prototype: Sample SLA targets (3–15 days) come from the synthetic category dataset, not an official charter.',
-                  })}
-                  className="min-h-[44px] hover:text-white transition flex items-center gap-1.5 cursor-pointer text-left"
-                >
-                  <span className="text-blue-400">›</span> Demo SLA Matrix Info
-                </button>
-              </li>
-            </ul>
-          </div>
-
-          {/* Col 3: Key Departments */}
-          <div className="space-y-3">
-            <h4 className="text-sm font-bold text-white uppercase tracking-wider border-b border-slate-800 pb-2">
-              Integrated Departments
-            </h4>
-            <ul className="space-y-2 text-xs text-slate-300">
-              <li className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                <span>Public Works Department (PWD - Roads & Bridges)</span>
-              </li>
-              <li className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                <span>Water Supply & Sanitation Department</span>
-              </li>
-              <li className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                <span>Maharashtra State Electricity (MSEDCL)</span>
-              </li>
-              <li className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                <span>Municipal Corporation & Nagar Parishad</span>
-              </li>
-              <li className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                <span>Public Health & Primary Health Centers</span>
-              </li>
-            </ul>
-          </div>
-
-          {/* Col 4: District Helplines & Contact */}
-          <div className="space-y-3">
-            <h4 className="text-sm font-bold text-white uppercase tracking-wider border-b border-slate-800 pb-2">
-              Public Grievance Cell
-            </h4>
-            <div className="space-y-2.5 text-xs text-slate-300">
-              <div className="flex items-start gap-2">
-                <MapPin className="w-4 h-4 text-rose-500 flex-shrink-0 mt-0.5" />
-                <span>Nanded District Demo Scope · Prototype Testbed</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Phone className="w-4 h-4 text-amber-400 flex-shrink-0" />
-                <span>Status: <strong className="text-white">Demo - not an official government service</strong></span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4 text-blue-400 flex-shrink-0" />
-                <span>Simulated Alerts: <strong className="text-white">demo-dept@example.invalid</strong></span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-amber-400 flex-shrink-0" />
-                <span>Office Hours: Mon - Fri, 09:45 AM - 06:15 PM</span>
-              </div>
-            </div>
-          </div>
-
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#4B5563]">
+          <p>{f.browsers}</p>
+          <p className="tabular-nums">{f.version}</p>
         </div>
       </div>
 
-      {/* Bottom Copyright & Policies Bar */}
-      <div className="border-t border-slate-800 bg-black/60 py-5">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 gap-3">
-          <p className="text-center sm:text-left">
-            &copy; 2026 Nanded District Grievance AI Prototype. <strong>Demo - not an official government service</strong>.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-4 text-[11px]">
-            <span className="hover:text-slate-200 cursor-pointer">Website Policies</span>
-            <span>·</span>
-            <span className="hover:text-slate-200 cursor-pointer">Terms of Service</span>
-            <span>·</span>
-            <span className="hover:text-slate-200 cursor-pointer">Privacy Policy</span>
-            <span>·</span>
-            <span className="hover:text-slate-200 cursor-pointer">Right to Information (RTI)</span>
-            <span>·</span>
-            <span className="hover:text-slate-200 cursor-pointer">Help & FAQs</span>
-          </div>
-        </div>
-      </div>
+      <InfoPagesModal pageKey={activeInfoPage} onClose={() => setActiveInfoPage(null)} />
     </footer>
   );
 }

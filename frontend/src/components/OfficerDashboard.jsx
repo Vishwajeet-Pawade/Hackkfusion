@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  ShieldAlert, AlertTriangle, Users, RefreshCw, CheckCircle2, Eye,
+  ShieldAlert, AlertTriangle, Users, User, RefreshCw, CheckCircle2, Eye,
   X, ChevronRight, ChevronDown, Layers, Lock, Sparkles,
   MessageSquare, MapPin, Calendar, ArrowLeft, Filter,
   Camera, Clock, Building2, Search, ShieldCheck, Zap, Trophy,
@@ -22,11 +22,13 @@ import {
   fetchLiveGrievances, fetchGrievanceById, confirmIncidentGroup,
   assignGrievance, updateGrievanceStatus, fetchAuditLogs,
   fetchClusterReport, fetchClusterMembers, downloadWeeklyReport,
-  downloadAllDepartmentsWeeklyReport, addTimelineMilestone,
+  downloadAllDepartmentsWeeklyReport, downloadAuditLogExport, addTimelineMilestone,
   releaseFlaggedGrievance, fetchNotifications
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import { useUi } from '../context/UiContext';
+import TrustBanner from './TrustBanner';
+import StatusBadge from './StatusBadge';
 
 // Re-export ComplaintDetailsView as TicketReportCard so AdminDashboard stays compatible.
 export const TicketReportCard = ComplaintDetailsView;
@@ -265,12 +267,12 @@ function TicketCard({
               </div>
             </div>
             <div className="sm:col-span-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">SLA Pre-Mortem Advisory</div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Early Deadline Risk Advisory</div>
               <div className="mt-0.5 text-slate-800 leading-relaxed">
                 {ticket.sla_premortem_explanation
                   || (ticket.sla_alert_tier
-                    ? `[ESTIMATE] Risk tier ${ticket.sla_alert_tier} (${ticket.sla_fallback_level || 'L3_category'}). Review with ${deptName}.`
-                    : 'No elevated SLA pre-mortem advisory.')}
+                    ? `[ESTIMATE] Risk level ${ticket.sla_alert_tier}. Review with ${deptName}.`
+                    : 'No elevated deadline risk advisory.')}
               </div>
             </div>
             <div>
@@ -659,11 +661,7 @@ function ClusterPanel({
                             <MapPin size={12} className="text-rose-600" />
                             {cluster.locality || cluster.taluka}
                           </span>
-                          {hasBreach && (
-                            <span className="text-xs text-rose-900 bg-rose-50 border border-rose-300 px-2 py-0.5 rounded font-bold inline-flex items-center gap-1">
-                              <AlertTriangle size={11} /> SLA Breach Risk
-                            </span>
-                          )}
+                          {hasBreach && <StatusBadge variant="sla_breach_risk" />}
                         </div>
 
                         <div className="flex items-center gap-2.5 text-xs text-slate-700 mt-1 flex-wrap officer-tabular">
@@ -763,6 +761,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const [showOfficerDossier, setShowOfficerDossier] = useState(false);
   const [officerNotifs, setOfficerNotifs] = useState([]);
   const [showNotifPopover, setShowNotifPopover] = useState(false);
+  const [showSummaryStats, setShowSummaryStats] = useState(false);
   const isSupervisor = currentUser?.role === 'supervisor';
 
   const loadOfficerNotifications = async () => {
@@ -1302,21 +1301,36 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   const pendingGroupsCount = new Set(safeTickets.map((item) => item?.incident_group_id).filter(Boolean)).size;
 
   const urgentTickets = useMemo(() => {
+    const PRIORITY_RANK = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
     return safeTickets
-      .filter((item) =>
+      .filter((item) => item && !isTicketResolved(item))
+      .sort((a, b) => {
+        const sa = getSlaDaysLeftInfo(a);
+        const sb = getSlaDaysLeftInfo(b);
+        if (sa.severityRank !== sb.severityRank) return sa.severityRank - sb.severityRank;
+        if (sa.daysLeft !== sb.daysLeft) return sa.daysLeft - sb.daysLeft;
+        const pa = PRIORITY_RANK[(a.priority || 'MEDIUM').toUpperCase()] ?? 2;
+        const pb = PRIORITY_RANK[(b.priority || 'MEDIUM').toUpperCase()] ?? 2;
+        if (pa !== pb) return pa - pb;
+        return String(b.submission_date || '').localeCompare(String(a.submission_date || ''));
+      })
+      .slice(0, 10);
+  }, [safeTickets]);
+
+  const supervisorAlerts = useMemo(() => {
+    const unassignedTickets = safeTickets.filter(
+      (item) =>
         item &&
-        item.status !== 'Resolved' &&
-        (
-          item.is_overdue ||
-          item.sla_alert_tier === 'RED' ||
-          item.sla_alert_tier === 'ORANGE' ||
-          item.sla_breach_risk ||
-          item.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' ||
-          item.priority === 'CRITICAL' ||
-          item.dispute_count > 0
-        )
-      )
-      .slice(0, 6);
+        !isTicketResolved(item) &&
+        (!item.department_id || String(item.status_note || '').toLowerCase().includes('no officer'))
+    );
+    const slaBreaches = safeTickets.filter(
+      (item) => item && !isTicketResolved(item) && (item.is_overdue || item.sla_alert_tier === 'RED' || item.sla_breach_risk)
+    );
+    const spamBacklog = safeTickets.filter(
+      (item) => item && (item.status === 'Flagged - Spam Review' || (item.spam_flagged && !isTicketResolved(item)))
+    );
+    return { unassignedTickets, slaBreaches, spamBacklog };
   }, [safeTickets]);
 
   const officerDeptName = useMemo(() => {
@@ -1336,13 +1350,13 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
   ].filter(item => !isSupervisor || (item.id !== 'similar' && item.id !== 'backtest'));
 
   const pageMeta = {
-    overview:    { title: isSupervisor ? 'Supervisor Dashboard' : t('dashboardTab'), sub: 'Situational awareness, urgent triage, and active incident monitoring' },
+    overview:    { title: isSupervisor ? t('supervisorDashboardTitle') : t('dashboardTab'), sub: 'Situational awareness, urgent triage, and active incident monitoring' },
     all:         { title: t('allComplaintsTab'), sub: isSupervisor ? 'Filter, inspect, and resolve grievances across all departments' : 'Filter, inspect, assign, and resolve department grievances' },
     similar:     { title: t('incidentClustersTab'), sub: 'Multilingual duplicate clusters linked without erasing citizen records' },
     map:         { title: t('hotspotMapTab'), sub: 'Geospatial distribution and high-density complaint zones across Nanded District' },
     actions:     { title: t('actionCenterTab'), sub: 'Departmental webhook dispatches, notifications, and SLA escalation' },
     performance: { title: t('performanceTab'), sub: isSupervisor ? 'Departmental SLA rankings across Nanded District' : 'Departmental SLA rankings and Taluka × Category bottleneck matrix' },
-    backtest:    { title: t('backtestTab'), sub: 'Zero-leakage Day-0 historical validation and risk-tier discrimination' },
+    backtest:    { title: t('backtestTab'), sub: 'Historical verification of early deadline warnings on past complaints' },
     reports:     { title: t('reportsAuditTab'), sub: 'Weekly AI PDF reports and verifiable governance audit trail' },
   };
 
@@ -1555,6 +1569,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Top Command Bar */}
         <header className="sticky top-0 z-20 bg-white border-b border-slate-200">
+          <TrustBanner departmentLabel={isSupervisor ? 'Supervisor Oversight' : (officerDeptName || currentUser?.department_id || '')} />
           <div className="px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <button
@@ -1805,86 +1820,65 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   <button
                     type="button"
                     onClick={() => switchTab('all')}
-                    className="min-h-[44px] px-4 py-2 text-xs sm:text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-md cursor-pointer inline-flex items-center gap-1.5"
+                    className="min-h-[44px] px-5 py-2.5 text-sm font-bold bg-accent-700 hover:bg-accent-800 text-white rounded-md cursor-pointer inline-flex items-center gap-1.5"
                   >
                     {t('openFullQueue')} <ArrowUpRight size={15} />
                   </button>
                 </div>
               </div>
 
-              {/* 4 KPI Summary Cards */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <button
-                  type="button"
-                  onClick={() => { setQueueTab('all'); setPolicyFilter(''); setStatusFilter(''); setPriorityFilter(''); setAtRiskOnly(false); switchTab('all'); }}
-                  className="min-h-[44px] bg-white rounded-lg border border-slate-200 hover:border-blue-400 p-4 text-left transition cursor-pointer shadow-2xs"
-                >
-                  <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
-                    <span>{t('totalComplaints')}</span>
-                    <FileText size={15} className="text-blue-700" />
-                  </div>
-                  <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{total}</div>
-                  <div className="text-xs text-slate-700 mt-1">{resolvedCount} {t('resolved').toLowerCase()}</div>
-                </button>
+              {/* Supervisor Home: 3 Things Needing Action Right Now */}
+              {isSupervisor && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4" aria-label="Supervisor urgent actions">
+                  <button
+                    type="button"
+                    onClick={() => { setQueueTab('needs_action'); setAtRiskOnly(false); switchTab('all'); }}
+                    className="min-h-[44px] bg-white rounded-lg border-2 border-amber-300 hover:border-amber-500 p-4 text-left transition cursor-pointer shadow-2xs"
+                  >
+                    <div className="text-xs font-bold uppercase tracking-wider text-amber-900">Unassigned Departments</div>
+                    <div className="text-2xl font-extrabold text-slate-950 mt-1.5 officer-tabular">
+                      {supervisorAlerts.unassignedTickets.length}
+                    </div>
+                    <div className="text-xs text-slate-700 mt-1">Open tickets with no active officer</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setQueueTab('due_soon'); setAtRiskOnly(true); switchTab('all'); }}
+                    className="min-h-[44px] bg-white rounded-lg border-2 border-rose-300 hover:border-rose-500 p-4 text-left transition cursor-pointer shadow-2xs"
+                  >
+                    <div className="text-xs font-bold uppercase tracking-wider text-rose-900">SLA Breaches</div>
+                    <div className="text-2xl font-extrabold text-rose-800 mt-1.5 officer-tabular">
+                      {supervisorAlerts.slaBreaches.length}
+                    </div>
+                    <div className="text-xs text-slate-700 mt-1">Overdue or high breach-risk cases</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setQueueTab('needs_action'); setAtRiskOnly(false); switchTab('all'); }}
+                    className="min-h-[44px] bg-white rounded-lg border-2 border-civic-300 hover:border-civic-700 p-4 text-left transition cursor-pointer shadow-2xs"
+                  >
+                    <div className="text-xs font-bold uppercase tracking-wider text-civic-800">Spam-Review Backlog</div>
+                    <div className="text-2xl font-extrabold text-slate-950 mt-1.5 officer-tabular">
+                      {supervisorAlerts.spamBacklog.length}
+                    </div>
+                    <div className="text-xs text-slate-700 mt-1">Flagged complaints awaiting review</div>
+                  </button>
+                </div>
+              )}
 
-                <button
-                  type="button"
-                  onClick={() => { setQueueTab('needs_action'); setPolicyFilter(''); setAtRiskOnly(false); switchTab('all'); }}
-                  className="min-h-[44px] bg-white rounded-lg border border-slate-200 hover:border-amber-400 p-4 text-left transition cursor-pointer shadow-2xs"
-                >
-                  <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
-                    <span>{t('needsActionQueue')}</span>
-                    <ShieldAlert size={15} className="text-amber-700" />
-                  </div>
-                  <div className="text-2xl font-extrabold text-amber-900 mt-2 officer-tabular">{queueCounts.needs_action}</div>
-                  <div className="text-xs text-slate-700 mt-1">{humanReview} policy-gated / reopened</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => { setQueueTab('due_soon'); setSearchQuery(''); setLocationFilter(''); setStatusFilter(''); setPolicyFilter(''); setPriorityFilter(''); setTimeFilter('ALL'); setAtRiskOnly(true); switchTab('all'); }}
-                  className="min-h-[44px] bg-white rounded-lg border border-slate-200 hover:border-rose-400 p-4 text-left transition cursor-pointer shadow-2xs"
-                >
-                  <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
-                    <span>{t('dueSoonOverdue')}</span>
-                    <AlertTriangle size={15} className="text-rose-700" />
-                  </div>
-                  <div className="text-2xl font-extrabold text-rose-800 mt-2 officer-tabular">{queueCounts.due_soon}</div>
-                  <div className="text-xs text-slate-700 mt-1">{breachRisk} SLA risk alerts</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => !isSupervisor && switchTab('similar')}
-                  disabled={isSupervisor}
-                  className={`min-h-[44px] bg-white rounded-lg border border-slate-200 p-4 text-left transition shadow-2xs ${
-                    isSupervisor ? 'opacity-70 cursor-default' : 'hover:border-blue-400 cursor-pointer'
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
-                    <span>{t('incidentClustersTab')}</span>
-                    <Layers size={15} className="text-blue-700" />
-                  </div>
-                  <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{pendingGroupsCount}</div>
-                  <div className="text-xs text-slate-700 mt-1">
-                    {isSupervisor ? 'Cluster drill-down is officer/admin only' : 'Grouped civic reports'}
-                  </div>
-                </button>
-              </div>
-
-              {/* Overview Split */}
+              {/* Primary Focus: Urgency-Sorted Ticket Queue First & Biggest */}
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
                 <SectionPanel
                   className="xl:col-span-2"
-                  title="Priority & Deadline Attention"
-                  subtitle="Open cases flagged for SLA deadline risk, mandatory officer review, critical severity, or citizen dispute"
+                  title="Active Ticket Queue (Sorted by Urgency)"
+                  subtitle="Overdue, urgent deadline, human-review, and disputed cases shown first"
                   icon={AlertTriangle}
                   bodyClassName="p-0"
                   headerRight={
                     <button
                       type="button"
                       onClick={() => switchTab('all')}
-                      className="min-h-[36px] text-xs font-bold text-blue-800 hover:text-blue-950 cursor-pointer"
+                      className="min-h-[44px] px-3 text-xs font-bold text-accent-700 hover:text-accent-900 cursor-pointer"
                     >
                       View all ({total}) →
                     </button>
@@ -1895,8 +1889,8 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   ) : urgentTickets.length === 0 ? (
                     <div className="p-10 text-center text-xs text-slate-700">
                       <CheckCircle2 size={24} className="text-emerald-700 mx-auto mb-2" />
-                      <p className="font-bold text-sm text-slate-900">No urgent SLA or human-review items pending.</p>
-                      <p className="mt-1">All active department complaints are currently within SLA parameters.</p>
+                      <p className="font-bold text-sm text-slate-900">No active tickets pending right now.</p>
+                      <p className="mt-1">All department complaints have been processed.</p>
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-200">
@@ -1930,14 +1924,14 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                               <button
                                 type="button"
                                 onClick={() => openTicketDetail(item)}
-                                className="min-h-[40px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-semibold cursor-pointer"
+                                className="min-h-[44px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-semibold cursor-pointer"
                               >
                                 Inspect
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setResolveModal(item)}
-                                className="min-h-[40px] px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 rounded-md text-xs font-semibold cursor-pointer"
+                                className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 rounded-md text-xs font-semibold cursor-pointer"
                               >
                                 Resolve
                               </button>
@@ -2028,6 +2022,79 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   </SectionPanel>
                 </div>
               </div>
+
+              {/* Collapsible Summary Metrics Panel (below primary queue) */}
+              <div className="bg-white rounded-lg border border-slate-200 shadow-2xs overflow-hidden">
+                <button
+                  type="button"
+                  aria-expanded={showSummaryStats}
+                  onClick={() => setShowSummaryStats((v) => !v)}
+                  className="w-full min-h-[44px] px-4 py-3 flex items-center justify-between text-left text-xs font-bold uppercase tracking-wider text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <span>Summary Counts ({total} Total · {queueCounts.needs_action} Needs Action · {queueCounts.due_soon} Due Soon)</span>
+                  <ChevronDown size={16} className={`transition-transform ${showSummaryStats ? 'rotate-180' : ''}`} />
+                </button>
+                {showSummaryStats && (
+                  <div className="p-4 pt-1 grid grid-cols-2 lg:grid-cols-4 gap-4 border-t border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => { setQueueTab('all'); setPolicyFilter(''); setStatusFilter(''); setPriorityFilter(''); setAtRiskOnly(false); switchTab('all'); }}
+                      className="min-h-[44px] bg-slate-50 rounded-lg border border-slate-200 hover:border-blue-400 p-4 text-left transition cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
+                        <span>{t('totalComplaints')}</span>
+                        <FileText size={15} className="text-blue-700" />
+                      </div>
+                      <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{total}</div>
+                      <div className="text-xs text-slate-700 mt-1">{resolvedCount} {t('resolved').toLowerCase()}</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => { setQueueTab('needs_action'); setPolicyFilter(''); setAtRiskOnly(false); switchTab('all'); }}
+                      className="min-h-[44px] bg-slate-50 rounded-lg border border-slate-200 hover:border-amber-400 p-4 text-left transition cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
+                        <span>{t('needsActionQueue')}</span>
+                        <ShieldAlert size={15} className="text-amber-700" />
+                      </div>
+                      <div className="text-2xl font-extrabold text-amber-900 mt-2 officer-tabular">{queueCounts.needs_action}</div>
+                      <div className="text-xs text-slate-700 mt-1">{humanReview} manual review / reopened</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => { setQueueTab('due_soon'); setSearchQuery(''); setLocationFilter(''); setStatusFilter(''); setPolicyFilter(''); setPriorityFilter(''); setTimeFilter('ALL'); setAtRiskOnly(true); switchTab('all'); }}
+                      className="min-h-[44px] bg-slate-50 rounded-lg border border-slate-200 hover:border-rose-400 p-4 text-left transition cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
+                        <span>{t('dueSoonOverdue')}</span>
+                        <AlertTriangle size={15} className="text-rose-700" />
+                      </div>
+                      <div className="text-2xl font-extrabold text-rose-800 mt-2 officer-tabular">{queueCounts.due_soon}</div>
+                      <div className="text-xs text-slate-700 mt-1">{breachRisk} SLA risk alerts</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => !isSupervisor && switchTab('similar')}
+                      disabled={isSupervisor}
+                      className={`min-h-[44px] bg-slate-50 rounded-lg border border-slate-200 p-4 text-left transition ${
+                        isSupervisor ? 'opacity-70 cursor-default' : 'hover:border-blue-400 cursor-pointer'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
+                        <span>{t('incidentClustersTab')}</span>
+                        <Layers size={15} className="text-blue-700" />
+                      </div>
+                      <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{pendingGroupsCount}</div>
+                      <div className="text-xs text-slate-700 mt-1">
+                        {isSupervisor ? 'Cluster drill-down is officer/admin only' : 'Grouped civic reports'}
+                      </div>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           ) : viewTab === 'backtest' && !isSupervisor ? (
             <SLABacktestProof />
@@ -2076,7 +2143,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               {/* System & Officer Audit Log */}
               <SectionPanel
                 title="System & Officer Audit Log"
-                subtitle="Immutable governance trail of AI triage, policy gate evaluations, and human officer actions"
+                subtitle="Complete record of automated routing checks and human officer actions"
                 icon={ShieldCheck}
                 bodyClassName="p-0"
                 headerRight={
@@ -2100,6 +2167,20 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                       <option value="SYSTEM">Automated / AI</option>
                       <option value="CITIZEN">Citizens</option>
                     </select>
+                    <button
+                      type="button"
+                      onClick={() => downloadAuditLogExport('csv', { grievance_id: auditSearchFilter.trim() }).catch((e) => notify({ type: 'error', message: e.message }))}
+                      className="min-h-[44px] px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-md text-xs font-semibold text-slate-900 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download size={13} /> Export CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => downloadAuditLogExport('pdf', { grievance_id: auditSearchFilter.trim() }).catch((e) => notify({ type: 'error', message: e.message }))}
+                      className="min-h-[44px] px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-md text-xs font-semibold text-slate-900 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download size={13} /> Export PDF
+                    </button>
                     <button
                       type="button"
                       onClick={() => loadAuditLogs('')}
@@ -2309,19 +2390,19 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     </select>
                   </div>
 
-                  {/* Policy Gate Filter */}
+                  {/* Routing Filter */}
                   <div className="min-h-[44px] flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-md px-2.5 py-1.5">
                     <ShieldAlert size={13} className="text-amber-600 flex-shrink-0" />
                     <select
-                      aria-label="Filter by routing gate"
+                      aria-label="Filter by routing decision"
                       value={policyFilter}
                       onChange={(e) => setPolicyFilter(e.target.value)}
                       className="text-xs font-semibold bg-transparent outline-none pr-1 text-slate-900 cursor-pointer"
                     >
-                      <option value="">All Routing Gates</option>
+                      <option value="">All Routing Decisions</option>
                       <option value="HUMAN_REVIEW_REQUIRED">Officer Review Required</option>
                       <option value="AUTO_ROUTED">Auto Routed</option>
-                      <option value="AUTO_RESOLVED">Auto Resolved</option>
+                      <option value="AUTO_RESOLVED">Automatically Resolved</option>
                     </select>
                   </div>
 

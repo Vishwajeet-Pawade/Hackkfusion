@@ -1,0 +1,1107 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import GovShell from './GovShell';
+import PerformanceTracker from '../components/PerformanceTracker';
+import ActionCenter from '../components/ActionCenter';
+import SLABacktestProof from '../components/SLABacktestProof';
+import LocationDetailsModal from '../components/LocationDetailsModal';
+import OfficerAccountModal from '../components/OfficerAccountModal';
+import ComplaintDetailsView from '../components/officer/ComplaintDetailsView';
+import { useUi } from '../context/UiContext';
+import {
+  fetchLiveGrievances, fetchGrievanceById, fetchAdminOfficers, fetchAuditLogs,
+  fetchPerformanceLeaderboard, createOfficerAccount, updateOfficerAccount,
+  toggleOfficerStatus, resetOfficerPassword, downloadAllDepartmentsWeeklyReport,
+  downloadAuditLogExport, assignGrievance, updateGrievanceStatus, confirmIncidentGroup,
+  releaseFlaggedGrievance, addTimelineMilestone
+} from '../api';
+import { readAfterFixPhoto } from '../utils/afterFixPhoto';
+import {
+  getDeadlineMetrics, getDeadlinePhrase, getDeadlineColorClass,
+  getPlainStatusLabel, getAgeBucket
+} from './ui2Helpers';
+
+const ADMIN_NAV = [
+  { id: 'home', label: 'Home' },
+  { id: 'complaints', label: 'Complaints' },
+  { id: 'officers', label: 'Officers' },
+  { id: 'departments', label: 'Departments and Performance' },
+  {
+    id: 'reports-menu',
+    label: 'Reports',
+    children: [
+      { id: 'reports', label: 'Weekly report' },
+      { id: 'actions', label: 'Action Center' },
+      { id: 'backtest', label: 'Prediction Accuracy Report' },
+    ],
+  },
+  { id: 'audit', label: 'Audit Log' },
+];
+
+const COPY = {
+  en: {
+    adminHome: 'Admin Home',
+    urgentTitle: 'Action needed right now',
+    unassignedDepts: 'Unassigned / Pending Routing',
+    slaBreaches: 'SLA Overdue Cases',
+    spamBacklog: 'Needs Human Review',
+    deptWiseTitle: 'Department-wise complaints',
+    deptCol: 'Department',
+    totalCol: 'Total',
+    overdueCol: 'Overdue',
+    ageWiseTitle: 'Age-wise complaints',
+    ageCol: 'Age',
+    countCol: 'Count',
+    allComplaintsTitle: 'All Complaints',
+    searchPh: 'Search ID, summary, taluka, department...',
+    all: 'All',
+    open: 'Open',
+    overdue: 'Overdue',
+    review: 'Needs review',
+    resolved: 'Resolved',
+    numberCol: 'Number',
+    summaryCol: 'Summary',
+    deadlineCol: 'Deadline',
+    statusCol: 'Status',
+    actionCol: 'Action',
+    viewDetail: 'View in detail',
+    noMatch: 'No complaints match this filter.',
+    officersTitle: 'Officers',
+    fullNameReq: 'Full name *',
+    deptReq: 'Department *',
+    usernameLbl: 'Username',
+    phoneLbl: 'Phone',
+    phonePh: '10-digit mobile (optional)',
+    tempPwReq: 'Temporary password *',
+    addOfficerBtn: 'Add officer',
+    officerCreated: 'Officer account created. Temporary password must be changed on next login.',
+    officerUpdated: 'Officer account updated.',
+    pwResetDone: 'Temporary password set. Officer must change password on next login.',
+    nameCol: 'Name',
+    active: 'Active',
+    disabled: 'Disabled',
+    editBtn: 'Edit',
+    resetPwBtn: 'Reset Password',
+    disableBtn: 'Disable',
+    enableBtn: 'Enable',
+    editOfficerTitle: 'Edit Officer',
+    cancel: 'Cancel',
+    saveChanges: 'Save Changes',
+    resetPwTitle: 'Reset Officer Password',
+    newPwLabel: 'New Password (min 6 characters)',
+    newPwMinErr: 'New password must be at least 6 characters.',
+    deptsPerfTitle: 'Departments and Performance',
+    actionCenterTitle: 'Action Center',
+    backtestTitle: 'Prediction Accuracy Report',
+    reportsTitle: 'Reports',
+    reportsDesc: 'Download the consolidated district weekly PDF report covering all departments.',
+    downloadWeeklyPdf: 'Download all-departments weekly PDF report',
+    downloadingPdf: 'Generating PDF...',
+    auditTitle: 'Audit Log',
+    auditSearchPh: 'Filter by ticket ID, actor, or action...',
+    allActors: 'All Actors',
+    officersActor: 'Human Officers',
+    systemActor: 'Automated / AI',
+    citizenActor: 'Citizens',
+    refresh: 'Refresh',
+    exportCsv: 'Export CSV',
+    exportPdf: 'Export PDF',
+    dateCol: 'Date',
+    actorCol: 'Actor',
+    detailsCol: 'Details',
+    resolveModalTitle: 'Propose Grievance Resolution',
+    resolutionNotesLbl: 'Official Resolution Note *',
+    afterFixLbl: 'After-Fix Photo (optional, <= 6 MB)',
+    confirmResolveBtn: 'Submit Proposed Resolution',
+    reassignModalTitle: 'Assign / Reassign Department',
+    selectDept: 'Select Target Department',
+    reassignReasonLbl: 'Reassignment Reason / Note *',
+    confirmReassignBtn: 'Confirm Assignment',
+    errLoad: 'Unable to load admin data.',
+    errCreateOfficer: 'Unable to create officer.',
+    errGeneric: 'Operation failed.',
+  },
+  mr: {
+    adminHome: 'प्रशासक मुख्यपृष्ठ',
+    urgentTitle: 'तात्काळ कारवाई आवश्यक',
+    unassignedDepts: 'विभाग नेमणूक प्रलंबित',
+    slaBreaches: 'मुदत उलटलेल्या तक्रारी',
+    spamBacklog: 'मानवी तपासणी बाकी',
+    deptWiseTitle: 'विभागनिहाय तक्रारी',
+    deptCol: 'विभाग',
+    totalCol: 'एकूण',
+    overdueCol: 'मुदतबाह्य',
+    ageWiseTitle: 'कालावधीनुसार तक्रारी',
+    ageCol: 'कालावधी',
+    countCol: 'संख्या',
+    allComplaintsTitle: 'सर्व तक्रारी',
+    searchPh: 'क्रमांक, सारांश, तालुका किंवा विभाग शोधा...',
+    all: 'सर्व',
+    open: 'प्रलंबित / सुरू',
+    overdue: 'मुदतबाह्य',
+    review: 'तपासणी आवश्यक',
+    resolved: 'निराकरण पूर्ण',
+    numberCol: 'क्रमांक',
+    summaryCol: 'सारांश',
+    deadlineCol: 'मुदत',
+    statusCol: 'स्थिती',
+    actionCol: 'कृती',
+    viewDetail: 'सविस्तर पहा',
+    noMatch: 'या फिल्टरनुसार तक्रार आढळली नाही.',
+    officersTitle: 'अधिकारी व्यवस्थापन',
+    fullNameReq: 'पूर्ण नाव *',
+    deptReq: 'विभाग *',
+    usernameLbl: 'युझरनेम',
+    phoneLbl: 'फोन क्रमांक',
+    phonePh: '१० अंकी मोबाईल (ऐच्छिक)',
+    tempPwReq: 'तात्पुरता पासवर्ड *',
+    addOfficerBtn: 'अधिकारी जोडा',
+    officerCreated: 'अधिकारी खाते तयार झाले. पुढील लॉगिनला पासवर्ड बदलणे आवश्यक राहील.',
+    officerUpdated: 'अधिकाऱ्याची माहिती अद्ययावत झाली.',
+    pwResetDone: 'तात्पुरता पासवर्ड सेट केला. पुढील लॉगिनला अधिकाऱ्याने पासवर्ड बदलणे आवश्यक राहील.',
+    nameCol: 'नाव',
+    active: 'सक्रिय',
+    disabled: 'निष्क्रिय',
+    editBtn: 'संपादन',
+    resetPwBtn: 'पासवर्ड बदला',
+    disableBtn: 'निष्क्रिय करा',
+    enableBtn: 'सक्रिय करा',
+    editOfficerTitle: 'अधिकारी माहिती संपादन',
+    cancel: 'रद्द करा',
+    saveChanges: 'बदल जतन करा',
+    resetPwTitle: 'अधिकारी पासवर्ड रीसेट',
+    newPwLabel: 'नवीन पासवर्ड (किमान ६ अक्षरे)',
+    newPwMinErr: 'नवीन पासवर्ड किमान ६ अक्षरांचा असावा.',
+    deptsPerfTitle: 'विभाग व कामगिरी',
+    actionCenterTitle: 'कृती केंद्र',
+    backtestTitle: 'अंदाज अचूकता अहवाल',
+    reportsTitle: 'अहवाल',
+    reportsDesc: 'सर्व विभागांचा एकत्रित साप्ताहिक जिल्हा PDF अहवाल डाउनलोड करा.',
+    downloadWeeklyPdf: 'सर्व विभागांचा साप्ताहिक PDF अहवाल डाउनलोड करा',
+    downloadingPdf: 'PDF तयार होत आहे...',
+    auditTitle: 'ऑडिट नोंदवही',
+    auditSearchPh: 'तक्रार ID, घटक किंवा कृती शोधा...',
+    allActors: 'सर्व घटक',
+    officersActor: 'अधिकारी',
+    systemActor: 'स्वयंचलित / AI',
+    citizenActor: 'नागरिक',
+    refresh: 'ताजे करा',
+    exportCsv: 'CSV डाउनलोड',
+    exportPdf: 'PDF डाउनलोड',
+    dateCol: 'दिनांक',
+    actorCol: 'घटक',
+    detailsCol: 'तपशील',
+    resolveModalTitle: 'तक्रार निराकरण प्रस्तावित करा',
+    resolutionNotesLbl: 'अधिकृत निराकरण टीप *',
+    afterFixLbl: 'दुरुस्तीनंतरचा फोटो (ऐच्छिक, <= 6 MB)',
+    confirmResolveBtn: 'प्रस्तावित निराकरण सबमिट करा',
+    reassignModalTitle: 'विभाग नेमा / बदला',
+    selectDept: 'विभाग निवडा',
+    reassignReasonLbl: 'विभाग बदलाचे कारण *',
+    confirmReassignBtn: 'नेमणूक निश्चित करा',
+    errLoad: 'प्रशासन माहिती लोड करता आली नाही.',
+    errCreateOfficer: 'अधिकारी खाते तयार करता आले नाही.',
+    errGeneric: 'कार्य पूर्ण होऊ शकले नाही.',
+  },
+  hi: {
+    adminHome: 'प्रशासक होम',
+    urgentTitle: 'तत्काल कार्रवाई आवश्यक',
+    unassignedDepts: 'विभाग आवंटन लंबित',
+    slaBreaches: 'अतिदेय शिकायतें',
+    spamBacklog: 'समीक्षा बाकी',
+    deptWiseTitle: 'विभाग-वार शिकायतें',
+    deptCol: 'विभाग',
+    totalCol: 'कुल',
+    overdueCol: 'अतिदेय',
+    ageWiseTitle: 'अवधि-वार शिकायतें',
+    ageCol: 'अवधि',
+    countCol: 'संख्या',
+    allComplaintsTitle: 'सभी शिकायतें',
+    searchPh: 'ID, सारांश, तालुका या विभाग खोजें...',
+    all: 'सभी',
+    open: 'सक्रिय',
+    overdue: 'अतिदेय',
+    review: 'समीक्षा आवश्यक',
+    resolved: 'निस्तारित',
+    numberCol: 'संख्या',
+    summaryCol: 'सारांश',
+    deadlineCol: 'समय-सीमा',
+    statusCol: 'स्थिति',
+    actionCol: 'कार्रवाई',
+    viewDetail: 'विस्तार से देखें',
+    noMatch: 'इस फ़िल्टर से कोई शिकायत नहीं मिली।',
+    officersTitle: 'अधिकारी प्रबंधन',
+    fullNameReq: 'पूरा नाम *',
+    deptReq: 'विभाग *',
+    usernameLbl: 'यूज़रनेम',
+    phoneLbl: 'फ़ोन नंबर',
+    phonePh: '10 अंकों का मोबाइल (वैकल्पिक)',
+    tempPwReq: 'अस्थायी पासवर्ड *',
+    addOfficerBtn: 'अधिकारी जोड़ें',
+    officerCreated: 'अधिकारी खाता बनाया गया। अगले लॉगिन पर अस्थायी पासवर्ड बदलना होगा।',
+    officerUpdated: 'अधिकारी विवरण अपडेट हो गया।',
+    pwResetDone: 'अस्थायी पासवर्ड सेट किया गया। अगले लॉगिन पर अधिकारी को पासवर्ड बदलना होगा।',
+    nameCol: 'नाम',
+    active: 'सक्रिय',
+    disabled: 'निष्क्रिय',
+    editBtn: 'संपादित करें',
+    resetPwBtn: 'पासवर्ड रीसेट',
+    disableBtn: 'निष्क्रिय करें',
+    enableBtn: 'सक्रिय करें',
+    editOfficerTitle: 'अधिकारी विवरण संपादित करें',
+    cancel: 'रद्द करें',
+    saveChanges: 'बदलाव सहेजें',
+    resetPwTitle: 'अधिकारी पासवर्ड रीसेट करें',
+    newPwLabel: 'नया पासवर्ड (न्यूनतम 6 अक्षर)',
+    newPwMinErr: 'नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।',
+    deptsPerfTitle: 'विभाग व प्रदर्शन',
+    actionCenterTitle: 'कार्रवाई केंद्र',
+    backtestTitle: 'पूर्वानुमान सटीकता रिपोर्ट',
+    reportsTitle: 'रिपोर्ट',
+    reportsDesc: 'सभी विभागों की समेकित साप्ताहिक जिला PDF रिपोर्ट डाउनलोड करें।',
+    downloadWeeklyPdf: 'सभी विभागों की साप्ताहिक PDF रिपोर्ट डाउनलोड करें',
+    downloadingPdf: 'PDF बन रही है...',
+    auditTitle: 'ऑडिट लॉग',
+    auditSearchPh: 'शिकायत ID, कर्ता या कार्रवाई से खोजें...',
+    allActors: 'सभी',
+    officersActor: 'अधिकारी',
+    systemActor: 'स्वचालित / AI',
+    citizenActor: 'नागरिक',
+    refresh: 'रीफ़्रेश करें',
+    exportCsv: 'CSV डाउनलोड',
+    exportPdf: 'PDF डाउनलोड',
+    dateCol: 'दिनांक',
+    actorCol: 'कर्ता',
+    detailsCol: 'विवरण',
+    resolveModalTitle: 'शिकायत समाधान प्रस्तावित करें',
+    resolutionNotesLbl: 'आधिकारिक समाधान नोट *',
+    afterFixLbl: 'सुधार के बाद फ़ोटो (वैकल्पिक, <= 6 MB)',
+    confirmResolveBtn: 'प्रस्तावित समाधान भेजें',
+    reassignModalTitle: 'विभाग आवंटित / बदलें',
+    selectDept: 'लक्ष्य विभाग चुनें',
+    reassignReasonLbl: 'स्थानांतरण कारण *',
+    confirmReassignBtn: 'आवंटन पुष्टि करें',
+    errLoad: 'प्रशासन डेटा लोड नहीं हो सका।',
+    errCreateOfficer: 'अधिकारी खाता नहीं बनाया जा सका।',
+    errGeneric: 'कार्य पूरा नहीं हो सका।',
+  },
+};
+
+export default function AdminApp2({ currentUser, departments = [], onLogout }) {
+  const { lang, notify, confirmAction } = useUi();
+  const c = COPY[lang] || COPY.en;
+
+  const [nav, setNav] = useState('home');
+  const [tickets, setTickets] = useState([]);
+  const [officers, setOfficers] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [showProfile, setShowProfile] = useState(false);
+
+  // Complaint filters & detail
+  const [search, setSearch] = useState('');
+  const [filterKind, setFilterKind] = useState('all');
+  const activeDetailRef = useRef(null);
+  const [selectedTicket, setSelectedTicket] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const [locationTicket, setLocationTicket] = useState(null);
+  const [resolveModal, setResolveModal] = useState(null);
+  const [resolutionText, setResolutionText] = useState('');
+  const [afterFixPhoto, setAfterFixPhoto] = useState('');
+  const [reassignModal, setReassignModal] = useState(null);
+  const [targetDept, setTargetDept] = useState('');
+  const [reassignNotes, setReassignNotes] = useState('');
+
+  // Create officer form
+  const [offName, setOffName] = useState('');
+  const [offDept, setOffDept] = useState(departments[0]?.department_id || 'D001');
+  const [offUser, setOffUser] = useState('');
+  const [offPhone, setOffPhone] = useState('');
+  const [offPw, setOffPw] = useState('');
+
+  // Edit & reset password modals
+  const [editingOfficer, setEditingOfficer] = useState(null);
+  const [editForm, setEditForm] = useState({ name: '', department_id: '', phone: '', username: '' });
+  const [resetPwOfficer, setResetPwOfficer] = useState(null);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+
+  // Audit & reports
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditActor, setAuditActor] = useState('ALL');
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
+  const loadAll = async () => {
+    setError('');
+    try {
+      const [tRes, oRes, aRes] = await Promise.all([
+        fetchLiveGrievances(),
+        fetchAdminOfficers(),
+        fetchAuditLogs({ limit: 120 }),
+      ]);
+      setTickets(Array.isArray(tRes) ? tRes : []);
+      setOfficers(Array.isArray(oRes) ? oRes : []);
+      setAuditLogs(Array.isArray(aRes) ? aRes : []);
+      fetchPerformanceLeaderboard().catch(() => []);
+    } catch (err) {
+      setError(err?.message || c.errLoad);
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  const urgentCounts = useMemo(() => {
+    const unassigned = tickets.filter((t) => !t.department_id || t.status === 'Pending Assignment').length;
+    const overdue = tickets.filter((t) => getDeadlineMetrics(t).kind === 'overdue').length;
+    const review = tickets.filter((t) => t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review').length;
+    return { unassigned, overdue, review };
+  }, [tickets]);
+
+  const deptRows = useMemo(() => {
+    const map = {};
+    for (const t of tickets) {
+      const id = t.department_id || 'Unassigned';
+      if (!map[id]) map[id] = { id, total: 0, overdue: 0 };
+      map[id].total += 1;
+      if (getDeadlineMetrics(t).kind === 'overdue') map[id].overdue += 1;
+    }
+    return Object.values(map);
+  }, [tickets]);
+
+  const ageRows = useMemo(() => {
+    const suffix = lang === 'mr' ? 'दिवस' : lang === 'hi' ? 'दिन' : 'days';
+    const buckets = {
+      [`0-2 ${suffix}`]: 0,
+      [`3-7 ${suffix}`]: 0,
+      [`8-14 ${suffix}`]: 0,
+      [`15+ ${suffix}`]: 0,
+    };
+    for (const t of tickets) {
+      const b = getAgeBucket(t, lang);
+      buckets[b] = (buckets[b] || 0) + 1;
+    }
+    return Object.entries(buckets);
+  }, [tickets, lang]);
+
+  const filteredTickets = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return tickets.filter((t) => {
+      const m = getDeadlineMetrics(t);
+      if (filterKind === 'open' && m.kind === 'met') return false;
+      if (filterKind === 'overdue' && m.kind !== 'overdue') return false;
+      if (filterKind === 'review' && !(t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review')) return false;
+      if (filterKind === 'resolved' && m.kind !== 'met') return false;
+      if (q) {
+        const hay = [t.grievance_id, t.ai_summary, t.complaint_text, t.department_id, t.broad_location_taluka]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [tickets, search, filterKind]);
+
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    return auditLogs.filter((l) => {
+      const actorStr = String(l.actor || '').toUpperCase();
+      if (auditActor === 'OFFICER' && !actorStr.includes('OFFICER') && !actorStr.includes('ADMIN')) return false;
+      if (auditActor === 'SYSTEM' && !actorStr.includes('AI') && !actorStr.includes('SYSTEM')) return false;
+      if (auditActor === 'CITIZEN' && !actorStr.includes('CITIZEN')) return false;
+      if (q) {
+        const hay = [l.grievance_id, l.actor, l.tool_action, l.reasoning].filter(Boolean).join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [auditLogs, auditSearch, auditActor]);
+
+  const openDetail = async (ticketOrId) => {
+    const gid = typeof ticketOrId === 'string' ? ticketOrId : ticketOrId?.grievance_id;
+    if (!gid) return;
+    const localTicket = typeof ticketOrId === 'object' && ticketOrId !== null
+      ? ticketOrId
+      : tickets.find((t) => t.grievance_id === gid) || null;
+    activeDetailRef.current = gid;
+    setSelectedTicket(localTicket);
+    setDetailError('');
+    setDetailLoading(true);
+    setNav('detail');
+    try {
+      const fresh = await fetchGrievanceById(gid);
+      if (activeDetailRef.current === gid) setSelectedTicket(fresh);
+    } catch (err) {
+      if (activeDetailRef.current === gid) setDetailError(err?.message || c.errLoad);
+    } finally {
+      if (activeDetailRef.current === gid) setDetailLoading(false);
+    }
+  };
+
+  const handleCreateOfficer = async (e) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    try {
+      await createOfficerAccount({
+        name: offName.trim(),
+        department_id: offDept,
+        username: offUser.trim() || undefined,
+        phone: offPhone.trim() || undefined,
+        temporary_password: offPw,
+        force_password_change: true,
+      });
+      setOffName(''); setOffUser(''); setOffPhone(''); setOffPw('');
+      setNotice(c.officerCreated);
+      await loadAll();
+    } catch (err) {
+      setError(err?.message || c.errCreateOfficer);
+    }
+  };
+
+  const handleSaveOfficerEdit = async (e) => {
+    e.preventDefault();
+    if (!editingOfficer) return;
+    setError('');
+    try {
+      await updateOfficerAccount(editingOfficer.user_id, {
+        name: editForm.name.trim(),
+        department_id: editForm.department_id,
+        phone: editForm.phone.trim(),
+        username: editForm.username.trim(),
+      });
+      setNotice(c.officerUpdated);
+      setEditingOfficer(null);
+      await loadAll();
+    } catch (err) {
+      setError(err?.message || c.errGeneric);
+    }
+  };
+
+  const handleResetPasswordSubmit = async (e) => {
+    e.preventDefault();
+    if (!resetPwOfficer) return;
+    if (newPasswordInput.length < 6) {
+      setError(c.newPwMinErr);
+      return;
+    }
+    setError('');
+    try {
+      await resetOfficerPassword(resetPwOfficer.user_id, newPasswordInput);
+      setNotice(c.pwResetDone);
+      setResetPwOfficer(null);
+      setNewPasswordInput('');
+      await loadAll();
+    } catch (err) {
+      setError(err?.message || c.errGeneric);
+    }
+  };
+
+  const handleResolveSubmit = async (e) => {
+    e.preventDefault();
+    if (!resolveModal || !resolutionText.trim()) return;
+    try {
+      const updated = await updateGrievanceStatus(resolveModal.grievance_id, {
+        status: 'Resolved',
+        actor: 'HUMAN_OFFICER',
+        resolution_text: resolutionText.trim(),
+      });
+      if (afterFixPhoto && !(resolveModal.sensitive || resolveModal.identity_hiding)) {
+        await addTimelineMilestone(resolveModal.grievance_id, {
+          new_status: 'Proposed Resolved',
+          stage_name: 'After-Fix Photo (Proposed Resolved)',
+          description: resolutionText.trim(),
+          supporting_photo_url: afterFixPhoto,
+          updated_by: currentUser?.name || 'Admin',
+          updated_by_role: 'ADMIN',
+          is_public: true,
+        }).catch(() => {});
+      }
+      setSelectedTicket(updated);
+      setResolveModal(null);
+      setResolutionText('');
+      setAfterFixPhoto('');
+      await loadAll();
+    } catch (err) {
+      notify({ type: 'error', message: err?.message || c.errGeneric });
+    }
+  };
+
+  const handleReassignSubmit = async (e) => {
+    e.preventDefault();
+    if (!reassignModal || !targetDept || !reassignNotes.trim()) return;
+    try {
+      await assignGrievance(reassignModal.grievance_id, { department_id: targetDept, officer_notes: reassignNotes.trim() });
+      const gid = reassignModal.grievance_id;
+      setReassignModal(null);
+      setTargetDept('');
+      setReassignNotes('');
+      await loadAll();
+      await openDetail(gid);
+    } catch (err) {
+      notify({ type: 'error', message: err?.message || c.errGeneric });
+    }
+  };
+
+  const renderContent = () => {
+    if (nav === 'home') {
+      return (
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-8">
+          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.adminHome}</h1>
+          {error && <p role="alert" className="text-sm text-[var(--ux4g-text-error-default)] font-semibold">{error}</p>}
+
+          <section className="space-y-3">
+            <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)]">{c.urgentTitle}</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <button
+                type="button"
+                onClick={() => { setFilterKind('open'); setNav('complaints'); }}
+                className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white hover:bg-[var(--ux4g-color-primary-50)] text-left cursor-pointer"
+              >
+                <div className="text-xs font-bold text-slate-600">{c.unassignedDepts}</div>
+                <div className="text-2xl font-bold text-[var(--ux4g-color-primary-800)] mt-1 tabular-nums">{urgentCounts.unassigned}</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setFilterKind('overdue'); setNav('complaints'); }}
+                className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white hover:bg-rose-50 text-left cursor-pointer"
+              >
+                <div className="text-xs font-bold text-slate-600">{c.slaBreaches}</div>
+                <div className="text-2xl font-bold text-rose-800 mt-1 tabular-nums">{urgentCounts.overdue}</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => { setFilterKind('review'); setNav('complaints'); }}
+                className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white hover:bg-amber-50 text-left cursor-pointer"
+              >
+                <div className="text-xs font-bold text-slate-600">{c.spamBacklog}</div>
+                <div className="text-2xl font-bold text-amber-800 mt-1 tabular-nums">{urgentCounts.review}</div>
+              </button>
+            </div>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)]">{c.deptWiseTitle}</h2>
+            <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
+                  <tr>
+                    <th className="py-2.5 px-4 font-bold">{c.deptCol}</th>
+                    <th className="py-2.5 px-4 font-bold text-right">{c.totalCol}</th>
+                    <th className="py-2.5 px-4 font-bold text-right">{c.overdueCol}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+                  {deptRows.map((r) => (
+                    <tr key={r.id}>
+                      <td className="py-2.5 px-4 font-mono">{r.id}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums">{r.total}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-[var(--ux4g-text-error-default)] font-semibold">{r.overdue}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)]">{c.ageWiseTitle}</h2>
+            <div className="max-w-md overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
+                  <tr>
+                    <th className="py-2.5 px-4 font-bold">{c.ageCol}</th>
+                    <th className="py-2.5 px-4 font-bold text-right">{c.countCol}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+                  {ageRows.map(([bucket, count]) => (
+                    <tr key={bucket}>
+                      <td className="py-2.5 px-4">{bucket}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums font-bold">{count}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      );
+    }
+
+    if (nav === 'detail') {
+      return (
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-6">
+          <ComplaintDetailsView
+            ticket={selectedTicket}
+            departments={departments}
+            currentUser={currentUser}
+            detailLoading={detailLoading}
+            detailError={detailError}
+            onRetry={() => activeDetailRef.current && openDetail(activeDetailRef.current)}
+            onBack={() => { setSelectedTicket(null); setNav('complaints'); }}
+            onViewLocation={setLocationTicket}
+            onResolve={setResolveModal}
+            onReassign={setReassignModal}
+            onAudit={(gid) => { setAuditSearch(gid || ''); setNav('audit'); }}
+            onConfirmGroup={async (tk) => {
+              const target = tk.suggested_incident_id || `INC-${tk.grievance_id}`;
+              const updated = await confirmIncidentGroup(tk.grievance_id, { incident_group_id: target });
+              setSelectedTicket(updated);
+              await loadAll();
+            }}
+            onStatusChange={async (tk, st) => {
+              const updated = await updateGrievanceStatus(tk.grievance_id, { status: st, actor: 'HUMAN_OFFICER' });
+              setSelectedTicket(updated);
+              await loadAll();
+            }}
+            onReleaseSpam={async (tk) => {
+              const updated = await releaseFlaggedGrievance(tk.grievance_id);
+              setSelectedTicket(updated);
+              await loadAll();
+            }}
+            onRejectSpam={async (tk) => {
+              const updated = await updateGrievanceStatus(tk.grievance_id, {
+                status: 'Rejected - Spam',
+                actor: 'HUMAN_OFFICER',
+                resolution_text: 'Confirmed invalid/spam after human review.',
+              });
+              setSelectedTicket(updated);
+              await loadAll();
+            }}
+            onAddNote={() => loadAll()}
+          />
+        </div>
+      );
+    }
+
+    if (nav === 'complaints') {
+      return (
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
+          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.allComplaintsTitle}</h1>
+          <div className="flex flex-wrap gap-3">
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={c.searchPh}
+              className="flex-1 min-w-[220px] min-h-[42px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
+            />
+            <select
+              value={filterKind}
+              onChange={(e) => setFilterKind(e.target.value)}
+              className="min-h-[42px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
+            >
+              <option value="all">{c.all}</option>
+              <option value="open">{c.open}</option>
+              <option value="overdue">{c.overdue}</option>
+              <option value="review">{c.review}</option>
+              <option value="resolved">{c.resolved}</option>
+            </select>
+          </div>
+          {filteredTickets.length === 0 ? (
+            <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{c.noMatch}</p>
+          ) : (
+            <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
+                  <tr>
+                    <th className="py-2.5 px-4 font-bold">{c.numberCol}</th>
+                    <th className="py-2.5 px-4 font-bold">{c.summaryCol}</th>
+                    <th className="py-2.5 px-4 font-bold">{c.deptCol}</th>
+                    <th className="py-2.5 px-4 font-bold">{c.deadlineCol}</th>
+                    <th className="py-2.5 px-4 font-bold">{c.statusCol}</th>
+                    <th className="py-2.5 px-4 font-bold text-right">{c.actionCol}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+                  {filteredTickets.map((t) => (
+                    <tr key={t.grievance_id}>
+                      <td className="py-2.5 px-4">
+                        <button
+                          type="button"
+                          onClick={() => openDetail(t)}
+                          className="font-mono font-bold text-[var(--ux4g-color-primary-600)] underline cursor-pointer"
+                        >
+                          {t.grievance_id}
+                        </button>
+                      </td>
+                      <td className="py-2.5 px-4 max-w-xs truncate">{t.ai_summary || t.complaint_text}</td>
+                      <td className="py-2.5 px-4 font-mono">{t.department_id || '—'}</td>
+                      <td className={`py-2.5 px-4 whitespace-nowrap ${getDeadlineColorClass(t)}`}>{getDeadlinePhrase(t, lang)}</td>
+                      <td className="py-2.5 px-4 whitespace-nowrap">{getPlainStatusLabel(t.status, lang)}</td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => openDetail(t)}
+                          className="min-h-[36px] px-3 py-1 bg-[var(--ux4g-color-primary-600)] text-white text-xs font-semibold rounded-[4px] cursor-pointer"
+                        >
+                          {c.viewDetail}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (nav === 'officers') {
+      return (
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
+          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.officersTitle}</h1>
+          {notice && <p role="status" className="p-3 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-text-success-default)] text-sm font-semibold rounded-[4px]">{notice}</p>}
+          {error && <p role="alert" className="p-3 bg-[var(--ux4g-bg-warning-soft)] border border-[var(--ux4g-text-error-default)] text-sm font-semibold text-[var(--ux4g-text-error-default)] rounded-[4px]">{error}</p>}
+
+          <form onSubmit={handleCreateOfficer} className="p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+            <div>
+              <label htmlFor="adm2-name" className="block text-xs font-bold mb-1">{c.fullNameReq}</label>
+              <input id="adm2-name" required value={offName} onChange={(e) => setOffName(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
+            </div>
+            <div>
+              <label htmlFor="adm2-dept" className="block text-xs font-bold mb-1">{c.deptReq}</label>
+              <select id="adm2-dept" value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm">
+                {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="adm2-user" className="block text-xs font-bold mb-1">{c.usernameLbl}</label>
+              <input id="adm2-user" value={offUser} onChange={(e) => setOffUser(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
+            </div>
+            <div>
+              <label htmlFor="adm2-phone" className="block text-xs font-bold mb-1">{c.phoneLbl}</label>
+              <input id="adm2-phone" value={offPhone} onChange={(e) => setOffPhone(e.target.value)} placeholder={c.phonePh} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
+            </div>
+            <div>
+              <label htmlFor="adm2-pw" className="block text-xs font-bold mb-1">{c.tempPwReq}</label>
+              <input id="adm2-pw" type="password" required minLength={6} value={offPw} onChange={(e) => setOffPw(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
+            </div>
+            <div className="sm:col-span-2 lg:col-span-5 flex justify-end">
+              <button type="submit" className="min-h-[44px] px-5 py-2 bg-[var(--ux4g-color-primary-600)] text-white text-sm font-semibold rounded-[4px] cursor-pointer">
+                {c.addOfficerBtn}
+              </button>
+            </div>
+          </form>
+
+          <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
+                <tr>
+                  <th className="py-2.5 px-4 font-bold">{c.nameCol}</th>
+                  <th className="py-2.5 px-4 font-bold">{c.usernameLbl}</th>
+                  <th className="py-2.5 px-4 font-bold">{c.phoneLbl}</th>
+                  <th className="py-2.5 px-4 font-bold">{c.deptCol}</th>
+                  <th className="py-2.5 px-4 font-bold">{c.statusCol}</th>
+                  <th className="py-2.5 px-4 font-bold text-right">{c.actionCol}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+                {officers.map((o) => (
+                  <tr key={o.user_id}>
+                    <td className="py-2.5 px-4 font-semibold">{o.name}</td>
+                    <td className="py-2.5 px-4 font-mono">{o.username}</td>
+                    <td className="py-2.5 px-4 font-mono">{o.phone || '—'}</td>
+                    <td className="py-2.5 px-4 font-mono">{o.department_id}</td>
+                    <td className="py-2.5 px-4">{o.is_active ? c.active : c.disabled}</td>
+                    <td className="py-2.5 px-4 text-right space-x-3 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingOfficer(o);
+                          setEditForm({
+                            name: o.name || '',
+                            department_id: o.department_id || (departments[0]?.department_id || 'D001'),
+                            phone: o.phone || '',
+                            username: o.username || '',
+                          });
+                        }}
+                        className="text-[var(--ux4g-color-primary-600)] font-semibold underline cursor-pointer"
+                      >
+                        {c.editBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setResetPwOfficer(o); setNewPasswordInput(''); }}
+                        className="text-amber-800 font-semibold underline cursor-pointer"
+                      >
+                        {c.resetPwBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const ok = await confirmAction({
+                            title: `${o.is_active ? c.disableBtn : c.enableBtn} · @${o.username}`,
+                            message: `${o.name} (@${o.username})`,
+                            confirmLabel: o.is_active ? c.disableBtn : c.enableBtn,
+                            tone: o.is_active ? 'danger' : 'success',
+                          });
+                          if (!ok?.confirmed) return;
+                          await toggleOfficerStatus(o.user_id, !o.is_active);
+                          await loadAll();
+                        }}
+                        className="text-[var(--ux4g-color-primary-600)] font-semibold underline cursor-pointer"
+                      >
+                        {o.is_active ? c.disableBtn : c.enableBtn}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      );
+    }
+
+    if (nav === 'departments') {
+      return (
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
+          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.deptsPerfTitle}</h1>
+          <PerformanceTracker />
+        </div>
+      );
+    }
+
+    if (nav === 'actions') {
+      return (
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
+          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.actionCenterTitle}</h1>
+          <ActionCenter />
+        </div>
+      );
+    }
+
+    if (nav === 'backtest') {
+      return (
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
+          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.backtestTitle}</h1>
+          <SLABacktestProof />
+        </div>
+      );
+    }
+
+    if (nav === 'reports') {
+      return (
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
+          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.reportsTitle}</h1>
+          <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{c.reportsDesc}</p>
+          <button
+            type="button"
+            disabled={downloadingPdf}
+            onClick={async () => {
+              setDownloadingPdf(true);
+              try {
+                await downloadAllDepartmentsWeeklyReport('Nanded District');
+              } catch (err) {
+                notify({ type: 'error', message: err?.message || c.errLoad });
+              } finally {
+                setDownloadingPdf(false);
+              }
+            }}
+            className="min-h-[44px] px-5 py-2.5 bg-[var(--ux4g-color-primary-600)] text-white text-sm font-semibold rounded-[4px] cursor-pointer disabled:opacity-60"
+          >
+            {downloadingPdf ? c.downloadingPdf : c.downloadWeeklyPdf}
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
+        <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.auditTitle}</h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            type="text"
+            value={auditSearch}
+            onChange={(e) => setAuditSearch(e.target.value)}
+            placeholder={c.auditSearchPh}
+            className="flex-1 min-w-[220px] min-h-[42px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
+          />
+          <select
+            value={auditActor}
+            onChange={(e) => setAuditActor(e.target.value)}
+            className="min-h-[42px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
+          >
+            <option value="ALL">{c.allActors}</option>
+            <option value="OFFICER">{c.officersActor}</option>
+            <option value="SYSTEM">{c.systemActor}</option>
+            <option value="CITIZEN">{c.citizenActor}</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => downloadAuditLogExport('csv', {
+              grievance_id: auditSearch.trim() || undefined,
+              actor: auditActor !== 'ALL' ? auditActor : undefined,
+            }).catch((e) => notify({ type: 'error', message: e.message }))}
+            className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer bg-white hover:bg-slate-50"
+          >
+            {c.exportCsv}
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadAuditLogExport('pdf', {
+              grievance_id: auditSearch.trim() || undefined,
+              actor: auditActor !== 'ALL' ? auditActor : undefined,
+            }).catch((e) => notify({ type: 'error', message: e.message }))}
+            className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer bg-white hover:bg-slate-50"
+          >
+            {c.exportPdf}
+          </button>
+          <button
+            type="button"
+            onClick={loadAll}
+            className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer"
+          >
+            {c.refresh}
+          </button>
+        </div>
+        <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+          <table className="w-full text-sm text-left">
+            <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
+              <tr>
+                <th className="py-2.5 px-4 font-bold">{c.dateCol}</th>
+                <th className="py-2.5 px-4 font-bold">{c.actorCol}</th>
+                <th className="py-2.5 px-4 font-bold">{c.actionCol}</th>
+                <th className="py-2.5 px-4 font-bold">{c.detailsCol}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+              {filteredAuditLogs.slice(0, 100).map((log) => (
+                <tr key={log.log_id}>
+                  <td className="py-2.5 px-4 font-mono text-xs whitespace-nowrap">{log.timestamp}</td>
+                  <td className="py-2.5 px-4">{log.actor}</td>
+                  <td className="py-2.5 px-4 font-semibold">{log.tool_action}</td>
+                  <td className="py-2.5 px-4 max-w-md truncate">{log.reasoning}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <GovShell
+      currentUser={currentUser}
+      navItems={ADMIN_NAV}
+      activeNav={nav === 'detail' ? 'complaints' : nav}
+      onSelectNav={(id) => { setNotice(''); setError(''); setNav(id); }}
+      onOpenProfile={() => setShowProfile(true)}
+      onLogout={onLogout}
+    >
+      {renderContent()}
+      <OfficerAccountModal isOpen={showProfile} onClose={() => setShowProfile(false)} currentUser={currentUser} />
+      {locationTicket && <LocationDetailsModal ticket={locationTicket} onClose={() => setLocationTicket(null)} />}
+
+      {editingOfficer && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={handleSaveOfficerEdit} className="bg-white rounded-[4px] max-w-md w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm">
+            <h3 className="font-bold text-base text-[var(--ux4g-color-primary-800)]">{c.editOfficerTitle} ({editingOfficer.username})</h3>
+            <div>
+              <label className="block font-bold text-xs mb-1">{c.fullNameReq}</label>
+              <input required value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
+            </div>
+            <div>
+              <label className="block font-bold text-xs mb-1">{c.deptReq}</label>
+              <select value={editForm.department_id} onChange={(e) => setEditForm({ ...editForm, department_id: e.target.value })} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px] bg-white">
+                {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block font-bold text-xs mb-1">{c.usernameLbl}</label>
+              <input required value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
+            </div>
+            <div>
+              <label className="block font-bold text-xs mb-1">{c.phoneLbl}</label>
+              <input value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} placeholder={c.phonePh} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingOfficer(null)} className="min-h-[40px] px-4 py-1.5 border border-slate-300 rounded-[4px] font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[var(--ux4g-color-primary-600)] text-white rounded-[4px] font-semibold cursor-pointer">{c.saveChanges}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {resetPwOfficer && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={handleResetPasswordSubmit} className="bg-white rounded-[4px] max-w-sm w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm">
+            <h3 className="font-bold text-base text-[var(--ux4g-color-primary-800)]">{c.resetPwTitle}</h3>
+            <p className="text-xs text-slate-600">{resetPwOfficer.name} (@{resetPwOfficer.username})</p>
+            <div>
+              <label className="block font-bold text-xs mb-1">{c.newPwLabel}</label>
+              <input type="password" required minLength={6} autoComplete="new-password" value={newPasswordInput} onChange={(e) => setNewPasswordInput(e.target.value)} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setResetPwOfficer(null)} className="min-h-[40px] px-4 py-1.5 border border-slate-300 rounded-[4px] font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-amber-700 text-white rounded-[4px] font-semibold cursor-pointer">{c.resetPwBtn}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {resolveModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={handleResolveSubmit} className="bg-white rounded-[4px] max-w-md w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm">
+            <h3 className="font-bold text-base text-[var(--ux4g-color-primary-800)]">{c.resolveModalTitle} · {resolveModal.grievance_id}</h3>
+            <div>
+              <label className="block font-bold text-xs mb-1">{c.resolutionNotesLbl}</label>
+              <textarea required rows={3} value={resolutionText} onChange={(e) => setResolutionText(e.target.value)} className="w-full p-2.5 border border-slate-300 rounded-[4px]" />
+            </div>
+            {!(resolveModal.sensitive || resolveModal.identity_hiding) && (
+              <div>
+                <label className="block font-bold text-xs mb-1">{c.afterFixLbl}</label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    try {
+                      const dataUrl = await readAfterFixPhoto(file);
+                      setAfterFixPhoto(dataUrl);
+                    } catch (err) {
+                      notify({ type: 'error', message: err?.message || c.errGeneric });
+                    }
+                  }}
+                  className="text-xs"
+                />
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setResolveModal(null)} className="min-h-[40px] px-4 py-1.5 border border-slate-300 rounded-[4px] font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[var(--ux4g-color-primary-600)] text-white rounded-[4px] font-semibold cursor-pointer">{c.confirmResolveBtn}</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {reassignModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={handleReassignSubmit} className="bg-white rounded-[4px] max-w-sm w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm">
+            <h3 className="font-bold text-base text-[var(--ux4g-color-primary-800)]">{c.reassignModalTitle} · {reassignModal.grievance_id}</h3>
+            <select required value={targetDept} onChange={(e) => setTargetDept(e.target.value)} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px] bg-white">
+              <option value="">{c.selectDept}</option>
+              {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+            </select>
+            <div>
+              <label className="block font-bold text-xs mb-1">{c.reassignReasonLbl}</label>
+              <textarea required rows={2} value={reassignNotes} onChange={(e) => setReassignNotes(e.target.value)} className="w-full p-2 border border-slate-300 rounded-[4px]" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setReassignModal(null)} className="min-h-[40px] px-4 py-1.5 border border-slate-300 rounded-[4px] font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[var(--ux4g-color-primary-600)] text-white rounded-[4px] font-semibold cursor-pointer">{c.confirmReassignBtn}</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </GovShell>
+  );
+}

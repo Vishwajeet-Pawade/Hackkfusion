@@ -1,90 +1,166 @@
 import React from 'react';
 import { Landmark, ShieldCheck, Building2, CheckCircle2, FileCheck2 } from 'lucide-react';
 import { EnterpriseModal, MetaField } from './officer/OfficerUi';
+import { useUi } from '../context/UiContext';
+
+const COPY = {
+  en: {
+    title: 'Officer Account Dossier',
+    subtitle: 'Nanded District Grievance Console · Verified Session Profile',
+    footerNote: 'Demo Operational Session · Role-Scoped Clearance',
+    closeBtn: 'Close Dossier',
+    roleHeading: 'Authenticated Department Officer',
+    deptRole: (d, r) => `Department: ${d || 'General'} · Role: ${(r || '').toUpperCase()}`,
+    activeSession: 'Active Session',
+    accountId: 'Account ID',
+    username: 'Username',
+    deptCode: 'Department Code',
+    contact: 'Contact',
+    officialAccount: 'Official Account',
+    jurisdictionLbl: 'Jurisdiction Scope',
+    jurisdictionVal: 'District Grievance Redressal Console · Nanded Division (16 Talukas)',
+    capHeading: 'Authorized Officer Capabilities',
+    cap1Title: 'Departmental Triage:',
+    cap1Desc: 'Inspect assigned complaints, add timeline milestones, request citizen clarification, and propose resolutions.',
+    cap2Title: 'Incident Cluster Oversight:',
+    cap2Desc: 'Review multilingual duplicate clusters and confirm consolidated incident groups without hiding individual reports.',
+    cap3Title: 'SLA & Governance Reporting:',
+    cap3Desc: 'Monitor deadline risk, trigger Action Center escalations, and export weekly PDF audit reports.',
+    talukasHeading: 'Covered Administrative Talukas',
+    rbacTitle: 'Role-Based Access Enforcement',
+    rbacSub: 'Department isolation & protected-case PII masking enforced server-side',
+    verified: 'Verified',
+  },
+  mr: {
+    title: 'अधिकारी खाते प्रोफाइल',
+    subtitle: 'नांदेड जिल्हा तक्रार निवारण कक्ष · सत्यापित सत्र',
+    footerNote: 'सक्रिय सत्र · भूमिका-आधारित प्रवेश',
+    closeBtn: 'प्रोफाइल बंद करा',
+    roleHeading: 'अधिकृत विभाग अधिकारी',
+    deptRole: (d, r) => `विभाग: ${d || 'सामान्य'} · भूमिका: ${(r || '').toUpperCase()}`,
+    activeSession: 'सक्रिय सत्र',
+    accountId: 'खाते क्रमांक',
+    username: 'युझरनेम',
+    deptCode: 'विभाग कोड',
+    contact: 'संपर्क',
+    officialAccount: 'अधिकृत खाते',
+    jurisdictionLbl: 'कार्यक्षेत्र',
+    jurisdictionVal: 'जिल्हा तक्रार निवारण कक्ष · नांदेड विभाग (१६ तालुके)',
+    capHeading: 'अधिकाऱ्यांचे अधिकृत अधिकार',
+    cap1Title: 'विभागीय तपासणी:',
+    cap1Desc: 'नेमलेल्या तक्रारी पहा, प्रगती नोंदी जोडा, नागरिकांकडे खुलासा मागा व निराकरण प्रस्तावित करा.',
+    cap2Title: 'दुबार तक्रार गट देखरेख:',
+    cap2Desc: 'मराठी, हिंदी व इंग्रजीतील समान तक्रारींचे गट तपासा आणि स्वतंत्र नोंद न लपवता एकत्र करा.',
+    cap3Title: 'SLA व प्रशासन अहवाल:',
+    cap3Desc: 'मुदत धोका निरीक्षण करा, कृती केंद्र चालवा आणि साप्ताहिक PDF अहवाल तयार करा.',
+    talukasHeading: 'अंतर्भूत तालुके',
+    rbacTitle: 'भूमिका-आधारित सुरक्षा नियंत्रण',
+    rbacSub: 'विभाग मर्यादा व गोपनीय तक्रारींची ओळख-सुरक्षा सर्व्हरवर लागू केली आहे',
+    verified: 'सत्यापित',
+  },
+  hi: {
+    title: 'अधिकारी खाता विवरण',
+    subtitle: 'नांदेड़ जिला शिकायत निवारण कक्ष · सत्यापित सत्र',
+    footerNote: 'सक्रिय सत्र · भूमिका-आधारित पहुँच',
+    closeBtn: 'प्रोफ़ाइल बंद करें',
+    roleHeading: 'प्रमाणित विभाग अधिकारी',
+    deptRole: (d, r) => `विभाग: ${d || 'सामान्य'} · भूमिका: ${(r || '').toUpperCase()}`,
+    activeSession: 'सक्रिय सत्र',
+    accountId: 'खाता आईडी',
+    username: 'यूज़रनेम',
+    deptCode: 'विभाग कोड',
+    contact: 'संपर्क',
+    officialAccount: 'आधिकारिक खाता',
+    jurisdictionLbl: 'कार्यक्षेत्र',
+    jurisdictionVal: 'जिला शिकायत निवारण कक्ष · नांदेड़ मंडल (16 तालुके)',
+    capHeading: 'अधिकारी के अधिकृत कार्य',
+    cap1Title: 'विभागीय कार्रवाई:',
+    cap1Desc: 'आवंटित शिकायतें देखें, प्रगति अपडेट जोड़ें, नागरिक से स्पष्टीकरण माँगें और समाधान प्रस्तावित करें।',
+    cap2Title: 'डुप्लिकेट समूह निगरानी:',
+    cap2Desc: 'विभिन्न भाषाओं की समान शिकायतों की समीक्षा करें और व्यक्तिगत रिकॉर्ड सुरक्षित रखते हुए समूह पक्का करें।',
+    cap3Title: 'SLA और प्रशासन रिपोर्ट:',
+    cap3Desc: 'समय-सीमा जोखिम देखें, कार्रवाई केंद्र चलाएँ और साप्ताहिक PDF रिपोर्ट डाउनलोड करें।',
+    talukasHeading: 'अंतर्गत प्रशासनिक तालुके',
+    rbacTitle: 'भूमिका-आधारित सुरक्षा नियंत्रण',
+    rbacSub: 'विभाग सीमा और गोपनीय मामलों की पहचान सुरक्षा सर्वर द्वारा नियंत्रित है',
+    verified: 'सत्यापित',
+  },
+};
 
 export default function OfficerAccountModal({ isOpen, onClose, currentUser }) {
+  const { lang } = useUi();
   if (!isOpen || !currentUser) return null;
+  const c = COPY[lang] || COPY.en;
 
   return (
     <EnterpriseModal
       isOpen={isOpen}
       onClose={onClose}
-      title="Officer Account Dossier"
-      subtitle="Nanded District Grievance Console · Verified Session Profile"
+      title={c.title}
+      subtitle={c.subtitle}
       icon={Landmark}
       maxWidth="max-w-xl"
       footer={
         <div className="w-full flex items-center justify-between gap-3">
-          <span className="text-xs text-slate-600 font-medium">
-            Demo Operational Session · Role-Scoped Clearance
-          </span>
+          <span className="text-xs text-slate-600 font-medium">{c.footerNote}</span>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-semibold transition cursor-pointer"
+            className="min-h-[44px] px-4 py-2 bg-[#05333A] hover:bg-[#0A3A40] text-white rounded-sm text-xs font-semibold transition cursor-pointer"
           >
-            Close Dossier
+            {c.closeBtn}
           </button>
         </div>
       }
     >
       <div className="space-y-4">
-        {/* Identity Summary */}
-        <div className="p-4 rounded-md bg-slate-50 border border-slate-200 space-y-4">
+        <div className="p-4 rounded-sm bg-[#F4F7F7] border border-slate-200 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <span className="text-[11px] uppercase font-bold text-slate-600 tracking-wider">
-                Authenticated Department Officer
-              </span>
-              <h3 className="text-lg font-bold text-slate-950 mt-0.5">{currentUser.name}</h3>
-              <p className="text-xs font-semibold text-blue-800 mt-0.5">
-                Department: {currentUser.department_id || 'General'} · Role: {currentUser.role?.toUpperCase()}
+              <span className="text-[11px] uppercase font-bold text-slate-600 tracking-wider">{c.roleHeading}</span>
+              <h3 className="text-lg font-bold text-[#05333A] mt-0.5" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+                {currentUser.name}
+              </h3>
+              <p className="text-xs font-semibold text-[#0A3A40] mt-0.5">
+                {c.deptRole(currentUser.department_id, currentUser.role)}
               </p>
             </div>
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-900 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-300">
-              <ShieldCheck className="w-3.5 h-3.5" /> Active Session
+              <ShieldCheck className="w-3.5 h-3.5" /> {c.activeSession}
             </span>
           </div>
 
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-200">
-            <MetaField label="Account ID" value={currentUser.user_id} mono />
-            <MetaField label="Username" value={`@${currentUser.username}`} mono />
-            <MetaField label="Department Code" value={currentUser.department_id || 'ALL'} />
-            <MetaField label="Contact" value={currentUser.phone || 'Official Account'} mono={Boolean(currentUser.phone)} />
-            <MetaField
-              span2
-              label="Jurisdiction Scope"
-              value="District Grievance Redressal Console · Nanded Division (16 Talukas)"
-            />
+            <MetaField label={c.accountId} value={currentUser.user_id} mono />
+            <MetaField label={c.username} value={`@${currentUser.username}`} mono />
+            <MetaField label={c.deptCode} value={currentUser.department_id || 'ALL'} />
+            <MetaField label={c.contact} value={currentUser.phone || c.officialAccount} mono={Boolean(currentUser.phone)} />
+            <MetaField span2 label={c.jurisdictionLbl} value={c.jurisdictionVal} />
           </dl>
         </div>
 
-        {/* Permissions */}
         <div className="p-4 rounded-md bg-white border border-slate-200 space-y-2.5">
-          <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-            Authorized Officer Capabilities
-          </h4>
+          <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">{c.capHeading}</h4>
           <ul className="space-y-2 text-xs text-slate-800">
             <li className="flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-700 flex-shrink-0 mt-0.5" />
-              <span><strong>Departmental Triage:</strong> Inspect assigned complaints, add timeline milestones, request citizen clarification, and propose resolutions.</span>
+              <span><strong>{c.cap1Title}</strong> {c.cap1Desc}</span>
             </li>
             <li className="flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-700 flex-shrink-0 mt-0.5" />
-              <span><strong>Incident Cluster Oversight:</strong> Review multilingual duplicate clusters and confirm consolidated incident groups without hiding individual reports.</span>
+              <span><strong>{c.cap2Title}</strong> {c.cap2Desc}</span>
             </li>
             <li className="flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-700 flex-shrink-0 mt-0.5" />
-              <span><strong>SLA &amp; Governance Reporting:</strong> Monitor deadline risk, trigger Action Center escalations, and export weekly PDF audit reports.</span>
+              <span><strong>{c.cap3Title}</strong> {c.cap3Desc}</span>
             </li>
           </ul>
         </div>
 
-        {/* Jurisdiction & Session Integrity */}
         <div className="p-3.5 rounded-md bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
           <div className="font-bold text-slate-900 flex items-center gap-1.5">
             <Building2 className="w-3.5 h-3.5 text-blue-700" />
-            <span>Covered Administrative Talukas</span>
+            <span>{c.talukasHeading}</span>
           </div>
           <p className="leading-relaxed">
             Nanded, Mukhed, Degloor, Biloli, Kandhar, Bhokar, Loha, Hadgaon, Kinwat, Mudkhed, Ardhapur, Himayatnagar, Dharmabad, Umri, Naigaon, Mahur.
@@ -95,11 +171,11 @@ export default function OfficerAccountModal({ isOpen, onClose, currentUser }) {
           <div className="flex items-center gap-2.5">
             <FileCheck2 className="w-4 h-4 text-emerald-700" />
             <div>
-              <span className="font-bold text-emerald-950 block">Role-Based Access Enforcement</span>
-              <span className="text-[11px] text-emerald-900">Department isolation &amp; protected-case PII masking enforced server-side</span>
+              <span className="font-bold text-emerald-950 block">{c.rbacTitle}</span>
+              <span className="text-[11px] text-emerald-900">{c.rbacSub}</span>
             </div>
           </div>
-          <span className="text-[11px] font-bold uppercase px-2 py-0.5 bg-emerald-800 text-white rounded">Verified</span>
+          <span className="text-[11px] font-bold uppercase px-2 py-0.5 bg-emerald-800 text-white rounded">{c.verified}</span>
         </div>
       </div>
     </EnterpriseModal>

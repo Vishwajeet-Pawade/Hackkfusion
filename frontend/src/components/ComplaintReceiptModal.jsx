@@ -7,7 +7,95 @@ import { fetchComplaintReceipt, downloadComplaintReceiptPdf } from '../api';
 import { useUi } from '../context/UiContext';
 
 export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) {
-  const { notify } = useUi();
+  const { lang, notify } = useUi();
+  const c = lang === 'mr' ? {
+    barTitle: 'नमुना पोचपावती',
+    generating: 'तक्रार पोचपावती तयार होत आहे...',
+    protoTag: 'डेमो · नमुना पावती',
+    headerTitle: 'जिल्हा सार्वजनिक तक्रार निवारण प्रणाली (डेमो)',
+    headerSub: 'डेमो प्रोटोटाइप · जिल्हा तक्रार कक्ष',
+    targetEst: 'नमुना मुदत ट्रॅकिंग (अंदाज)',
+    refLabel: 'तक्रार नोंदणी क्रमांक',
+    lodged: 'नोंदणी:',
+    citPart: 'तक्रारदार तपशील',
+    phone: 'फोन:',
+    assDept: 'नेमलेला विभाग',
+    deptId: 'विभाग:',
+    priority: 'प्राधान्य:',
+    catSub: 'प्रकार व उपप्रकार',
+    targetDate: 'अपेक्षित निवारण तारीख (डेमो)',
+    targetDays: 'अपेक्षित कालावधी:',
+    workDays: 'दिवस',
+    locLabel: 'तक्रारीचे ठिकाण',
+    addrLabel: 'पत्ता:',
+    stmtLabel: 'तक्रार तपशील',
+    qrTitle: 'डेमो ट्रॅकिंग व QR पडताळणी',
+    qrDesc: 'डेमो पोर्टलवर स्थिती पाहण्यासाठी हा QR कोड स्कॅन करा.',
+    copyLink: 'लिंक कॉपी करा',
+    copiedLink: 'लिंक कॉपी झाली!',
+    print: 'प्रिंट करा',
+    dlPdf: 'अधिकृत PDF डाउनलोड',
+    downloading: 'PDF डाउनलोड होत आहे...',
+    close: 'बंद करा',
+  } : lang === 'hi' ? {
+    barTitle: 'डेमो पावती रसीद',
+    generating: 'शिकायत पावती रसीद तैयार की जा रही है...',
+    protoTag: 'डेमो · प्रोटोटाइप रसीद',
+    headerTitle: 'जिला जनशिकायत निवारण प्रणाली (डेमो)',
+    headerSub: 'डेमो प्रोटोटाइप · जिला शिकायत प्रकोष्ठ',
+    targetEst: 'केवल डेमो ट्रैकिंग लक्ष्य (अनुमान)',
+    refLabel: 'शिकायत संदर्भ संख्या',
+    lodged: 'दर्ज:',
+    citPart: 'शिकायतकर्ता विवरण',
+    phone: 'फ़ोन:',
+    assDept: 'आवंटित विभाग',
+    deptId: 'विभाग:',
+    priority: 'प्राथमिकता:',
+    catSub: 'श्रेणी व उपश्रेणी',
+    targetDate: 'लक्षित समाधान तिथि (डेमो)',
+    targetDays: 'लक्षित समयसीमा:',
+    workDays: 'कार्य दिवस',
+    locLabel: 'शिकायत स्थान',
+    addrLabel: 'पता:',
+    stmtLabel: 'शिकायत विवरण',
+    qrTitle: 'डेमो ट्रैकिंग व QR सत्यापन',
+    qrDesc: 'डेमो पोर्टल पर स्थिति देखने के लिए इस QR कोड को स्कैन करें।',
+    copyLink: 'लिंक कॉपी करें',
+    copiedLink: 'लिंक कॉपी हुआ!',
+    print: 'प्रिंट करें',
+    dlPdf: 'आधिकारिक PDF डाउनलोड',
+    downloading: 'PDF डाउनलोड हो रहा है...',
+    close: 'बंद करें',
+  } : {
+    barTitle: 'Demo Acknowledgment Receipt',
+    generating: 'Generating authenticated complaint acknowledgment receipt...',
+    protoTag: 'Demo · Prototype Receipt',
+    headerTitle: 'DISTRICT PUBLIC GRIEVANCE REDRESSAL SYSTEM (DEMO)',
+    headerSub: 'Demo Prototype · District Grievance Cell',
+    targetEst: 'Demo target tracking only (prototype estimate)',
+    refLabel: 'Complaint Reference No.',
+    lodged: 'Lodged:',
+    citPart: 'Citizen Particulars',
+    phone: 'Phone:',
+    assDept: 'Assigned Department',
+    deptId: 'Dept ID:',
+    priority: 'Priority:',
+    catSub: 'Category & Subcategory',
+    targetDate: 'Target Resolution Date (Demo)',
+    targetDays: 'Target SLA window:',
+    workDays: 'Working Days',
+    locLabel: 'Location of Grievance',
+    addrLabel: 'Address:',
+    stmtLabel: 'Complaint Statement',
+    qrTitle: 'Demo Tracking & QR Verification',
+    qrDesc: 'Scan this QR code with any smartphone camera to view ticket updates and timeline progress in the demo portal.',
+    copyLink: 'Copy Link',
+    copiedLink: 'Link Copied!',
+    print: 'Print',
+    dlPdf: 'Download Official PDF',
+    downloading: 'Downloading PDF...',
+    close: 'Close',
+  };
   const [receipt, setReceipt] = useState(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
@@ -72,14 +160,14 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
           <div className="flex items-center space-x-2">
             <Shield className="w-4 h-4 text-amber-400" />
             <span className="text-xs font-bold tracking-wide uppercase">
-              Demo Acknowledgment Receipt
+              {c.barTitle}
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition cursor-pointer"
-            aria-label="Close"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-200 hover:text-white rounded-lg hover:bg-slate-800 transition cursor-pointer"
+            aria-label={c.close}
           >
             <X size={18} />
           </button>
@@ -90,9 +178,7 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
           {loading ? (
             <div className="py-16 text-center space-y-3">
               <RefreshCw className="w-8 h-8 animate-spin text-blue-800 mx-auto" />
-              <p className="text-xs font-semibold text-slate-600">
-                Generating authenticated complaint acknowledgment receipt...
-              </p>
+              <p className="text-xs font-semibold text-slate-600">{c.generating}</p>
             </div>
           ) : error ? (
             <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-center gap-2">
@@ -104,25 +190,21 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
               
               {/* Demo Header (no national emblem) */}
               <div className="text-center pb-4 border-b-2 border-slate-900 space-y-1">
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold uppercase tracking-wider mb-1">
-                  <span>Demo · Prototype Receipt</span>
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold uppercase tracking-wider mb-1">
+                  <span>{c.protoTag}</span>
                 </div>
                 <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-                  DISTRICT PUBLIC GRIEVANCE REDRESSAL SYSTEM (DEMO)
+                  {c.headerTitle}
                 </h2>
-                <p className="text-xs text-slate-600 font-semibold">
-                  Demo Prototype · District Grievance Cell
-                </p>
-                <p className="text-[11px] text-blue-900 font-bold">
-                  Demo target tracking only (prototype estimate)
-                </p>
+                <p className="text-xs text-slate-600 font-semibold">{c.headerSub}</p>
+                <p className="text-xs text-blue-900 font-bold">{c.targetEst}</p>
               </div>
 
               {/* High-priority Ticket Identification Banner */}
               <div className="p-4 bg-slate-50 border border-slate-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider block">
-                    Complaint Reference No. / तक्रार नोंदणी क्रमांक
+                  <span className="text-xs uppercase font-bold text-slate-600 tracking-wider block">
+                    {c.refLabel}
                   </span>
                   <span className="text-lg sm:text-xl font-mono font-black text-blue-900">
                     {receipt.grievance_id}
@@ -136,8 +218,8 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
                   }`}>
                     {receipt.status}
                   </span>
-                  <span className="text-[10px] text-slate-500 font-mono mt-1">
-                    Lodged: {receipt.submission_date}
+                  <span className="text-xs text-slate-600 font-mono mt-1">
+                    {c.lodged} {receipt.submission_date}
                   </span>
                 </div>
               </div>
@@ -145,55 +227,43 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
               {/* Main Information Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="p-3 bg-white rounded-lg border border-slate-200 space-y-1">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide block">
-                    Citizen Particulars / तक्रारदार
-                  </span>
+                  <span className="text-xs font-bold text-slate-600 uppercase tracking-wide block">{c.citPart}</span>
                   <p className="font-bold text-slate-900">{receipt.citizen_name}</p>
-                  <p className="text-slate-600 font-mono text-[11px]">Phone: {receipt.citizen_contact}</p>
+                  <p className="text-slate-600 font-mono">{c.phone} {receipt.citizen_contact}</p>
                 </div>
 
                 <div className="p-3 bg-white rounded-lg border border-slate-200 space-y-1">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide block">
-                    Assigned Department / जबाबदार विभाग
-                  </span>
+                  <span className="text-xs font-bold text-slate-600 uppercase tracking-wide block">{c.assDept}</span>
                   <p className="font-bold text-slate-900">{receipt.department}</p>
-                  <p className="text-slate-600 font-mono text-[11px]">Dept ID: {receipt.department_id} · Priority: {receipt.priority}</p>
+                  <p className="text-slate-600 font-mono">{c.deptId} {receipt.department_id} · {c.priority} {receipt.priority}</p>
                 </div>
 
                 <div className="p-3 bg-white rounded-lg border border-slate-200 space-y-1">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide block">
-                    Category & Subcategory / प्रकार
-                  </span>
+                  <span className="text-xs font-bold text-slate-600 uppercase tracking-wide block">{c.catSub}</span>
                   <p className="font-bold text-slate-900">{receipt.category}</p>
-                  <p className="text-slate-600 text-[11px]">{receipt.subcategory}</p>
+                  <p className="text-slate-600">{receipt.subcategory}</p>
                 </div>
 
                 <div className="p-3 bg-amber-50/70 rounded-lg border border-amber-300 space-y-1">
-                  <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wide block">
-                    Target Resolution Date (Demo) / मुदत
-                  </span>
+                  <span className="text-xs font-bold text-amber-900 uppercase tracking-wide block">{c.targetDate}</span>
                   <p className="font-black text-amber-950 text-sm">{receipt.sla_due_date}</p>
-                  <p className="text-amber-800 text-[11px]">Target SLA window: {receipt.sla_days} Working Days</p>
+                  <p className="text-amber-800">{c.targetDays} {receipt.sla_days} {c.workDays}</p>
                 </div>
 
                 <div className="p-3 bg-white rounded-lg border border-slate-200 space-y-1 sm:col-span-2">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide block">
-                    Location of Grievance / ठिकाण
-                  </span>
+                  <span className="text-xs font-bold text-slate-600 uppercase tracking-wide block">{c.locLabel}</span>
                   <p className="font-bold text-slate-900">
-                    {receipt.locality}, {receipt.taluka} Taluka, {receipt.district} District
+                    {receipt.locality}, {receipt.taluka}, {receipt.district}
                   </p>
-                  <p className="text-slate-600 text-[11px]">
-                    Address: {receipt.gps_address}
+                  <p className="text-slate-600">
+                    {c.addrLabel} {receipt.gps_address}
                   </p>
                 </div>
               </div>
 
               {/* Grievance Statement */}
               <div className="p-3.5 bg-slate-50 rounded-lg border border-slate-300 space-y-1.5 text-xs">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide block">
-                  Complaint Statement / तक्रार तपशील
-                </span>
+                <span className="text-xs font-bold text-slate-600 uppercase tracking-wide block">{c.stmtLabel}</span>
                 <p className="text-slate-800 leading-relaxed font-medium">
                   {receipt.description}
                 </p>
@@ -210,7 +280,7 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
                     />
                   </div>
                 ) : (
-                  <div className="w-28 h-28 bg-slate-200 rounded-lg flex items-center justify-center text-slate-400">
+                  <div className="w-28 h-28 bg-slate-200 rounded-lg flex items-center justify-center text-slate-600">
                     <QrCode size={40} />
                   </div>
                 )}
@@ -218,20 +288,11 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
                 <div className="text-xs space-y-1.5 text-slate-700 leading-relaxed text-center sm:text-left">
                   <div className="font-bold text-slate-900 flex items-center justify-center sm:justify-start gap-1">
                     <FileCheck size={14} className="text-emerald-700" />
-                    <span>Demo Tracking & QR Verification</span>
+                    <span>{c.qrTitle}</span>
                   </div>
-                  <p className="text-[11px] text-slate-600">
-                    Scan this QR code with any smartphone camera to view ticket updates and timeline progress in the demo portal.
-                  </p>
-                  <div className="pt-1 text-[10px] text-slate-500 font-mono">
-                    Direct URL: {receipt.tracking_url}
-                  </div>
+                  <p className="text-slate-600">{c.qrDesc}</p>
+                  <div className="pt-1 text-xs text-slate-600 font-mono">{receipt.tracking_url}</div>
                 </div>
-              </div>
-
-              {/* Footnote */}
-              <div className="text-[10px] text-slate-500 text-center border-t border-slate-200 pt-3">
-                Demo acknowledgment generated for prototype demonstration only. Generated on {receipt.receipt_issued_at}.
               </div>
 
             </div>
@@ -247,7 +308,7 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
               className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-slate-300 hover:bg-white text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer"
             >
               {copied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
-              <span>{copied ? 'Link Copied!' : 'Copy Link'}</span>
+              <span>{copied ? c.copiedLink : c.copyLink}</span>
             </button>
 
             <button
@@ -256,7 +317,7 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
               className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-slate-300 hover:bg-white text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer"
             >
               <Printer size={14} />
-              <span>Print</span>
+              <span>{c.print}</span>
             </button>
           </div>
 
@@ -268,7 +329,7 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
               className="min-h-[44px] flex items-center gap-1.5 px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-xs font-bold transition shadow-xs disabled:bg-slate-400 cursor-pointer"
             >
               {downloading ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
-              <span>{downloading ? 'Downloading PDF...' : 'Download Official PDF'}</span>
+              <span>{downloading ? c.downloading : c.dlPdf}</span>
             </button>
 
             <button

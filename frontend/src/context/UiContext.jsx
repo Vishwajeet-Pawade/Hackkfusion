@@ -3,6 +3,8 @@ import { WifiOff, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 
 const LANG_STORAGE_KEY = 'samadhan_ui_lang';
 const THEME_STORAGE_KEY = 'samadhan_ui_theme';
+const FONT_SCALE_STORAGE_KEY = 'samadhan_font_scale';
+const HIGH_CONTRAST_STORAGE_KEY = 'samadhan_high_contrast';
 
 const UI_STRINGS = {
   en: {
@@ -79,7 +81,7 @@ const UI_STRINGS = {
     hotspotMapTab: 'GIS Hotspot Map',
     actionCenterTab: 'Action Center',
     performanceTab: 'Performance',
-    backtestTab: 'SLA Backtest Proof',
+    backtestTab: 'SLA Verification',
     reportsAuditTab: 'Reports & Audit',
     viewAccountDossier: 'View Account Dossier',
     alerts: 'Alerts',
@@ -154,6 +156,21 @@ const UI_STRINGS = {
     resetLiveDb: 'Reset Live Database',
     citizenServicesFooter: 'Citizen Services',
     officerMgmt: 'Officer Management',
+    fileComplaintReassure: 'You will receive a tracking number right away and can check progress anytime.',
+    actionNeededSuffix: 'Action Needed',
+    deptCategoryLabel: 'Department / Category',
+    locationLabel: 'Location',
+    expectedWindowLabel: 'Expected Resolution Window',
+    manageComplaintBtn: 'Manage Complaint',
+    confirmFixPrompt: 'The department marked this issue as fixed. Please confirm whether the work is complete:',
+    originalSubmittedLabel: 'Original Submitted Complaint',
+    trackHeading: 'Track Complaint Progress & Tracing',
+    trackSub: 'Live status, 5-stage progress bar, assigned department, deadline timeline, and officer updates.',
+    enterGrievanceIdPlaceholder: 'Enter Grievance ID (e.g. GRV-LIVE-0001)',
+    selectComplaintEmpty: 'Select any complaint from "My Complaints" or enter a Grievance ID above to view its live tracing.',
+    goToMyComplaints: 'Go to My Complaints',
+    editResubmitBtn: 'Edit & Resubmit Complaint',
+    supervisorDashboardTitle: 'Supervisor Dashboard',
   },
   mr: {
     brandTitle: 'समाधान AI · नांदेड',
@@ -229,7 +246,7 @@ const UI_STRINGS = {
     hotspotMapTab: 'GIS नकाशा',
     actionCenterTab: 'कृती केंद्र',
     performanceTab: 'कामगिरी',
-    backtestTab: 'SLA चाचणी पुरावा',
+    backtestTab: 'SLA पडताळणी',
     reportsAuditTab: 'अहवाल व ऑडिट',
     viewAccountDossier: 'खाते तपशील पहा',
     alerts: 'सूचना',
@@ -304,6 +321,21 @@ const UI_STRINGS = {
     resetLiveDb: 'थेट डेटाबेस रीसेट करा',
     citizenServicesFooter: 'नागरी सेवा',
     officerMgmt: 'अधिकारी व्यवस्थापन',
+    fileComplaintReassure: 'तुम्हाला लगेच ट्रॅकिंग क्रमांक मिळेल आणि तुम्ही कधीही प्रगती तपासू शकाल.',
+    actionNeededSuffix: 'कारवाई आवश्यक',
+    deptCategoryLabel: 'विभाग / विषय',
+    locationLabel: 'ठिकाण',
+    expectedWindowLabel: 'अपेक्षित निवारण कालावधी',
+    manageComplaintBtn: 'तक्रार व्यवस्थापित करा',
+    confirmFixPrompt: 'संबंधित विभागाने ही समस्या सुटल्याचे नोंदवले आहे. काम पूर्ण झाले का ते कळवा:',
+    originalSubmittedLabel: 'मूळ नोंदवलेली तक्रार',
+    trackHeading: 'तक्रार प्रगती व सद्यस्थिती पहा',
+    trackSub: 'थेट स्थिती, ५-टप्प्यांची प्रगती, नेमलेला विभाग, मुदत आणि अधिकाऱ्यांचे अपडेट्स.',
+    enterGrievanceIdPlaceholder: 'तक्रार क्रमांक टाका (उदा. GRV-LIVE-0001)',
+    selectComplaintEmpty: '"माझ्या तक्रारी" मधून तक्रार निवडा किंवा वर तक्रार क्रमांक टाका.',
+    goToMyComplaints: 'माझ्या तक्रारी पहा',
+    editResubmitBtn: 'तक्रार दुरुस्त करून पुन्हा पाठवा',
+    supervisorDashboardTitle: 'पर्यवेक्षक डॅशबोर्ड',
   },
   hi: {
     brandTitle: 'समाधान AI · नांदेड़',
@@ -379,7 +411,7 @@ const UI_STRINGS = {
     hotspotMapTab: 'GIS मानचित्र',
     actionCenterTab: 'कार्रवाई केंद्र',
     performanceTab: 'प्रदर्शन',
-    backtestTab: 'SLA सत्यापन प्रमाण',
+    backtestTab: 'SLA सत्यापन',
     reportsAuditTab: 'रिपोर्ट व ऑडिट',
     viewAccountDossier: 'खाता विवरण देखें',
     alerts: 'चेतावनी',
@@ -454,6 +486,21 @@ const UI_STRINGS = {
     resetLiveDb: 'लाइव डेटाबेस रीसेट करें',
     citizenServicesFooter: 'नागरिक सेवाएं',
     officerMgmt: 'अधिकारी प्रबंधन',
+    fileComplaintReassure: 'आपको तुरंत एक ट्रैकिंग क्रमांक मिलेगा और आप कभी भी प्रगति देख सकेंगे।',
+    actionNeededSuffix: 'कार्रवाई आवश्यक',
+    deptCategoryLabel: 'विभाग / श्रेणी',
+    locationLabel: 'स्थान',
+    expectedWindowLabel: 'अपेक्षित निवारण समयसीमा',
+    manageComplaintBtn: 'शिकायत प्रबंधित करें',
+    confirmFixPrompt: 'विभाग ने इस समस्या के समाधान की सूचना दी है। कृपया पुष्टि करें कि कार्य पूरा हुआ या नहीं:',
+    originalSubmittedLabel: 'मूल दर्ज शिकायत',
+    trackHeading: 'शिकायत प्रगति व ट्रैकिंग',
+    trackSub: 'लाइव स्थिति, 5-चरणीय प्रगति, विभाग आवंटन, समयसीमा और अधिकारी अपडेट।',
+    enterGrievanceIdPlaceholder: 'शिकायत क्रमांक दर्ज करें (जैसे GRV-LIVE-0001)',
+    selectComplaintEmpty: '"मेरी शिकायतें" से कोई शिकायत चुनें या ऊपर शिकायत क्रमांक दर्ज करें।',
+    goToMyComplaints: 'मेरी शिकायतें देखें',
+    editResubmitBtn: 'शिकायत सुधारकर पुनः भेजें',
+    supervisorDashboardTitle: 'पर्यवेक्षक डैशबोर्ड',
   },
 };
 
@@ -476,8 +523,26 @@ export function UiProvider({ children, onSessionExpired }) {
     return 'light';
   });
 
+  const [fontScale, setFontScaleState] = useState(() => {
+    try {
+      const saved = localStorage.getItem(FONT_SCALE_STORAGE_KEY);
+      if (saved === 'sm' || saved === 'md' || saved === 'lg') return saved;
+    } catch {}
+    return 'md';
+  });
+
+  const [highContrast, setHighContrastState] = useState(() => {
+    try {
+      return localStorage.getItem(HIGH_CONTRAST_STORAGE_KEY) === 'true';
+    } catch {}
+    return false;
+  });
+
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
   const [sessionNotice, setSessionNotice] = useState('');
+  const [helpOpen, setHelpOpen] = useState(false);
+  const openHelp = useCallback(() => setHelpOpen(true), []);
+  const closeHelp = useCallback(() => setHelpOpen(false), []);
   const [toasts, setToasts] = useState([]);
   const [dialog, setDialog] = useState(null);
   const [reasonInput, setReasonInput] = useState('');
@@ -516,12 +581,42 @@ export function UiProvider({ children, onSessionExpired }) {
     }
   }, [lang]);
 
+  const setFontScale = useCallback((scale) => {
+    const valid = ['sm', 'md', 'lg'].includes(scale) ? scale : 'md';
+    setFontScaleState(valid);
+    try {
+      localStorage.setItem(FONT_SCALE_STORAGE_KEY, valid);
+    } catch {}
+  }, []);
+
+  const toggleHighContrast = useCallback(() => {
+    setHighContrastState((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(HIGH_CONTRAST_STORAGE_KEY, String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.classList.toggle('dark', theme === 'dark');
       document.documentElement.setAttribute('data-theme', theme);
     }
   }, [theme]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-font-scale', fontScale);
+    }
+  }, [fontScale]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('high-contrast', highContrast);
+    }
+  }, [highContrast]);
 
   const t = useCallback(
     (key) => UI_STRINGS[lang]?.[key] || UI_STRINGS.en[key] || key,
@@ -618,12 +713,19 @@ export function UiProvider({ children, onSessionExpired }) {
         theme,
         setTheme,
         toggleTheme,
+        fontScale,
+        setFontScale,
+        highContrast,
+        toggleHighContrast,
         t,
         isOffline,
         sessionNotice,
         setSessionNotice,
         notify,
         confirmAction,
+        helpOpen,
+        openHelp,
+        closeHelp,
       }}
     >
       {/* Global Offline Warning Banner */}

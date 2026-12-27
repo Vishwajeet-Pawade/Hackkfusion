@@ -112,6 +112,7 @@ class AuthPrincipal(BaseModel):
     username: str
     phone: Optional[str] = None
     department_id: Optional[str] = None
+    must_change_password: bool = False
 
 
 def _hash_token(token: str) -> str:
@@ -300,6 +301,7 @@ def get_current_user(
     phone = None
     dept_id = sess.department_id
     display_name = sess.display_name
+    must_change_password = False
     if sess.role in ("citizen", "officer", "field_worker"):
         user_row = db.query(User).filter(User.user_id == sess.user_id).first()
         if not user_row or not user_row.is_active:
@@ -310,6 +312,19 @@ def get_current_user(
         phone = user_row.phone
         dept_id = user_row.department_id
         display_name = user_row.name
+        must_change_password = bool(getattr(user_row, "must_change_password", False))
+    elif sess.role == "supervisor":
+        user_row = db.query(User).filter(User.user_id == sess.user_id).first()
+        if user_row:
+            if not user_row.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Account is disabled or unavailable.",
+                )
+            phone = user_row.phone
+            dept_id = user_row.department_id
+            display_name = user_row.name
+            must_change_password = bool(getattr(user_row, "must_change_password", False))
 
     return AuthPrincipal(
         user_id=sess.user_id,
@@ -318,6 +333,7 @@ def get_current_user(
         username=sess.username,
         phone=phone,
         department_id=dept_id,
+        must_change_password=must_change_password,
     )
 
 
@@ -338,6 +354,11 @@ def require_roles(*allowed_roles: str):
     allowed = set(allowed_roles)
 
     def _checker(current_user: AuthPrincipal = Depends(get_current_user)) -> AuthPrincipal:
+        if current_user.must_change_password:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Password change required before accessing portal resources.",
+            )
         if current_user.role not in allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

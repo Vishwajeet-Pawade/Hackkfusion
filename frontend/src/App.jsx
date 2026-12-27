@@ -1,12 +1,18 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import Navbar from './components/Navbar';
+import LandingPageUx4g from './ui2/LandingPageUx4g';
 import LoginScreen from './components/LoginScreen';
 import CitizenPortal from './components/CitizenPortal';
 import OfficerDashboard from './components/OfficerDashboard';
 import AdminDashboard from './components/AdminDashboard';
 import DeveloperConsole from './components/DeveloperConsole';
+import CitizenApp2 from './ui2/CitizenApp2';
+import OfficerApp2 from './ui2/OfficerApp2';
+import AdminApp2 from './ui2/AdminApp2';
 import FieldWorkerView from './components/FieldWorkerView';
 import Footer from './components/Footer';
+import HelpFaqModal from './components/HelpFaqModal';
+import ForcePasswordChangeModal from './components/ForcePasswordChangeModal';
 import { UiProvider, useUi } from './context/UiContext';
 import {
   fetchCategories, fetchDepartments, fetchLiveGrievances,
@@ -32,8 +38,8 @@ class ErrorBoundary extends React.Component {
             ⚠️
           </div>
           <h2 className="text-lg font-bold text-slate-900 mb-2">Portal Session Notice</h2>
-          <p className="text-xs text-slate-600 mb-4 leading-relaxed">
-            The view encountered a temporary display issue ({this.state.error?.message || 'Unexpected state'}).
+          <p className="text-xs sm:text-sm text-slate-700 mb-4 leading-relaxed">
+            This screen could not load cleanly right now. Your data is safe—please reload the page to continue.
           </p>
           <button
             onClick={() => {
@@ -70,13 +76,15 @@ function getPathForPortal(portal) {
 }
 
 function AppShell() {
-  const { setSessionNotice, t } = useUi();
+  const { setSessionNotice, lang, t, helpOpen, closeHelp } = useUi();
   const [currentUser, setCurrentUser] = useState(null);
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [liveTickets, setLiveTickets] = useState([]);
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [bootError, setBootError] = useState('');
+  const [showAuth, setShowAuth] = useState(false);
+  const [pendingCategory, setPendingCategory] = useState('');
   const [pathname, setPathname] = useState(() => normalizePath(window.location.pathname));
 
   const navigate = (nextPath, { replace = false } = {}) => {
@@ -137,6 +145,7 @@ function AppShell() {
 
   const handleAuthenticated = async (user) => {
     setSessionNotice('');
+    setShowAuth(false);
     setCurrentUser(user);
     if (pathname === '/officer/login' || pathname === '/admin/login') {
       navigate('/', { replace: true });
@@ -156,6 +165,8 @@ function AppShell() {
   const handleLogout = async () => {
     await logoutUser();
     setCurrentUser(null);
+    setShowAuth(false);
+    setPendingCategory('');
     setLiveTickets([]);
     navigate('/', { replace: true });
   };
@@ -172,6 +183,8 @@ function AppShell() {
     });
   };
 
+  const useOldUi = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ui') === 'old';
+
   const renderLoginScreen = () => (
     <LoginScreen
       onAuthenticated={handleAuthenticated}
@@ -182,9 +195,69 @@ function AppShell() {
 
   const renderRoleView = () => {
     if (!currentUser) {
-      return renderLoginScreen();
+      if (!showAuth && !useOldUi) {
+        return (
+          <LandingPageUx4g
+            categories={categories}
+            onLodgeComplaint={(cat = '') => {
+              setPendingCategory(typeof cat === 'string' ? cat : '');
+              navigate('/', { replace: true });
+              setShowAuth(true);
+            }}
+            onTrackComplaint={() => {
+              navigate('/', { replace: true });
+              setShowAuth(true);
+            }}
+            onOfficerLogin={() => {
+              navigate('/officer/login');
+              setShowAuth(true);
+            }}
+          />
+        );
+      }
+      return (
+        <div className="space-y-4">
+          {!useOldUi && (
+            <button
+              type="button"
+              onClick={() => setShowAuth(false)}
+              className="min-h-[44px] px-4 py-2 text-sm font-semibold text-[#05333A] bg-white border border-slate-300 rounded-sm hover:bg-[#F4F7F7] cursor-pointer"
+            >
+              {lang === 'mr' ? '← मुख्यपृष्ठावर परत जा' : lang === 'hi' ? '← होम पर लौटें' : '← Back to Home'}
+            </button>
+          )}
+          {renderLoginScreen()}
+        </div>
+      );
+    }
+    if (currentUser.must_change_password) {
+      return (
+        <ForcePasswordChangeModal
+          currentUser={currentUser}
+          onPasswordChanged={async (updatedUser) => {
+            setCurrentUser(updatedUser);
+            if (updatedUser?.role && updatedUser.role !== 'guest') {
+              const live = await fetchLiveGrievances().catch(() => []);
+              setLiveTickets(Array.isArray(live) ? live : []);
+            }
+          }}
+          onLogout={handleLogout}
+        />
+      );
     }
     if (currentUser.role === 'citizen' || currentUser.role === 'guest') {
+      if (!useOldUi) {
+        return (
+          <CitizenApp2
+            categories={categories}
+            currentUser={currentUser}
+            liveTickets={liveTickets}
+            initialCategory={pendingCategory}
+            onTicketSubmitted={handleTicketSubmitted}
+            onLogout={handleLogout}
+          />
+        );
+      }
       return (
         <CitizenPortal
           categories={categories}
@@ -195,6 +268,15 @@ function AppShell() {
       );
     }
     if (currentUser.role === 'officer' || currentUser.role === 'supervisor') {
+      if (!useOldUi) {
+        return (
+          <OfficerApp2
+            departments={departments}
+            currentUser={currentUser}
+            onLogout={handleLogout}
+          />
+        );
+      }
       return (
         <OfficerDashboard
           departments={departments}
@@ -205,6 +287,15 @@ function AppShell() {
       );
     }
     if (currentUser.role === 'admin') {
+      if (!useOldUi) {
+        return (
+          <AdminApp2
+            departments={departments}
+            currentUser={currentUser}
+            onLogout={handleLogout}
+          />
+        );
+      }
       return <AdminDashboard departments={departments} />;
     }
     if (currentUser.role === 'developer') {
@@ -221,32 +312,45 @@ function AppShell() {
     return renderLoginScreen();
   };
 
-  const isOfficerSession = !loadingInitial && (currentUser?.role === 'officer' || currentUser?.role === 'supervisor');
+  const isOfficerSession =
+    !loadingInitial &&
+    !currentUser?.must_change_password &&
+    (currentUser?.role === 'officer' || currentUser?.role === 'supervisor');
+  const usesOwnShell =
+    !loadingInitial &&
+    !currentUser?.must_change_password &&
+    (
+      (!currentUser && !showAuth && !useOldUi) ||
+      (!useOldUi && ['citizen', 'guest', 'officer', 'supervisor', 'admin'].includes(currentUser?.role)) ||
+      (useOldUi && isOfficerSession)
+    );
 
-  if (isOfficerSession) {
+  if (usesOwnShell) {
     return (
       <ErrorBoundary>
         <ErrorBoundary>
           {renderRoleView()}
         </ErrorBoundary>
+        <HelpFaqModal isOpen={helpOpen} onClose={closeHelp} />
       </ErrorBoundary>
     );
   }
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen bg-slate-100/60 flex flex-col font-sans">
+      <div className="min-h-screen bg-[#F7F8FA] text-[#1A1A1A] flex flex-col font-sans">
         <Navbar
           currentUser={currentUser}
           liveCount={Array.isArray(liveTickets) ? liveTickets.length : 0}
           onLogout={handleLogout}
+          onNavigateLogin={!currentUser ? () => setShowAuth(true) : undefined}
         />
 
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8">
+        <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {loadingInitial ? (
             <div className="flex flex-col items-center justify-center py-24 gap-3 text-slate-700 text-base font-semibold">
               <div className="w-8 h-8 border-4 border-blue-700 border-t-transparent rounded-full animate-spin" />
-              <span>Loading SamadhanAI Portal...</span>
+              <span>{lang === 'mr' ? 'समाधानAI पोर्टल लोड होत आहे...' : lang === 'hi' ? 'समाधानAI पोर्टल लोड हो रहा है...' : 'Loading SamadhanAI Portal...'}</span>
             </div>
           ) : bootError ? (
             <div className="max-w-md mx-auto bg-white border border-rose-300 rounded-2xl p-6 text-center space-y-4 my-12">
@@ -267,6 +371,7 @@ function AppShell() {
         </main>
 
         <Footer />
+        <HelpFaqModal isOpen={helpOpen} onClose={closeHelp} />
       </div>
     </ErrorBoundary>
   );
