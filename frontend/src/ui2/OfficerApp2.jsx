@@ -47,6 +47,22 @@ const COPY = {
   en: {
     atAGlance: 'Complaints at a glance',
     supervisorGlance: 'District Supervisor Overview (All Departments)',
+    supervisorBadge: 'Supervisor · All Departments',
+    supervisorDesc: 'Cross-department summary, officer accounts, and consolidated district reports.',
+    deptOverviewTitle: 'Department-wise overview',
+    deptOverviewEmpty: 'No complaints recorded yet.',
+    deptFilterLbl: 'Department',
+    allDeptsOption: 'All departments',
+    unassignedDept: 'Unassigned',
+    quickReportsTitle: 'Reports and oversight',
+    quickWeeklyBtn: 'Download all-departments PDF',
+    quickReportsBtn: 'Open Reports',
+    quickPerfBtn: 'View Performance',
+    quickAuditBtn: 'Audit entries',
+    quickOfficersBtn: 'Manage Officers',
+    openCol: 'Open',
+    overdueCol: 'Overdue',
+    resolvedCol: 'Resolved',
     categoryCol: 'Category',
     countCol: 'Count',
     totalComplaints: 'Total complaints',
@@ -203,6 +219,22 @@ const COPY = {
   mr: {
     atAGlance: 'तक्रारींचा गोषवारा',
     supervisorGlance: 'जिल्हा पर्यवेक्षक आढावा (सर्व विभाग)',
+    supervisorBadge: 'पर्यवेक्षक · सर्व विभाग',
+    supervisorDesc: 'सर्व विभागांचा एकत्रित आढावा, अधिकारी व्यवस्थापन आणि जिल्हा अहवाल.',
+    deptOverviewTitle: 'विभागनिहाय आढावा',
+    deptOverviewEmpty: 'अद्याप कोणतीही तक्रार नोंदवलेली नाही.',
+    deptFilterLbl: 'विभाग',
+    allDeptsOption: 'सर्व विभाग',
+    unassignedDept: 'विभाग न नेमलेला',
+    quickReportsTitle: 'अहवाल आणि देखरेख',
+    quickWeeklyBtn: 'सर्व विभागांची साप्ताहिक PDF डाउनलोड करा',
+    quickReportsBtn: 'अहवाल उघडा',
+    quickPerfBtn: 'कामगिरी पहा',
+    quickAuditBtn: 'ऑडिट नोंदी',
+    quickOfficersBtn: 'अधिकारी व्यवस्थापन',
+    openCol: 'प्रलंबित',
+    overdueCol: 'मुदतबाह्य',
+    resolvedCol: 'निराकरण पूर्ण',
     categoryCol: 'प्रवर्ग',
     countCol: 'संख्या',
     totalComplaints: 'एकूण तक्रारी',
@@ -359,6 +391,22 @@ const COPY = {
   hi: {
     atAGlance: 'शिकायतों का संक्षिप्त विवरण',
     supervisorGlance: 'जिला पर्यवेक्षक समीक्षा (सभी विभाग)',
+    supervisorBadge: 'पर्यवेक्षक · सभी विभाग',
+    supervisorDesc: 'सभी विभागों की समेकित समीक्षा, अधिकारी प्रबंधन और जिला रिपोर्ट।',
+    deptOverviewTitle: 'विभाग-वार समीक्षा',
+    deptOverviewEmpty: 'अभी कोई शिकायत दर्ज नहीं है।',
+    deptFilterLbl: 'विभाग',
+    allDeptsOption: 'सभी विभाग',
+    unassignedDept: 'बिना विभाग आवंटित',
+    quickReportsTitle: 'रिपोर्ट और निगरानी',
+    quickWeeklyBtn: 'सभी विभागों की साप्ताहिक PDF डाउनलोड करें',
+    quickReportsBtn: 'रिपोर्ट खोलें',
+    quickPerfBtn: 'प्रदर्शन देखें',
+    quickAuditBtn: 'ऑडिट प्रविष्टियाँ',
+    quickOfficersBtn: 'अधिकारी प्रबंधन',
+    openCol: 'सक्रिय',
+    overdueCol: 'अतिदेय',
+    resolvedCol: 'निस्तारित',
     categoryCol: 'श्रेणी',
     countCol: 'संख्या',
     totalComplaints: 'कुल शिकायतें',
@@ -566,6 +614,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   // Complaints filter
   const [search, setSearch] = useState('');
   const [filterKind, setFilterKind] = useState('all'); // all | open | due_soon | overdue | review | resolved
+  const [deptFilter, setDeptFilter] = useState('ALL'); // Supervisor cross-department filter
 
   // Detail state
   const activeDetailRef = useRef(null);
@@ -632,9 +681,40 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
 
   const openFilteredComplaints = (kind) => {
     setSearch('');
+    setDeptFilter('ALL');
     setFilterKind(kind);
     setNav('complaints');
   };
+
+  const openDepartmentComplaints = (deptId, kind = 'all') => {
+    setSearch('');
+    setDeptFilter(deptId || 'ALL');
+    setFilterKind(kind);
+    setNav('complaints');
+  };
+
+  const deptSummaryRows = useMemo(() => {
+    const map = {};
+    for (const t of tickets) {
+      const id = t.department_id || 'UNASSIGNED';
+      if (!map[id]) {
+        const deptMeta = departments.find((d) => d.department_id === id);
+        map[id] = {
+          id,
+          name: id === 'UNASSIGNED' ? c.unassignedDept : (deptMeta?.department_name || id),
+          total: 0,
+          open: 0,
+          overdue: 0,
+          resolved: 0,
+        };
+      }
+      map[id].total += 1;
+      if (matchesFilterKind(t, 'open')) map[id].open += 1;
+      if (matchesFilterKind(t, 'overdue')) map[id].overdue += 1;
+      if (matchesFilterKind(t, 'resolved')) map[id].resolved += 1;
+    }
+    return Object.values(map).sort((a, b) => b.overdue - a.overdue || b.total - a.total || a.id.localeCompare(b.id));
+  }, [tickets, departments, c.unassignedDept]);
 
   const counts = useMemo(() => ({
     all: tickets.length,
@@ -648,6 +728,10 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const filteredTickets = useMemo(() => {
     const q = search.trim().toLowerCase();
     return tickets.filter((t) => {
+      if (isSupervisor && deptFilter !== 'ALL') {
+        const tkDept = t.department_id || 'UNASSIGNED';
+        if (tkDept !== deptFilter) return false;
+      }
       if (!matchesFilterKind(t, filterKind)) return false;
       if (q) {
         const hay = [t.grievance_id, t.complaint_text, t.original_text, t.broad_location_taluka, t.category, t.department_id]
@@ -658,7 +742,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       }
       return true;
     });
-  }, [tickets, search, filterKind]);
+  }, [tickets, search, filterKind, deptFilter, isSupervisor]);
 
   const filteredAuditLogs = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
@@ -866,43 +950,234 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       ];
       return (
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">
-            {isSupervisor ? c.supervisorGlance : c.atAGlance}
-          </h1>
+          {isSupervisor ? (
+            <div className="p-4 sm:p-5 bg-white border border-[var(--ux4g-border-color-neutral-subtle)] border-l-4 border-l-amber-600 rounded-[4px] space-y-2">
+              <div className="inline-flex items-center px-2.5 py-0.5 rounded-[4px] bg-amber-100 text-amber-950 text-xs font-bold uppercase tracking-wider">
+                {c.supervisorBadge}
+              </div>
+              <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">
+                {c.supervisorGlance}
+              </h1>
+              <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{c.supervisorDesc}</p>
+            </div>
+          ) : (
+            <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">
+              {c.atAGlance}
+            </h1>
+          )}
           {error && <p role="alert" className="text-sm text-[var(--ux4g-text-error-default)] font-semibold">{error}</p>}
           {loading ? (
             <div className="h-40 bg-[var(--ux4g-color-primary-50)] rounded-[4px] animate-pulse" />
           ) : (
-            <div className="max-w-xl border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] overflow-hidden">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-color-primary-800)]">
-                  <tr>
-                    <th className="py-3 px-4 font-bold">{c.categoryCol}</th>
-                    <th className="py-3 px-4 font-bold text-right">{c.countCol}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
-                  {rows.map(([label, val, kind]) => (
-                    <tr key={kind} className="bg-white">
-                      <td colSpan={2} className="p-0">
-                        <button
-                          type="button"
-                          onClick={() => openFilteredComplaints(kind)}
-                          aria-label={`${label}: ${val}`}
-                          className="group w-full min-h-[44px] flex items-center justify-between gap-4 py-3 px-4 text-left text-[var(--ux4g-text-neutral-primary)] hover:bg-[var(--ux4g-color-primary-50)] hover:text-[var(--ux4g-color-primary-800)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ux4g-color-primary-800)] focus-visible:bg-[var(--ux4g-color-primary-50)] focus-visible:text-[var(--ux4g-color-primary-800)] transition-colors cursor-pointer"
-                        >
-                          <span className="font-medium break-words group-hover:underline group-focus-visible:underline">
-                            {label}
-                          </span>
-                          <span className="shrink-0 text-right tabular-nums text-[var(--ux4g-color-primary-600)] group-hover:text-[var(--ux4g-color-primary-800)] group-focus-visible:text-[var(--ux4g-color-primary-800)] font-bold underline">
-                            {val}
-                          </span>
-                        </button>
-                      </td>
+            <div className="space-y-6">
+              {isSupervisor && (
+                <section className="space-y-2">
+                  <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)]">{c.quickReportsTitle}</h2>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={downloadingPdf}
+                      onClick={async () => {
+                        setDownloadingPdf(true);
+                        try {
+                          await downloadAllDepartmentsWeeklyReport('Nanded District');
+                        } catch (err) {
+                          notify({ type: 'error', message: err?.message || c.errLoad });
+                        } finally {
+                          setDownloadingPdf(false);
+                        }
+                      }}
+                      className="min-h-[44px] px-4 py-2 bg-[var(--ux4g-color-primary-800)] hover:bg-[var(--ux4g-color-primary-600)] disabled:opacity-60 text-white text-sm font-semibold rounded-[4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                    >
+                      {downloadingPdf ? c.downloadingPdf : c.quickWeeklyBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNav('reports')}
+                      className="min-h-[44px] px-4 py-2 bg-white border border-[var(--ux4g-color-primary-800)] text-[var(--ux4g-color-primary-800)] hover:bg-[var(--ux4g-color-primary-50)] text-sm font-semibold rounded-[4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                    >
+                      {c.quickReportsBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNav('performance')}
+                      className="min-h-[44px] px-4 py-2 bg-white border border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-text-neutral-primary)] hover:bg-[var(--ux4g-color-primary-50)] text-sm font-semibold rounded-[4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                    >
+                      {c.quickPerfBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNav('audit')}
+                      className="min-h-[44px] px-4 py-2 bg-white border border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-text-neutral-primary)] hover:bg-[var(--ux4g-color-primary-50)] text-sm font-semibold rounded-[4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                    >
+                      {c.quickAuditBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNav('officers')}
+                      className="min-h-[44px] px-4 py-2 bg-white border border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-text-neutral-primary)] hover:bg-[var(--ux4g-color-primary-50)] text-sm font-semibold rounded-[4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                    >
+                      {c.quickOfficersBtn}
+                    </button>
+                  </div>
+                </section>
+              )}
+
+              <div className="max-w-xl border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] overflow-hidden">
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-color-primary-800)]">
+                    <tr>
+                      <th className="py-3 px-4 font-bold">{c.categoryCol}</th>
+                      <th className="py-3 px-4 font-bold text-right">{c.countCol}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+                    {rows.map(([label, val, kind]) => (
+                      <tr key={kind} className="bg-white">
+                        <td colSpan={2} className="p-0">
+                          <button
+                            type="button"
+                            onClick={() => openFilteredComplaints(kind)}
+                            aria-label={`${label}: ${val}`}
+                            className="group w-full min-h-[44px] flex items-center justify-between gap-4 py-3 px-4 text-left text-[var(--ux4g-text-neutral-primary)] hover:bg-[var(--ux4g-color-primary-50)] hover:text-[var(--ux4g-color-primary-800)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ux4g-color-primary-800)] focus-visible:bg-[var(--ux4g-color-primary-50)] focus-visible:text-[var(--ux4g-color-primary-800)] transition-colors cursor-pointer"
+                          >
+                            <span className="font-medium break-words group-hover:underline group-focus-visible:underline">
+                              {label}
+                            </span>
+                            <span className="shrink-0 text-right tabular-nums text-[var(--ux4g-color-primary-600)] group-hover:text-[var(--ux4g-color-primary-800)] group-focus-visible:text-[var(--ux4g-color-primary-800)] font-bold underline">
+                              {val}
+                            </span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {isSupervisor && (
+                <section className="space-y-2">
+                  <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)]">{c.deptOverviewTitle}</h2>
+                  {deptSummaryRows.length === 0 ? (
+                    <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{c.deptOverviewEmpty}</p>
+                  ) : (
+                    <>
+                      <div className="hidden sm:block overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+                        <table className="w-full text-sm text-left">
+                          <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-color-primary-800)]">
+                            <tr>
+                              <th className="py-2.5 px-4 font-bold">{c.deptCol}</th>
+                              <th className="py-2.5 px-4 font-bold text-right">{c.countCol}</th>
+                              <th className="py-2.5 px-4 font-bold text-right">{c.openCol}</th>
+                              <th className="py-2.5 px-4 font-bold text-right">{c.overdueCol}</th>
+                              <th className="py-2.5 px-4 font-bold text-right">{c.resolvedCol}</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)] bg-white">
+                            {deptSummaryRows.map((d) => (
+                              <tr key={d.id} className="hover:bg-[var(--ux4g-color-primary-50)]/50">
+                                <td className="py-2 px-4">
+                                  <button
+                                    type="button"
+                                    onClick={() => openDepartmentComplaints(d.id, 'all')}
+                                    className="min-h-[40px] text-left font-medium text-[var(--ux4g-color-primary-700)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                                  >
+                                    <span className="font-semibold">{d.name}</span>{' '}
+                                    {d.id !== 'UNASSIGNED' && <span className="font-mono text-xs text-slate-600">({d.id})</span>}
+                                  </button>
+                                </td>
+                                <td className="py-2 px-4 text-right tabular-nums">
+                                  <button
+                                    type="button"
+                                    onClick={() => openDepartmentComplaints(d.id, 'all')}
+                                    aria-label={`${d.name} ${c.countCol}: ${d.total}`}
+                                    className="min-h-[40px] min-w-[40px] px-2 font-bold text-[var(--ux4g-color-primary-700)] underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                                  >
+                                    {d.total}
+                                  </button>
+                                </td>
+                                <td className="py-2 px-4 text-right tabular-nums">
+                                  <button
+                                    type="button"
+                                    onClick={() => openDepartmentComplaints(d.id, 'open')}
+                                    aria-label={`${d.name} ${c.openCol}: ${d.open}`}
+                                    className="min-h-[40px] min-w-[40px] px-2 font-semibold text-[var(--ux4g-text-neutral-primary)] underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                                  >
+                                    {d.open}
+                                  </button>
+                                </td>
+                                <td className="py-2 px-4 text-right tabular-nums">
+                                  <button
+                                    type="button"
+                                    onClick={() => openDepartmentComplaints(d.id, 'overdue')}
+                                    aria-label={`${d.name} ${c.overdueCol}: ${d.overdue}`}
+                                    className="min-h-[40px] min-w-[40px] px-2 font-bold text-[var(--ux4g-text-error-default)] underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-800 cursor-pointer"
+                                  >
+                                    {d.overdue}
+                                  </button>
+                                </td>
+                                <td className="py-2 px-4 text-right tabular-nums">
+                                  <button
+                                    type="button"
+                                    onClick={() => openDepartmentComplaints(d.id, 'resolved')}
+                                    aria-label={`${d.name} ${c.resolvedCol}: ${d.resolved}`}
+                                    className="min-h-[40px] min-w-[40px] px-2 font-semibold text-[var(--ux4g-text-success-default)] underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800 cursor-pointer"
+                                  >
+                                    {d.resolved}
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="sm:hidden space-y-2">
+                        {deptSummaryRows.map((d) => (
+                          <div key={d.id} className="p-3 bg-white border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] space-y-2">
+                            <button
+                              type="button"
+                              onClick={() => openDepartmentComplaints(d.id, 'all')}
+                              className="w-full min-h-[44px] flex items-center justify-between gap-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                            >
+                              <span className="font-bold text-sm text-[var(--ux4g-color-primary-800)] break-words">
+                                {d.name}{d.id !== 'UNASSIGNED' ? ` (${d.id})` : ''}
+                              </span>
+                              <span className="shrink-0 tabular-nums font-bold text-[var(--ux4g-color-primary-700)] underline">{d.total}</span>
+                            </button>
+                            <div className="grid grid-cols-3 gap-2 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => openDepartmentComplaints(d.id, 'open')}
+                                className="min-h-[44px] px-2 py-1 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ux4g-color-primary-800)] cursor-pointer"
+                              >
+                                <span className="block text-slate-600">{c.openCol}</span>
+                                <span className="font-bold tabular-nums">{d.open}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openDepartmentComplaints(d.id, 'overdue')}
+                                className="min-h-[44px] px-2 py-1 border border-rose-300 rounded-[4px] text-center text-rose-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-800 cursor-pointer"
+                              >
+                                <span className="block">{c.overdueCol}</span>
+                                <span className="font-bold tabular-nums">{d.overdue}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openDepartmentComplaints(d.id, 'resolved')}
+                                className="min-h-[44px] px-2 py-1 border border-emerald-300 rounded-[4px] text-center text-emerald-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800 cursor-pointer"
+                              >
+                                <span className="block">{c.resolvedCol}</span>
+                                <span className="font-bold tabular-nums">{d.resolved}</span>
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </section>
+              )}
             </div>
           )}
         </div>
@@ -914,7 +1189,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-5">
           <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.complaintsTitle}</h1>
 
-          <div className="p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <div className={`p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] grid grid-cols-1 ${isSupervisor ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-3 items-end`}>
             <div className="sm:col-span-2">
               <label htmlFor="off2-search" className="block text-sm font-bold text-[var(--ux4g-text-neutral-primary)] mb-1">{c.searchLabel}</label>
               <input
@@ -926,6 +1201,24 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                 className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
               />
             </div>
+            {isSupervisor && (
+              <div>
+                <label htmlFor="off2-dept-filter" className="block text-sm font-bold text-[var(--ux4g-text-neutral-primary)] mb-1">{c.deptFilterLbl}</label>
+                <select
+                  id="off2-dept-filter"
+                  value={deptFilter}
+                  onChange={(e) => setDeptFilter(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
+                >
+                  <option value="ALL">{c.allDeptsOption}</option>
+                  {deptSummaryRows.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.total})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div>
               <label htmlFor="off2-filter" className="block text-sm font-bold text-[var(--ux4g-text-neutral-primary)] mb-1">{c.showLabel}</label>
               <select
