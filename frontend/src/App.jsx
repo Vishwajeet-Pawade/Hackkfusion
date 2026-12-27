@@ -1,10 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import Navbar from './components/Navbar';
+import LandingPageUx4g from './ui2/LandingPageUx4g';
 import LoginScreen from './components/LoginScreen';
 import CitizenPortal from './components/CitizenPortal';
 import OfficerDashboard from './components/OfficerDashboard';
 import AdminDashboard from './components/AdminDashboard';
 import DeveloperConsole from './components/DeveloperConsole';
+import CitizenApp2 from './ui2/CitizenApp2';
+import OfficerApp2 from './ui2/OfficerApp2';
+import AdminApp2 from './ui2/AdminApp2';
 import Footer from './components/Footer';
 import { UiProvider, useUi } from './context/UiContext';
 import {
@@ -58,6 +62,7 @@ function AppShell() {
   const [liveTickets, setLiveTickets] = useState([]);
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [bootError, setBootError] = useState('');
+  const [showAuth, setShowAuth] = useState(false);
 
   const loadMasterAndSession = useCallback(async () => {
     setLoadingInitial(true);
@@ -100,6 +105,7 @@ function AppShell() {
 
   const handleAuthenticated = async (user) => {
     setSessionNotice('');
+    setShowAuth(false);
     setCurrentUser(user);
     if (user?.role === 'guest') {
       setLiveTickets([]);
@@ -116,6 +122,7 @@ function AppShell() {
   const handleLogout = async () => {
     await logoutUser();
     setCurrentUser(null);
+    setShowAuth(false);
     setLiveTickets([]);
   };
 
@@ -131,11 +138,45 @@ function AppShell() {
     });
   };
 
+  const useOldUi = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ui') === 'old';
+
   const renderRoleView = () => {
     if (!currentUser) {
-      return <LoginScreen onAuthenticated={handleAuthenticated} />;
+      if (!showAuth) {
+        return (
+          <LandingPageUx4g
+            categories={categories}
+            onLodgeComplaint={() => setShowAuth(true)}
+            onTrackComplaint={() => setShowAuth(true)}
+            onOfficerLogin={() => setShowAuth(true)}
+          />
+        );
+      }
+      return (
+        <div className="space-y-4">
+          <button
+            type="button"
+            onClick={() => setShowAuth(false)}
+            className="min-h-[44px] px-4 py-2 text-sm font-semibold text-[#1F3A6E] bg-white border border-slate-300 rounded hover:bg-[#F7F8FA] cursor-pointer"
+          >
+            &larr; Back to Home
+          </button>
+          <LoginScreen onAuthenticated={handleAuthenticated} />
+        </div>
+      );
     }
     if (currentUser.role === 'citizen' || currentUser.role === 'guest') {
+      if (!useOldUi) {
+        return (
+          <CitizenApp2
+            categories={categories}
+            currentUser={currentUser}
+            liveTickets={liveTickets}
+            onTicketSubmitted={handleTicketSubmitted}
+            onLogout={handleLogout}
+          />
+        );
+      }
       return (
         <CitizenPortal
           categories={categories}
@@ -146,6 +187,15 @@ function AppShell() {
       );
     }
     if (currentUser.role === 'officer') {
+      if (!useOldUi) {
+        return (
+          <OfficerApp2
+            departments={departments}
+            currentUser={currentUser}
+            onLogout={handleLogout}
+          />
+        );
+      }
       return (
         <OfficerDashboard
           departments={departments}
@@ -156,6 +206,15 @@ function AppShell() {
       );
     }
     if (currentUser.role === 'admin') {
+      if (!useOldUi) {
+        return (
+          <AdminApp2
+            departments={departments}
+            currentUser={currentUser}
+            onLogout={handleLogout}
+          />
+        );
+      }
       return <AdminDashboard departments={departments} />;
     }
     if (currentUser.role === 'developer') {
@@ -164,9 +223,15 @@ function AppShell() {
     return <LoginScreen onAuthenticated={handleAuthenticated} />;
   };
 
-  const isOfficerSession = !loadingInitial && currentUser?.role === 'officer';
+  const usesOwnShell =
+    !loadingInitial &&
+    (
+      (!currentUser && !showAuth && !useOldUi) ||
+      (!useOldUi && ['citizen', 'guest', 'officer', 'admin'].includes(currentUser?.role)) ||
+      (useOldUi && currentUser?.role === 'officer')
+    );
 
-  if (isOfficerSession) {
+  if (usesOwnShell) {
     return (
       <ErrorBoundary>
         <ErrorBoundary>
@@ -178,14 +243,15 @@ function AppShell() {
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen bg-slate-100/60 flex flex-col font-sans">
+      <div className="min-h-screen bg-[#F7F8FA] text-[#1A1A1A] flex flex-col font-sans">
         <Navbar
           currentUser={currentUser}
           liveCount={Array.isArray(liveTickets) ? liveTickets.length : 0}
           onLogout={handleLogout}
+          onNavigateLogin={!currentUser ? () => setShowAuth(true) : undefined}
         />
 
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8">
+        <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {loadingInitial ? (
             <div className="flex flex-col items-center justify-center py-24 gap-3 text-slate-700 text-base font-semibold">
               <div className="w-8 h-8 border-4 border-blue-700 border-t-transparent rounded-full animate-spin" />

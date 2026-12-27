@@ -21,7 +21,7 @@ export default function OfficerAccountModal({ isOpen, onClose, currentUser }) {
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-semibold transition cursor-pointer"
+            className="min-h-[44px] px-4 py-2 bg-[#05333A] hover:bg-[#0A3A40] text-white rounded-sm text-xs font-semibold transition cursor-pointer"
           >
             Close Dossier
           </button>
@@ -30,14 +30,19 @@ export default function OfficerAccountModal({ isOpen, onClose, currentUser }) {
     >
       <div className="space-y-4">
         {/* Identity Summary */}
-        <div className="p-4 rounded-md bg-slate-50 border border-slate-200 space-y-4">
+        <div className="p-4 rounded-sm bg-[#F4F7F7] border border-slate-200 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <span className="text-[11px] uppercase font-bold text-slate-600 tracking-wider">
                 Authenticated Department Officer
               </span>
-              <h3 className="text-lg font-bold text-slate-950 mt-0.5">{currentUser.name}</h3>
-              <p className="text-xs font-semibold text-blue-800 mt-0.5">
+              <h3
+                className="text-lg font-bold text-[#05333A] mt-0.5"
+                style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+              >
+                {currentUser.name}
+              </h3>
+              <p className="text-xs font-semibold text-[#0A3A40] mt-0.5">
                 Department: {currentUser.department_id || 'General'} · Role: {currentUser.role?.toUpperCase()}
               </p>
             </div>

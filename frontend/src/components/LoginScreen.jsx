@@ -157,28 +157,33 @@ export default function LoginScreen({ onAuthenticated }) {
   const identifierPlaceholder = portalChoice === 'citizen' ? 'Enter 10-digit phone or username' : 'Enter username';
 
   return (
-    <div className="max-w-md mx-auto my-4 sm:my-8 bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden">
+    <div className="max-w-md mx-auto my-6 sm:my-10 bg-white rounded-sm border border-slate-200 shadow-sm overflow-hidden">
       {/* Header */}
-      <div className="bg-slate-900 p-5 sm:p-6 text-white border-b border-slate-800">
+      <div className="bg-[#05333A] p-6 text-white border-b border-[#0A3A40]">
         <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-amber-400 flex-shrink-0">
+          <div className="w-11 h-11 rounded-sm bg-[#0A3A40] border border-white/20 flex items-center justify-center text-white flex-shrink-0">
             <Landmark className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">{t('brandTitle')}</h1>
-            <p className="text-sm text-slate-300">{t('brandSub')}</p>
+            <h1
+              className="text-xl font-bold tracking-wide"
+              style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+            >
+              {t('brandTitle')}
+            </h1>
+            <p className="text-xs text-white/80 uppercase tracking-wider mt-0.5">{t('brandSub')}</p>
           </div>
         </div>
 
         {/* Citizen / Officer / Other Selector */}
-        <div className="grid grid-cols-3 gap-1.5 mt-5 bg-slate-800 p-1 rounded-xl border border-slate-700">
+        <div className="grid grid-cols-3 gap-1.5 mt-5 bg-[#0A3A40] p-1 rounded-sm border border-white/15">
           <button
             type="button"
             onClick={() => handlePortalSwitch('citizen')}
-            className={`min-h-[44px] px-2 rounded-lg text-sm font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[42px] px-2 rounded-sm text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition cursor-pointer ${
               portalChoice === 'citizen'
-                ? 'bg-blue-700 text-white shadow-xs'
-                : 'text-slate-200 hover:text-white'
+                ? 'bg-white text-[#05333A]'
+                : 'text-white/85 hover:text-white hover:bg-white/10'
             }`}
           >
             <User className="w-4 h-4" />
@@ -187,10 +192,10 @@ export default function LoginScreen({ onAuthenticated }) {
           <button
             type="button"
             onClick={() => handlePortalSwitch('officer')}
-            className={`min-h-[44px] px-2 rounded-lg text-sm font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[42px] px-2 rounded-sm text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition cursor-pointer ${
               portalChoice === 'officer'
-                ? 'bg-emerald-700 text-white shadow-xs'
-                : 'text-slate-200 hover:text-white'
+                ? 'bg-white text-[#05333A]'
+                : 'text-white/85 hover:text-white hover:bg-white/10'
             }`}
           >
             <Shield className="w-4 h-4" />
@@ -199,10 +204,10 @@ export default function LoginScreen({ onAuthenticated }) {
           <button
             type="button"
             onClick={() => handlePortalSwitch('other')}
-            className={`min-h-[44px] px-2 rounded-lg text-sm font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[42px] px-2 rounded-sm text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition cursor-pointer ${
               portalChoice === 'other'
-                ? 'bg-amber-600 text-white shadow-xs'
-                : 'text-slate-200 hover:text-white'
+                ? 'bg-white text-[#05333A]'
+                : 'text-white/85 hover:text-white hover:bg-white/10'
             }`}
           >
             <Settings className="w-4 h-4" />

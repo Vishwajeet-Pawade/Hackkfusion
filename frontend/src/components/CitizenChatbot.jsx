@@ -745,19 +745,22 @@ export default function CitizenChatbot({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-300 shadow-sm flex flex-col min-h-[540px] h-[720px] max-h-[84vh] overflow-hidden">
+    <div className="bg-white rounded-sm border border-slate-200 shadow-sm flex flex-col min-h-[540px] h-[720px] max-h-[84vh] overflow-hidden">
       
       {/* Top Bar: Title & Voice/Language Controls */}
-      <div className="px-3.5 sm:px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800">
+      <div className="px-4 py-3 bg-[#05333A] text-white flex flex-wrap items-center justify-between gap-2.5 border-b border-[#0A3A40]">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-blue-700 flex items-center justify-center text-white flex-shrink-0">
+          <div className="w-10 h-10 rounded-sm bg-[#0A3A40] border border-white/20 flex items-center justify-center text-white flex-shrink-0">
             <Bot size={20} />
           </div>
           <div className="min-w-0">
-            <h3 className="font-bold text-sm sm:text-base text-white leading-snug">
+            <h3
+              className="font-bold text-sm sm:text-base text-white leading-snug"
+              style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+            >
               AI Voice &amp; Chat Assistant
             </h3>
-            <p className="text-xs text-slate-300 leading-snug">
+            <p className="text-xs text-white/80 leading-snug">
               Nanded District · Marathi, Hindi &amp; English
             </p>
           </div>
@@ -765,7 +768,7 @@ export default function CitizenChatbot({
 
         <div className="flex flex-wrap items-center gap-2 ml-auto">
           {/* Language Selector */}
-          <div className="flex items-center bg-slate-800 p-0.5 rounded-xl border border-slate-700">
+          <div className="flex items-center bg-[#0A3A40] p-0.5 rounded-sm border border-white/20">
             {[
               ['mr', 'मराठी'],
               ['hi', 'हिंदी'],
@@ -775,8 +778,8 @@ export default function CitizenChatbot({
                 key={code}
                 type="button"
                 onClick={() => handleLanguageChange(code)}
-                className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  language === code ? 'bg-blue-600 text-white' : 'text-slate-300 hover:text-white'
+                className={`min-h-[40px] min-w-[40px] px-2.5 rounded-sm text-xs font-bold transition cursor-pointer ${
+                  language === code ? 'bg-white text-[#05333A]' : 'text-white/85 hover:text-white'
                 }`}
               >
                 {lbl}
@@ -789,7 +792,7 @@ export default function CitizenChatbot({
               type="button"
               onClick={stopBotSpeech}
               title="Stop speaking"
-              className="min-h-[44px] flex items-center gap-1.5 px-3 rounded-xl bg-amber-400 text-slate-950 text-xs font-bold animate-pulse cursor-pointer"
+              className="min-h-[40px] flex items-center gap-1.5 px-3 rounded-sm bg-amber-400 text-[#1A1A1A] text-xs font-bold animate-pulse cursor-pointer"
             >
               <Volume2 size={15} />
               <span>Stop</span>
@@ -803,10 +806,10 @@ export default function CitizenChatbot({
               if (next) unlockVoicePlayback();
             }}
             aria-label={voiceEnabled ? 'Mute Auto-Voice' : 'Enable Auto-Voice'}
-            className={`min-h-[44px] min-w-[44px] flex items-center justify-center gap-1.5 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
+            className={`min-h-[40px] min-w-[40px] flex items-center justify-center gap-1.5 px-3 rounded-sm border text-xs font-bold transition cursor-pointer ${
               voiceEnabled
-                ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200 hover:bg-emerald-600/35'
-                : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                ? 'bg-white/15 border-white/40 text-white hover:bg-white/25'
+                : 'bg-[#0A3A40] border-white/20 text-white/75 hover:text-white'
             }`}
           >
             {voiceEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}

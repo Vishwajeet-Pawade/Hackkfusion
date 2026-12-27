@@ -3,6 +3,8 @@ import { WifiOff, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 
 const LANG_STORAGE_KEY = 'samadhan_ui_lang';
 const THEME_STORAGE_KEY = 'samadhan_ui_theme';
+const FONT_SCALE_STORAGE_KEY = 'samadhan_font_scale';
+const HIGH_CONTRAST_STORAGE_KEY = 'samadhan_high_contrast';
 
 const UI_STRINGS = {
   en: {
@@ -476,6 +478,21 @@ export function UiProvider({ children, onSessionExpired }) {
     return 'light';
   });
 
+  const [fontScale, setFontScaleState] = useState(() => {
+    try {
+      const saved = localStorage.getItem(FONT_SCALE_STORAGE_KEY);
+      if (saved === 'sm' || saved === 'md' || saved === 'lg') return saved;
+    } catch {}
+    return 'md';
+  });
+
+  const [highContrast, setHighContrastState] = useState(() => {
+    try {
+      return localStorage.getItem(HIGH_CONTRAST_STORAGE_KEY) === 'true';
+    } catch {}
+    return false;
+  });
+
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
   const [sessionNotice, setSessionNotice] = useState('');
   const [toasts, setToasts] = useState([]);
@@ -516,12 +533,42 @@ export function UiProvider({ children, onSessionExpired }) {
     }
   }, [lang]);
 
+  const setFontScale = useCallback((scale) => {
+    const valid = ['sm', 'md', 'lg'].includes(scale) ? scale : 'md';
+    setFontScaleState(valid);
+    try {
+      localStorage.setItem(FONT_SCALE_STORAGE_KEY, valid);
+    } catch {}
+  }, []);
+
+  const toggleHighContrast = useCallback(() => {
+    setHighContrastState((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(HIGH_CONTRAST_STORAGE_KEY, String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.classList.toggle('dark', theme === 'dark');
       document.documentElement.setAttribute('data-theme', theme);
     }
   }, [theme]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-font-scale', fontScale);
+    }
+  }, [fontScale]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('high-contrast', highContrast);
+    }
+  }, [highContrast]);
 
   const t = useCallback(
     (key) => UI_STRINGS[lang]?.[key] || UI_STRINGS.en[key] || key,
@@ -618,6 +665,10 @@ export function UiProvider({ children, onSessionExpired }) {
         theme,
         setTheme,
         toggleTheme,
+        fontScale,
+        setFontScale,
+        highContrast,
+        toggleHighContrast,
         t,
         isOffline,
         sessionNotice,

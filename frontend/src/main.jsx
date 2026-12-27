@@ -4,6 +4,8 @@ import '@fontsource/noto-sans-devanagari/400.css'
 import '@fontsource/noto-sans-devanagari/500.css'
 import '@fontsource/noto-sans-devanagari/600.css'
 import '@fontsource/noto-sans-devanagari/700.css'
+import 'ux4g-web-components/styles.css'
+import 'ux4g-web-components/design-system'
 import App from './App.jsx'
 import './index.css'
 

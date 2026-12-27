@@ -5,32 +5,35 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser }) {
   if (!isOpen || !currentUser) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs">
-      <div className="bg-white rounded-2xl border border-slate-300 shadow-2xl max-w-xl w-full overflow-hidden flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
+      <div className="bg-white rounded-sm border border-slate-200 shadow-2xl max-w-xl w-full overflow-hidden flex flex-col max-h-[92vh]">
 
         {/* Official Header */}
-        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
+        <div className="px-6 py-4 bg-[#05333A] text-white flex items-center justify-between border-b border-[#0A3A40]">
           <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-800 text-white flex items-center justify-center font-bold">
+            <div className="w-10 h-10 rounded-sm bg-[#0A3A40] border border-white/20 text-white flex items-center justify-center font-bold">
               <User className="w-5 h-5 text-white" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-extrabold text-white tracking-wide">
+                <h2
+                  className="text-base font-bold text-white tracking-wide"
+                  style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+                >
                   Citizen Profile & Account Dossier
                 </h2>
-                <span className="px-2 py-0.5 text-[10px] font-bold bg-emerald-700 text-white rounded-full">
+                <span className="px-2 py-0.5 text-[10px] font-bold bg-white/15 border border-white/25 text-white rounded-sm">
                   Authenticated
                 </span>
               </div>
-              <p className="text-[11px] text-amber-300 font-semibold">
-                Demo - not an official government service · Nanded District
+              <p className="text-[11px] text-white/80 font-medium">
+                Nanded District Grievance Portal
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            className="p-1.5 rounded-sm text-white/80 hover:text-white hover:bg-white/10 transition cursor-pointer"
             title="Close Profile"
           >
             <X className="w-5 h-5" />
@@ -41,17 +44,20 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser }) {
         <div className="p-6 overflow-y-auto space-y-5">
 
           {/* Identity Card (derived strictly from authenticated user) */}
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-300 relative">
+          <div className="p-4 rounded-sm bg-[#F4F7F7] border border-slate-200 relative">
             <div className="flex items-start justify-between">
               <div>
                 <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
                   Registered Citizen Name
                 </span>
-                <h3 className="text-lg font-extrabold text-slate-900">
+                <h3
+                  className="text-lg font-bold text-[#05333A]"
+                  style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+                >
                   {currentUser.name}
                 </h3>
                 <div className="flex items-center gap-2 mt-1 text-xs text-slate-600">
-                  <span className="font-mono bg-white px-2 py-0.5 rounded border border-slate-300 font-bold text-blue-900">
+                  <span className="font-mono bg-white px-2 py-0.5 rounded-sm border border-slate-200 font-bold text-[#05333A]">
                     ID: {currentUser.user_id}
                   </span>
                   <span>·</span>
@@ -59,8 +65,8 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser }) {
                 </div>
               </div>
               <div className="text-right">
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-1 rounded border border-emerald-200">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#05333A] bg-white px-2 py-1 rounded-sm border border-slate-200">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#0A3A40]" />
                   Session Active
                 </span>
               </div>
