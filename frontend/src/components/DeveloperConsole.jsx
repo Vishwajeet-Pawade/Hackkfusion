@@ -81,9 +81,9 @@ export default function DeveloperConsole() {
   return (
     <div className="space-y-6">
       {/* Banner */}
-      <div className="bg-slate-900 rounded-2xl p-5 sm:p-6 text-white shadow-md border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="bg-[#073B3E] rounded-sm p-5 sm:p-6 text-white border border-[#05333A] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400 mb-1">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#E8C15A] mb-1">
             <Terminal size={16} />
             <span>Developer Diagnostics & Demo Controls</span>
           </div>
@@ -95,14 +95,14 @@ export default function DeveloperConsole() {
         <button
           type="button"
           onClick={loadData}
-          className="min-h-[44px] flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+          className="min-h-[40px] flex items-center gap-2 px-4 py-2 bg-[#E8C15A] hover:bg-[#DCB246] text-[#073B3E] rounded-sm text-xs font-bold cursor-pointer transition-colors"
         >
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> {t('refresh')}
         </button>
       </div>
 
       {msg && (
-        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-semibold">
+        <div className="p-3 rounded-sm bg-[#F0F7F4] border border-[#B7D7C8] text-[#14533D] text-xs font-semibold">
           {msg}
         </div>
       )}
@@ -191,7 +191,7 @@ export default function DeveloperConsole() {
           <>
             <div className="hidden md:block overflow-x-auto max-h-64 overflow-y-auto">
               <table className="w-full text-xs text-left">
-                <thead className="bg-slate-100 text-slate-700 uppercase text-[10px]">
+                <thead className="bg-[#F2F6F6] text-[#073B3E] border-b border-[#DCE3E3] uppercase text-[11px] font-bold">
                   <tr>
                     <th className="px-3 py-2">ID</th>
                     <th className="px-3 py-2">Citizen (Masked if Sensitive)</th>
@@ -247,7 +247,7 @@ export default function DeveloperConsole() {
         </div>
         <div className="space-y-2 max-h-80 overflow-y-auto">
           {logs.map((l) => (
-            <div key={l.log_id} className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs">
+            <div key={l.log_id} className="p-3 rounded-sm border border-[#DCE3E3] bg-[#FAFBFB] text-xs">
               <div className="flex justify-between font-bold text-slate-900">
                 <span>[{l.actor}] {l.tool_action} {l.grievance_id ? `· ${l.grievance_id}` : ''}</span>
                 <span className="text-[11px] font-normal text-slate-500">{l.timestamp}</span>

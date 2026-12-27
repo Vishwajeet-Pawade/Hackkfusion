@@ -18,8 +18,8 @@ import OfficerAccountModal from '../components/OfficerAccountModal';
 import LocationDetailsModal from '../components/LocationDetailsModal';
 import {
   fetchLiveGrievances, fetchComplaintTimeline, updateGrievanceStatus,
-  assignGrievance, fetchClusterReport, downloadWeeklyReport,
-  confirmIncidentGroup, fetchAuditLogs
+  assignGrievance, fetchClusterReport, fetchClusterMembers, downloadWeeklyReport,
+  fetchAuditLogs
 } from '../api';
 import {
   getDeadlinePhrase, getPlainStatusLabel, getTicketState,
@@ -79,6 +79,11 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   // Data state
   const [tickets, setTickets] = useState([]);
   const [clusters, setClusters] = useState([]);
+  const [expandedGroupId, setExpandedGroupId] = useState(null);
+  const [groupMembersMap, setGroupMembersMap] = useState({});
+  const [groupMembersLoading, setGroupMembersLoading] = useState(false);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditActorFilter, setAuditActorFilter] = useState('ALL');
   const [auditLogs, setAuditLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
@@ -546,7 +551,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                   }}
                   className={`w-full min-h-[2.75rem] flex items-center ${showLabels ? 'justify-between px-3' : 'justify-center px-0'} gap-2.5 py-2 rounded text-sm cursor-pointer transition-colors duration-150 ${
                     active
-                      ? 'bg-[#F5D25B] text-[#073B3E] font-bold'
+                      ? 'bg-[#E8C15A] text-[#073B3E] font-bold'
                       : 'text-white/90 font-medium hover:bg-white/10 hover:text-white'
                   }`}
                 >
@@ -593,7 +598,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                     <ChevronDown className="w-3.5 h-3.5 text-white/70 flex-shrink-0" />
                   </div>
                   <div className="text-[11px] text-white/85 truncate">{deptName}</div>
-                  <div className="text-[10px] text-[#F5D25B] font-mono">{currentUser?.department_id || 'ALL'}</div>
+                  <div className="text-[10px] text-[#E8C15A] font-mono">{currentUser?.department_id || 'ALL'}</div>
                 </div>
               </button>
             ) : (
@@ -615,7 +620,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   };
 
   return (
-    <div className="min-h-screen flex bg-[#F4F6F6] text-[#202B2C] font-sans overflow-x-hidden">
+    <div className="h-screen overflow-hidden flex bg-[#F4F6F6] text-[#202B2C] font-sans">
       <div className="sr-only" aria-live="polite">{liveAlertMsg}</div>
 
       {/* Desktop Left Dark Teal Sidebar */}
@@ -635,7 +640,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       )}
 
       {/* Right Content Column */}
-      <div className="flex-1 flex flex-col min-w-0 bg-[#F4F7F7]">
+      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-[#F4F7F7]">
         {/* Utility Bar (Matches Public Portal GovShell.jsx) */}
         <div className="bg-[#05333A] text-white text-xs no-print">
           <div className="px-4 sm:px-8 py-1.5 flex flex-wrap items-center justify-between gap-2">
@@ -779,8 +784,8 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
           </div>
         </header>
 
-        {/* Main Content Area */}
-        <main id="officer-main" className="flex-1 min-w-0 px-4 sm:px-6 pt-2.5 pb-6 space-y-3">
+        {/* Main Content Area (only this scrolls; header & sidebar stay fixed) */}
+        <main id="officer-main" className="flex-1 min-w-0 overflow-y-auto px-4 sm:px-6 pt-2.5 pb-6 space-y-3">
           {notice && (
             <div role="status" className="px-4 py-3 bg-[#E6F4EF] border border-[#13805C] text-[#13805C] text-sm font-semibold rounded flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2"><CheckCircle2 className="w-4 h-4" /> {notice}</span>
@@ -976,13 +981,14 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
           ) : (
             <>
               {/* Dashboard Header (Option 4) */}
-              <div className="relative overflow-hidden flex flex-wrap items-center justify-between gap-3 py-0.5 px-1">
-                <img
-                  src="/brand/building-watermark.svg"
-                  alt=""
-                  aria-hidden="true"
-                  className="hidden sm:block pointer-events-none select-none absolute right-24 -bottom-4 h-28 w-auto opacity-[0.07]"
-                />
+              <div className="relative z-20 flex flex-wrap items-center justify-between gap-3 py-0.5 px-1">
+                <div className="hidden sm:block pointer-events-none select-none absolute inset-0 overflow-hidden" aria-hidden="true">
+                  <img
+                    src="/brand/building-watermark.svg"
+                    alt=""
+                    className="absolute right-24 -bottom-4 h-28 w-auto opacity-[0.07]"
+                  />
+                </div>
                 <div className="relative z-10 flex items-center gap-3 min-w-0">
                   <span className="w-1.5 h-11 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
                   <div className="min-w-0">
@@ -1060,7 +1066,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                   <button
                     type="button"
                     onClick={() => loadData()}
-                    className="h-9 px-3.5 rounded bg-[#F5D25B] hover:bg-[#ECC542] text-[#073B3E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    className="h-9 px-3.5 rounded bg-[#E8C15A] hover:bg-[#DCB246] text-[#073B3E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     <span>Refresh</span>
@@ -1075,7 +1081,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                     {statCards.map((card) => {
                       const active = statusTab === card.id;
                       const badgeClass = active
-                        ? 'bg-[#F5D25B] text-[#073B3E]'
+                        ? 'bg-[#E8C15A] text-[#073B3E]'
                         : card.id === 'needs_action' || card.id === 'due_soon'
                         ? 'bg-[#FFF3CD] text-[#8A5A00]'
                         : card.id === 'reopened'
@@ -1259,7 +1265,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                       <button
                                         type="button"
                                         onClick={(e) => { e.stopPropagation(); openComplaint(item.grievance_id); }}
-                                        className="h-8 w-8 rounded-md bg-[#F5D25B] hover:bg-[#ECC542] text-[#073B3E] inline-flex items-center justify-center cursor-pointer transition-colors"
+                                        className="h-8 w-8 rounded-md bg-[#E8C15A] hover:bg-[#DCB246] text-[#073B3E] inline-flex items-center justify-center cursor-pointer transition-colors"
                                         aria-label={`View ${item.grievance_id}`}
                                       >
                                         <Eye className="w-4 h-4" />
@@ -1304,7 +1310,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                               aria-current={safePage === n ? 'page' : undefined}
                               className={`h-8 min-w-[2rem] px-2 rounded text-xs font-bold cursor-pointer ${
                                 safePage === n
-                                  ? 'bg-[#F5D25B] text-[#073B3E]'
+                                  ? 'bg-[#E8C15A] text-[#073B3E]'
                                   : 'border border-[#D6DFDF] bg-white text-[#202B2C] hover:bg-[#F4F6F6]'
                               }`}
                             >
@@ -1359,15 +1365,109 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
 
               {section === 'groups' && (
                 <div className="space-y-3">
-                  {clusters.length === 0 ? <p className="p-4 bg-white border border-[#DCE3E3] rounded text-sm text-[#556466]">No duplicate groups detected.</p> : clusters.map((cl) => (
-                    <div key={cl.cluster_id || cl.incident_group_id} className="p-4 bg-white border border-[#DCE3E3] rounded space-y-2">
-                      <div className="font-bold text-sm text-[#073B3E]">{cl.incident_group_id || cl.cluster_id} — {cl.count || cl.members?.length || 0} complaints</div>
-                      <p className="text-xs text-[#556466]">{cl.summary || cl.category}</p>
-                      <button type="button" onClick={() => confirmIncidentGroup(cl.incident_group_id || cl.cluster_id).then(() => loadData())} className="h-9 px-3.5 rounded bg-[#073B3E] text-white text-xs font-semibold cursor-pointer">
-                        Confirm Duplicate Group
-                      </button>
+                  {clusters.length === 0 ? (
+                    <div className="p-6 bg-white border border-[#DCE3E3] rounded-sm text-sm text-[#556466]">
+                      No duplicate groups detected right now.
                     </div>
-                  ))}
+                  ) : clusters.map((cl, groupIdx) => {
+                    const groupId = cl.incident_group_id || cl.cluster_id;
+                    const problemTitle = cl.summary || cl.title || cl.category || cl.taluka || groupId;
+                    const embeddedMembers = Array.isArray(cl.members) ? cl.members : [];
+                    const localMembers = tickets.filter(
+                      (t) => t.incident_group_id === groupId || t.cluster_id === groupId
+                    );
+                    const members = groupMembersMap[groupId] || (embeddedMembers.length > 0 ? embeddedMembers : localMembers);
+                    const memberCount = cl.count || cl.member_count || members.length || 0;
+                    const isOpen = expandedGroupId === groupId;
+
+                    const toggleGroup = async () => {
+                      if (isOpen) {
+                        setExpandedGroupId(null);
+                        return;
+                      }
+                      setExpandedGroupId(groupId);
+                      if (!groupMembersMap[groupId] && embeddedMembers.length === 0) {
+                        setGroupMembersLoading(true);
+                        try {
+                          const res = await fetchClusterMembers(groupId);
+                          const list = Array.isArray(res?.members) ? res.members : (Array.isArray(res) ? res : []);
+                          setGroupMembersMap((prev) => ({ ...prev, [groupId]: list }));
+                        } catch {
+                          setGroupMembersMap((prev) => ({ ...prev, [groupId]: localMembers }));
+                        } finally {
+                          setGroupMembersLoading(false);
+                        }
+                      }
+                    };
+
+                    return (
+                      <div key={groupId} className="bg-white border border-[#DCE3E3] rounded-sm overflow-hidden">
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          onClick={toggleGroup}
+                          className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#F4F7F7] cursor-pointer transition-colors"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-6 h-6 rounded-sm bg-[#073B3E] text-white text-xs font-bold font-mono flex items-center justify-center flex-shrink-0">
+                              {groupIdx + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-[#073B3E] truncate">{problemTitle}</div>
+                              <div className="text-[11px] font-mono text-[#556466] mt-0.5">{groupId}</div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2.5 flex-shrink-0">
+                            <span className="px-2.5 py-0.5 rounded-full bg-[#E8C15A] text-[#073B3E] text-xs font-bold whitespace-nowrap">
+                              {memberCount} {memberCount === 1 ? 'complaint' : 'complaints'}
+                            </span>
+                            <ChevronDown className={`w-4 h-4 text-[#073B3E] transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                          </div>
+                        </button>
+
+                        {isOpen && (
+                          <div className="border-t border-[#E6ECEC] bg-[#FAFBFB]">
+                            {groupMembersLoading && members.length === 0 ? (
+                              <div className="px-4 py-3 text-xs text-[#556466]">Loading complaints...</div>
+                            ) : members.length === 0 ? (
+                              <div className="px-4 py-3 text-xs text-[#556466]">No complaints found in this group.</div>
+                            ) : (
+                              <ul className="divide-y divide-[#E6ECEC]">
+                                {members.map((m, idx) => {
+                                  const cid = m.grievance_id || m.id;
+                                  const citizen = m.citizen_name || (m.sensitive || m.identity_hiding ? 'Protected Citizen' : 'Citizen');
+                                  return (
+                                    <li key={cid}>
+                                      <button
+                                        type="button"
+                                        onClick={() => openComplaint(cid)}
+                                        className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-left hover:bg-[#F0F5F5] cursor-pointer transition-colors"
+                                      >
+                                        <div className="flex items-center gap-3 min-w-0">
+                                          <span className="w-5 text-xs font-bold font-mono text-[#556466] flex-shrink-0">
+                                            {idx + 1}.
+                                          </span>
+                                          <span className="px-2 py-0.5 rounded-sm bg-[#F2F6F6] border border-[#CBD7D7] text-[#073B3E] font-mono text-xs font-bold flex-shrink-0">
+                                            {cid}
+                                          </span>
+                                          <span className="text-xs font-semibold text-[#202B2C] truncate">
+                                            {citizen}
+                                          </span>
+                                        </div>
+                                        <span className="text-[11px] font-semibold text-[#073B3E] underline flex-shrink-0">
+                                          Open complaint →
+                                        </span>
+                                      </button>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
@@ -1382,36 +1482,325 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                       </button>
                     ))}
                   </div>
-                  {reportTab === 'weekly' && (
-                    <div className="p-5 bg-white border border-[#DCE3E3] rounded space-y-3">
-                      <p className="text-sm text-[#202B2C]">Export the weekly department grievance PDF summary.</p>
-                      <button type="button" onClick={() => downloadWeeklyReport()} className="h-10 px-4 rounded bg-[#F4C542] text-[#073B3E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
-                        <Download className="w-4 h-4" /> Download Weekly PDF
-                      </button>
-                    </div>
-                  )}
+                  {reportTab === 'weekly' && (() => {
+                    const total = tickets.length;
+                    const resolvedCount = tickets.filter((t) => getTicketState(t) === 'resolved').length;
+                    const overdueCount = tickets.filter((t) => getTicketState(t) === 'overdue').length;
+                    const reopenedCount = tickets.filter((t) => getTicketState(t) === 'reopened').length;
+                    const openCount = total - resolvedCount;
+                    const rate = total > 0 ? ((resolvedCount / total) * 100).toFixed(1) : '0.0';
+
+                    const byPriority = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((p) => ({
+                      label: p.charAt(0) + p.slice(1).toLowerCase(),
+                      count: tickets.filter((t) => String(t.priority || 'MEDIUM').toUpperCase() === p).length,
+                    }));
+                    const talukaCounts = Object.entries(
+                      tickets.reduce((acc, t) => {
+                        const tk = t.broad_location_taluka || 'Unspecified';
+                        acc[tk] = (acc[tk] || 0) + 1;
+                        return acc;
+                      }, {})
+                    ).sort((a, b) => b[1] - a[1]);
+
+                    return (
+                      <div className="space-y-4">
+                        <div className="px-4 py-3 bg-white border border-[#DCE3E3] rounded-sm flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div className="text-sm font-bold text-[#073B3E]">Weekly Report — {deptName}</div>
+                            <div className="text-xs text-[#556466]">Real live analytics for {currentUser?.name || 'Officer'} ({currentUser?.department_id || 'ALL'}).</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => downloadWeeklyReport().catch(() => setError('Unable to download weekly report.'))}
+                            className="h-9 px-3.5 rounded-sm bg-[#E8C15A] hover:bg-[#DCB246] text-[#073B3E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download Weekly PDF</span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
+                          <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm">
+                            <div className="text-xs font-semibold text-[#4A5B5E]">Total Assigned</div>
+                            <div className="text-2xl font-bold font-mono text-[#073B3E]">{total}</div>
+                          </div>
+                          <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm">
+                            <div className="text-xs font-semibold text-[#4A5B5E]">Open / Active</div>
+                            <div className="text-2xl font-bold font-mono text-[#2563EB]">{openCount}</div>
+                          </div>
+                          <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm">
+                            <div className="text-xs font-semibold text-[#4A5B5E]">Resolved</div>
+                            <div className="text-2xl font-bold font-mono text-[#13805C]">{resolvedCount}</div>
+                          </div>
+                          <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm">
+                            <div className="text-xs font-semibold text-[#4A5B5E]">Overdue / Reopened</div>
+                            <div className="text-2xl font-bold font-mono text-[#D32F2F]">{overdueCount + reopenedCount}</div>
+                          </div>
+                          <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm">
+                            <div className="text-xs font-semibold text-[#4A5B5E]">Resolution Rate</div>
+                            <div className="text-2xl font-bold font-mono text-[#073B3E]">{rate}%</div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div className="bg-white border border-[#DCE3E3] rounded-sm p-4 space-y-2.5">
+                            <div className="text-sm font-bold text-[#073B3E]">By Priority</div>
+                            {byPriority.map((row) => (
+                              <div key={row.label} className="space-y-1">
+                                <div className="flex justify-between text-xs font-medium text-[#202B2C]">
+                                  <span>{row.label}</span>
+                                  <span className="font-mono font-bold">{row.count}</span>
+                                </div>
+                                <div className="h-2 bg-[#EEF3F3] rounded-full overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full ${
+                                      row.label === 'Critical' || row.label === 'High' ? 'bg-[#D32F2F]' :
+                                      row.label === 'Medium' ? 'bg-[#E8C15A]' : 'bg-[#64748B]'
+                                    }`}
+                                    style={{ width: `${total > 0 ? Math.round((row.count / total) * 100) : 0}%` }}
+                                  />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div className="bg-white border border-[#DCE3E3] rounded-sm p-4 space-y-2.5">
+                            <div className="text-sm font-bold text-[#073B3E]">By Taluka</div>
+                            {talukaCounts.length === 0 ? (
+                              <div className="text-xs text-[#556466]">No live complaints yet.</div>
+                            ) : talukaCounts.map(([tk, cnt]) => (
+                              <div key={tk} className="space-y-1">
+                                <div className="flex justify-between text-xs font-medium text-[#202B2C]">
+                                  <span>{tk}</span>
+                                  <span className="font-mono font-bold">{cnt}</span>
+                                </div>
+                                <div className="h-2 bg-[#EEF3F3] rounded-full overflow-hidden">
+                                  <div
+                                    className="h-full rounded-full bg-[#073B3E]"
+                                    style={{ width: `${total > 0 ? Math.round((cnt / total) * 100) : 0}%` }}
+                                  />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {reportTab === 'actions' && <ActionCenter />}
-                  {reportTab === 'performance' && <PerformanceTracker />}
-                  {reportTab === 'backtest' && <SLABacktestProof />}
-                  {reportTab === 'audit' && (
-                    <div className="overflow-x-auto bg-white border border-[#DCE3E3] rounded">
-                      <table className="w-full text-left text-xs border-collapse">
-                        <thead className="bg-[#073B3E] text-white">
-                          <tr><th className="p-3 font-semibold">Actor</th><th className="p-3 font-semibold">Grievance</th><th className="p-3 font-semibold">Policy Rule</th><th className="p-3 font-semibold">Reasoning</th></tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#E6ECEC]">
-                          {auditLogs.map((log, i) => (
-                            <tr key={i} className="hover:bg-[#F8FAFA]">
-                              <td className="p-3 font-mono font-bold">{log.actor}</td>
-                              <td className="p-3 font-mono">{log.grievance_id}</td>
-                              <td className="p-3">{log.policy_rule}</td>
-                              <td className="p-3">{log.reasoning}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                  {reportTab === 'performance' && (
+                    <div className="space-y-4">
+                      {(() => {
+                        const deptGroups = tickets.reduce((acc, t) => {
+                          const did = t.department_id || 'UNASSIGNED';
+                          if (!acc[did]) {
+                            const dObj = departments.find((d) => d.department_id === did);
+                            acc[did] = {
+                              department_id: did,
+                              department_name: dObj?.department_name || did,
+                              total_assigned: 0,
+                              resolved: 0,
+                              sla_breached: 0,
+                            };
+                          }
+                          acc[did].total_assigned += 1;
+                          const st = getTicketState(t);
+                          if (st === 'resolved') acc[did].resolved += 1;
+                          if (st === 'overdue') acc[did].sla_breached += 1;
+                          return acc;
+                        }, {});
+                        const rows = Object.values(deptGroups)
+                          .map((r) => ({
+                            ...r,
+                            rate: r.total_assigned > 0 ? Math.round((r.resolved / r.total_assigned) * 100) : 0,
+                          }))
+                          .sort((a, b) => b.rate - a.rate || b.resolved - a.resolved);
+                        const totalAssigned = rows.reduce((s, r) => s + r.total_assigned, 0);
+                        const totalResolved = rows.reduce((s, r) => s + r.resolved, 0);
+                        const totalBreached = rows.reduce((s, r) => s + r.sla_breached, 0);
+                        const overallRate = totalAssigned > 0 ? ((totalResolved / totalAssigned) * 100).toFixed(1) : '0.0';
+                        const topDept = rows[0] || null;
+
+                        if (rows.length === 0) {
+                          return (
+                            <div className="p-8 bg-white border border-[#DCE3E3] rounded-sm text-center text-sm text-[#556466]">
+                              No live complaints assigned yet. Performance metrics will appear here once complaints are received.
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <>
+                            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                              <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm">
+                                <div className="text-sm text-[#4A5B5E] font-semibold">Total Assigned</div>
+                                <div className="text-[1.75rem] font-bold font-mono text-[#073B3E] leading-tight">{totalAssigned}</div>
+                                <div className="text-xs text-[#556466] truncate">{isAdmin ? 'All live complaints' : deptName}</div>
+                              </div>
+                              <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm">
+                                <div className="text-sm text-[#4A5B5E] font-semibold">Total Resolved</div>
+                                <div className="text-[1.75rem] font-bold font-mono text-[#13805C] leading-tight">{totalResolved}</div>
+                                <div className="text-xs text-[#556466]">Resolution rate: {overallRate}%</div>
+                              </div>
+                              <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm">
+                                <div className="text-sm text-[#4A5B5E] font-semibold">Overdue / SLA Breached</div>
+                                <div className="text-[1.75rem] font-bold font-mono text-[#D32F2F] leading-tight">{totalBreached}</div>
+                                <div className="text-xs text-[#556466]">Live overdue tickets</div>
+                              </div>
+                              <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm">
+                                <div className="text-sm text-[#4A5B5E] font-semibold">Top Performing</div>
+                                <div className="text-base font-bold text-[#073B3E] leading-tight truncate">{topDept?.department_name || '—'}</div>
+                                <div className="text-xs text-[#556466]">{topDept ? `${topDept.rate}% resolved` : 'No data'}</div>
+                              </div>
+                            </div>
+
+                            <div className="bg-white border border-[#DCE3E3] rounded-sm overflow-hidden">
+                              <div className="px-4 py-3 border-b border-[#E6ECEC] flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <div className="text-sm font-bold text-[#073B3E]">Live Department Performance</div>
+                                  <div className="text-[11px] text-[#556466]">Calculated strictly from real assigned live complaints (no seed/demo numbers).</div>
+                                </div>
+                              </div>
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs border-collapse">
+                                  <thead className="bg-[#F2F6F6] text-[#073B3E] border-b border-[#DCE3E3]">
+                                    <tr>
+                                      <th className="py-2.5 px-4 font-bold">Rank</th>
+                                      <th className="py-2.5 px-4 font-bold">Department</th>
+                                      <th className="py-2.5 px-4 font-bold">Assigned</th>
+                                      <th className="py-2.5 px-4 font-bold">Resolved</th>
+                                      <th className="py-2.5 px-4 font-bold">Overdue</th>
+                                      <th className="py-2.5 px-4 font-bold">Rate %</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-[#E6ECEC]">
+                                    {rows.map((r, i) => (
+                                      <tr key={r.department_id} className="hover:bg-[#F8FAFA]">
+                                        <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">#{i + 1}</td>
+                                        <td className="py-3 px-4">
+                                          <div className="font-bold text-[#202B2C]">{r.department_name}</div>
+                                          <div className="text-[10px] font-mono text-[#556466]">{r.department_id}</div>
+                                        </td>
+                                        <td className="py-3 px-4 font-mono font-semibold">{r.total_assigned}</td>
+                                        <td className="py-3 px-4 font-mono font-semibold text-[#13805C]">{r.resolved}</td>
+                                        <td className="py-3 px-4 font-mono font-semibold text-[#D32F2F]">{r.sla_breached}</td>
+                                        <td className="py-3 px-4">
+                                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                            r.rate >= 80 ? 'bg-[#E6F4EF] text-[#13805C]' :
+                                            r.rate >= 50 ? 'bg-[#FFF5D6] text-[#8A5A00]' :
+                                            'bg-[#FDECEC] text-[#D32F2F]'
+                                          }`}>
+                                            {r.rate}%
+                                          </span>
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
                   )}
+                  {reportTab === 'backtest' && <SLABacktestProof />}
+                  {reportTab === 'audit' && (() => {
+                    const actorOptions = ['ALL', ...Array.from(new Set(auditLogs.map((l) => l.actor).filter(Boolean))).sort()];
+                    const aq = auditSearch.trim().toLowerCase();
+                    const filteredAudit = auditLogs.filter((log) => {
+                      if (auditActorFilter !== 'ALL' && log.actor !== auditActorFilter) return false;
+                      if (aq) {
+                        const hay = [log.actor, log.grievance_id, log.policy_rule, log.reasoning].filter(Boolean).join(' ').toLowerCase();
+                        if (!hay.includes(aq)) return false;
+                      }
+                      return true;
+                    });
+                    return (
+                    <div className="bg-white border border-[#DCE3E3] rounded-sm overflow-hidden">
+                      <div className="px-4 py-2.5 border-b border-[#E6ECEC] flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-[#073B3E]">Audit Log</div>
+                          <div className="text-xs text-[#556466]">System routing, policy gate, and officer action history.</div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="relative flex items-center">
+                            <Search className="w-3.5 h-3.5 absolute left-2.5 text-[#64748B] pointer-events-none" />
+                            <input
+                              type="search"
+                              value={auditSearch}
+                              onChange={(e) => setAuditSearch(e.target.value)}
+                              placeholder="Search Case ID, rule..."
+                              className="h-8 w-44 sm:w-52 pl-8 pr-2.5 border border-[#CBD5D7] rounded-sm text-xs bg-white text-[#202B2C] placeholder:text-[#64748B] focus:outline-none focus:border-[#073B3E]"
+                            />
+                          </div>
+                          <select
+                            aria-label="Filter by actor"
+                            value={auditActorFilter}
+                            onChange={(e) => setAuditActorFilter(e.target.value)}
+                            className="h-8 px-2 border border-[#CBD5D7] rounded-sm text-xs text-[#202B2C] bg-white focus:outline-none focus:border-[#073B3E]"
+                          >
+                            {actorOptions.map((act) => (
+                              <option key={act} value={act}>{act === 'ALL' ? 'All Actors' : act}</option>
+                            ))}
+                          </select>
+                          {(auditSearch || auditActorFilter !== 'ALL') && (
+                            <button
+                              type="button"
+                              onClick={() => { setAuditSearch(''); setAuditActorFilter('ALL'); }}
+                              className="h-8 px-2.5 rounded-sm border border-[#CBD5D7] bg-white hover:bg-[#F4F7F7] text-xs font-semibold text-[#073B3E] cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#F4F7F7] border border-[#D6DFDF] text-xs font-semibold text-[#073B3E] whitespace-nowrap">
+                            {filteredAudit.length} / {auditLogs.length}
+                          </span>
+                        </div>
+                      </div>
+                      {filteredAudit.length === 0 ? (
+                        <div className="p-6 text-sm text-[#556466] text-center">No matching audit entries found.</div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead className="bg-[#F2F6F6] text-[#073B3E] border-b border-[#DCE3E3]">
+                              <tr>
+                                <th className="py-2.5 px-4 font-bold whitespace-nowrap">Actor</th>
+                                <th className="py-2.5 px-4 font-bold whitespace-nowrap">Case ID</th>
+                                <th className="py-2.5 px-4 font-bold whitespace-nowrap">Policy Rule</th>
+                                <th className="py-2.5 px-4 font-bold">Reasoning</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#E6ECEC]">
+                              {filteredAudit.map((log, i) => (
+                                <tr key={i} className="hover:bg-[#F8FAFA] align-top transition-colors">
+                                  <td className="py-3 px-4 whitespace-nowrap">
+                                    <span className="inline-block px-2 py-0.5 rounded-sm bg-[#EEF3F3] border border-[#D0DBDB] text-[#073B3E] font-mono text-[11px] font-bold">
+                                      {log.actor}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 whitespace-nowrap">
+                                    {log.grievance_id ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => openComplaint(log.grievance_id)}
+                                        className="px-2 py-0.5 rounded-sm bg-[#FFF5D6] border border-[#F4DC94] text-[#8A5A00] font-mono text-[11px] font-bold hover:bg-[#E8C15A] hover:text-[#073B3E] cursor-pointer transition-colors"
+                                      >
+                                        {log.grievance_id}
+                                      </button>
+                                    ) : '—'}
+                                  </td>
+                                  <td className="py-3 px-4 whitespace-nowrap font-medium text-[#202B2C]">{log.policy_rule || '—'}</td>
+                                  <td className="py-3 px-4 text-[#4A5B5E] leading-relaxed">{log.reasoning || '—'}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                    );
+                  })()}
                 </div>
               )}
 

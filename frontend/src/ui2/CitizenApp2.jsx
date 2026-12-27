@@ -990,66 +990,76 @@ export default function CitizenApp2({
 
     if (nav === 'track') {
       return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">Track a complaint</h1>
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6 transition-all duration-200">
+          <div className="space-y-1">
+            <h1
+              className="text-2xl sm:text-3xl font-bold text-[#05333A]"
+              style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+            >
+              Track a complaint
+            </h1>
+            <p className="text-sm text-[#4A5B5E]">
+              Enter your complaint number to see live progress, target deadline, and officer updates.
+            </p>
+          </div>
           {notice && (
-            <div role="status" className="p-3 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-text-success-default,#166534)] text-sm font-semibold rounded-[4px]">{notice}</div>
+            <div role="status" className="p-3.5 bg-[#F0F7F4] border border-[#B7D7C8] border-l-4 border-l-[#13805C] text-[#14533D] text-sm font-semibold rounded-sm transition-opacity duration-200">{notice}</div>
           )}
           <form
             onSubmit={(e) => { e.preventDefault(); openTrackFor(trackQuery.trim()); }}
-            className="flex flex-col sm:flex-row gap-3 items-end p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]"
+            className="flex flex-col sm:flex-row gap-3 items-end p-5 bg-[#F4F7F7] border border-[#D6DFDF] rounded-sm transition-shadow hover:shadow-sm"
           >
             <div className="flex-1 w-full">
-              <label htmlFor="u2-track-id" className="block text-sm font-bold text-[var(--ux4g-text-neutral-primary)] mb-1">Complaint number</label>
+              <label htmlFor="u2-track-id" className="block text-sm font-bold text-[#05333A] mb-1.5">Complaint number</label>
               <input
                 id="u2-track-id"
                 type="text"
                 value={trackQuery}
                 onChange={(e) => setTrackQuery(e.target.value)}
                 placeholder="e.g. GRV-LIVE-0006"
-                className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white font-mono"
+                className="w-full min-h-[44px] px-3.5 py-2 border border-[#CBD5D7] rounded-sm bg-white font-mono text-sm focus:outline-none focus:border-[#05333A] focus:ring-1 focus:ring-[#05333A] transition-colors"
               />
             </div>
             {isGuest && (
               <div className="w-full sm:w-48">
-                <label htmlFor="u2-last4" className="block text-sm font-bold text-[var(--ux4g-text-neutral-primary)] mb-1">Last 4 phone digits</label>
+                <label htmlFor="u2-last4" className="block text-sm font-bold text-[#05333A] mb-1.5">Last 4 phone digits</label>
                 <input
                   id="u2-last4"
                   type="text"
                   maxLength={4}
                   value={trackPhoneLast4}
                   onChange={(e) => setTrackPhoneLast4(e.target.value)}
-                  className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white font-mono"
+                  className="w-full min-h-[44px] px-3.5 py-2 border border-[#CBD5D7] rounded-sm bg-white font-mono text-sm focus:outline-none focus:border-[#05333A] focus:ring-1 focus:ring-[#05333A] transition-colors"
                 />
               </div>
             )}
             <button
               type="submit"
-              className="min-h-[44px] px-6 py-2 bg-[var(--ux4g-color-primary-600)] text-white font-semibold text-sm rounded-[4px] cursor-pointer"
+              className="min-h-[44px] px-7 py-2 bg-[#05333A] hover:bg-[#0A3A40] text-white font-semibold text-sm rounded-sm cursor-pointer transition-colors duration-150 shadow-sm"
             >
               Search
             </button>
           </form>
 
           {trackError && (
-            <p role="alert" className="text-sm text-[var(--ux4g-text-error-default,#991b1b)] font-semibold">{trackError}</p>
+            <p role="alert" className="p-3 bg-[#FEF2F2] border border-[#E8B4B4] rounded-sm text-sm text-[#991B1B] font-semibold">{trackError}</p>
           )}
-          {trackLoading && <div className="h-24 bg-[var(--ux4g-color-primary-50)] rounded-[4px] animate-pulse" />}
+          {trackLoading && <div className="h-24 bg-[#EEF3F3] rounded-sm animate-pulse" />}
 
           {trackedTicket && !trackLoading && (
-            <div className="space-y-6">
-              <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+            <div className="space-y-6 transition-all duration-200">
+              <div className="overflow-x-auto bg-white border border-[#D6DFDF] rounded-sm shadow-sm">
                 <table className="w-full text-sm text-left">
-                  <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
-                    <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] w-48 font-bold">Complaint number</th><td className="py-2.5 px-4 font-mono font-bold">{trackedTicket.grievance_id}</td></tr>
-                    <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">Department</th><td className="py-2.5 px-4">{trackedTicket.department_id || 'Pending assignment'}</td></tr>
-                    <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">Status</th><td className={`py-2.5 px-4 ${getStatusColorClass(trackedTicket.status)}`}>{getPlainStatusLabel(trackedTicket.status)}</td></tr>
-                    <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">Deadline</th><td className={`py-2.5 px-4 ${getDeadlineColorClass(trackedTicket)}`}>{getDeadlinePhrase(trackedTicket)}</td></tr>
+                  <tbody className="divide-y divide-[#E6ECEC]">
+                    <tr><th className="py-3 px-4 bg-[#F4F7F7] w-48 font-semibold text-[#05333A]">Complaint number</th><td className="py-3 px-4 font-mono font-bold text-[#05333A]">{trackedTicket.grievance_id}</td></tr>
+                    <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">Department</th><td className="py-3 px-4 text-[#202B2C]">{trackedTicket.department_id || 'Pending assignment'}</td></tr>
+                    <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">Status</th><td className={`py-3 px-4 font-semibold ${getStatusColorClass(trackedTicket.status)}`}>{getPlainStatusLabel(trackedTicket.status)}</td></tr>
+                    <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">Deadline</th><td className={`py-3 px-4 font-medium ${getDeadlineColorClass(trackedTicket)}`}>{getDeadlinePhrase(trackedTicket)}</td></tr>
                   </tbody>
                 </table>
               </div>
 
-              <div className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] flex flex-wrap items-center justify-between gap-3">
+              <div className="p-5 bg-white border border-[#D6DFDF] rounded-sm shadow-sm flex flex-wrap items-center justify-between gap-3">
                 <div className="flex-1 min-w-[240px]">
                   <ProgressSteps activeIndex={getProgressStepIndex(trackedTicket)} />
                 </div>

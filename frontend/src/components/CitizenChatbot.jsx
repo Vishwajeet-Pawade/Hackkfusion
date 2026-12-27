@@ -430,9 +430,14 @@ export default function CitizenChatbot({
     ]);
   };
 
-  // Scroll to bottom on message change
+  // Scroll to bottom only after user interaction (never jump page on initial mount)
+  const chatMountedRef = useRef(false);
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (!chatMountedRef.current) {
+      chatMountedRef.current = true;
+      return;
+    }
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [messages, loading]);
 
   // Voice recognition setup (cursor/selection-aware live speech-to-text; never stores audio)
@@ -749,7 +754,7 @@ export default function CitizenChatbot({
   };
 
   return (
-    <div className={`bg-white rounded-sm border border-slate-200 shadow-sm flex flex-col overflow-hidden transition-all duration-200 ${messages.length <= 1 ? 'min-h-[320px] h-[380px]' : 'min-h-[480px] h-[680px]'} max-h-[84vh]`}>
+    <div className={`bg-white rounded-sm border border-slate-200 shadow-sm flex flex-col overflow-hidden transition-all duration-200 ${messages.length <= 1 ? 'min-h-[460px] h-[490px]' : 'min-h-[500px] h-[600px]'} max-h-[82vh]`}>
       
       {/* Top Bar: Title & Voice/Language Controls */}
       <div className="px-4 py-3 bg-[#05333A] text-white flex flex-wrap items-center justify-between gap-2.5 border-b border-[#0A3A40]">
@@ -833,7 +838,7 @@ export default function CitizenChatbot({
       </div>
 
       {/* ── Chat Messages Scroll Area ── */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/70">
+      <div className="flex-1 min-h-[200px] overflow-y-auto p-4 space-y-4 bg-slate-50/70">
 
         {activeManaged && (
           <div className="bg-white border-2 border-blue-700 rounded-2xl p-4 shadow-sm space-y-3">
@@ -1483,18 +1488,32 @@ export default function CitizenChatbot({
             {isRecording ? <MicOff size={18} /> : <Mic size={18} />}
           </button>
 
-          <input
+          <textarea
             ref={chatInputRef}
-            type="text"
+            rows={1}
             aria-label="Describe your grievance"
             value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
+            onChange={(e) => {
+              setInputText(e.target.value);
+              const el = e.target;
+              el.style.height = 'auto';
+              el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                if (inputText.trim() && !loading) {
+                  handleSendMessage(e);
+                  if (chatInputRef.current) chatInputRef.current.style.height = 'auto';
+                }
+              }
+            }}
             placeholder={
               isRecording
                 ? (language === 'mr' ? 'ऐकत आहे... बोला...' : language === 'hi' ? 'सुन रहा हूँ... बोलिए...' : 'Listening... please speak...')
                 : (language === 'mr' ? 'येथे आपली समस्या लिहा...' : language === 'hi' ? 'यहाँ अपनी समस्या लिखें...' : 'Describe your grievance...')
             }
-            className="flex-1 min-h-[44px] px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-base text-slate-900 focus:bg-white focus:ring-2 focus:ring-blue-800 outline-none transition"
+            className="flex-1 min-h-[44px] max-h-[140px] px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-base text-slate-900 leading-snug resize-none overflow-y-auto focus:bg-white focus:ring-2 focus:ring-blue-800 outline-none transition"
             disabled={loading}
           />
 
