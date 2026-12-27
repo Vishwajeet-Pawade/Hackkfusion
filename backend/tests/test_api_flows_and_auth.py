@@ -242,9 +242,22 @@ def test_part3_2_streetlight_awaiting_confirm_and_not_fixed_reopens(db_session, 
     assert r.status_code == 201, r.text
     data = r.json()
     gid = data["grievance_id"]
-    assert data["status"] == "Resolved - awaiting citizen confirmation"
-    assert data["ai_auto_closed"] is True
-    assert "AI-suggested" in (data["resolution_text"] or "")
+    assert data["ai_auto_closed"] is False
+    assert data["status"] in ("Assigned", "In Progress")
+
+    dept_officer = _create_user_and_login(
+        client,
+        db_session,
+        role="officer",
+        department_id=data["department_id"],
+    )
+    r_prop = client.patch(
+        f"/api/grievances/{gid}/status",
+        headers=dept_officer["headers"],
+        json={"status": "Resolved", "resolution_text": "Streetlights repaired by field team."},
+    )
+    assert r_prop.status_code == 200, r_prop.text
+    assert r_prop.json()["status"] == "Proposed Resolved"
 
     r_nf = client.patch(
         f"/api/grievances/{gid}/status",

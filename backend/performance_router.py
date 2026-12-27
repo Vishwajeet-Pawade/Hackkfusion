@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from auth import AuthPrincipal, require_roles
 from database import get_db
-from models import Department, GrievanceHistory, LiveGrievance
+from models import Department, LiveGrievance
 
 router = APIRouter(prefix="/api/performance", tags=["Feature B - Officer Performance Tracker"])
 
@@ -93,7 +93,7 @@ def compute_department_metrics(db: Session) -> List[Dict[str, Any]]:
     }
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    for model in (LiveGrievance, GrievanceHistory):
+    for model in (LiveGrievance,):
         for row in _aggregate_department_table(db, model, now_str):
             d_id = row.department_id
             if not d_id:
@@ -224,7 +224,7 @@ def compute_taluka_category_bottlenecks(
     cells: Dict[tuple, Dict[str, Any]] = {}
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    for model in (LiveGrievance, GrievanceHistory):
+    for model in (LiveGrievance,):
         for row in _aggregate_bottlenecks_table(db, model, now_str, department_id=department_id):
             taluka = (row.taluka or "Unspecified").strip() or "Unspecified"
             cat_id = (row.category_id or "UNKNOWN").strip()

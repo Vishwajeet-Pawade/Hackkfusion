@@ -17,7 +17,7 @@ import {
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
   getDeadlineMetrics, getDeadlinePhrase, getDeadlineColorClass,
-  getPlainStatusLabel, getAgeBucket
+  getPlainStatusLabel, getAgeBucket, isTicketResolved, isAwaitingConfirmation
 } from './ui2Helpers';
 
 const ADMIN_NAV = [
@@ -40,6 +40,11 @@ const ADMIN_NAV = [
 const COPY = {
   en: {
     adminHome: 'Admin Home',
+    atAGlance: 'Complaints at a glance',
+    categoryCol: 'Category',
+    totalComplaints: 'Total complaints',
+    dueSoon: 'Due soon',
+    unassigned: 'Unassigned',
     urgentTitle: 'Action needed right now',
     unassignedDepts: 'Unassigned / Pending Routing',
     slaBreaches: 'SLA Overdue Cases',
@@ -122,6 +127,11 @@ const COPY = {
   },
   mr: {
     adminHome: 'प्रशासक मुख्यपृष्ठ',
+    atAGlance: 'तक्रारींचा गोषवारा',
+    categoryCol: 'प्रवर्ग',
+    totalComplaints: 'एकूण तक्रारी',
+    dueSoon: 'लवकरच मुदत संपणाऱ्या',
+    unassigned: 'विभाग न नेमलेल्या',
     urgentTitle: 'तात्काळ कारवाई आवश्यक',
     unassignedDepts: 'विभाग नेमणूक प्रलंबित',
     slaBreaches: 'मुदत उलटलेल्या तक्रारी',
@@ -204,6 +214,11 @@ const COPY = {
   },
   hi: {
     adminHome: 'प्रशासक होम',
+    atAGlance: 'शिकायतों का संक्षिप्त विवरण',
+    categoryCol: 'श्रेणी',
+    totalComplaints: 'कुल शिकायतें',
+    dueSoon: 'जल्द समय-सीमा समाप्त',
+    unassigned: 'बिना विभाग आवंटित',
     urgentTitle: 'तत्काल कार्रवाई आवश्यक',
     unassignedDepts: 'विभाग आवंटन लंबित',
     slaBreaches: 'अतिदेय शिकायतें',
@@ -352,12 +367,41 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
     loadAll();
   }, []);
 
-  const urgentCounts = useMemo(() => {
-    const unassigned = tickets.filter((t) => !t.department_id || t.status === 'Pending Assignment').length;
-    const overdue = tickets.filter((t) => getDeadlineMetrics(t).kind === 'overdue').length;
-    const review = tickets.filter((t) => t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review').length;
-    return { unassigned, overdue, review };
-  }, [tickets]);
+  const matchesFilterKind = (t, kind) => {
+    if (kind === 'unassigned') return !t.department_id || t.status === 'Pending Assignment';
+    if (kind === 'open') return !isTicketResolved(t) && !isAwaitingConfirmation(t);
+    if (kind === 'due_soon') {
+      if (isTicketResolved(t)) return false;
+      const m = getDeadlineMetrics(t);
+      return t.sla_alert_tier === 'ORANGE' || m.kind === 'due_today';
+    }
+    if (kind === 'overdue') return !isTicketResolved(t) && getDeadlineMetrics(t).kind === 'overdue';
+    if (kind === 'review') return t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review';
+    if (kind === 'resolved') return isTicketResolved(t);
+    return true;
+  };
+
+  const openFilteredComplaints = (kind) => {
+    setSearch('');
+    setFilterKind(kind);
+    setNav('complaints');
+  };
+
+  const counts = useMemo(() => ({
+    all: tickets.length,
+    open: tickets.filter((t) => matchesFilterKind(t, 'open')).length,
+    due_soon: tickets.filter((t) => matchesFilterKind(t, 'due_soon')).length,
+    overdue: tickets.filter((t) => matchesFilterKind(t, 'overdue')).length,
+    review: tickets.filter((t) => matchesFilterKind(t, 'review')).length,
+    resolved: tickets.filter((t) => matchesFilterKind(t, 'resolved')).length,
+    unassigned: tickets.filter((t) => matchesFilterKind(t, 'unassigned')).length,
+  }), [tickets]);
+
+  const urgentCounts = {
+    unassigned: counts.unassigned,
+    overdue: counts.overdue,
+    review: counts.review,
+  };
 
   const deptRows = useMemo(() => {
     const map = {};
@@ -388,11 +432,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
   const filteredTickets = useMemo(() => {
     const q = search.trim().toLowerCase();
     return tickets.filter((t) => {
-      const m = getDeadlineMetrics(t);
-      if (filterKind === 'open' && m.kind === 'met') return false;
-      if (filterKind === 'overdue' && m.kind !== 'overdue') return false;
-      if (filterKind === 'review' && !(t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review')) return false;
-      if (filterKind === 'resolved' && m.kind !== 'met') return false;
+      if (!matchesFilterKind(t, filterKind)) return false;
       if (q) {
         const hay = [t.grievance_id, t.ai_summary, t.complaint_text, t.department_id, t.broad_location_taluka]
           .filter(Boolean)
@@ -547,58 +587,100 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
 
   const renderContent = () => {
     if (nav === 'home') {
+      const summaryRows = [
+        [c.totalComplaints, counts.all, 'all'],
+        [c.open, counts.open, 'open'],
+        [c.dueSoon, counts.due_soon, 'due_soon'],
+        [c.overdue, counts.overdue, 'overdue'],
+        [c.review, counts.review, 'review'],
+        [c.resolved, counts.resolved, 'resolved'],
+      ];
       return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-8">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.adminHome}</h1>
-          {error && <p role="alert" className="text-sm text-[var(--ux4g-text-error-default)] font-semibold">{error}</p>}
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-6 space-y-6">
+          <div className="flex items-center gap-3">
+            <span className="w-1.5 h-9 rounded-sm bg-[#E8C15A] flex-shrink-0" aria-hidden="true" />
+            <div>
+              <div className="text-xs font-medium text-[#556466]">Nanded District Administration</div>
+              <h1
+                className="text-2xl font-bold text-[#073B3E] leading-tight"
+                style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+              >
+                {c.adminHome}
+              </h1>
+            </div>
+          </div>
+          {error && <p role="alert" className="p-3 bg-[#FEF2F2] border border-[#E8B4B4] rounded-sm text-sm text-[#991B1B] font-semibold">{error}</p>}
 
           <section className="space-y-3">
-            <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)]">{c.urgentTitle}</h2>
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#556466]">{c.urgentTitle}</h2>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <button
                 type="button"
-                onClick={() => { setFilterKind('open'); setNav('complaints'); }}
-                className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white hover:bg-[var(--ux4g-color-primary-50)] text-left cursor-pointer"
+                onClick={() => openFilteredComplaints('unassigned')}
+                aria-label={`${c.unassignedDepts}: ${urgentCounts.unassigned}`}
+                className="p-4 rounded-sm bg-white border-l-4 border-l-[#073B3E] hover:bg-[#F8FAFA] transition-colors text-left cursor-pointer"
               >
-                <div className="text-xs font-bold text-slate-600">{c.unassignedDepts}</div>
-                <div className="text-2xl font-bold text-[var(--ux4g-color-primary-800)] mt-1 tabular-nums">{urgentCounts.unassigned}</div>
+                <div className="text-xs font-medium text-[#556466]">{c.unassignedDepts}</div>
+                <div className="text-3xl font-bold text-[#073B3E] mt-1 font-mono tabular-nums">{urgentCounts.unassigned}</div>
               </button>
               <button
                 type="button"
-                onClick={() => { setFilterKind('overdue'); setNav('complaints'); }}
-                className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white hover:bg-rose-50 text-left cursor-pointer"
+                onClick={() => openFilteredComplaints('overdue')}
+                aria-label={`${c.slaBreaches}: ${urgentCounts.overdue}`}
+                className="p-4 rounded-sm bg-white border-l-4 border-l-[#D32F2F] hover:bg-[#FEF2F2] transition-colors text-left cursor-pointer"
               >
-                <div className="text-xs font-bold text-slate-600">{c.slaBreaches}</div>
-                <div className="text-2xl font-bold text-rose-800 mt-1 tabular-nums">{urgentCounts.overdue}</div>
+                <div className="text-xs font-medium text-[#556466]">{c.slaBreaches}</div>
+                <div className="text-3xl font-bold text-[#D32F2F] mt-1 font-mono tabular-nums">{urgentCounts.overdue}</div>
               </button>
               <button
                 type="button"
-                onClick={() => { setFilterKind('review'); setNav('complaints'); }}
-                className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white hover:bg-amber-50 text-left cursor-pointer"
+                onClick={() => openFilteredComplaints('review')}
+                aria-label={`${c.spamBacklog}: ${urgentCounts.review}`}
+                className="p-4 rounded-sm bg-white border-l-4 border-l-[#E8C15A] hover:bg-[#FFFBEB] transition-colors text-left cursor-pointer"
               >
-                <div className="text-xs font-bold text-slate-600">{c.spamBacklog}</div>
-                <div className="text-2xl font-bold text-amber-800 mt-1 tabular-nums">{urgentCounts.review}</div>
+                <div className="text-xs font-medium text-[#556466]">{c.spamBacklog}</div>
+                <div className="text-3xl font-bold text-[#8A5A00] mt-1 font-mono tabular-nums">{urgentCounts.review}</div>
               </button>
             </div>
           </section>
 
-          <section className="space-y-2">
-            <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)]">{c.deptWiseTitle}</h2>
-            <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+          <section className="space-y-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#556466]">{c.atAGlance}</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              {summaryRows.map(([label, val, kind]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => openFilteredComplaints(kind)}
+                  aria-label={`${label}: ${val}`}
+                  className="h-9 px-3.5 rounded-full bg-white hover:bg-[#073B3E] hover:text-white text-[#202B2C] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <span>{label}</span>
+                  <span className="font-mono font-bold tabular-nums opacity-80">{val}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="bg-white rounded-sm overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#E6ECEC]">
+              <h2 className="text-sm font-bold text-[#073B3E]">{c.deptWiseTitle}</h2>
+            </div>
+            <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">
-                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
+                <thead className="bg-[#F8FAFA] text-[#556466] text-xs uppercase tracking-wider border-b border-[#E6ECEC]">
                   <tr>
-                    <th className="py-2.5 px-4 font-bold">{c.deptCol}</th>
-                    <th className="py-2.5 px-4 font-bold text-right">{c.totalCol}</th>
-                    <th className="py-2.5 px-4 font-bold text-right">{c.overdueCol}</th>
+                    <th className="py-2.5 px-4 font-semibold">{c.deptCol}</th>
+                    <th className="py-2.5 px-4 font-semibold text-right">{c.totalCol}</th>
+                    <th className="py-2.5 px-4 font-semibold text-right">{c.overdueCol}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+                <tbody className="divide-y divide-[#EDF1F1]">
                   {deptRows.map((r) => (
-                    <tr key={r.id}>
-                      <td className="py-2.5 px-4 font-mono">{r.id}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums">{r.total}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-[var(--ux4g-text-error-default)] font-semibold">{r.overdue}</td>
+                    <tr key={r.id} className="hover:bg-[#F8FAFA] transition-colors">
+                      <td className="py-3 px-4 font-mono font-semibold text-[#073B3E]">{r.id}</td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums">{r.total}</td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-[#D32F2F] font-semibold">{r.overdue}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -679,66 +761,84 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
 
     if (nav === 'complaints') {
       return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.allComplaintsTitle}</h1>
-          <div className="flex flex-wrap gap-3">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setNav('home')}
+                className="h-9 px-3 rounded-sm border border-[#CBD5D7] bg-white hover:bg-[#F4F7F7] text-[#073B3E] text-xs font-semibold cursor-pointer transition-colors"
+              >
+                ← Back
+              </button>
+              <h1
+                className="text-2xl font-bold text-[#073B3E]"
+                style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+              >
+                {c.allComplaintsTitle}
+              </h1>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2.5">
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={c.searchPh}
-              className="flex-1 min-w-[220px] min-h-[42px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
+              className="flex-1 min-w-[220px] h-10 px-3.5 border border-[#CBD5D7] rounded-sm bg-white text-sm focus:outline-none focus:border-[#073B3E] focus:ring-1 focus:ring-[#073B3E]"
             />
             <select
               value={filterKind}
               onChange={(e) => setFilterKind(e.target.value)}
-              className="min-h-[42px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
+              className="h-10 px-3 border border-[#CBD5D7] rounded-sm bg-white text-sm focus:outline-none focus:border-[#073B3E]"
             >
-              <option value="all">{c.all}</option>
-              <option value="open">{c.open}</option>
-              <option value="overdue">{c.overdue}</option>
-              <option value="review">{c.review}</option>
-              <option value="resolved">{c.resolved}</option>
+              <option value="all">{c.all} ({counts.all})</option>
+              <option value="unassigned">{c.unassigned} ({counts.unassigned})</option>
+              <option value="open">{c.open} ({counts.open})</option>
+              <option value="due_soon">{c.dueSoon} ({counts.due_soon})</option>
+              <option value="overdue">{c.overdue} ({counts.overdue})</option>
+              <option value="review">{c.review} ({counts.review})</option>
+              <option value="resolved">{c.resolved} ({counts.resolved})</option>
             </select>
           </div>
           {filteredTickets.length === 0 ? (
-            <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{c.noMatch}</p>
+            <p className="p-6 bg-white rounded-sm text-sm text-[#556466]">{c.noMatch}</p>
           ) : (
-            <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
-                  <tr>
-                    <th className="py-2.5 px-4 font-bold">{c.numberCol}</th>
-                    <th className="py-2.5 px-4 font-bold">{c.summaryCol}</th>
-                    <th className="py-2.5 px-4 font-bold">{c.deptCol}</th>
-                    <th className="py-2.5 px-4 font-bold">{c.deadlineCol}</th>
-                    <th className="py-2.5 px-4 font-bold">{c.statusCol}</th>
-                    <th className="py-2.5 px-4 font-bold text-right">{c.actionCol}</th>
+            <div className="overflow-x-auto bg-white rounded-sm border border-[#DCE3E3]">
+              <table className="w-full text-sm text-left border-collapse">
+                <thead className="bg-[#F2F6F6] text-[#073B3E] border-b border-[#DCE3E3]">
+                  <tr className="text-xs uppercase tracking-wider">
+                    <th className="py-2.5 px-3 font-bold whitespace-nowrap">{c.numberCol}</th>
+                    <th className="py-2.5 px-3 font-bold">{c.summaryCol}</th>
+                    <th className="py-2.5 px-3 font-bold whitespace-nowrap">{c.deptCol}</th>
+                    <th className="py-2.5 px-3 font-bold whitespace-nowrap">{c.deadlineCol}</th>
+                    <th className="py-2.5 px-3 font-bold whitespace-nowrap">{c.statusCol}</th>
+                    <th className="py-2.5 px-3 font-bold text-right whitespace-nowrap">{c.actionCol}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+                <tbody className="divide-y divide-[#E6ECEC]">
                   {filteredTickets.map((t) => (
-                    <tr key={t.grievance_id}>
-                      <td className="py-2.5 px-4">
+                    <tr key={t.grievance_id} className="hover:bg-[#F8FAFA] transition-colors">
+                      <td className="py-3 px-3 whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => openDetail(t)}
-                          className="font-mono font-bold text-[var(--ux4g-color-primary-600)] underline cursor-pointer"
+                          className="px-2 py-0.5 rounded-sm bg-[#F2F6F6] border border-[#CBD7D7] text-[#073B3E] font-mono text-xs font-bold hover:bg-[#E8C15A] cursor-pointer transition-colors"
                         >
                           {t.grievance_id}
                         </button>
                       </td>
-                      <td className="py-2.5 px-4 max-w-xs truncate">{t.ai_summary || t.complaint_text}</td>
-                      <td className="py-2.5 px-4 font-mono">{t.department_id || '—'}</td>
-                      <td className={`py-2.5 px-4 whitespace-nowrap ${getDeadlineColorClass(t)}`}>{getDeadlinePhrase(t, lang)}</td>
-                      <td className="py-2.5 px-4 whitespace-nowrap">{getPlainStatusLabel(t.status, lang)}</td>
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                      <td className="py-3 px-3 max-w-[260px] truncate text-[13px] text-[#202B2C]">{t.ai_summary || t.complaint_text}</td>
+                      <td className="py-3 px-3 font-mono text-xs text-[#334144] whitespace-nowrap">{t.department_id || '—'}</td>
+                      <td className={`py-3 px-3 text-xs whitespace-nowrap ${getDeadlineColorClass(t)}`}>{getDeadlinePhrase(t, lang)}</td>
+                      <td className="py-3 px-3 text-xs whitespace-nowrap">{getPlainStatusLabel(t.status, lang)}</td>
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => openDetail(t)}
-                          className="min-h-[36px] px-3 py-1 bg-[var(--ux4g-color-primary-600)] text-white text-xs font-semibold rounded-[4px] cursor-pointer"
+                          className="h-8 px-3 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-semibold cursor-pointer transition-colors"
                         >
-                          {c.viewDetail}
+                          View
                         </button>
                       </td>
                     </tr>

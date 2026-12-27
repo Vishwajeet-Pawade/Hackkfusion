@@ -1,5 +1,12 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import GovShell from './GovShell';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import {
+  Inbox, Copy, MapPin, FileBarChart2, Bell, Download, RefreshCw,
+  ArrowLeft, Search, CheckCircle2, Clock, ShieldAlert, Users,
+  Menu, X, ChevronLeft, ChevronRight, Star, Calendar, Eye, Filter,
+  LayoutGrid, Table2, User, LogOut, Sun, ChevronDown, MoreVertical, AlertCircle
+} from 'lucide-react';
+import { useUi } from '../context/UiContext';
+import ProgressSteps from './ProgressSteps';
 import HotspotMap from '../components/HotspotMap';
 import PerformanceTracker from '../components/PerformanceTracker';
 import ActionCenter from '../components/ActionCenter';
@@ -8,7 +15,6 @@ import EvidenceCard from '../components/EvidenceCard';
 import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
 import OfficerAccountModal from '../components/OfficerAccountModal';
 import LocationDetailsModal from '../components/LocationDetailsModal';
-import { useUi } from '../context/UiContext';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchComplaintTimeline, updateGrievanceStatus,
   assignGrievance, addTimelineMilestone, createInfoRequest, fetchInfoRequests,
@@ -19,82 +25,139 @@ import {
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
-  getDeadlineMetrics, getDeadlinePhrase, getDeadlineColorClass, getPlainStatusLabel,
-  getStatusColorClass, isTicketResolved, isAwaitingConfirmation
+  getDeadlinePhrase, getPlainStatusLabel, getTicketState,
+  compareTickets, canOfficerAct, getProgressStepIndex
 } from './ui2Helpers';
 
-const OFFICER_NAV = [
-  { id: 'home', label: 'Home' },
-  { id: 'complaints', label: 'Complaints' },
-  { id: 'groups', label: 'Duplicate Groups' },
-  { id: 'officers', label: 'Officers' },
-  { id: 'map', label: 'Map' },
-  {
-    id: 'reports-menu',
-    label: 'Reports',
-    children: [
-      { id: 'reports', label: 'Weekly report' },
-      { id: 'actions', label: 'Action Center' },
-      { id: 'backtest', label: 'Prediction Accuracy Report' },
-      { id: 'audit', label: 'Audit entries' },
-    ],
-  },
-  { id: 'performance', label: 'Performance' },
-  { id: 'alerts', label: 'Alerts' },
-];
+const SIDEBAR_KEY = 'samadhan_officer_sidebar_collapsed';
+const PAGE_SIZE = 10;
+
+function parseComplaintHash() {
+  const h = window.location.hash || '';
+  const m = h.match(/^#\/(?:officer|admin)\/complaints\/([^/?]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+function formatHeaderDate(lang = 'en') {
+  const locale = lang === 'mr' ? 'mr-IN' : lang === 'hi' ? 'hi-IN' : 'en-IN';
+  try {
+    return new Date().toLocaleDateString(locale, {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return new Date().toDateString();
+  }
+}
 
 const COPY = {
   en: {
-    atAGlance: 'Complaints at a glance',
-    supervisorGlance: 'District Supervisor Overview (All Departments)',
-    categoryCol: 'Category',
-    countCol: 'Count',
-    totalComplaints: 'Total complaints',
-    open: 'Open',
-    dueSoon: 'Due soon',
-    overdue: 'Overdue',
-    needsReview: 'Needs review',
+    portalTitle: 'Nanded District Grievance Portal',
+    officerPortal: 'Officer Portal',
+    supervisorPortal: 'District Supervisor Portal',
+    contrast: 'Contrast',
+    myProfile: 'My Profile',
+    accountSettings: 'Account Settings',
+    signOut: 'Sign out',
+    welcome: 'Welcome,',
+    gmsSub: 'Grievance Management System',
+    allDepts: 'All Departments',
+    nandedDistrict: 'Nanded District',
+    navQueue: 'Queue',
+    navGroups: 'Duplicate Groups',
+    navOfficers: 'Officers',
+    navMap: 'Map',
+    navReports: 'Reports',
+    secQueue: 'Complaints Management',
+    secQueueSup: 'District Supervisor Overview',
+    secGroups: 'Duplicate Groups',
+    secOfficers: 'Department Officers',
+    secMap: 'District Map',
+    secAlerts: 'Alerts & Notifications',
+    secReports: 'Reports',
+    all: 'All',
+    needsAction: 'Needs Action',
+    reopened: 'Reopened',
+    dueSoon: 'Due Soon',
+    inProgress: 'In Progress',
     resolved: 'Resolved',
     awaitingCitizen: 'Awaiting citizen',
-    complaintsTitle: 'Complaints',
-    searchLabel: 'Search complaints',
-    searchPlaceholder: 'Complaint number, subject, taluka, or category',
-    showLabel: 'Show',
-    all: 'All',
-    noMatch: 'No complaints match this filter.',
-    numberCol: 'Number',
-    summaryCol: 'Summary',
-    deptCol: 'Department',
-    locCol: 'Location',
-    deadlineCol: 'Deadline',
-    statusCol: 'Status',
-    actionCol: 'Action',
-    viewDetail: 'View in detail',
+    searchPh: 'Search ID, complaint, taluka, category...',
+    sortPrio: 'Sort: Priority',
+    sortNew: 'Sort: Newest',
+    allTime: 'All Time',
+    today: 'Today',
+    last7: 'Last 7 days',
+    allTalukas: 'All Talukas',
+    allCats: 'All Categories',
+    allPrios: 'All Priorities',
+    critical: 'Critical',
+    high: 'High',
+    medium: 'Medium',
+    low: 'Low',
+    allRouting: 'All Routing',
+    autoRouted: 'Auto Routed',
+    needsReview: 'Needs Review',
+    atRisk: 'At-risk',
+    clearFilters: 'Clear Filters',
+    viewTable: 'Table',
+    viewCards: 'Cards',
+    weeklyPdf: 'Weekly PDF',
+    refresh: 'Refresh',
+    colCaseId: 'Case ID',
+    colSummary: 'Summary',
+    colDept: 'Department',
+    colLoc: 'Location',
+    colPrio: 'Priority',
+    colDeadline: 'Deadline',
+    colStatus: 'Status',
+    colAction: 'Action',
     hidden: '[Hidden]',
-    backToComplaints: '← Back to Complaints',
+    view: 'View',
+    noMatch: 'No complaints match your filters',
+    noTickets: 'No complaints assigned yet.',
+    showing: 'Showing',
+    of: 'of',
+    complaintsWord: 'complaints',
+    notifications: 'Notifications',
+    viewAll: 'View all',
+    noNotifs: 'No new notifications.',
+    backToQueue: 'Back to queue',
+    notFoundTitle: 'Complaint not found or inaccessible',
+    notFoundBody: 'does not exist in your scope or failed to load.',
     retry: 'Retry',
     loadingDetail: 'Loading complete complaint details...',
     protectedBanner: 'Identity hidden — human decision required. Citizen identity, exact locality, GPS, and photos remain masked.',
     reviewBanner: 'Human review required — check policy gate reason below before closing or escalating.',
+    reopenedBanner: (n) => `Reopened by citizen — reopen number ${n}.`,
+    reopenedSub: 'Please enter a new resolution note before marking this complaint resolved again.',
+    locationDetails: 'Location details',
+    reassignBtn: 'Reassign',
+    prev: 'Previous',
+    next: 'Next',
+    tabOverview: 'Overview',
+    tabEvidence: 'Similar cases and routing decision',
+    tabTimeline: 'Timeline and audit',
     citizenLbl: 'Citizen',
     contactLbl: 'Contact',
-    priorityLbl: 'Priority & Repeat Count',
+    priorityLbl: 'Priority & Repeat Stars',
     aiConfLbl: 'AI Confidence',
-    policyReasonLbl: 'Policy Gate / Flag Reason',
+    policyReasonLbl: 'Policy Gate Reason',
     groupLbl: 'Incident Group',
-    locationLbl: 'Location',
-    originalLbl: 'Original complaint',
-    translationLbl: 'English summary / translation',
+    englishLbl: 'Complaint Text (English)',
     aiTranslatedBadge: 'AI-translated',
+    originalLbl: 'Original Text',
     photoLbl: 'Attached evidence',
     openPdf: 'Open attached PDF',
     slaRiskLbl: 'SLA Risk & Pre-Mortem',
     checkPreMortem: 'Run SLA Pre-Mortem Check',
     checkingPreMortem: 'Analyzing risk...',
-    infoRequestsTitle: 'Citizen Information Requests',
-    noInfoRequests: 'No information requests sent for this ticket.',
-    takeActionTitle: 'Take action',
-    actionLabel: 'Action',
+    infoReqTitle: 'Citizen Information Requests',
+    noInfoReq: 'No information requests sent for this ticket.',
+    takeAction: 'Take Action',
+    actionLbl: 'Action',
     actResolve: 'Mark as fixed (Proposed Resolved)',
     actProgress: 'Mark In progress',
     actNote: 'Add update note',
@@ -105,7 +168,7 @@ const COPY = {
     actRejectSpam: 'Reject as spam / invalid',
     actExecute: 'Execute autonomous actions',
     actReopen: 'Reopen complaint',
-    infoTypeLabel: 'Information type needed',
+    infoTypeLbl: 'Information type needed',
     infoTypes: {
       LOCATION_TEXT: 'Exact landmark / address text',
       DETAILS: 'Additional written details',
@@ -113,85 +176,86 @@ const COPY = {
       PHOTO: 'Site photo / document',
     },
     infoProtectedHint: 'GPS and photo requests are disabled on identity-protected complaints.',
-    newDeptLabel: 'New department',
+    newDeptLbl: 'New department',
     selectDept: 'Select department',
-    noteLabel: 'Note / Reason',
-    noteOptionalHint: 'Optional for one-click actions; required for resolve, note, info request, or reassign.',
-    afterFixPhotoLabel: 'Optional after-fix verification photo (image <= 6 MB)',
+    noteLbl: 'Note / Reason',
+    notePh: 'Enter note, resolution details, or reason...',
+    afterFixLbl: 'Optional after-fix verification photo (<= 6 MB)',
     afterFixAttached: 'Photo attached:',
-    removePhoto: 'Remove',
+    remove: 'Remove',
     saving: 'Saving...',
-    submitAction: 'Submit action',
-    receiptBtn: 'Receipt (QR & PDF)',
-    mapBtn: 'Map & GPS',
-    timelineTitle: 'Timeline',
-    noTimeline: 'No updates recorded yet.',
-    dateCol: 'Date',
-    eventCol: 'Event',
-    byCol: 'By',
-    dupTitle: 'Duplicate Groups',
-    noDups: 'No duplicate groups found.',
-    groupIdCol: 'Group ID',
-    reportsCol: 'Reports',
-    inspectMembers: 'Inspect members',
-    hideMembers: 'Hide members',
-    loadingMembers: 'Loading group members...',
+    submitAction: 'Submit Action',
+    receiptQr: 'Receipt & QR',
+    waitingCitizen: 'Waiting for the citizen to confirm the fix.',
+    resolvedNote: (d) => `This complaint was resolved${d ? ` on ${d}` : ''}. It can only be changed if the citizen reopens it.`,
+    feedbackTitle: 'Citizen feedback and disputes',
+    disputesCnt: 'Disputes / reopens:',
+    repeatsCnt: 'Repeat reminders:',
+    ratingLbl: 'Priority stars:',
+    resolvedOnLbl: 'Resolved on:',
+    noTimeline: 'No timeline entries recorded yet.',
+    noDups: 'No duplicate groups detected right now.',
+    complaintsCountWord: (n) => (n === 1 ? 'complaint' : 'complaints'),
     confirmGroupBtn: 'Confirm Group',
-    mapTitle: 'Hotspot Map',
-    actionCenterTitle: 'Action Center',
-    backtestTitle: 'Prediction Accuracy Report',
-    auditTitle: 'Audit entries',
-    auditSearchPh: 'Filter by ticket ID, actor, or action...',
+    openComplaint: 'Open complaint →',
+    tabWeekly: 'Weekly report',
+    tabActions: 'Action Center',
+    tabPerformance: 'Performance',
+    tabBacktest: 'Prediction Accuracy Report',
+    tabAudit: 'Audit entries',
+    weeklyReportTitle: 'Weekly Report',
+    weeklySubOfficer: 'Live analytics for your department.',
+    weeklySubSup: 'All-departments live district analytics.',
+    dlWeeklyPdf: 'Download Weekly PDF',
+    dlAllWeeklyPdf: 'Download All-Depts Weekly PDF',
+    totalAssigned: 'Total Assigned',
+    openActive: 'Open / Active',
+    overdueReopened: 'Overdue / Reopened',
+    resRate: 'Resolution Rate',
+    byPriority: 'By Priority',
+    byTaluka: 'By Taluka',
+    noLiveYet: 'No live complaints recorded yet.',
+    livePerfTitle: 'Live Department Performance',
+    livePerfSub: 'Calculated strictly from live grievances.',
+    emptyPerfMsg: 'No live complaints assigned yet. Performance metrics will appear here once complaints are received.',
+    auditTitle: 'Audit Log',
+    auditSub: 'System routing, policy gate, and officer action history.',
+    auditSearchPh: 'Search Case ID, rule...',
     allActors: 'All Actors',
-    officersActor: 'Human Officers',
-    systemActor: 'Automated / AI',
-    citizenActor: 'Citizens',
-    refresh: 'Refresh',
     exportCsv: 'Export CSV',
     exportPdf: 'Export PDF',
-    officersTitle: 'Department Officers',
+    noAudit: 'No matching audit entries found.',
+    colActor: 'Actor',
+    colPolicyRule: 'Policy Rule',
+    colReasoning: 'Reasoning',
+    noAlerts: 'No unseen alerts or notifications.',
+    markSeen: 'Mark as seen',
+    openBtn: 'Open complaint',
     fullNameReq: 'Full name *',
     deptReq: 'Department *',
     usernameLbl: 'Username',
     phoneLbl: 'Phone',
-    phonePh: '10-digit mobile (optional)',
     tempPwReq: 'Temporary password *',
     addOfficerBtn: 'Add officer',
-    officerCreated: 'Officer account created. Temporary password must be changed on next login.',
-    officerUpdated: 'Officer account updated.',
-    pwResetDone: 'Temporary password set. Officer must change password on next login.',
-    nameCol: 'Name',
-    active: 'Active',
-    disabled: 'Disabled',
     editBtn: 'Edit',
     resetPwBtn: 'Reset Password',
     disableBtn: 'Disable',
     enableBtn: 'Enable',
+    activeWord: 'Active',
+    disabledWord: 'Disabled',
     editOfficerTitle: 'Edit Officer',
+    resetPwTitle: 'Reset Officer Password',
+    newPwLbl: 'New Temporary Password (min 6 chars)',
     cancel: 'Cancel',
     saveChanges: 'Save Changes',
-    resetPwTitle: 'Reset Officer Password',
-    newPwLabel: 'New Password (min 6 characters)',
-    newPwMinErr: 'New password must be at least 6 characters.',
-    actorCol: 'Actor',
-    ticketCol: 'Ticket',
-    detailsCol: 'Details',
-    alertsTitle: 'Alerts & Messages',
-    noAlerts: 'No new alerts right now.',
-    reportsTitle: 'Reports',
-    reportsDescOfficer: 'Download the weekly department & district grievance summary PDF.',
-    reportsDescSup: 'Download the all-departments consolidated district weekly PDF report.',
-    downloadWeeklyPdf: 'Download weekly PDF report',
-    downloadingPdf: 'Generating PDF...',
-    performanceTitle: 'Performance',
+    confirmBtn: 'Confirm',
     errNoteReq: 'Please enter a note or reason before submitting.',
-    errDeptReq: 'Please choose a department to reassign.',
+    errDeptReq: 'Please choose a department.',
     errLoad: 'Unable to load complaints.',
-    errDetail: 'Unable to open grievance details.',
     errSave: 'Unable to save action.',
     savedResolve: (gid) => `Resolution proposed for ${gid} (awaiting citizen confirmation).`,
-    savedProgress: (gid) => `${gid} marked In progress.`,
-    savedReassign: (gid) => `${gid} reassigned.`,
+    savedProgress: (gid) => `${gid} marked In Progress.`,
+    savedReassign: (gid, d) => `${gid} reassigned to ${d}.`,
     savedNote: (gid) => `Update note added to ${gid}.`,
     savedInfo: (gid) => `Information request sent to citizen on ${gid}.`,
     savedReopen: (gid) => `${gid} reopened.`,
@@ -199,58 +263,115 @@ const COPY = {
     savedRelease: (gid) => `${gid} released from review hold.`,
     savedReject: (gid) => `${gid} marked Rejected - Spam.`,
     savedExecute: (gid) => `Autonomous actions executed for ${gid}.`,
+    officerCreated: 'Officer account created. Temporary password must be changed on next login.',
+    officerUpdated: 'Officer account updated.',
+    pwResetDone: 'Temporary password set. Officer must change password on next login.',
   },
   mr: {
-    atAGlance: 'तक्रारींचा गोषवारा',
-    supervisorGlance: 'जिल्हा पर्यवेक्षक आढावा (सर्व विभाग)',
-    categoryCol: 'प्रवर्ग',
-    countCol: 'संख्या',
-    totalComplaints: 'एकूण तक्रारी',
-    open: 'प्रलंबित / सुरू',
-    dueSoon: 'लवकरच मुदत संपणाऱ्या',
-    overdue: 'मुदतबाह्य',
-    needsReview: 'मानवी तपासणी आवश्यक',
-    resolved: 'निराकरण पूर्ण',
-    awaitingCitizen: 'नागरिक उत्तराची प्रतीक्षा',
-    complaintsTitle: 'तक्रारी',
-    searchLabel: 'तक्रारी शोधा',
-    searchPlaceholder: 'तक्रार क्रमांक, विषय, तालुका किंवा प्रवर्ग',
-    showLabel: 'फिल्टर',
+    portalTitle: 'नांदेड जिल्हा तक्रार निवारण पोर्टल',
+    officerPortal: 'अधिकारी पोर्टल',
+    supervisorPortal: 'जिल्हा पर्यवेक्षक पोर्टल',
+    contrast: 'कॉन्ट्रास्ट',
+    myProfile: 'माझी प्रोफाइल',
+    accountSettings: 'खाते सेटिंग्ज',
+    signOut: 'लॉग आउट',
+    welcome: 'स्वागत आहे,',
+    gmsSub: 'तक्रार निवारण व्यवस्थापन प्रणाली',
+    allDepts: 'सर्व विभाग',
+    nandedDistrict: 'नांदेड जिल्हा',
+    navQueue: 'तक्रार रांग',
+    navGroups: 'दुबार गट',
+    navOfficers: 'अधिकारी',
+    navMap: 'नकाशा',
+    navReports: 'अहवाल',
+    secQueue: 'तक्रारींचे व्यवस्थापन',
+    secQueueSup: 'जिल्हा पर्यवेक्षक आढावा',
+    secGroups: 'दुबार तक्रारींचे गट',
+    secOfficers: 'विभाग अधिकारी व्यवस्थापन',
+    secMap: 'जिल्हा नकाशा',
+    secAlerts: 'सूचना व अलर्ट',
+    secReports: 'अहवाल',
     all: 'सर्व',
-    noMatch: 'या फिल्टरनुसार कोणतीही तक्रार नाही.',
-    numberCol: 'क्रमांक',
-    summaryCol: 'सारांश',
-    deptCol: 'विभाग',
-    locCol: 'ठिकाण',
-    deadlineCol: 'मुदत',
-    statusCol: 'स्थिती',
-    actionCol: 'कृती',
-    viewDetail: 'सविस्तर पहा',
+    needsAction: 'कारवाई आवश्यक',
+    reopened: 'पुन्हा उघडलेल्या',
+    dueSoon: 'लवकरच मुदत संपणाऱ्या',
+    inProgress: 'प्रगतीपथावर',
+    resolved: 'निराकरण पूर्ण',
+    awaitingCitizen: 'नागरिक प्रतीक्षेत',
+    searchPh: 'क्रमांक, तक्रार, तालुका किंवा प्रवर्ग शोधा...',
+    sortPrio: 'क्रम: प्राधान्य',
+    sortNew: 'क्रम: नवीनतम',
+    allTime: 'सर्व काळ',
+    today: 'आज',
+    last7: 'मागील ७ दिवस',
+    allTalukas: 'सर्व तालुके',
+    allCats: 'सर्व प्रवर्ग',
+    allPrios: 'सर्व प्राधान्य',
+    critical: 'अत्यंत तातडीचे',
+    high: 'उच्च',
+    medium: 'मध्यम',
+    low: 'कमी',
+    allRouting: 'सर्व मार्ग',
+    autoRouted: 'स्वयंचलित वर्ग',
+    needsReview: 'तपासणी आवश्यक',
+    atRisk: 'जोखमीखालील',
+    clearFilters: 'फिल्टर काढा',
+    viewTable: 'तक्ता',
+    viewCards: 'कार्ड्स',
+    weeklyPdf: 'साप्ताहिक PDF',
+    refresh: 'ताजे करा',
+    colCaseId: 'तक्रार क्र.',
+    colSummary: 'सारांश',
+    colDept: 'विभाग',
+    colLoc: 'ठिकाण',
+    colPrio: 'प्राधान्य',
+    colDeadline: 'मुदत',
+    colStatus: 'स्थिती',
+    colAction: 'कृती',
     hidden: '[गोपनीय]',
-    backToComplaints: '← तक्रारीकडे परत जा',
+    view: 'पहा',
+    noMatch: 'फिल्टरनुसार कोणतीही तक्रार नाही',
+    noTickets: 'अद्याप कोणतीही तक्रार नाही.',
+    showing: 'दाखवत आहे',
+    of: 'पैकी',
+    complaintsWord: 'तक्रारी',
+    notifications: 'सूचना',
+    viewAll: 'सर्व पहा',
+    noNotifs: 'कोणत्याही नवीन सूचना नाहीत.',
+    backToQueue: 'तक्रार रांगेकडे परत',
+    notFoundTitle: 'तक्रार आढळली नाही किंवा प्रवेश नाकारला',
+    notFoundBody: 'तुमच्या अधिकार क्षेत्रात आढळली नाही किंवा लोड होऊ शकली नाही.',
     retry: 'पुन्हा प्रयत्न करा',
-    loadingDetail: 'तक्रारीची संपूर्ण माहिती लोड होत आहे...',
+    loadingDetail: 'संपूर्ण माहिती लोड होत आहे...',
     protectedBanner: 'ओळख लपवलेली — मानवी निर्णय आवश्यक. नागरिकाचे नाव, संपर्क, नेमके ठिकाण, GPS आणि फोटो गोपनीय आहेत.',
     reviewBanner: 'मानवी पडताळणी आवश्यक — बंद करण्यापूर्वी खालील धोरण तपासणी कारण पहा.',
+    reopenedBanner: (n) => `नागरिकाने तक्रार पुन्हा उघडली — पुनरावृत्ती क्र. ${n}.`,
+    reopenedSub: 'कृपया पुन्हा निराकरण नोंदवण्यापूर्वी नवीन टीप लिहा.',
+    locationDetails: 'ठिकाणाचा तपशील',
+    reassignBtn: 'विभाग बदला',
+    prev: 'मागील',
+    next: 'पुढील',
+    tabOverview: 'सविस्तर माहिती',
+    tabEvidence: 'समान प्रकरणे व निर्णय',
+    tabTimeline: 'कालक्रम व ऑडिट',
     citizenLbl: 'नागरिक',
     contactLbl: 'संपर्क',
-    priorityLbl: 'प्राधान्य व पुनरावृत्ती तारे',
+    priorityLbl: 'प्राधान्य व तारे',
     aiConfLbl: 'AI विश्वासार्हता',
     policyReasonLbl: 'धोरण तपासणी कारण',
     groupLbl: 'घटना गट',
-    locationLbl: 'ठिकाण',
-    originalLbl: 'मूळ तक्रार',
-    translationLbl: 'इंग्रजी सारांश / भाषांतर',
+    englishLbl: 'तक्रार मजकूर (इंग्रजी)',
     aiTranslatedBadge: 'AI-अनुवादित',
+    originalLbl: 'मूळ तक्रार',
     photoLbl: 'जोडलेला पुरावा',
-    openPdf: 'जोडलेली PDF पहा',
-    slaRiskLbl: 'मुदत धोका आणि पूर्व-विश्लेषण',
+    openPdf: 'जोडलेली PDF उघडा',
+    slaRiskLbl: 'SLA धोका आणि पूर्व-विश्लेषण',
     checkPreMortem: 'SLA पूर्व-धोका तपासा',
     checkingPreMortem: 'तपासणी सुरू...',
-    infoRequestsTitle: 'नागरिकांना केलेली माहिती विनंती',
-    noInfoRequests: 'या तक्रारीसाठी कोणतीही अतिरिक्त माहिती मागवलेली नाही.',
-    takeActionTitle: 'कारवाई करा',
-    actionLabel: 'कृती निवडा',
+    infoReqTitle: 'नागरिकाकडे मागितलेली माहिती',
+    noInfoReq: 'या तक्रारीवर अद्याप माहिती मागितलेली नाही.',
+    takeAction: 'कारवाई करा',
+    actionLbl: 'कृती निवडा',
     actResolve: 'दुरुस्त झाले म्हणून नोंदवा (पुष्टी प्रतीक्षेत)',
     actProgress: 'काम सुरू म्हणून नोंदवा',
     actNote: 'प्रगती टीप जोडा',
@@ -261,7 +382,7 @@ const COPY = {
     actRejectSpam: 'स्पॅम / अवैध म्हणून नाकारा',
     actExecute: 'स्वयंचलित कार्यवाही चालवा',
     actReopen: 'तक्रार पुन्हा उघडा',
-    infoTypeLabel: 'हवी असलेली माहिती',
+    infoTypeLbl: 'हवी असलेली माहिती',
     infoTypes: {
       LOCATION_TEXT: 'नेमका परिसर / खूण मजकूर',
       DETAILS: 'अतिरिक्त लेखी तपशील',
@@ -269,273 +390,360 @@ const COPY = {
       PHOTO: 'जागेचा फोटो / दस्तऐवज',
     },
     infoProtectedHint: 'ओळख-संरक्षित तक्रारींवर GPS आणि फोटो मागवता येत नाहीत.',
-    newDeptLabel: 'नवीन विभाग',
+    newDeptLbl: 'नवीन विभाग',
     selectDept: 'विभाग निवडा',
-    noteLabel: 'टीप / कारण',
-    noteOptionalHint: 'एक-क्लिक कृतीसाठी ऐच्छिक; निराकरण, टीप, माहिती विनंती किंवा विभाग बदलासाठी आवश्यक.',
-    afterFixPhotoLabel: 'दुरुस्तीनंतरचा पडताळणी फोटो (ऐच्छिक, <= 6 MB)',
+    noteLbl: 'टीप / कारण',
+    notePh: 'निवारण तपशील किंवा कारण लिहा...',
+    afterFixLbl: 'दुरुस्तीनंतरचा पडताळणी फोटो (ऐच्छिक, <= 6 MB)',
     afterFixAttached: 'फोटो जोडला:',
-    removePhoto: 'काढा',
+    remove: 'काढा',
     saving: 'जतन करत आहे...',
     submitAction: 'कृती सबमिट करा',
-    receiptBtn: 'पावती (QR व PDF)',
-    mapBtn: 'नकाशा व GPS',
-    timelineTitle: 'प्रगती कालक्रम',
-    noTimeline: 'अद्याप कोणत्याही नोंदी नाहीत.',
-    dateCol: 'दिनांक',
-    eventCol: 'घटना',
-    byCol: 'नोंदवणारा',
-    dupTitle: 'दुबार तक्रारींचे गट',
-    noDups: 'कोणतेही दुबार गट आढळले नाहीत.',
-    groupIdCol: 'गट क्रमांक',
-    reportsCol: 'तक्रारी',
-    inspectMembers: 'सदस्य पहा',
-    hideMembers: 'सदस्य लपवा',
-    loadingMembers: 'गटातील तक्रारी लोड होत आहेत...',
+    receiptQr: 'पावती व QR',
+    waitingCitizen: 'नागरिक पुष्टीची प्रतीक्षा आहे.',
+    resolvedNote: (d) => `ही तक्रार${d ? ` ${d} रोजी` : ''} सोडवली गेली. नागरिकाने पुन्हा उघडल्यास बदलता येईल.`,
+    feedbackTitle: 'नागरिक अभिप्राय व वाद',
+    disputesCnt: 'वाद / पुन्हा उघडलेले:',
+    repeatsCnt: 'पुनरावृत्ती स्मरणपत्रे:',
+    ratingLbl: 'प्राधान्य तारे:',
+    resolvedOnLbl: 'सोडवलेली दिनांक:',
+    noTimeline: 'अद्याप कालक्रम नोंदी नाहीत.',
+    noDups: 'सध्या कोणतेही दुबार गट नाहीत.',
+    complaintsCountWord: () => 'तक्रारी',
     confirmGroupBtn: 'गट निश्चित करा',
-    mapTitle: 'हॉटस्पॉट नकाशा',
-    actionCenterTitle: 'कृती केंद्र',
-    backtestTitle: 'अंदाज अचूकता अहवाल',
-    auditTitle: 'ऑडिट नोंदी',
-    auditSearchPh: 'तक्रार ID, वापरकर्ता किंवा कृती शोधा...',
+    openComplaint: 'तक्रार उघडा →',
+    tabWeekly: 'साप्ताहिक अहवाल',
+    tabActions: 'कृती केंद्र',
+    tabPerformance: 'कामगिरी',
+    tabBacktest: 'अंदाज अचूकता अहवाल',
+    tabAudit: 'ऑडिट नोंदी',
+    weeklyReportTitle: 'साप्ताहिक अहवाल',
+    weeklySubOfficer: 'तुमच्या विभागाची थेट आकडेवारी.',
+    weeklySubSup: 'सर्व विभागांची थेट जिल्हा आकडेवारी.',
+    dlWeeklyPdf: 'साप्ताहिक PDF डाउनलोड करा',
+    dlAllWeeklyPdf: 'सर्व विभागांचा साप्ताहिक PDF डाउनलोड',
+    totalAssigned: 'एकूण नेमलेल्या',
+    openActive: 'सक्रिय / प्रलंबित',
+    overdueReopened: 'मुदतबाह्य / पुन्हा उघडलेल्या',
+    resRate: 'निराकरण दर',
+    byPriority: 'प्राधान्यानुसार',
+    byTaluka: 'तालुक्यानुसार',
+    noLiveYet: 'अद्याप थेट तक्रारी नाहीत.',
+    livePerfTitle: 'थेट विभाग कामगिरी',
+    livePerfSub: 'केवळ थेट तक्रारींवर आधारित मोजणी.',
+    emptyPerfMsg: 'अद्याप थेट तक्रारी नेमलेल्या नाहीत. तक्रारी आल्यावर कामगिरी येथे दिसेल.',
+    auditTitle: 'ऑडिट नोंदवही',
+    auditSub: 'प्रणाली वर्गीकरण, धोरण तपासणी आणि अधिकारी कृती इतिहास.',
+    auditSearchPh: 'तक्रार क्र., नियम शोधा...',
     allActors: 'सर्व घटक',
-    officersActor: 'अधिकारी',
-    systemActor: 'स्वयंचलित / AI',
-    citizenActor: 'नागरिक',
-    refresh: 'ताजे करा',
     exportCsv: 'CSV डाउनलोड',
     exportPdf: 'PDF डाउनलोड',
-    officersTitle: 'विभाग अधिकारी व्यवस्थापन',
+    noAudit: 'जुळणाऱ्या ऑडिट नोंदी आढळल्या नाहीत.',
+    colActor: 'घटक',
+    colPolicyRule: 'धोरण नियम',
+    colReasoning: 'तपशील / कारण',
+    noAlerts: 'कोणत्याही नवीन सूचना नाहीत.',
+    markSeen: 'पाहिले म्हणून नोंदवा',
+    openBtn: 'तक्रार उघडा',
     fullNameReq: 'पूर्ण नाव *',
     deptReq: 'विभाग *',
     usernameLbl: 'युझरनेम',
     phoneLbl: 'फोन क्रमांक',
-    phonePh: '१० अंकी मोबाईल (ऐच्छिक)',
     tempPwReq: 'तात्पुरता पासवर्ड *',
     addOfficerBtn: 'अधिकारी जोडा',
-    officerCreated: 'अधिकारी खाते तयार झाले. पुढील लॉगिनला पासवर्ड बदलणे आवश्यक राहील.',
-    officerUpdated: 'अधिकाऱ्याची माहिती अद्ययावत झाली.',
-    pwResetDone: 'तात्पुरता पासवर्ड सेट केला. पुढील लॉगिनला अधिकाऱ्याने पासवर्ड बदलणे आवश्यक राहील.',
-    nameCol: 'नाव',
-    active: 'सक्रिय',
-    disabled: 'निष्क्रिय',
     editBtn: 'संपादन',
     resetPwBtn: 'पासवर्ड बदला',
     disableBtn: 'निष्क्रिय करा',
     enableBtn: 'सक्रिय करा',
+    activeWord: 'सक्रिय',
+    disabledWord: 'निष्क्रिय',
     editOfficerTitle: 'अधिकारी माहिती संपादन',
+    resetPwTitle: 'अधिकारी पासवर्ड रीसेट',
+    newPwLbl: 'नवीन तात्पुरता पासवर्ड (किमान ६ अक्षरे)',
     cancel: 'रद्द करा',
     saveChanges: 'बदल जतन करा',
-    resetPwTitle: 'अधिकारी पासवर्ड रीसेट',
-    newPwLabel: 'नवीन पासवर्ड (किमान ६ अक्षरे)',
-    newPwMinErr: 'नवीन पासवर्ड किमान ६ अक्षरांचा असावा.',
-    actorCol: 'घटक',
-    ticketCol: 'तक्रार',
-    detailsCol: 'तपशील',
-    alertsTitle: 'सूचना व संदेश',
-    noAlerts: 'सध्या नवीन सूचना नाहीत.',
-    reportsTitle: 'अहवाल',
-    reportsDescOfficer: 'विभाग व जिल्ह्याचा साप्ताहिक PDF अहवाल डाउनलोड करा.',
-    reportsDescSup: 'सर्व विभागांचा एकत्रित साप्ताहिक जिल्हा PDF अहवाल डाउनलोड करा.',
-    downloadWeeklyPdf: 'साप्ताहिक PDF अहवाल डाउनलोड करा',
-    downloadingPdf: 'PDF तयार होत आहे...',
-    performanceTitle: 'कामगिरी',
+    confirmBtn: 'निश्चित करा',
     errNoteReq: 'सबमिट करण्यापूर्वी टीप किंवा कारण लिहा.',
-    errDeptReq: 'बदलीसाठी कृपया विभाग निवडा.',
+    errDeptReq: 'कृपया विभाग निवडा.',
     errLoad: 'तक्रारी लोड करता आल्या नाहीत.',
-    errDetail: 'तक्रारीचा तपशील उघडता आला नाही.',
     errSave: 'कृती जतन करता आली नाही.',
     savedResolve: (gid) => `${gid} दुरुस्त म्हणून नोंदवले (नागरिक पुष्टी प्रतीक्षेत).`,
-    savedProgress: (gid) => `${gid} "काम सुरू" म्हणून नोंदवले.`,
-    savedReassign: (gid) => `${gid} दुसऱ्या विभागाकडे पाठवले.`,
+    savedProgress: (gid) => `${gid} प्रगतीपथावर नोंदवले.`,
+    savedReassign: (gid, d) => `${gid} विभाग ${d} कडे वर्ग केले.`,
     savedNote: (gid) => `${gid} वर प्रगती टीप जोडली.`,
     savedInfo: (gid) => `${gid} वर नागरिकाला माहिती विनंती पाठवली.`,
     savedReopen: (gid) => `${gid} पुन्हा उघडली.`,
-    savedGroup: (target, gid) => `${gid} साठी दुबार गट ${target} निश्चित केला.`,
+    savedGroup: (target, gid) => `${gid} साठी गट ${target} निश्चित केला.`,
     savedRelease: (gid) => `${gid} तपासणी रोखण्यातून मुक्त केले.`,
     savedReject: (gid) => `${gid} स्पॅम म्हणून नाकारले.`,
     savedExecute: (gid) => `${gid} साठी स्वयंचलित कार्यवाही पूर्ण झाली.`,
+    officerCreated: 'अधिकारी खाते तयार झाले. पुढील लॉगिनला पासवर्ड बदलावा लागेल.',
+    officerUpdated: 'अधिकाऱ्याची माहिती अद्ययावत झाली.',
+    pwResetDone: 'तात्पुरता पासवर्ड सेट केला. पुढील लॉगिनला पासवर्ड बदलावा लागेल.',
   },
   hi: {
-    atAGlance: 'शिकायतों का संक्षिप्त विवरण',
-    supervisorGlance: 'जिला पर्यवेक्षक समीक्षा (सभी विभाग)',
-    categoryCol: 'श्रेणी',
-    countCol: 'संख्या',
-    totalComplaints: 'कुल शिकायतें',
-    open: 'सक्रिय / खुली',
-    dueSoon: 'जल्द समय-सीमा समाप्त',
-    overdue: 'अतिदेय (विलंबित)',
-    needsReview: 'समीक्षा आवश्यक',
-    resolved: 'निस्तारित',
-    awaitingCitizen: 'नागरिक उत्तर प्रतीक्षारत',
-    complaintsTitle: 'शिकायतें',
-    searchLabel: 'शिकायतें खोजें',
-    searchPlaceholder: 'शिकायत संख्या, विषय, तालुका या श्रेणी',
-    showLabel: 'दिखाएँ',
+    portalTitle: 'नांदेड़ जिला शिकायत निवारण पोर्टल',
+    officerPortal: 'अधिकारी पोर्टल',
+    supervisorPortal: 'जिला पर्यवेक्षक पोर्टल',
+    contrast: 'कॉन्ट्रास्ट',
+    myProfile: 'मेरी प्रोफाइल',
+    accountSettings: 'खाता सेटिंग्स',
+    signOut: 'साइन आउट',
+    welcome: 'स्वागत है,',
+    gmsSub: 'शिकायत प्रबंधन प्रणाली',
+    allDepts: 'सभी विभाग',
+    nandedDistrict: 'नांदेड़ जिला',
+    navQueue: 'कतार',
+    navGroups: 'डुप्लिकेट समूह',
+    navOfficers: 'अधिकारी',
+    navMap: 'मानचित्र',
+    navReports: 'रिपोर्ट',
+    secQueue: 'शिकायत प्रबंधन',
+    secQueueSup: 'जिला पर्यवेक्षक समीक्षा',
+    secGroups: 'डुप्लिकेट समूह',
+    secOfficers: 'विभाग अधिकारी प्रबंधन',
+    secMap: 'जिला मानचित्र',
+    secAlerts: 'अलर्ट और सूचनाएं',
+    secReports: 'रिपोर्ट',
     all: 'सभी',
-    noMatch: 'इस फ़िल्टर से कोई शिकायत नहीं मिली।',
-    numberCol: 'संख्या',
-    summaryCol: 'सारांश',
-    deptCol: 'विभाग',
-    locCol: 'स्थान',
-    deadlineCol: 'समय-सीमा',
-    statusCol: 'स्थिति',
-    actionCol: 'कार्रवाई',
-    viewDetail: 'विस्तार से देखें',
+    needsAction: 'कार्रवाई आवश्यक',
+    reopened: 'पुनः खोली गई',
+    dueSoon: 'जल्द समय-सीमा समाप्त',
+    inProgress: 'प्रगति पर',
+    resolved: 'निस्तारित',
+    awaitingCitizen: 'नागरिक प्रतीक्षारत',
+    searchPh: 'ID, शिकायत, तालुका या श्रेणी खोजें...',
+    sortPrio: 'क्रम: प्राथमिकता',
+    sortNew: 'क्रम: नवीनतम',
+    allTime: 'सभी समय',
+    today: 'आज',
+    last7: 'पिछले 7 दिन',
+    allTalukas: 'सभी तालुका',
+    allCats: 'सभी श्रेणियां',
+    allPrios: 'सभी प्राथमिकताएं',
+    critical: 'अत्यंत गंभीर',
+    high: 'उच्च',
+    medium: 'मध्यम',
+    low: 'कम',
+    allRouting: 'सभी रूटिंग',
+    autoRouted: 'स्वचालित रूट',
+    needsReview: 'समीक्षा आवश्यक',
+    atRisk: 'जोखिम वाले',
+    clearFilters: 'फ़िल्टर हटाएँ',
+    viewTable: 'तालिका',
+    viewCards: 'कार्ड्स',
+    weeklyPdf: 'साप्ताहिक PDF',
+    refresh: 'रीफ़्रेश करें',
+    colCaseId: 'केस ID',
+    colSummary: 'सारांश',
+    colDept: 'विभाग',
+    colLoc: 'स्थान',
+    colPrio: 'प्राथमिकता',
+    colDeadline: 'समय-सीमा',
+    colStatus: 'स्थिति',
+    colAction: 'कार्रवाई',
     hidden: '[गोपनीय]',
-    backToComplaints: '← शिकायतों पर वापस जाएँ',
+    view: 'देखें',
+    noMatch: 'फ़िल्टर से कोई शिकायत नहीं मिली',
+    noTickets: 'अभी कोई शिकायत आवंटित नहीं है।',
+    showing: 'दिखा रहा है',
+    of: 'में से',
+    complaintsWord: 'शिकायतें',
+    notifications: 'सूचनाएं',
+    viewAll: 'सभी देखें',
+    noNotifs: 'कोई नई सूचना नहीं है।',
+    backToQueue: 'कतार पर वापस जाएँ',
+    notFoundTitle: 'शिकायत नहीं मिली या पहुंच प्रतिबंधित',
+    notFoundBody: 'आपके कार्यक्षेत्र में मौजूद नहीं है या लोड नहीं हो सकी।',
     retry: 'पुनः प्रयास करें',
     loadingDetail: 'शिकायत का पूरा विवरण लोड हो रहा है...',
     protectedBanner: 'पहचान गोपनीय — मानवीय निर्णय आवश्यक। नागरिक का नाम, संपर्क, सटीक स्थान, GPS और फ़ोटो सुरक्षित हैं।',
-    reviewBanner: 'मानवीय समीक्षा आवश्यक — बंद करने से पहले नीचे दिया गया नीति कारण जांचें।',
+    reviewBanner: 'मानवीय समीक्षा आवश्यक — बंद करने से पहले नीचे दिया नीति कारण देखें।',
+    reopenedBanner: (n) => `नागरिक द्वारा पुनः खोली गई — पुनरावृत्ति संख्या ${n}।`,
+    reopenedSub: 'कृपया दोबारा निस्तारित करने से पहले नया नोट दर्ज करें।',
+    locationDetails: 'स्थान विवरण',
+    reassignBtn: 'विभाग बदलें',
+    prev: 'पिछला',
+    next: 'अगला',
+    tabOverview: 'विवरण',
+    tabEvidence: 'समान मामले और निर्णय',
+    tabTimeline: 'समयरेखा और ऑडिट',
     citizenLbl: 'नागरिक',
     contactLbl: 'संपर्क',
-    priorityLbl: 'प्राथमिकता और पुनरावृत्ति सितारे',
+    priorityLbl: 'प्राथमिकता और तारे',
     aiConfLbl: 'AI विश्वास स्कोर',
-    policyReasonLbl: 'नीति जांच कारण',
+    policyReasonLbl: 'नीति कारण',
     groupLbl: 'समान घटना समूह',
-    locationLbl: 'स्थान',
-    originalLbl: 'मूल शिकायत',
-    translationLbl: 'अंग्रेज़ी सारांश / अनुवाद',
+    englishLbl: 'शिकायत पाठ (अंग्रेज़ी)',
     aiTranslatedBadge: 'AI-अनुवादित',
+    originalLbl: 'मूल शिकायत',
     photoLbl: 'संलग्न प्रमाण',
     openPdf: 'संलग्न PDF खोलें',
-    slaRiskLbl: 'SLA जोखिम और पूर्व-विश्लेषण',
+    slaRiskLbl: 'SLA जोखिम व पूर्व-विश्लेषण',
     checkPreMortem: 'SLA पूर्व-जोखिम जांचें',
     checkingPreMortem: 'जोखिम जांचा जा रहा है...',
-    infoRequestsTitle: 'नागरिक से माँगी गई जानकारी',
-    noInfoRequests: 'इस शिकायत के लिए अभी कोई जानकारी नहीं माँगी गई है।',
-    takeActionTitle: 'कार्रवाई करें',
-    actionLabel: 'कार्रवाई चुनें',
+    infoReqTitle: 'नागरिक से माँगी गई जानकारी',
+    noInfoReq: 'इस शिकायत पर अभी कोई जानकारी नहीं माँगी गई है।',
+    takeAction: 'कार्रवाई करें',
+    actionLbl: 'कार्रवाई चुनें',
     actResolve: 'ठीक घोषित करें (नागरिक पुष्टि लंबित)',
     actProgress: 'प्रगति पर चिह्नित करें',
     actNote: 'अपडेट नोट जोड़ें',
     actInfo: 'नागरिक से अधिक जानकारी माँगें',
     actReassign: 'विभाग बदलें',
-    actConfirmGroup: 'डुप्लिकेट समूह की पुष्टि करें',
-    actReleaseSpam: 'समीक्षा रोक से शिकायत मुक्त करें',
-    actRejectSpam: 'स्पैम / अमान्य के रूप में अस्वीकार करें',
+    actConfirmGroup: 'डुप्लिकेट समूह पुष्टि करें',
+    actReleaseSpam: 'समीक्षा रोक से मुक्त करें',
+    actRejectSpam: 'स्पैम / अमान्य घोषित करें',
     actExecute: 'स्वचालित कार्रवाई चलाएँ',
     actReopen: 'शिकायत पुनः खोलें',
-    infoTypeLabel: 'आवश्यक जानकारी का प्रकार',
+    infoTypeLbl: 'आवश्यक जानकारी का प्रकार',
     infoTypes: {
       LOCATION_TEXT: 'सटीक स्थान / पहचान विवरण',
       DETAILS: 'अतिरिक्त लिखित विवरण',
       GPS: 'लाइव GPS निर्देशांक',
       PHOTO: 'स्थल की फ़ोटो / दस्तावेज़',
     },
-    infoProtectedHint: 'गोपनीय पहचान वाली शिकायतों पर GPS और फ़ोटो नहीं माँगे जा सकते।',
-    newDeptLabel: 'नया विभाग',
+    infoProtectedHint: 'गोपनीय शिकायतों पर GPS और फ़ोटो नहीं माँगे जा सकते।',
+    newDeptLbl: 'नया विभाग',
     selectDept: 'विभाग चुनें',
-    noteLabel: 'नोट / कारण',
-    noteOptionalHint: 'एक-क्लिक कार्रवाई के लिए वैकल्पिक; समाधान, नोट, जानकारी अनुरोध या विभाग बदलाव के लिए आवश्यक।',
-    afterFixPhotoLabel: 'सुधार के बाद की पुष्टि फ़ोटो (वैकल्पिक, <= 6 MB)',
+    noteLbl: 'नोट / कारण',
+    notePh: 'समाधान विवरण या कारण लिखें...',
+    afterFixLbl: 'सुधार के बाद की पुष्टि फ़ोटो (वैकल्पिक, <= 6 MB)',
     afterFixAttached: 'फ़ोटो संलग्न:',
-    removePhoto: 'हटाएँ',
+    remove: 'हटाएँ',
     saving: 'सहेजा जा रहा है...',
     submitAction: 'कार्रवाई सबमिट करें',
-    receiptBtn: 'रसीद (QR व PDF)',
-    mapBtn: 'मानचित्र व GPS',
-    timelineTitle: 'प्रगति टाइमलाइन',
-    noTimeline: 'अभी तक कोई अपडेट दर्ज नहीं है।',
-    dateCol: 'दिनांक',
-    eventCol: 'घटना',
-    byCol: 'द्वारा',
-    dupTitle: 'डुप्लिकेट समूह',
-    noDups: 'कोई डुप्लिकेट समूह नहीं मिला।',
-    groupIdCol: 'समूह ID',
-    reportsCol: 'रिपोर्ट',
-    inspectMembers: 'सदस्य देखें',
-    hideMembers: 'सदस्य छुपाएँ',
-    loadingMembers: 'समूह के सदस्य लोड हो रहे हैं...',
-    confirmGroupBtn: 'समूह की पुष्टि करें',
-    mapTitle: 'हॉटस्पॉट मानचित्र',
-    actionCenterTitle: 'कार्रवाई केंद्र',
-    backtestTitle: 'पूर्वानुमान सटीकता रिपोर्ट',
-    auditTitle: 'ऑडिट प्रविष्टियां',
-    auditSearchPh: 'शिकायत ID, अभिनेता या कार्रवाई से खोजें...',
+    receiptQr: 'रसीद और QR',
+    waitingCitizen: 'नागरिक द्वारा पुष्टि की प्रतीक्षा है।',
+    resolvedNote: (d) => `यह शिकायत${d ? ` ${d} को` : ''} निस्तारित हो चुकी है। नागरिक द्वारा पुनः खोलने पर ही बदला जा सकता है।`,
+    feedbackTitle: 'नागरिक प्रतिक्रिया और विवाद',
+    disputesCnt: 'विवाद / पुनः खोली गई:',
+    repeatsCnt: 'पुनरावृत्ति अनुस्मारक:',
+    ratingLbl: 'प्राथमिकता तारे:',
+    resolvedOnLbl: 'निस्तारण तिथि:',
+    noTimeline: 'अभी तक कोई समयरेखा प्रविष्टि नहीं है।',
+    noDups: 'अभी कोई डुप्लिकेट समूह नहीं मिला।',
+    complaintsCountWord: () => 'शिकायतें',
+    confirmGroupBtn: 'समूह पुष्टि करें',
+    openComplaint: 'शिकायत खोलें →',
+    tabWeekly: 'साप्ताहिक रिपोर्ट',
+    tabActions: 'कार्रवाई केंद्र',
+    tabPerformance: 'प्रदर्शन',
+    tabBacktest: 'पूर्वानुमान सटीकता रिपोर्ट',
+    tabAudit: 'ऑडिट प्रविष्टियां',
+    weeklyReportTitle: 'साप्ताहिक रिपोर्ट',
+    weeklySubOfficer: 'आपके विभाग का लाइव विश्लेषण।',
+    weeklySubSup: 'सभी विभागों का लाइव जिला विश्लेषण।',
+    dlWeeklyPdf: 'साप्ताहिक PDF डाउनलोड',
+    dlAllWeeklyPdf: 'सभी विभाग साप्ताहिक PDF डाउनलोड',
+    totalAssigned: 'कुल आवंटित',
+    openActive: 'सक्रिय / लंबित',
+    overdueReopened: 'अतिदेय / पुनः खोली गई',
+    resRate: 'निस्तारण दर',
+    byPriority: 'प्राथमिकता के अनुसार',
+    byTaluka: 'तालुका के अनुसार',
+    noLiveYet: 'अभी तक कोई लाइव शिकायत नहीं है।',
+    livePerfTitle: 'लाइव विभाग प्रदर्शन',
+    livePerfSub: 'केवल लाइव शिकायतों के आधार पर गणना।',
+    emptyPerfMsg: 'अभी तक कोई लाइव शिकायत आवंटित नहीं है। शिकायतें आने पर आंकड़े यहाँ दिखेंगे।',
+    auditTitle: 'ऑडिट लॉग',
+    auditSub: 'सिस्टम रूटिंग, नीति जांच और अधिकारी कार्रवाई इतिहास।',
+    auditSearchPh: 'केस ID, नियम खोजें...',
     allActors: 'सभी',
-    officersActor: 'अधिकारी',
-    systemActor: 'स्वचालित / AI',
-    citizenActor: 'नागरिक',
-    refresh: 'रीफ़्रेश करें',
     exportCsv: 'CSV डाउनलोड',
     exportPdf: 'PDF डाउनलोड',
-    officersTitle: 'विभाग अधिकारी प्रबंधन',
+    noAudit: 'कोई मेल खाती ऑडिट प्रविष्टि नहीं मिली।',
+    colActor: 'कर्ता',
+    colPolicyRule: 'नीति नियम',
+    colReasoning: 'विवरण / कारण',
+    noAlerts: 'कोई नई सूचना या अलर्ट नहीं है।',
+    markSeen: 'देखा गया चिह्नित करें',
+    openBtn: 'शिकायत खोलें',
     fullNameReq: 'पूरा नाम *',
     deptReq: 'विभाग *',
     usernameLbl: 'यूज़रनेम',
     phoneLbl: 'फ़ोन नंबर',
-    phonePh: '10 अंकों का मोबाइल (वैकल्पिक)',
     tempPwReq: 'अस्थायी पासवर्ड *',
     addOfficerBtn: 'अधिकारी जोड़ें',
-    officerCreated: 'अधिकारी खाता बनाया गया। अगले लॉगिन पर अस्थायी पासवर्ड बदलना होगा।',
-    officerUpdated: 'अधिकारी विवरण अपडेट हो गया।',
-    pwResetDone: 'अस्थायी पासवर्ड सेट किया गया। अगले लॉगिन पर अधिकारी को पासवर्ड बदलना होगा।',
-    nameCol: 'नाम',
-    active: 'सक्रिय',
-    disabled: 'निष्क्रिय',
     editBtn: 'संपादित करें',
     resetPwBtn: 'पासवर्ड रीसेट',
     disableBtn: 'निष्क्रिय करें',
     enableBtn: 'सक्रिय करें',
+    activeWord: 'सक्रिय',
+    disabledWord: 'निष्क्रिय',
     editOfficerTitle: 'अधिकारी विवरण संपादित करें',
+    resetPwTitle: 'अधिकारी पासवर्ड रीसेट करें',
+    newPwLbl: 'नया अस्थायी पासवर्ड (न्यूनतम 6 अक्षर)',
     cancel: 'रद्द करें',
     saveChanges: 'बदलाव सहेजें',
-    resetPwTitle: 'अधिकारी पासवर्ड रीसेट करें',
-    newPwLabel: 'नया पासवर्ड (न्यूनतम 6 अक्षर)',
-    newPwMinErr: 'नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।',
-    actorCol: 'कर्ता',
-    ticketCol: 'शिकायत',
-    detailsCol: 'विवरण',
-    alertsTitle: 'अलर्ट और संदेश',
-    noAlerts: 'अभी कोई नया अलर्ट नहीं है।',
-    reportsTitle: 'रिपोर्ट',
-    reportsDescOfficer: 'साप्ताहिक जिला एवं विभाग शिकायत सारांश PDF डाउनलोड करें।',
-    reportsDescSup: 'सभी विभागों की समेकित साप्ताहिक जिला PDF रिपोर्ट डाउनलोड करें।',
-    downloadWeeklyPdf: 'साप्ताहिक PDF रिपोर्ट डाउनलोड करें',
-    downloadingPdf: 'PDF बन रही है...',
-    performanceTitle: 'प्रदर्शन',
+    confirmBtn: 'पुष्टि करें',
     errNoteReq: 'सबमिट करने से पहले कृपया नोट या कारण दर्ज करें।',
-    errDeptReq: 'कृपया विभाग बदलते समय नया विभाग चुनें।',
+    errDeptReq: 'कृपया विभाग चुनें।',
     errLoad: 'शिकायतें लोड नहीं हो सकीं।',
-    errDetail: 'शिकायत का विवरण नहीं खुल सका।',
     errSave: 'कार्रवाई सहेजी नहीं जा सकी।',
     savedResolve: (gid) => `${gid} को ठीक घोषित किया गया (नागरिक पुष्टि लंबित)।`,
-    savedProgress: (gid) => `${gid} को प्रगति पर चिह्नित किया गया।`,
-    savedReassign: (gid) => `${gid} को दूसरे विभाग में स्थानांतरित किया गया।`,
+    savedProgress: (gid) => `${gid} प्रगति पर चिह्नित किया गया।`,
+    savedReassign: (gid, d) => `${gid} को ${d} में स्थानांतरित किया गया।`,
     savedNote: (gid) => `${gid} में अपडेट नोट जोड़ा गया।`,
     savedInfo: (gid) => `${gid} पर नागरिक को जानकारी अनुरोध भेजा गया।`,
     savedReopen: (gid) => `${gid} पुनः खोली गई।`,
-    savedGroup: (target, gid) => `${gid} के लिए समूह ${target} की पुष्टि हो गई।`,
+    savedGroup: (target, gid) => `${gid} के लिए समूह ${target} की पुष्टि हुई।`,
     savedRelease: (gid) => `${gid} को समीक्षा रोक से मुक्त किया गया।`,
     savedReject: (gid) => `${gid} को स्पैम के रूप में अस्वीकार किया गया।`,
     savedExecute: (gid) => `${gid} के लिए स्वचालित कार्रवाइयाँ पूरी हुईं।`,
+    officerCreated: 'अधिकारी खाता बनाया गया। अगले लॉगिन पर पासवर्ड बदलना होगा।',
+    officerUpdated: 'अधिकारी विवरण अपडेट हो गया।',
+    pwResetDone: 'अस्थायी पासवर्ड सेट किया गया। अगले लॉगिन पर पासवर्ड बदलना होगा।',
   },
 };
 
 export default function OfficerApp2({ currentUser, departments = [], onLogout }) {
-  const { lang, notify, confirmAction } = useUi();
+  const { lang, setLang, fontScale, setFontScale, highContrast, toggleHighContrast, notify, confirmAction } = useUi();
   const c = COPY[lang] || COPY.en;
+  const isAdmin = currentUser?.role === 'admin';
   const isSupervisor = currentUser?.role === 'supervisor';
+  const rolePrefix = isAdmin ? 'admin' : 'officer';
+  const seenKey = `samadhan_seen_reopens_${currentUser?.user_id || 'anon'}`;
 
-  const navItems = useMemo(
-    () =>
-      OFFICER_NAV.filter((item) => {
-        if (isSupervisor && item.id === 'groups') return false;
-        if (!isSupervisor && item.id === 'officers') return false;
-        return true;
-      }).map((item) =>
-        item.children && isSupervisor
-          ? { ...item, children: item.children.filter((ch) => ch.id !== 'backtest') }
-          : item
-      ),
-    [isSupervisor]
-  );
+  // Navigation: queue | groups | officers | map | reports | alerts
+  const [section, setSection] = useState('queue');
+  const [reportTab, setReportTab] = useState('weekly');
+  const [viewMode, setViewMode] = useState('table'); // table | cards
+  const [detailTab, setDetailTab] = useState('overview'); // overview | evidence | timeline
+  const [routeTicketId, setRouteTicketId] = useState(() => parseComplaintHash());
 
-  const [nav, setNav] = useState('home');
+  // Collapsible sidebar state
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return window.localStorage.getItem(SIDEBAR_KEY) === '1'; } catch { return false; }
+  });
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawerBtnRef = useRef(null);
+
+  // Dropdowns & UI state
+  const [showFilters, setShowFilters] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const notifRef = useRef(null);
+  const profileRef = useRef(null);
+
+  // Data state
   const [tickets, setTickets] = useState([]);
+  const [clusters, setClusters] = useState([]);
+  const [expandedGroupId, setExpandedGroupId] = useState(null);
+  const [groupMembersMap, setGroupMembersMap] = useState({});
+  const [groupMembersLoading, setGroupMembersLoading] = useState(false);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditActorFilter, setAuditActorFilter] = useState('ALL');
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [alerts, setAlerts] = useState([]);
   const [officersList, setOfficersList] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState('');
+  const [liveAlertMsg, setLiveAlertMsg] = useState('');
+  const [error, setError] = useState('');
+
+  // Supervisor Officer Management State
   const [offName, setOffName] = useState('');
   const [offDept, setOffDept] = useState(departments[0]?.department_id || 'D001');
   const [offUser, setOffUser] = useState('');
@@ -545,31 +753,19 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const [editForm, setEditForm] = useState({ name: '', department_id: '', phone: '', username: '' });
   const [resetPwOfficer, setResetPwOfficer] = useState(null);
   const [newPasswordInput, setNewPasswordInput] = useState('');
-  const [clusters, setClusters] = useState([]);
-  const [expandedCluster, setExpandedCluster] = useState(null);
-  const [clusterMembers, setClusterMembers] = useState([]);
-  const [clusterLoading, setClusterLoading] = useState(false);
 
-  const [auditLogs, setAuditLogs] = useState([]);
-  const [auditSearch, setAuditSearch] = useState('');
-  const [auditActor, setAuditActor] = useState('ALL');
-  const [alerts, setAlerts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
-  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  // Seen reopen tracker (per officer user_id)
+  const [seenMap, setSeenMap] = useState(() => {
+    try { return JSON.parse(window.localStorage.getItem(seenKey) || '{}') || {}; } catch { return {}; }
+  });
 
+  // Modals & Detail Deep State
   const [showProfile, setShowProfile] = useState(false);
   const [showReceiptFor, setShowReceiptFor] = useState(null);
   const [showLocationFor, setShowLocationFor] = useState(null);
-
-  // Complaints filter
-  const [search, setSearch] = useState('');
-  const [filterKind, setFilterKind] = useState('all'); // all | open | due_soon | overdue | review | resolved
-
-  // Detail state
-  const activeDetailRef = useRef(null);
-  const [selected, setSelected] = useState(null);
+  const [showReassign, setShowReassign] = useState(false);
+  const [reassignDept, setReassignDept] = useState('');
+  const [fetchedDetail, setFetchedDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
   const [timeline, setTimeline] = useState([]);
@@ -577,17 +773,108 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const [preMortem, setPreMortem] = useState(null);
   const [preMortemLoading, setPreMortemLoading] = useState(false);
 
-  // Take action form state
+  // Full Officer Action Form
   const [actionType, setActionType] = useState('resolve');
   const [infoReqType, setInfoReqType] = useState('LOCATION_TEXT');
   const [actionNote, setActionNote] = useState('');
-  const [reassignDept, setReassignDept] = useState('');
   const [afterFixPhoto, setAfterFixPhoto] = useState('');
   const [afterFixPhotoName, setAfterFixPhotoName] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const loadData = async () => {
-    setLoading(true);
+  // Filters
+  const [statusTab, setStatusTab] = useState('all'); // all | needs_action | reopened | due_soon | in_progress | resolved
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('priority');
+  const [timeFilter, setTimeFilter] = useState('all');
+  const [talukaFilter, setTalukaFilter] = useState('ALL');
+  const [catFilter, setCatFilter] = useState('ALL');
+  const [prioFilter, setPrioFilter] = useState('ALL');
+  const [gateFilter, setGateFilter] = useState('ALL');
+  const [atRiskOnly, setAtRiskOnly] = useState(false);
+
+  useEffect(() => {
+    const onDocClick = (e) => {
+      if (notifRef.current && !notifRef.current.contains(e.target)) setNotifOpen(false);
+      if (profileRef.current && !profileRef.current.contains(e.target)) setProfileMenuOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setNotifOpen(false);
+        setProfileMenuOpen(false);
+        if (drawerOpen) {
+          setDrawerOpen(false);
+          drawerBtnRef.current?.focus();
+        }
+      }
+      if (e.key === '[' && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA') {
+        toggleSidebar();
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [drawerOpen]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [statusTab, search, sortBy, timeFilter, talukaFilter, catFilter, prioFilter, gateFilter, atRiskOnly]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(''), 4000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
+  const saveSeen = (next) => {
+    setSeenMap(next);
+    try { window.localStorage.setItem(seenKey, JSON.stringify(next)); } catch {}
+  };
+
+  const openComplaint = (id) => {
+    if (!id) return;
+    const t = tickets.find((x) => x.grievance_id === id);
+    if (t && getTicketState(t) === 'reopened') {
+      saveSeen({ ...seenMap, [id]: t.dispute_count || 1 });
+    }
+    setDetailTab('overview');
+    setActionType('resolve');
+    setActionNote('');
+    setAfterFixPhoto('');
+    setAfterFixPhotoName('');
+    setDetailError('');
+    setPreMortem(null);
+    window.location.hash = `#/${rolePrefix}/complaints/${encodeURIComponent(id)}`;
+    setRouteTicketId(id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const backToQueue = () => {
+    window.location.hash = `#/${rolePrefix}/queue`;
+    setRouteTicketId(null);
+    setFetchedDetail(null);
+    setDetailError('');
+    setSection('queue');
+  };
+
+  useEffect(() => {
+    const onHash = () => setRouteTicketId(parseComplaintHash());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  const toggleSidebar = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try { window.localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0'); } catch {}
+      return next;
+    });
+  };
+
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const [list, cl, al, notif, offs] = await Promise.all([
@@ -598,7 +885,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
         isSupervisor ? fetchAdminOfficers().catch(() => []) : Promise.resolve([]),
       ]);
       const safe = Array.isArray(list) ? list : [];
-      const deptFiltered = currentUser?.role === 'officer' && currentUser?.department_id
+      const deptFiltered = !isAdmin && !isSupervisor && currentUser?.department_id
         ? safe.filter((t) => t.department_id === currentUser.department_id)
         : safe;
       setTickets(deptFiltered);
@@ -607,125 +894,90 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       setAlerts(Array.isArray(notif?.notifications) ? notif.notifications : []);
       setOfficersList(Array.isArray(offs) ? offs : []);
     } catch (err) {
-      setError(err?.message || c.errLoad);
+      if (!silent) setError(err?.message || c.errLoad);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  };
+  }, [isAdmin, isSupervisor, currentUser?.department_id, c.errLoad]);
+
+  useEffect(() => { loadData(); }, [loadData]);
 
   useEffect(() => {
-    loadData();
-  }, [currentUser?.department_id, isSupervisor]);
+    const onFocus = () => loadData(true);
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadData(true);
+    }, 30000);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [loadData]);
 
-  const counts = useMemo(() => {
-    const open = tickets.filter((t) => !isTicketResolved(t) && !isAwaitingConfirmation(t)).length;
-    const due_soon = tickets.filter((t) => {
-      if (isTicketResolved(t)) return false;
-      const m = getDeadlineMetrics(t);
-      return t.sla_alert_tier === 'ORANGE' || m.kind === 'due_today';
-    }).length;
-    const overdue = tickets.filter((t) => !isTicketResolved(t) && getDeadlineMetrics(t).kind === 'overdue').length;
-    const review = tickets.filter((t) => t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review').length;
-    const resolved = tickets.filter((t) => isTicketResolved(t)).length;
-    return { all: tickets.length, open, due_soon, overdue, review, resolved };
-  }, [tickets]);
+  const localTicketMatch = useMemo(() => {
+    if (!routeTicketId) return null;
+    return tickets.find((t) => t.grievance_id === routeTicketId) || null;
+  }, [routeTicketId, tickets]);
 
-  const filteredTickets = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return tickets.filter((t) => {
-      if (filterKind === 'open' && (isTicketResolved(t) || isAwaitingConfirmation(t))) return false;
-      if (filterKind === 'due_soon') {
-        if (isTicketResolved(t)) return false;
-        const m = getDeadlineMetrics(t);
-        if (!(t.sla_alert_tier === 'ORANGE' || m.kind === 'due_today')) return false;
-      }
-      if (filterKind === 'overdue' && (isTicketResolved(t) || getDeadlineMetrics(t).kind !== 'overdue')) return false;
-      if (filterKind === 'review' && !(t.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || t.status === 'Flagged - Spam Review')) return false;
-      if (filterKind === 'resolved' && !isTicketResolved(t)) return false;
-      if (q) {
-        const hay = [t.grievance_id, t.complaint_text, t.original_text, t.broad_location_taluka, t.category, t.department_id]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [tickets, search, filterKind]);
+  const activeTicket = useMemo(() => {
+    if (!routeTicketId) return null;
+    if (fetchedDetail && fetchedDetail.grievance_id === routeTicketId) return fetchedDetail;
+    return localTicketMatch;
+  }, [routeTicketId, fetchedDetail, localTicketMatch]);
 
-  const filteredAuditLogs = useMemo(() => {
-    const q = auditSearch.trim().toLowerCase();
-    return auditLogs.filter((l) => {
-      const actorStr = String(l.actor || '').toUpperCase();
-      if (auditActor === 'OFFICER' && !actorStr.includes('OFFICER') && !actorStr.includes('ADMIN')) return false;
-      if (auditActor === 'SYSTEM' && !actorStr.includes('AI') && !actorStr.includes('SYSTEM')) return false;
-      if (auditActor === 'CITIZEN' && !actorStr.includes('CITIZEN')) return false;
-      if (q) {
-        const hay = [l.grievance_id, l.actor, l.tool_action, l.reasoning].filter(Boolean).join(' ').toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [auditLogs, auditSearch, auditActor]);
-
-  const openDetail = async (ticketOrId) => {
-    const gid = typeof ticketOrId === 'string' ? ticketOrId : ticketOrId?.grievance_id;
+  const loadDetailForId = useCallback(async (gid) => {
     if (!gid) {
-      setDetailError(c.errDetail);
-      setSelected(null);
-      setNav('detail');
+      setFetchedDetail(null);
+      setTimeline([]);
+      setInfoRequests([]);
+      setPreMortem(null);
       return;
     }
-    const localTicket = typeof ticketOrId === 'object' && ticketOrId !== null
-      ? ticketOrId
-      : tickets.find((t) => t.grievance_id === gid) || null;
-    activeDetailRef.current = gid;
-    setSelected(localTicket);
-    setNotice('');
-    setError('');
-    setDetailError('');
-    setActionNote('');
-    setAfterFixPhoto('');
-    setAfterFixPhotoName('');
-    setPreMortem(null);
-    setNav('detail');
-
-    // Reset restricted info request type if protected
-    if (localTicket && (localTicket.sensitive || localTicket.identity_hiding)) {
-      setInfoReqType('LOCATION_TEXT');
-    }
-
     setDetailLoading(true);
+    setDetailError('');
     try {
+      const localFallback = tickets.find((t) => t.grievance_id === gid) || null;
       const detailPromise = isSupervisor
-        ? Promise.resolve(localTicket || Promise.reject(new Error(c.errDetail)))
+        ? (localFallback ? Promise.resolve(localFallback) : fetchGrievanceById(gid))
         : fetchGrievanceById(gid);
-
       const [fresh, tl, reqs, risk] = await Promise.all([
         detailPromise,
         fetchComplaintTimeline(gid, 'officer').catch(() => []),
         fetchInfoRequests(gid).catch(() => []),
         fetchSLARisk(gid).catch(() => null),
       ]);
-      if (activeDetailRef.current !== gid) return;
-      setSelected(fresh);
-      setTimeline(Array.isArray(tl) ? tl : []);
+      setFetchedDetail(fresh);
+      setTimeline(Array.isArray(tl?.events || tl) ? (tl.events || tl) : []);
       setInfoRequests(Array.isArray(reqs) ? reqs : []);
       if (risk) setPreMortem((prev) => prev || risk);
+      if (fresh && (fresh.sensitive || fresh.identity_hiding)) {
+        setInfoReqType('LOCATION_TEXT');
+      }
     } catch (err) {
-      if (activeDetailRef.current !== gid) return;
-      setDetailError(err?.message || c.errDetail);
-      if (!localTicket) setSelected(null);
+      setDetailError(err?.message || c.notFoundTitle);
+      setFetchedDetail(null);
     } finally {
-      if (activeDetailRef.current === gid) setDetailLoading(false);
+      setDetailLoading(false);
     }
-  };
+  }, [isSupervisor, tickets, c.notFoundTitle]);
+
+  useEffect(() => {
+    if (routeTicketId) {
+      loadDetailForId(routeTicketId);
+    } else {
+      setFetchedDetail(null);
+      setTimeline([]);
+      setInfoRequests([]);
+      setPreMortem(null);
+      setDetailError('');
+    }
+  }, [routeTicketId]);
 
   const handleCheckPreMortem = async () => {
-    if (!selected?.grievance_id) return;
+    if (!activeTicket?.grievance_id) return;
     setPreMortemLoading(true);
     try {
-      const res = await fetchSLAPreMortem(selected.grievance_id);
+      const res = await fetchSLAPreMortem(activeTicket.grievance_id);
       setPreMortem(res);
     } catch (err) {
       notify({ type: 'error', message: err?.message || c.errSave });
@@ -734,44 +986,127 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     }
   };
 
-  const handleToggleCluster = async (cluster) => {
-    const gid = cluster.incident_group_id;
-    if (expandedCluster === gid) {
-      setExpandedCluster(null);
-      setClusterMembers([]);
-      return;
+  const deptObj = departments.find((d) => d.department_id === currentUser?.department_id);
+  const deptName = (isAdmin || isSupervisor)
+    ? c.nandedDistrict
+    : (deptObj?.department_name || currentUser?.department_id || c.allDepts);
+
+  const reopenAlerts = useMemo(() => {
+    return tickets.filter((t) => {
+      if (getTicketState(t) !== 'reopened') return false;
+      const last = Number(seenMap[t.grievance_id] || 0);
+      const curr = Number(t.dispute_count || 1);
+      return curr > last;
+    });
+  }, [tickets, seenMap]);
+
+  useEffect(() => {
+    if (reopenAlerts.length > 0) {
+      setLiveAlertMsg(`${reopenAlerts.length} reopened complaint(s).`);
     }
-    setExpandedCluster(gid);
-    setClusterLoading(true);
-    try {
-      const res = await fetchClusterMembers(gid);
-      setClusterMembers(Array.isArray(res?.members) ? res.members : (Array.isArray(res) ? res : []));
-    } catch (err) {
-      setClusterMembers([]);
-      notify({ type: 'error', message: err?.message || c.errLoad });
-    } finally {
-      setClusterLoading(false);
-    }
+  }, [reopenAlerts.length]);
+
+  const counts = useMemo(() => {
+    const reopened = tickets.filter((t) => getTicketState(t) === 'reopened').length;
+    const resolved = tickets.filter((t) => getTicketState(t) === 'resolved').length;
+    const dueSoon = tickets.filter((t) => {
+      const s = getTicketState(t);
+      return s === 'due_soon' || s === 'overdue';
+    }).length;
+    const needsAction = tickets.filter((t) => {
+      const s = getTicketState(t);
+      return s === 'needs_review' || s === 'reopened' || s === 'overdue';
+    }).length;
+    const inProgress = tickets.filter((t) => getTicketState(t) === 'in_progress').length;
+    return { all: tickets.length, needs_action: needsAction, reopened, due_soon: dueSoon, in_progress: inProgress, resolved };
+  }, [tickets]);
+
+  const talukas = useMemo(() => ['ALL', ...Array.from(new Set(tickets.map((t) => t.broad_location_taluka).filter(Boolean))).sort()], [tickets]);
+  const categoriesList = useMemo(() => ['ALL', ...Array.from(new Set(tickets.map((t) => t.category).filter(Boolean))).sort()], [tickets]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return tickets.filter((t) => {
+      const s = getTicketState(t);
+      if (statusTab === 'reopened' && s !== 'reopened') return false;
+      if (statusTab === 'resolved' && s !== 'resolved') return false;
+      if (statusTab === 'needs_action' && !(s === 'needs_review' || s === 'reopened' || s === 'overdue')) return false;
+      if (statusTab === 'due_soon' && !(s === 'due_soon' || s === 'overdue')) return false;
+      if (statusTab === 'in_progress' && s !== 'in_progress') return false;
+      if (atRiskOnly && !(s === 'overdue' || s === 'reopened' || t.priority === 'HIGH' || t.priority === 'CRITICAL')) return false;
+      if (talukaFilter !== 'ALL' && t.broad_location_taluka !== talukaFilter) return false;
+      if (catFilter !== 'ALL' && t.category !== catFilter) return false;
+      if (prioFilter !== 'ALL' && String(t.priority || '').toUpperCase() !== prioFilter) return false;
+      if (gateFilter !== 'ALL' && String(t.policy_gate_status || t.policy_status || '').toUpperCase() !== gateFilter) return false;
+      if (q) {
+        const hay = [t.grievance_id, t.complaint_text, t.english_translation, t.broad_location_taluka, t.citizen_name, t.category, t.department_id]
+          .filter(Boolean).join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    }).sort((a, b) => {
+      if (sortBy === 'newest') return (b.id || 0) - (a.id || 0);
+      return compareTickets(a, b);
+    });
+  }, [tickets, statusTab, atRiskOnly, talukaFilter, catFilter, prioFilter, gateFilter, search, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const startIdx = (safePage - 1) * PAGE_SIZE;
+  const paginated = filtered.slice(startIdx, startIdx + PAGE_SIZE);
+  const activeIdx = activeTicket ? filtered.findIndex((t) => t.grievance_id === activeTicket.grievance_id) : -1;
+
+  const clearAllFilters = () => {
+    setStatusTab('all');
+    setSearch('');
+    setSortBy('priority');
+    setTimeFilter('all');
+    setTalukaFilter('ALL');
+    setCatFilter('ALL');
+    setPrioFilter('ALL');
+    setGateFilter('ALL');
+    setAtRiskOnly(false);
+    setPage(1);
   };
+
+  const activeFilterCount = [
+    statusTab !== 'all',
+    search.trim() !== '',
+    timeFilter !== 'all',
+    talukaFilter !== 'ALL',
+    catFilter !== 'ALL',
+    prioFilter !== 'ALL',
+    gateFilter !== 'ALL',
+    atRiskOnly,
+  ].filter(Boolean).length;
 
   const handleTakeAction = async (e) => {
     e.preventDefault();
-    if (!selected || submitting) return;
+    if (!activeTicket || submitting) return;
+    const gid = activeTicket.grievance_id;
+    const isProtected = Boolean(activeTicket.sensitive || activeTicket.identity_hiding);
     const noteOptional = ['progress', 'confirm_group', 'release_spam', 'reject_spam', 'execute_actions'].includes(actionType);
+    if (getTicketState(activeTicket) === 'reopened' && actionType === 'resolve' && !actionNote.trim()) {
+      setError(c.reopenedSub);
+      return;
+    }
     if (!noteOptional && !actionNote.trim()) {
       setError(c.errNoteReq);
       return;
     }
     setSubmitting(true);
     setError('');
+    setNotice('');
     try {
-      const gid = selected.grievance_id;
-      const isProtected = Boolean(selected.sensitive || selected.identity_hiding);
       if (actionType === 'resolve') {
         const finalText = afterFixPhotoName
           ? `${actionNote.trim()} [Verification photo attached: ${afterFixPhotoName}]`
           : actionNote.trim();
-        await updateGrievanceStatus(gid, { status: 'Resolved', actor: 'HUMAN_OFFICER', resolution_text: finalText });
+        await updateGrievanceStatus(gid, {
+          status: 'Resolved',
+          actor: 'HUMAN_OFFICER',
+          resolution_text: finalText,
+        });
         if (afterFixPhoto && !isProtected) {
           await addTimelineMilestone(gid, {
             new_status: 'Proposed Resolved',
@@ -785,7 +1120,11 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
         }
         setNotice(c.savedResolve(gid));
       } else if (actionType === 'progress') {
-        await updateGrievanceStatus(gid, { status: 'In Progress', actor: 'HUMAN_OFFICER', resolution_text: actionNote.trim() || undefined });
+        await updateGrievanceStatus(gid, {
+          status: 'In Progress',
+          actor: 'HUMAN_OFFICER',
+          resolution_text: actionNote.trim() || undefined,
+        });
         setNotice(c.savedProgress(gid));
       } else if (actionType === 'reassign') {
         if (!reassignDept) {
@@ -794,11 +1133,11 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
           return;
         }
         await assignGrievance(gid, { department_id: reassignDept, officer_notes: actionNote.trim() });
-        setNotice(c.savedReassign(gid));
+        setNotice(c.savedReassign(gid, reassignDept));
       } else if (actionType === 'note') {
         await addTimelineMilestone(gid, {
           stage_name: 'Officer update',
-          new_status: selected.status || 'In Progress',
+          new_status: activeTicket.status || 'In Progress',
           description: actionNote.trim(),
           remarks: actionNote.trim(),
           is_public: true,
@@ -814,7 +1153,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
         await updateGrievanceStatus(gid, { status: 'Reopened', actor: 'HUMAN_OFFICER', dispute_reason: actionNote.trim() });
         setNotice(c.savedReopen(gid));
       } else if (actionType === 'confirm_group') {
-        const target = selected.suggested_incident_id || `INC-${gid}`;
+        const target = activeTicket.suggested_incident_id || `INC-${gid}`;
         await confirmIncidentGroup(gid, { incident_group_id: target });
         setNotice(c.savedGroup(target, gid));
       } else if (actionType === 'release_spam') {
@@ -828,17 +1167,17 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
         });
         setNotice(c.savedReject(gid));
       } else if (actionType === 'execute_actions') {
-        await executeActions(gid, { language: selected.detected_language || lang || 'mr', force_webhook: true });
+        await executeActions(gid, { language: activeTicket.detected_language || lang || 'mr', force_webhook: true });
         setNotice(c.savedExecute(gid));
       }
       setActionNote('');
       setAfterFixPhoto('');
       setAfterFixPhotoName('');
       await loadData();
-      if (!(actionType === 'reassign' && currentUser?.role === 'officer' && currentUser?.department_id && reassignDept !== currentUser.department_id)) {
-        await openDetail(gid);
+      if (actionType === 'reassign' && currentUser?.role === 'officer' && currentUser?.department_id && reassignDept !== currentUser.department_id) {
+        backToQueue();
       } else {
-        setNav('complaints');
+        await loadDetailForId(gid);
       }
     } catch (err) {
       setError(err?.message || c.errSave);
@@ -847,918 +1186,1567 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     }
   };
 
-  const renderContent = () => {
-    if (nav === 'home') {
-      const rows = [
-        [c.totalComplaints, counts.all, 'all'],
-        [c.open, counts.open, 'open'],
-        [c.dueSoon, counts.due_soon, 'due_soon'],
-        [c.overdue, counts.overdue, 'overdue'],
-        [c.needsReview, counts.review, 'review'],
-        [c.resolved, counts.resolved, 'resolved'],
-      ];
-      return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">
-            {isSupervisor ? c.supervisorGlance : c.atAGlance}
-          </h1>
-          {error && <p role="alert" className="text-sm text-[var(--ux4g-text-error-default)] font-semibold">{error}</p>}
-          {loading ? (
-            <div className="h-40 bg-[var(--ux4g-color-primary-50)] rounded-[4px] animate-pulse" />
-          ) : (
-            <div className="max-w-xl border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] overflow-hidden">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-color-primary-800)]">
-                  <tr>
-                    <th className="py-3 px-4 font-bold">{c.categoryCol}</th>
-                    <th className="py-3 px-4 font-bold text-right">{c.countCol}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
-                  {rows.map(([label, val, kind]) => (
-                    <tr key={kind} className="hover:bg-[var(--ux4g-color-primary-50)]/50">
-                      <td className="py-3 px-4 font-medium">{label}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">
-                        <button
-                          type="button"
-                          onClick={() => { setFilterKind(kind); setNav('complaints'); }}
-                          className="text-[var(--ux4g-color-primary-600)] font-bold underline cursor-pointer"
-                        >
-                          {val}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    if (nav === 'complaints') {
-      return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-5">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.complaintsTitle}</h1>
-
-          <div className="p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-            <div className="sm:col-span-2">
-              <label htmlFor="off2-search" className="block text-sm font-bold text-[var(--ux4g-text-neutral-primary)] mb-1">{c.searchLabel}</label>
-              <input
-                id="off2-search"
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={c.searchPlaceholder}
-                className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="off2-filter" className="block text-sm font-bold text-[var(--ux4g-text-neutral-primary)] mb-1">{c.showLabel}</label>
-              <select
-                id="off2-filter"
-                value={filterKind}
-                onChange={(e) => setFilterKind(e.target.value)}
-                className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
-              >
-                <option value="all">{c.all} ({counts.all})</option>
-                <option value="open">{c.open} ({counts.open})</option>
-                <option value="due_soon">{c.dueSoon} ({counts.due_soon})</option>
-                <option value="overdue">{c.overdue} ({counts.overdue})</option>
-                <option value="review">{c.needsReview} ({counts.review})</option>
-                <option value="resolved">{c.resolved} ({counts.resolved})</option>
-              </select>
-            </div>
-          </div>
-
-          {filteredTickets.length === 0 ? (
-            <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{c.noMatch}</p>
-          ) : (
-            <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
-              <table className="w-full text-left border-collapse text-sm">
-                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-color-primary-800)]">
-                  <tr>
-                    <th className="py-3 px-4 font-bold">{c.numberCol}</th>
-                    <th className="py-3 px-4 font-bold">{c.summaryCol}</th>
-                    {isSupervisor && <th className="py-3 px-4 font-bold">{c.deptCol}</th>}
-                    <th className="py-3 px-4 font-bold">{c.categoryCol}</th>
-                    <th className="py-3 px-4 font-bold">{c.locCol}</th>
-                    <th className="py-3 px-4 font-bold">{c.deadlineCol}</th>
-                    <th className="py-3 px-4 font-bold">{c.statusCol}</th>
-                    <th className="py-3 px-4 font-bold text-right">{c.actionCol}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
-                  {filteredTickets.map((t) => (
-                    <tr key={t.grievance_id} className="hover:bg-[var(--ux4g-color-primary-50)]/40">
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => openDetail(t)}
-                          className="font-mono font-bold text-[var(--ux4g-color-primary-600)] underline cursor-pointer"
-                        >
-                          {t.grievance_id}
-                        </button>
-                        {(t.stars || 1) > 1 && (
-                          <span className="ml-1.5 text-xs font-bold text-amber-800">★×{t.stars}</span>
-                        )}
-                        {(t.open_info_requests_count || 0) > 0 && (
-                          <span className="block text-[11px] font-bold text-amber-800 mt-0.5">{c.awaitingCitizen}</span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 max-w-xs truncate">{t.ai_summary || t.complaint_text}</td>
-                      {isSupervisor && <td className="py-3 px-4 font-mono text-xs">{t.department_id || '—'}</td>}
-                      <td className="py-3 px-4">{t.category || '—'}</td>
-                      <td className="py-3 px-4">{t.sensitive || t.identity_hiding ? c.hidden : (t.broad_location_taluka || '—')}</td>
-                      <td className={`py-3 px-4 whitespace-nowrap ${getDeadlineColorClass(t)}`}>{getDeadlinePhrase(t, lang)}</td>
-                      <td className={`py-3 px-4 whitespace-nowrap ${getStatusColorClass(t.status)}`}>{getPlainStatusLabel(t.status, lang)}</td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => openDetail(t)}
-                          className="min-h-[36px] px-3 py-1 bg-[var(--ux4g-color-primary-600)] text-white text-xs font-semibold rounded-[4px] cursor-pointer"
-                        >
-                          {c.viewDetail}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    if (nav === 'detail') {
-      if (detailLoading && !selected) {
-        return (
-          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8">
-            <p className="text-sm font-semibold text-slate-700">{c.loadingDetail}</p>
-          </div>
-        );
+  const handleModalReassign = async () => {
+    if (!activeTicket || !reassignDept || submitting) return;
+    setSubmitting(true);
+    try {
+      await assignGrievance(activeTicket.grievance_id, { department_id: reassignDept, actor: 'HUMAN_OFFICER' });
+      setNotice(c.savedReassign(activeTicket.grievance_id, reassignDept));
+      setShowReassign(false);
+      await loadData();
+      if (currentUser?.role === 'officer' && currentUser?.department_id && reassignDept !== currentUser.department_id) {
+        backToQueue();
+      } else {
+        await loadDetailForId(activeTicket.grievance_id);
       }
-      if (!selected) {
-        return (
-          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
+    } catch (err) {
+      setError(err?.message || c.errSave);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const renderStatusBadge = (ticket) => {
+    const s = getTicketState(ticket);
+    const label = getPlainStatusLabel(ticket.status, lang);
+    const base = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap leading-none';
+    if (s === 'resolved') return <span className={`${base} bg-[#E6F4EF] text-[#13805C]`}>{label}</span>;
+    if (s === 'reopened') return <span className={`${base} bg-[#FDECEC] text-[#D32F2F]`}>{c.reopened}{ticket.dispute_count ? ` (${ticket.dispute_count})` : ''}</span>;
+    if (s === 'overdue') return <span className={`${base} bg-[#FDECEC] text-[#D32F2F]`}>{label}</span>;
+    if (s === 'needs_review') return <span className={`${base} bg-[#FDECEC] text-[#D32F2F]`}>{c.needsAction}</span>;
+    if (s === 'due_soon' || s === 'awaiting_citizen_confirmation') return <span className={`${base} bg-[#FFF5D6] text-[#9A6B00]`}>{label}</span>;
+    return <span className={`${base} bg-[#E6F4EF] text-[#13805C]`}>{label}</span>;
+  };
+
+  const renderPriorityBadge = (prio) => {
+    const p = String(prio || 'MEDIUM').toUpperCase();
+    if (p === 'CRITICAL' || p === 'HIGH') {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#FDECEC] text-[#D32F2F] whitespace-nowrap leading-none">
+          <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
+          <span>{p === 'CRITICAL' ? c.critical : c.high}</span>
+        </span>
+      );
+    }
+    if (p === 'MEDIUM') {
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#FFF5D6] text-[#9A6B00] whitespace-nowrap leading-none">
+          <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
+          <span>{c.medium}</span>
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#EEF2F2] text-[#475569] whitespace-nowrap leading-none">
+        <span>{c.low}</span>
+      </span>
+    );
+  };
+
+  const getRowAccentClass = (ticket) => {
+    const s = getTicketState(ticket);
+    const p = String(ticket.priority || '').toUpperCase();
+    if (s === 'overdue' || s === 'reopened' || s === 'needs_review' || p === 'CRITICAL' || p === 'HIGH') return 'border-l-4 border-l-[#D32F2F]';
+    if (s === 'due_soon' || p === 'MEDIUM') return 'border-l-4 border-l-[#F4C542]';
+    return 'border-l-4 border-l-[#13805C]';
+  };
+
+  const getCaseIdBadgeClass = (ticket) => {
+    const s = getTicketState(ticket);
+    const p = String(ticket.priority || '').toUpperCase();
+    if (s === 'overdue' || s === 'reopened' || s === 'needs_review' || p === 'CRITICAL' || p === 'HIGH') return 'bg-[#FDECEC] text-[#B71C1C] border-[#F5C2C2]';
+    if (s === 'due_soon' || p === 'MEDIUM') return 'bg-[#FFF5D6] text-[#8A5A00] border-[#F4DC94]';
+    return 'bg-[#E6F4EF] text-[#13805C] border-[#B7DEC9]';
+  };
+
+  const navItems = useMemo(() => {
+    const base = [
+      { id: 'queue', label: c.navQueue, icon: Inbox, count: tickets.length },
+      ...(!isSupervisor ? [{ id: 'groups', label: c.navGroups, icon: Copy, count: clusters.length }] : []),
+      ...(isSupervisor ? [{ id: 'officers', label: c.navOfficers, icon: Users, count: officersList.length }] : []),
+      { id: 'map', label: c.navMap, icon: MapPin },
+      { id: 'reports', label: c.navReports, icon: FileBarChart2 },
+    ];
+    return base;
+  }, [c, tickets.length, clusters.length, officersList.length, isSupervisor]);
+
+  const statCards = [
+    { id: 'all', label: c.all, count: counts.all },
+    { id: 'needs_action', label: c.needsAction, count: counts.needs_action },
+    { id: 'reopened', label: c.reopened, count: counts.reopened },
+    { id: 'due_soon', label: c.dueSoon, count: counts.due_soon },
+    { id: 'in_progress', label: c.inProgress, count: counts.in_progress },
+    { id: 'resolved', label: c.resolved, count: counts.resolved },
+  ];
+
+  const totalNotifCount = reopenAlerts.length + alerts.length;
+
+  const renderSidebarContent = (isMobile = false) => {
+    const showLabels = !collapsed || isMobile;
+    return (
+      <div className="flex flex-col h-full bg-[#073B3E] text-white">
+        <div className={`px-4 pt-5 pb-4 border-b border-white/15 flex flex-col ${showLabels ? 'items-center text-center' : 'items-center'}`}>
+          {isMobile && (
             <button
               type="button"
-              onClick={() => setNav('complaints')}
-              className="text-sm font-semibold text-[var(--ux4g-color-primary-600)] hover:underline cursor-pointer"
+              onClick={() => { setDrawerOpen(false); drawerBtnRef.current?.focus(); }}
+              aria-label="Close menu"
+              className="self-end mb-2 h-8 w-8 flex items-center justify-center rounded text-white/80 hover:text-white hover:bg-white/10 cursor-pointer"
             >
-              {c.backToComplaints}
+              <X className="w-5 h-5" />
             </button>
-            <div role="alert" className="p-4 bg-rose-50 border border-rose-300 text-rose-900 rounded-[4px] space-y-3">
-              <p className="text-sm font-bold">{detailError || c.errDetail}</p>
-              {activeDetailRef.current && (
-                <button
-                  type="button"
-                  onClick={() => openDetail(activeDetailRef.current)}
-                  className="px-4 py-2 bg-white border border-rose-400 rounded-[4px] text-xs font-bold cursor-pointer"
-                >
-                  {c.retry}
-                </button>
-              )}
-            </div>
-          </div>
-        );
-      }
-
-      const isProtected = Boolean(selected.sensitive || selected.identity_hiding);
-      const needsHumanReview = selected.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || selected.status === 'Flagged - Spam Review';
-      const origText = (selected.original_text || selected.original_complaint_text || '').trim();
-      const engText = (selected.complaint_text || '').trim();
-      const showTranslated = Boolean(origText && engText && origText !== engText);
-      const deptName = departments.find((d) => d.department_id === selected.department_id)?.department_name;
-
-      return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <button
-                type="button"
-                onClick={() => setNav('complaints')}
-                className="text-sm font-semibold text-[var(--ux4g-color-primary-600)] hover:underline cursor-pointer mb-1 block"
-              >
-                {c.backToComplaints}
-              </button>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)] font-mono">{selected.grievance_id}</h1>
-                {(selected.stars || 1) > 1 && (
-                  <span className="px-2 py-0.5 bg-amber-100 text-amber-900 rounded text-xs font-bold">★ × {selected.stars}</span>
-                )}
-                {infoRequests.filter((r) => r.status === 'OPEN').length > 0 && (
-                  <span className="px-2 py-0.5 bg-amber-100 text-amber-950 rounded text-xs font-bold">{c.awaitingCitizen}</span>
-                )}
-              </div>
-            </div>
-            <span className={`text-sm font-bold ${getStatusColorClass(selected.status)}`}>{getPlainStatusLabel(selected.status, lang)}</span>
-          </div>
-
-          {notice && (
-            <div role="status" className="p-3 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-text-success-default)] text-sm font-semibold rounded-[4px]">
-              {notice}
-            </div>
           )}
-          {(error || detailError) && (
-            <div role="alert" className="p-3 bg-rose-50 border border-rose-300 text-rose-900 text-sm font-semibold rounded-[4px] flex items-center justify-between gap-3">
-              <span>{error || detailError}</span>
-              {detailError && (
-                <button type="button" onClick={() => openDetail(selected.grievance_id)} className="px-3 py-1 bg-white border border-rose-400 rounded text-xs font-bold cursor-pointer">
-                  {c.retry}
-                </button>
-              )}
-            </div>
-          )}
-          {isProtected && (
-            <div className="p-3.5 bg-[var(--ux4g-bg-warning-soft)] border border-[var(--ux4g-text-warning-default)] text-sm font-bold rounded-[4px]">
-              {c.protectedBanner}
-            </div>
-          )}
-          {needsHumanReview && !isProtected && (
-            <div className="p-3.5 bg-amber-50 border border-amber-400 text-amber-950 text-sm font-semibold rounded-[4px]">
-              {c.reviewBanner}
-            </div>
-          )}
-
-          {/* Label-value details table */}
-          <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
-            <table className="w-full text-sm text-left">
-              <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
-                <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] w-56 font-bold">{c.citizenLbl}</th><td className="py-2.5 px-4">{isProtected ? c.hidden : (selected.citizen_name || '—')}</td></tr>
-                <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">{c.contactLbl}</th><td className="py-2.5 px-4 font-mono">{isProtected ? c.hidden : (selected.citizen_contact || '—')}</td></tr>
-                <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">{c.categoryCol}</th><td className="py-2.5 px-4">{selected.category || '—'}</td></tr>
-                <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">{c.deptCol}</th><td className="py-2.5 px-4">{deptName ? `${deptName} (${selected.department_id})` : (selected.department_id || '—')}</td></tr>
-                <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">{c.priorityLbl}</th><td className="py-2.5 px-4">{selected.priority || 'MEDIUM'} · ★ × {selected.stars || 1}</td></tr>
-                <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">{c.aiConfLbl}</th><td className="py-2.5 px-4">{selected.ai_confidence != null ? `${Math.round(Number(selected.ai_confidence) * 100)}%` : '—'}</td></tr>
-                {(selected.policy_gate_reason || selected.policy_gate_status) && (
-                  <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">{c.policyReasonLbl}</th><td className="py-2.5 px-4">{selected.policy_gate_reason || selected.policy_gate_status}</td></tr>
-                )}
-                {(selected.incident_group_id || selected.suggested_incident_id) && (
-                  <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">{c.groupLbl}</th><td className="py-2.5 px-4 font-mono">{selected.incident_group_id || selected.suggested_incident_id}</td></tr>
-                )}
-                <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">{c.locationLbl}</th><td className="py-2.5 px-4">{isProtected ? c.hidden : [selected.broad_location_locality, selected.broad_location_taluka, selected.district].filter(Boolean).join(', ') || '—'}</td></tr>
-                <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">{c.deadlineCol}</th><td className={`py-2.5 px-4 ${getDeadlineColorClass(selected)}`}>{getDeadlinePhrase(selected, lang)}</td></tr>
-                <tr><th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">{c.originalLbl}</th><td className="py-2.5 px-4 whitespace-pre-wrap">{origText || engText}</td></tr>
-                {showTranslated && (
-                  <tr>
-                    <th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">
-                      {c.translationLbl} <span className="block text-xs font-normal text-slate-600">{c.aiTranslatedBadge}</span>
-                    </th>
-                    <td className="py-2.5 px-4 whitespace-pre-wrap">{engText}</td>
-                  </tr>
-                )}
-                {!isProtected && selected.photo_url && (
-                  <tr>
-                    <th className="py-2.5 px-4 bg-[var(--ux4g-color-primary-50)] font-bold">{c.photoLbl}</th>
-                    <td className="py-2.5 px-4">
-                      {String(selected.photo_url).includes('.pdf') || String(selected.photo_url).startsWith('data:application/pdf') ? (
-                        <a href={selected.photo_url} target="_blank" rel="noreferrer" className="text-[var(--ux4g-color-primary-600)] font-bold underline">
-                          {c.openPdf}
-                        </a>
-                      ) : (
-                        <img src={selected.photo_url} alt={c.photoLbl} className="max-h-56 rounded border border-slate-200 object-contain" />
-                      )}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* SLA Risk & Pre-Mortem Check */}
-          <div className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-[var(--ux4g-color-primary-800)]">{c.slaRiskLbl}</h2>
-              <button
-                type="button"
-                disabled={preMortemLoading}
-                onClick={handleCheckPreMortem}
-                className="min-h-[38px] px-3 py-1.5 border border-[var(--ux4g-color-primary-600)] text-[var(--ux4g-color-primary-600)] rounded-[4px] text-xs font-semibold cursor-pointer"
-              >
-                {preMortemLoading ? c.checkingPreMortem : c.checkPreMortem}
-              </button>
-            </div>
-            {preMortem && (
-              <div className="text-xs text-slate-800 space-y-1">
-                <p>
-                  <strong>{preMortem.risk_level || preMortem.tier || selected.sla_alert_tier || 'NORMAL'}</strong>
-                  {preMortem.risk_score !== undefined ? ` · ${Math.round(Number(preMortem.risk_score) * 100)}%` : ''}
-                  {preMortem.summary ? ` — ${preMortem.summary}` : ''}
-                </p>
-                {Array.isArray(preMortem.top_factors) && preMortem.top_factors.length > 0 && (
-                  <ul className="list-disc pl-5 text-slate-700">
-                    {preMortem.top_factors.map((f, idx) => <li key={idx}>{f}</li>)}
-                  </ul>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Information Requests History */}
-          <div className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white space-y-2">
-            <h2 className="text-base font-bold text-[var(--ux4g-color-primary-800)]">{c.infoRequestsTitle}</h2>
-            {infoRequests.length === 0 ? (
-              <p className="text-xs text-[var(--ux4g-text-neutral-secondary)]">{c.noInfoRequests}</p>
-            ) : (
-              <div className="space-y-2">
-                {infoRequests.map((r) => (
-                  <div key={r.id} className="p-2.5 bg-slate-50 border border-slate-200 rounded-[4px] text-xs space-y-1">
-                    <div className="flex flex-wrap justify-between gap-2">
-                      <span className="font-mono font-bold">{r.type} · {r.status}</span>
-                      <span className="text-slate-500">{r.created_at}</span>
-                    </div>
-                    <p className="text-slate-800">{r.note}</p>
-                    {r.response_text && <p className="font-semibold text-emerald-900">↳ {r.response_text}</p>}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* ONE Take action form */}
-          <form onSubmit={handleTakeAction} className="p-5 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] space-y-4">
-            <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)]">{c.takeActionTitle}</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <button type="button" onClick={backToQueue} className="flex flex-col items-center gap-2 cursor-pointer">
+            <img src="/brand/emblem-mh.jpg" alt="SAMADHANAI" width={64} height={64} className="w-16 h-16 rounded-sm object-cover flex-shrink-0" />
+            {showLabels && (
               <div>
-                <label htmlFor="off2-action" className="block text-sm font-bold mb-1">{c.actionLabel}</label>
-                <select
-                  id="off2-action"
-                  value={actionType}
-                  onChange={(e) => setActionType(e.target.value)}
-                  className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
-                >
-                  <option value="resolve">{c.actResolve}</option>
-                  <option value="progress">{c.actProgress}</option>
-                  <option value="note">{c.actNote}</option>
-                  <option value="info">{c.actInfo}</option>
-                  {!isSupervisor && <option value="reassign">{c.actReassign}</option>}
-                  {!isSupervisor && <option value="confirm_group">{c.actConfirmGroup}</option>}
-                  {!isSupervisor && <option value="release_spam">{c.actReleaseSpam}</option>}
-                  {!isSupervisor && <option value="reject_spam">{c.actRejectSpam}</option>}
-                  <option value="execute_actions">{c.actExecute}</option>
-                  <option value="reopen">{c.actReopen}</option>
-                </select>
-              </div>
-              {actionType === 'reassign' && !isSupervisor && (
-                <div>
-                  <label htmlFor="off2-dept" className="block text-sm font-bold mb-1">{c.newDeptLabel}</label>
-                  <select
-                    id="off2-dept"
-                    value={reassignDept}
-                    onChange={(e) => setReassignDept(e.target.value)}
-                    className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
-                  >
-                    <option value="">{c.selectDept}</option>
-                    {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
-                  </select>
+                <div className="text-lg font-bold tracking-[0.06em] uppercase text-white leading-tight" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+                  SamadhanAI
                 </div>
-              )}
-              {actionType === 'info' && (
-                <div>
-                  <label htmlFor="off2-infotype" className="block text-sm font-bold mb-1">{c.infoTypeLabel}</label>
-                  <select
-                    id="off2-infotype"
-                    value={infoReqType}
-                    onChange={(e) => setInfoReqType(e.target.value)}
-                    className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
-                  >
-                    <option value="LOCATION_TEXT">{c.infoTypes.LOCATION_TEXT}</option>
-                    <option value="DETAILS">{c.infoTypes.DETAILS}</option>
-                    {!isProtected && <option value="GPS">{c.infoTypes.GPS}</option>}
-                    {!isProtected && <option value="PHOTO">{c.infoTypes.PHOTO}</option>}
-                  </select>
-                  {isProtected && <p className="text-xs text-amber-900 mt-1">{c.infoProtectedHint}</p>}
-                </div>
-              )}
-            </div>
-            <div>
-              <label htmlFor="off2-note" className="block text-sm font-bold mb-1">{c.noteLabel}</label>
-              <textarea
-                id="off2-note"
-                rows={3}
-                value={actionNote}
-                onChange={(e) => setActionNote(e.target.value)}
-                className="w-full p-3 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
-              />
-              <p className="text-xs text-slate-600 mt-1">{c.noteOptionalHint}</p>
-            </div>
-            {actionType === 'resolve' && !isProtected && (
-              <div className="space-y-1">
-                <label className="block text-xs font-bold">{c.afterFixPhotoLabel}</label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = '';
-                      if (!file) return;
-                      try {
-                        const dataUrl = await readAfterFixPhoto(file);
-                        setAfterFixPhoto(dataUrl);
-                        setAfterFixPhotoName(file.name);
-                      } catch (err) {
-                        setError(err?.message || c.errSave);
-                      }
-                    }}
-                    className="text-xs"
-                  />
-                  {afterFixPhotoName && (
-                    <span className="text-xs font-semibold text-emerald-800">
-                      {c.afterFixAttached} {afterFixPhotoName}{' '}
-                      <button type="button" onClick={() => { setAfterFixPhoto(''); setAfterFixPhotoName(''); }} className="underline text-rose-700 ml-1 cursor-pointer">
-                        {c.removePhoto}
-                      </button>
-                    </span>
-                  )}
-                </div>
+                <div className="text-[11px] text-white/75 leading-tight mt-0.5">{c.gmsSub}</div>
               </div>
             )}
-            <button
-              type="submit"
-              disabled={submitting}
-              className="min-h-[44px] px-6 py-2 bg-[var(--ux4g-color-primary-600)] hover:bg-[var(--ux4g-color-primary-800)] disabled:opacity-60 text-white font-semibold text-sm rounded-[4px] cursor-pointer"
-            >
-              {submitting ? c.saving : c.submitAction}
-            </button>
-          </form>
-
-          {/* Evidence, Receipt & Map Controls */}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setShowReceiptFor(selected.grievance_id)}
-              className="min-h-[44px] px-4 py-2 border border-[var(--ux4g-color-primary-600)] text-[var(--ux4g-color-primary-600)] rounded-[4px] text-sm font-semibold cursor-pointer"
-            >
-              {c.receiptBtn}
-            </button>
-            {!isProtected && (
-              <button
-                type="button"
-                onClick={() => setShowLocationFor(selected)}
-                className="min-h-[44px] px-4 py-2 border border-[var(--ux4g-color-primary-600)] text-[var(--ux4g-color-primary-600)] rounded-[4px] text-sm font-semibold cursor-pointer"
-              >
-                {c.mapBtn}
-              </button>
-            )}
-          </div>
-
-          <EvidenceCard grievanceId={selected.grievance_id} />
-
-          {/* Timeline table */}
-          <div>
-            <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)] mb-2">{c.timelineTitle}</h2>
-            {timeline.length === 0 ? (
-              <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{c.noTimeline}</p>
-            ) : (
-              <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
-                <table className="w-full text-sm text-left">
-                  <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
-                    <tr>
-                      <th className="py-2.5 px-4 font-bold">{c.dateCol}</th>
-                      <th className="py-2.5 px-4 font-bold">{c.eventCol}</th>
-                      <th className="py-2.5 px-4 font-bold">{c.byCol}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
-                    {timeline.map((ev, i) => (
-                      <tr key={ev.id || i}>
-                        <td className="py-2.5 px-4 font-mono text-xs whitespace-nowrap">{ev.timestamp}</td>
-                        <td className="py-2.5 px-4">{ev.stage_name}{ev.description ? ` — ${ev.description}` : ''}</td>
-                        <td className="py-2.5 px-4">{ev.updated_by || 'System'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-      );
-    }
-
-    if (nav === 'groups') {
-      return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.dupTitle}</h1>
-            <button
-              type="button"
-              onClick={loadData}
-              className="min-h-[40px] px-4 py-1.5 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-semibold cursor-pointer"
-            >
-              {c.refresh}
-            </button>
-          </div>
-          {clusters.length === 0 ? (
-            <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{c.noDups}</p>
-          ) : (
-            <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
-                  <tr>
-                    <th className="py-3 px-4 font-bold">{c.groupIdCol}</th>
-                    <th className="py-3 px-4 font-bold">{c.categoryCol}</th>
-                    <th className="py-3 px-4 font-bold">{c.locCol}</th>
-                    <th className="py-3 px-4 font-bold text-right">{c.reportsCol}</th>
-                    <th className="py-3 px-4 font-bold text-right">{c.actionCol}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
-                  {clusters.map((cl) => {
-                    const isExp = expandedCluster === cl.incident_group_id;
-                    return (
-                      <React.Fragment key={cl.incident_group_id}>
-                        <tr>
-                          <td className="py-3 px-4 font-mono font-bold text-[var(--ux4g-color-primary-600)]">{cl.incident_group_id}</td>
-                          <td className="py-3 px-4">{cl.category}</td>
-                          <td className="py-3 px-4">{cl.locality || cl.taluka}</td>
-                          <td className="py-3 px-4 text-right tabular-nums font-bold">{cl.complaint_count || cl.count}</td>
-                          <td className="py-3 px-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleToggleCluster(cl)}
-                              className="text-xs font-bold text-[var(--ux4g-color-primary-600)] underline cursor-pointer"
-                            >
-                              {isExp ? c.hideMembers : c.inspectMembers}
-                            </button>
-                          </td>
-                        </tr>
-                        {isExp && (
-                          <tr>
-                            <td colSpan={5} className="bg-slate-50 p-4">
-                              {clusterLoading ? (
-                                <p className="text-xs text-slate-600">{c.loadingMembers}</p>
-                              ) : (
-                                <div className="space-y-2">
-                                  {clusterMembers.map((m) => (
-                                    <div key={m.grievance_id} className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-white border border-slate-200 rounded text-xs">
-                                      <div className="min-w-0 flex-1">
-                                        <span className="font-mono font-bold text-[var(--ux4g-color-primary-700)]">{m.grievance_id}</span>
-                                        <span className="ml-2 text-slate-700">{m.ai_summary || m.complaint_text}</span>
-                                      </div>
-                                      <div className="flex items-center gap-2">
-                                        {!m.incident_group_id && (
-                                          <button
-                                            type="button"
-                                            onClick={async () => {
-                                              await confirmIncidentGroup(m.grievance_id, { incident_group_id: cl.incident_group_id });
-                                              setNotice(c.savedGroup(cl.incident_group_id, m.grievance_id));
-                                              handleToggleCluster(cl);
-                                              loadData();
-                                            }}
-                                            className="px-2.5 py-1 bg-emerald-700 text-white rounded text-xs font-bold cursor-pointer"
-                                          >
-                                            {c.confirmGroupBtn}
-                                          </button>
-                                        )}
-                                        <button
-                                          type="button"
-                                          onClick={() => openDetail(m)}
-                                          className="px-2.5 py-1 border border-slate-300 rounded text-xs font-bold cursor-pointer"
-                                        >
-                                          {c.viewDetail}
-                                        </button>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    if (nav === 'map') {
-      return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.mapTitle}</h1>
-          <HotspotMap onViewDetails={openDetail} />
-        </div>
-      );
-    }
-
-    if (nav === 'actions') {
-      return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.actionCenterTitle}</h1>
-          <ActionCenter />
-        </div>
-      );
-    }
-
-    if (nav === 'backtest' && !isSupervisor) {
-      return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.backtestTitle}</h1>
-          <SLABacktestProof />
-        </div>
-      );
-    }
-
-    if (nav === 'audit') {
-      return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.auditTitle}</h1>
-          <div className="flex flex-wrap items-center gap-3">
-            <input
-              type="text"
-              value={auditSearch}
-              onChange={(e) => setAuditSearch(e.target.value)}
-              placeholder={c.auditSearchPh}
-              className="flex-1 min-w-[220px] min-h-[42px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
-            />
-            <select
-              value={auditActor}
-              onChange={(e) => setAuditActor(e.target.value)}
-              className="min-h-[42px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
-            >
-              <option value="ALL">{c.allActors}</option>
-              <option value="OFFICER">{c.officersActor}</option>
-              <option value="SYSTEM">{c.systemActor}</option>
-              <option value="CITIZEN">{c.citizenActor}</option>
-            </select>
-            <button
-              type="button"
-              onClick={() => downloadAuditLogExport('csv', {
-                grievance_id: auditSearch.trim() || undefined,
-                actor: auditActor !== 'ALL' ? auditActor : undefined,
-              }).catch((e) => notify({ type: 'error', message: e.message }))}
-              className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer bg-white hover:bg-slate-50"
-            >
-              {c.exportCsv}
-            </button>
-            <button
-              type="button"
-              onClick={() => downloadAuditLogExport('pdf', {
-                grievance_id: auditSearch.trim() || undefined,
-                actor: auditActor !== 'ALL' ? auditActor : undefined,
-              }).catch((e) => notify({ type: 'error', message: e.message }))}
-              className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer bg-white hover:bg-slate-50"
-            >
-              {c.exportPdf}
-            </button>
-            <button
-              type="button"
-              onClick={loadData}
-              className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer"
-            >
-              {c.refresh}
-            </button>
-          </div>
-          <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
-            <table className="w-full text-sm text-left">
-              <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
-                <tr>
-                  <th className="py-2.5 px-4 font-bold">{c.dateCol}</th>
-                  <th className="py-2.5 px-4 font-bold">{c.actorCol}</th>
-                  <th className="py-2.5 px-4 font-bold">{c.actionCol}</th>
-                  <th className="py-2.5 px-4 font-bold">{c.ticketCol}</th>
-                  <th className="py-2.5 px-4 font-bold">{c.detailsCol}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
-                {filteredAuditLogs.slice(0, 100).map((l) => (
-                  <tr key={l.log_id}>
-                    <td className="py-2.5 px-4 font-mono text-xs whitespace-nowrap">{l.timestamp}</td>
-                    <td className="py-2.5 px-4">{l.actor}</td>
-                    <td className="py-2.5 px-4 font-semibold">{l.tool_action}</td>
-                    <td className="py-2.5 px-4 font-mono">{l.grievance_id || '—'}</td>
-                    <td className="py-2.5 px-4 max-w-md truncate">{l.reasoning || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      );
-    }
-
-    if (nav === 'officers' && isSupervisor) {
-      return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.officersTitle}</h1>
-          {notice && <p role="status" className="p-3 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-text-success-default)] text-sm font-semibold rounded-[4px]">{notice}</p>}
-          {error && <p role="alert" className="p-3 bg-rose-50 border border-rose-300 text-sm font-semibold text-rose-900 rounded-[4px]">{error}</p>}
-
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setError('');
-              setNotice('');
-              try {
-                await createOfficerAccount({
-                  name: offName.trim(),
-                  department_id: offDept,
-                  username: offUser.trim() || undefined,
-                  phone: offPhone.trim() || undefined,
-                  temporary_password: offPw,
-                  force_password_change: true,
-                });
-                setOffName(''); setOffUser(''); setOffPhone(''); setOffPw('');
-                setNotice(c.officerCreated);
-                await loadData();
-              } catch (err) {
-                setError(err?.message || c.errSave);
-              }
-            }}
-            className="p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
-          >
-            <div>
-              <label className="block text-xs font-bold mb-1">{c.fullNameReq}</label>
-              <input required value={offName} onChange={(e) => setOffName(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-bold mb-1">{c.deptReq}</label>
-              <select value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm">
-                {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-bold mb-1">{c.usernameLbl}</label>
-              <input value={offUser} onChange={(e) => setOffUser(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-bold mb-1">{c.phoneLbl}</label>
-              <input value={offPhone} onChange={(e) => setOffPhone(e.target.value)} placeholder={c.phonePh} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
-            </div>
-            <div>
-              <label className="block text-xs font-bold mb-1">{c.tempPwReq}</label>
-              <input type="password" required minLength={6} value={offPw} onChange={(e) => setOffPw(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
-            </div>
-            <div className="sm:col-span-2 lg:col-span-5 flex justify-end">
-              <button type="submit" className="min-h-[44px] px-5 py-2 bg-[var(--ux4g-color-primary-600)] text-white text-sm font-semibold rounded-[4px] cursor-pointer">
-                {c.addOfficerBtn}
-              </button>
-            </div>
-          </form>
-
-          <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
-            <table className="w-full text-sm text-left">
-              <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
-                <tr>
-                  <th className="py-2.5 px-4 font-bold">{c.nameCol}</th>
-                  <th className="py-2.5 px-4 font-bold">{c.usernameLbl}</th>
-                  <th className="py-2.5 px-4 font-bold">{c.phoneLbl}</th>
-                  <th className="py-2.5 px-4 font-bold">{c.deptCol}</th>
-                  <th className="py-2.5 px-4 font-bold">{c.statusCol}</th>
-                  <th className="py-2.5 px-4 font-bold text-right">{c.actionCol}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
-                {officersList.map((o) => (
-                  <tr key={o.user_id}>
-                    <td className="py-2.5 px-4 font-semibold">{o.name}</td>
-                    <td className="py-2.5 px-4 font-mono">{o.username}</td>
-                    <td className="py-2.5 px-4 font-mono">{o.phone || '—'}</td>
-                    <td className="py-2.5 px-4 font-mono">{o.department_id}</td>
-                    <td className="py-2.5 px-4">{o.is_active ? c.active : c.disabled}</td>
-                    <td className="py-2.5 px-4 text-right space-x-3 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingOfficer(o);
-                          setEditForm({
-                            name: o.name || '',
-                            department_id: o.department_id || (departments[0]?.department_id || 'D001'),
-                            phone: o.phone || '',
-                            username: o.username || '',
-                          });
-                        }}
-                        className="text-[var(--ux4g-color-primary-600)] font-semibold underline cursor-pointer"
-                      >
-                        {c.editBtn}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setResetPwOfficer(o); setNewPasswordInput(''); }}
-                        className="text-amber-800 font-semibold underline cursor-pointer"
-                      >
-                        {c.resetPwBtn}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const ok = await confirmAction({
-                            title: `${o.is_active ? c.disableBtn : c.enableBtn} · @${o.username}`,
-                            message: `${o.name} (@${o.username})`,
-                            confirmLabel: o.is_active ? c.disableBtn : c.enableBtn,
-                            tone: o.is_active ? 'danger' : 'success',
-                          });
-                          if (!ok?.confirmed) return;
-                          await toggleOfficerStatus(o.user_id, !o.is_active);
-                          await loadData();
-                        }}
-                        className="text-[var(--ux4g-color-primary-600)] font-semibold underline cursor-pointer"
-                      >
-                        {o.is_active ? c.disableBtn : c.enableBtn}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      );
-    }
-
-    if (nav === 'alerts') {
-      return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.alertsTitle}</h1>
-          {alerts.length === 0 ? (
-            <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{c.noAlerts}</p>
-          ) : (
-            <div className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
-              {alerts.map((n) => (
-                <div key={n.id} className="p-4 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="font-bold text-sm">{n.title}</div>
-                    <p className="text-xs text-[var(--ux4g-text-neutral-secondary)]">{n.message}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => openDetail(n.grievance_id)}
-                    className="text-sm font-semibold text-[var(--ux4g-color-primary-600)] underline cursor-pointer"
-                  >
-                    {n.grievance_id}
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    if (nav === 'reports') {
-      return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.reportsTitle}</h1>
-          <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">
-            {isSupervisor ? c.reportsDescSup : c.reportsDescOfficer}
-          </p>
-          <button
-            type="button"
-            disabled={downloadingPdf}
-            onClick={async () => {
-              setDownloadingPdf(true);
-              try {
-                if (isSupervisor) {
-                  await downloadAllDepartmentsWeeklyReport('Nanded District');
-                } else {
-                  await downloadWeeklyReport('Nanded District');
-                }
-              } catch (err) {
-                notify({ type: 'error', message: err?.message || c.errLoad });
-              } finally {
-                setDownloadingPdf(false);
-              }
-            }}
-            className="min-h-[44px] px-5 py-2.5 bg-[var(--ux4g-color-primary-600)] text-white text-sm font-semibold rounded-[4px] cursor-pointer disabled:opacity-60"
-          >
-            {downloadingPdf ? c.downloadingPdf : c.downloadWeeklyPdf}
           </button>
         </div>
-      );
-    }
 
-    return (
-      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-        <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.performanceTitle}</h1>
-        <PerformanceTracker showBottlenecks={!isSupervisor} />
+        <nav id="officer-sidebar-nav" aria-label="Officer navigation" className="flex-1 overflow-y-auto px-2.5 py-3">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = !routeTicketId && section === item.id;
+            return (
+              <div key={item.id} className="border-b border-white/15 py-1.5">
+                <button
+                  type="button"
+                  aria-current={active ? 'page' : undefined}
+                  title={!showLabels ? item.label : undefined}
+                  onClick={() => {
+                    setRouteTicketId(null);
+                    window.location.hash = `#/${rolePrefix}/${item.id}`;
+                    setSection(item.id);
+                    if (isMobile) setDrawerOpen(false);
+                  }}
+                  className={`w-full min-h-[2.75rem] flex items-center ${showLabels ? 'justify-between px-3' : 'justify-center px-0'} gap-2.5 py-2 rounded text-sm cursor-pointer transition-colors duration-150 ${
+                    active ? 'bg-[#E8C15A] text-[#073B3E] font-bold' : 'text-white/90 font-medium hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <span className={`flex items-center ${showLabels ? 'gap-2.5 min-w-0' : 'justify-center'}`}>
+                    <Icon className="w-[18px] h-[18px] flex-shrink-0" strokeWidth={active ? 2.2 : 1.8} aria-hidden="true" />
+                    {showLabels && <span className="truncate">{item.label}</span>}
+                  </span>
+                  {showLabels && typeof item.count === 'number' && (
+                    <span className={`min-w-[1.5rem] text-center px-1.5 py-0.5 text-[11px] font-bold font-mono rounded leading-none flex-shrink-0 ${active ? 'bg-[#073B3E] text-[#F4C542]' : 'bg-white/15 text-white'}`}>
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              </div>
+            );
+          })}
+        </nav>
+
+        <div className="relative overflow-hidden border-t border-white/15 p-3">
+          <img
+            src="/brand/sidebar-building.jpg"
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 w-full h-full object-cover object-center blur-[2px] opacity-35 scale-105 pointer-events-none select-none"
+          />
+          <div className="relative z-10">
+            {showLabels ? (
+              <button type="button" onClick={() => setShowProfile(true)} className="w-full flex items-center gap-2.5 p-2 rounded hover:bg-white/10 text-left cursor-pointer transition-colors">
+                <div className="w-9 h-9 rounded-full bg-white text-[#073B3E] flex items-center justify-center flex-shrink-0">
+                  <User className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-bold text-white truncate flex items-center justify-between gap-1">
+                    <span className="truncate">{currentUser?.name || 'Officer'}</span>
+                    <ChevronDown className="w-3.5 h-3.5 text-white/70 flex-shrink-0" />
+                  </div>
+                  <div className="text-[11px] text-white/85 truncate">{deptName}</div>
+                  <div className="text-[10px] text-[#E8C15A] font-mono">{currentUser?.department_id || 'ALL'}</div>
+                </div>
+              </button>
+            ) : (
+              <div className="flex justify-center">
+                <button type="button" onClick={() => setShowProfile(true)} title={`${currentUser?.name || 'Officer'} — ${deptName}`} className="w-9 h-9 rounded-full bg-white text-[#073B3E] flex items-center justify-center cursor-pointer">
+                  <User className="w-5 h-5" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     );
   };
 
   return (
-    <GovShell
-      currentUser={currentUser}
-      navItems={navItems}
-      activeNav={nav === 'detail' ? 'complaints' : nav}
-      onSelectNav={(id) => { setNotice(''); setError(''); setNav(id); }}
-      onOpenProfile={() => setShowProfile(true)}
-      onLogout={onLogout}
-    >
-      {renderContent()}
-      <OfficerAccountModal isOpen={showProfile} onClose={() => setShowProfile(false)} currentUser={currentUser} />
-      <ComplaintReceiptModal grievanceId={showReceiptFor} isOpen={Boolean(showReceiptFor)} onClose={() => setShowReceiptFor(null)} />
-      {showLocationFor && (
-        <LocationDetailsModal ticket={showLocationFor} onClose={() => setShowLocationFor(null)} />
+    <div className="h-screen overflow-hidden flex bg-[#F4F6F6] text-[#202B2C] font-sans">
+      <div className="sr-only" aria-live="polite">{liveAlertMsg}</div>
+
+      <aside
+        className="hidden md:block flex-shrink-0 overflow-hidden transition-[width] duration-200 ease-in-out motion-reduce:transition-none sticky top-0 h-screen z-30"
+        style={{ width: collapsed ? '3.5rem' : '11.75rem' }}
+      >
+        {renderSidebarContent(false)}
+      </aside>
+
+      {drawerOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex">
+          <div className="fixed inset-0 bg-black/50" onClick={() => setDrawerOpen(false)} />
+          <aside className="relative z-10 w-[14rem] max-w-[85vw] h-full">{renderSidebarContent(true)}</aside>
+        </div>
       )}
+
+      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-[#F4F7F7]">
+        {/* Utility Bar */}
+        <div className="bg-[#05333A] text-white text-xs no-print">
+          <div className="px-4 sm:px-8 py-1.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <a href="#officer-main" className="sr-only focus:not-sr-only underline font-semibold text-white">Skip to main content</a>
+              <button
+                ref={drawerBtnRef}
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                aria-label="Open menu"
+                className="md:hidden h-7 w-7 flex items-center justify-center rounded-sm hover:bg-white/10 text-white cursor-pointer"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                aria-label={collapsed ? 'Expand menu' : 'Collapse menu'}
+                aria-expanded={!collapsed}
+                aria-controls="officer-sidebar-nav"
+                className="hidden md:flex h-7 w-7 items-center justify-center rounded-sm hover:bg-white/10 text-white cursor-pointer transition-colors"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+              <span className="truncate opacity-95 font-medium">{c.portalTitle}</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex border border-white/25 rounded-sm overflow-hidden" role="group" aria-label="Language">
+                {[['mr', 'MR'], ['hi', 'HI'], ['en', 'EN']].map(([code, label]) => (
+                  <button
+                    key={code}
+                    type="button"
+                    aria-pressed={lang === code}
+                    onClick={() => setLang(code)}
+                    className={`min-h-[26px] px-2.5 text-[11px] font-bold cursor-pointer border-r border-white/20 last:border-r-0 ${
+                      lang === code ? 'bg-white text-[#05333A]' : 'text-white hover:bg-white/10'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="hidden sm:inline-flex border border-white/25 rounded-sm overflow-hidden" role="group" aria-label="Text size">
+                {[['sm', 'A-'], ['md', 'A'], ['lg', 'A+']].map(([scale, label]) => (
+                  <button
+                    key={scale}
+                    type="button"
+                    aria-pressed={fontScale === scale}
+                    onClick={() => setFontScale(scale)}
+                    className={`min-h-[26px] px-2 text-[11px] font-bold cursor-pointer border-r border-white/20 last:border-r-0 ${
+                      fontScale === scale ? 'bg-white text-[#05333A]' : 'text-white hover:bg-white/10'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                aria-pressed={highContrast}
+                onClick={toggleHighContrast}
+                className={`hidden md:inline-flex min-h-[26px] px-2.5 items-center gap-1 rounded-sm border text-[11px] font-bold cursor-pointer ${
+                  highContrast ? 'bg-white text-[#05333A] border-white' : 'border-white/25 text-white hover:bg-white/10'
+                }`}
+              >
+                <Sun className="w-3 h-3" />
+                <span>{c.contrast}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Institutional White Header */}
+        <header className="sticky top-0 z-30 bg-white border-b border-[#D6DFDF] no-print">
+          <div className="px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0">
+                <span className="text-lg font-bold text-[#05333A] tracking-[0.07em] uppercase leading-tight" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+                  SamadhanAI
+                </span>
+                <span className="text-xs font-medium text-[#4A5B5E]">
+                  {(isSupervisor ? c.supervisorPortal : c.officerPortal)} — {deptName}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="hidden sm:block text-right pr-1">
+                <div className="text-xs font-semibold text-[#1A1A1A] leading-tight">{currentUser?.name || 'Officer'}</div>
+                <div className="text-[10px] uppercase tracking-wider text-[#556466] leading-tight">
+                  {currentUser?.role || 'officer'}
+                </div>
+              </div>
+
+              <div className="relative" ref={profileRef}>
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuOpen((v) => !v)}
+                  className="h-8 px-2.5 rounded-sm border border-[#CBD5D7] text-[#05333A] hover:bg-[#F4F7F7] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <User className="w-3.5 h-3.5" />
+                  <span>{c.myProfile}</span>
+                </button>
+                {profileMenuOpen && (
+                  <div className="absolute right-0 mt-1.5 w-48 bg-white text-[#202B2C] border border-[#D6DFDF] rounded-sm shadow-sm py-1 z-50">
+                    <div className="px-3 py-2 border-b border-[#E6ECEC]">
+                      <div className="text-xs font-bold truncate">{currentUser?.name}</div>
+                      <div className="text-[11px] text-[#556466] truncate">{deptName}</div>
+                    </div>
+                    <button type="button" onClick={() => { setProfileMenuOpen(false); setShowProfile(true); }} className="w-full text-left px-3 py-2 text-xs hover:bg-[#F4F7F7] cursor-pointer">
+                      {c.accountSettings}
+                    </button>
+                    <button type="button" onClick={() => { setProfileMenuOpen(false); onLogout?.(); }} className="w-full text-left px-3 py-2 text-xs text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer">
+                      {c.signOut}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={onLogout}
+                className="h-8 px-3 rounded-sm border border-[#05333A] text-[#05333A] hover:bg-[#05333A] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>{c.signOut}</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main id="officer-main" className="flex-1 min-w-0 overflow-y-auto px-4 sm:px-6 pt-2.5 pb-6 space-y-3">
+          {notice && (
+            <div role="status" className="px-4 py-3 bg-[#E6F4EF] border border-[#13805C] text-[#13805C] text-sm font-semibold rounded flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2"><CheckCircle2 className="w-4 h-4" /> {notice}</span>
+              <button type="button" onClick={() => setNotice('')} className="cursor-pointer"><X className="w-4 h-4" /></button>
+            </div>
+          )}
+          {error && (
+            <div role="alert" className="px-4 py-3 bg-[#FDECEC] border border-[#D32F2F] text-[#D32F2F] text-sm font-semibold rounded flex items-center justify-between gap-2">
+              <span>{error}</span>
+              <button type="button" onClick={() => loadData()} className="underline text-xs font-bold cursor-pointer">{c.retry}</button>
+            </div>
+          )}
+
+          {/* INDIVIDUAL COMPLAINT DETAILS PAGE */}
+          {routeTicketId ? (
+            detailLoading && !activeTicket ? (
+              <div className="bg-white border border-[#D6DFDF] rounded p-6 text-sm font-semibold text-[#073B3E]">{c.loadingDetail}</div>
+            ) : !activeTicket ? (
+              <div className="bg-white border border-[#D6DFDF] rounded p-6 space-y-3">
+                <h1 className="text-xl font-bold text-[#073B3E]">{c.notFoundTitle}</h1>
+                <p className="text-sm text-[#556466]">
+                  <span className="font-mono font-bold">{routeTicketId}</span> — {detailError || c.notFoundBody}
+                </p>
+                <div className="flex gap-2">
+                  <button type="button" onClick={backToQueue} className="h-10 px-4 rounded bg-[#073B3E] text-white text-xs font-semibold cursor-pointer">
+                    {c.backToQueue}
+                  </button>
+                  <button type="button" onClick={() => loadDetailForId(routeTicketId)} className="h-10 px-4 rounded border border-[#D6DFDF] bg-white text-xs font-semibold cursor-pointer">
+                    {c.retry}
+                  </button>
+                </div>
+              </div>
+            ) : (() => {
+              const isProtected = Boolean(activeTicket.sensitive || activeTicket.identity_hiding);
+              const needsHumanReview = activeTicket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' || activeTicket.status === 'Flagged - Spam Review';
+              const origText = (activeTicket.original_text || activeTicket.original_complaint_text || '').trim();
+              const engText = (activeTicket.english_translation || activeTicket.complaint_text || '').trim();
+              const showTranslated = Boolean(origText && engText && origText !== engText);
+              const activeDeptName = departments.find((d) => d.department_id === activeTicket.department_id)?.department_name;
+
+              return (
+                <div className="space-y-4 pb-20 md:pb-0">
+                  <nav aria-label="Breadcrumb" className="text-xs text-[#556466] flex items-center gap-1.5">
+                    <button type="button" onClick={backToQueue} className="underline hover:text-[#073B3E] cursor-pointer">{c.navQueue}</button>
+                    <span>&gt;</span>
+                    <span className="font-mono font-bold text-[#202B2C]">{activeTicket.grievance_id}</span>
+                  </nav>
+
+                  {detailError && (
+                    <div role="alert" className="p-3 bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold rounded flex items-center justify-between gap-2">
+                      <span>{detailError}</span>
+                      <button type="button" onClick={() => loadDetailForId(routeTicketId)} className="underline font-bold cursor-pointer">{c.retry}</button>
+                    </div>
+                  )}
+
+                  {isProtected && (
+                    <div className="p-3.5 bg-amber-50 border border-amber-400 text-amber-950 text-xs sm:text-sm font-bold rounded">
+                      {c.protectedBanner}
+                    </div>
+                  )}
+                  {needsHumanReview && !isProtected && (
+                    <div className="p-3.5 bg-amber-50 border border-amber-400 text-amber-950 text-xs sm:text-sm font-semibold rounded">
+                      {c.reviewBanner}
+                    </div>
+                  )}
+                  {getTicketState(activeTicket) === 'reopened' && (
+                    <div role="alert" className="p-4 bg-[#FDECEC] border border-[#D32F2F] border-l-4 rounded space-y-1">
+                      <div className="text-sm font-bold text-[#D32F2F] flex items-center gap-2">
+                        <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                        <span>{c.reopenedBanner(activeTicket.dispute_count || 1)}</span>
+                      </div>
+                      <p className="text-xs text-[#202B2C]">{c.reopenedSub}</p>
+                    </div>
+                  )}
+
+                  <div className="bg-white border border-[#D6DFDF] rounded p-5 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h1 className="text-2xl font-bold font-mono text-[#073B3E]">{activeTicket.grievance_id}</h1>
+                          {infoRequests.filter((r) => r.status === 'OPEN').length > 0 && (
+                            <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-950 text-xs font-bold">{c.awaitingCitizen}</span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {renderStatusBadge(activeTicket)}
+                          {renderPriorityBadge(activeTicket.priority)}
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#D6DFDF] text-xs font-medium text-[#202B2C]">
+                            <Clock className="w-3.5 h-3.5 text-[#556466]" />
+                            {c.colDeadline}: {getDeadlinePhrase(activeTicket, lang)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button type="button" onClick={backToQueue} className="h-9 px-3 border border-[#D6DFDF] rounded text-xs font-semibold bg-white hover:bg-[#F4F6F6] inline-flex items-center gap-1.5 cursor-pointer">
+                          <ArrowLeft className="w-4 h-4" /> {c.backToQueue}
+                        </button>
+                        {!isProtected && (
+                          <button type="button" onClick={() => setShowLocationFor(activeTicket)} className="h-9 px-3 border border-[#D6DFDF] rounded text-xs font-semibold bg-white hover:bg-[#F4F6F6] inline-flex items-center gap-1.5 cursor-pointer">
+                            <MapPin className="w-4 h-4 text-[#D32F2F]" aria-hidden="true" />
+                            <span>{c.locationDetails}</span>
+                          </button>
+                        )}
+                        {!isSupervisor && canOfficerAct(activeTicket).canReassign && (
+                          <button type="button" onClick={() => { setReassignDept(activeTicket.department_id || ''); setShowReassign(true); }} className="h-9 px-3 rounded bg-[#F4C542] text-[#073B3E] text-xs font-bold hover:bg-[#e6b735] cursor-pointer">
+                            {c.reassignBtn}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="pt-2">
+                      <ProgressSteps activeIndex={getProgressStepIndex(activeTicket)} />
+                    </div>
+                    <div className="flex items-center justify-between pt-3 border-t border-[#E6ECEC] text-xs">
+                      <button type="button" disabled={activeIdx <= 0} onClick={() => openComplaint(filtered[activeIdx - 1]?.grievance_id)} className="inline-flex items-center gap-1 font-semibold text-[#073B3E] underline disabled:opacity-40 cursor-pointer">
+                        <ChevronLeft className="w-4 h-4" /> {c.prev}
+                      </button>
+                      <button type="button" disabled={activeIdx < 0 || activeIdx >= filtered.length - 1} onClick={() => openComplaint(filtered[activeIdx + 1]?.grievance_id)} className="inline-flex items-center gap-1 font-semibold text-[#073B3E] underline disabled:opacity-40 cursor-pointer">
+                        {c.next} <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-[#D6DFDF] rounded overflow-hidden">
+                    <div className="flex flex-wrap border-b border-[#D6DFDF] bg-[#F8FAFA] px-4" role="tablist">
+                      {[['overview', c.tabOverview], ['evidence', c.tabEvidence], ['timeline', c.tabTimeline]].map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          aria-selected={detailTab === id}
+                          onClick={() => setDetailTab(id)}
+                          className={`h-11 px-4 text-xs font-semibold border-b-2 cursor-pointer transition-colors ${
+                            detailTab === id ? 'border-[#073B3E] text-[#073B3E] font-bold bg-white' : 'border-transparent text-[#556466] hover:text-[#073B3E]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="p-5 grid grid-cols-1 xl:grid-cols-12 gap-5">
+                      <div className="xl:col-span-8 space-y-4">
+                        {detailTab === 'overview' && (
+                          <>
+                            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 bg-[#F4F6F6] border border-[#D6DFDF] rounded text-xs">
+                              <div><dt className="text-[#556466]">{c.citizenLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{isProtected ? c.hidden : (activeTicket.citizen_name || '—')}</dd></div>
+                              <div><dt className="text-[#556466]">{c.contactLbl}</dt><dd className="font-bold font-mono text-[#202B2C] mt-0.5">{isProtected ? c.hidden : (activeTicket.citizen_contact || activeTicket.citizen_phone || '—')}</dd></div>
+                              <div><dt className="text-[#556466]">{c.colDept}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeDeptName ? `${activeDeptName} (${activeTicket.department_id})` : (activeTicket.department_id || '—')}</dd></div>
+                              <div><dt className="text-[#556466]">Category</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.category || '—'}</dd></div>
+                              <div><dt className="text-[#556466]">{c.colLoc}</dt><dd className="font-bold text-[#202B2C] mt-0.5 inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-[#D32F2F]" /> {isProtected ? c.hidden : ([activeTicket.broad_location_locality, activeTicket.broad_location_taluka, activeTicket.district].filter(Boolean).join(', ') || 'Nanded')}</dd></div>
+                              <div><dt className="text-[#556466]">{c.aiConfLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.ai_confidence != null ? `${Math.round(Number(activeTicket.ai_confidence) * 100)}%` : '—'}</dd></div>
+                              {(activeTicket.policy_gate_reason || activeTicket.policy_gate_status) && (
+                                <div className="sm:col-span-2"><dt className="text-[#556466]">{c.policyReasonLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.policy_gate_reason || activeTicket.policy_gate_status}</dd></div>
+                              )}
+                              {(activeTicket.incident_group_id || activeTicket.suggested_incident_id) && (
+                                <div><dt className="text-[#556466]">{c.groupLbl}</dt><dd className="font-bold font-mono text-[#073B3E] mt-0.5">{activeTicket.incident_group_id || activeTicket.suggested_incident_id}</dd></div>
+                              )}
+                            </dl>
+
+                            <div className="space-y-1.5">
+                              <div className="text-xs font-bold uppercase tracking-wide text-[#556466]">{c.originalLbl}</div>
+                              <p className="p-3.5 border border-[#D6DFDF] rounded text-sm bg-[#F8FAFA] text-[#202B2C] leading-relaxed whitespace-pre-wrap">
+                                {origText || engText}
+                              </p>
+                            </div>
+                            {showTranslated && (
+                              <div className="space-y-1.5">
+                                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-[#556466]">
+                                  <span>{c.englishLbl}</span>
+                                  <span className="px-2 py-0.5 bg-[#E6F4EF] text-[#13805C] rounded font-semibold normal-case">{c.aiTranslatedBadge}</span>
+                                </div>
+                                <p className="p-3.5 border border-[#D6DFDF] rounded text-sm text-[#202B2C] leading-relaxed whitespace-pre-wrap">
+                                  {engText}
+                                </p>
+                              </div>
+                            )}
+
+                            {!isProtected && activeTicket.photo_url && (
+                              <div className="space-y-1.5">
+                                <div className="text-xs font-bold uppercase tracking-wide text-[#556466]">{c.photoLbl}</div>
+                                {String(activeTicket.photo_url).includes('.pdf') || String(activeTicket.photo_url).startsWith('data:application/pdf') ? (
+                                  <a href={activeTicket.photo_url} target="_blank" rel="noreferrer" className="text-xs font-bold text-[#073B3E] underline">{c.openPdf}</a>
+                                ) : (
+                                  <img src={activeTicket.photo_url} alt={c.photoLbl} className="max-h-56 rounded border border-[#D6DFDF] object-contain" />
+                                )}
+                              </div>
+                            )}
+
+                            {/* Citizen Information Requests History */}
+                            <div className="p-4 border border-[#D6DFDF] rounded bg-[#FAFBFB] space-y-2">
+                              <h2 className="text-sm font-bold text-[#073B3E]">{c.infoReqTitle}</h2>
+                              {infoRequests.length === 0 ? (
+                                <p className="text-xs text-[#556466]">{c.noInfoReq}</p>
+                              ) : (
+                                <div className="space-y-2">
+                                  {infoRequests.map((r) => (
+                                    <div key={r.id} className="p-2.5 bg-white border border-[#D6DFDF] rounded text-xs space-y-1">
+                                      <div className="flex flex-wrap justify-between gap-2">
+                                        <span className="font-mono font-bold text-[#073B3E]">{r.type} · {r.status}</span>
+                                        <span className="text-[#556466]">{r.created_at}</span>
+                                      </div>
+                                      <p className="text-[#202B2C]">{r.note}</p>
+                                      {r.response_text && <p className="font-semibold text-[#13805C]">↳ {r.response_text}</p>}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Full Action Form */}
+                            <form onSubmit={handleTakeAction} className="p-4 border border-[#D6DFDF] rounded bg-[#F4F7F7] space-y-3">
+                              <h2 className="text-sm font-bold text-[#073B3E]">{c.takeAction}</h2>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label htmlFor="off2-action" className="block text-xs font-bold text-[#202B2C] mb-1">{c.actionLbl}</label>
+                                  <select
+                                    id="off2-action"
+                                    value={actionType}
+                                    onChange={(e) => setActionType(e.target.value)}
+                                    className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-xs"
+                                  >
+                                    {canOfficerAct(activeTicket).canResolve && <option value="resolve">{c.actResolve}</option>}
+                                    <option value="progress">{c.actProgress}</option>
+                                    <option value="note">{c.actNote}</option>
+                                    <option value="info">{c.actInfo}</option>
+                                    {!isSupervisor && canOfficerAct(activeTicket).canReassign && <option value="reassign">{c.actReassign}</option>}
+                                    {!isSupervisor && <option value="confirm_group">{c.actConfirmGroup}</option>}
+                                    {!isSupervisor && <option value="release_spam">{c.actReleaseSpam}</option>}
+                                    {!isSupervisor && <option value="reject_spam">{c.actRejectSpam}</option>}
+                                    <option value="execute_actions">{c.actExecute}</option>
+                                    <option value="reopen">{c.actReopen}</option>
+                                  </select>
+                                </div>
+                                {actionType === 'reassign' && !isSupervisor && (
+                                  <div>
+                                    <label htmlFor="off2-dept" className="block text-xs font-bold text-[#202B2C] mb-1">{c.newDeptLbl}</label>
+                                    <select
+                                      id="off2-dept"
+                                      value={reassignDept}
+                                      onChange={(e) => setReassignDept(e.target.value)}
+                                      className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-xs"
+                                    >
+                                      <option value="">{c.selectDept}</option>
+                                      {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                                    </select>
+                                  </div>
+                                )}
+                                {actionType === 'info' && (
+                                  <div>
+                                    <label htmlFor="off2-infotype" className="block text-xs font-bold text-[#202B2C] mb-1">{c.infoTypeLbl}</label>
+                                    <select
+                                      id="off2-infotype"
+                                      value={infoReqType}
+                                      onChange={(e) => setInfoReqType(e.target.value)}
+                                      className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-xs"
+                                    >
+                                      <option value="LOCATION_TEXT">{c.infoTypes.LOCATION_TEXT}</option>
+                                      <option value="DETAILS">{c.infoTypes.DETAILS}</option>
+                                      {!isProtected && <option value="GPS">{c.infoTypes.GPS}</option>}
+                                      {!isProtected && <option value="PHOTO">{c.infoTypes.PHOTO}</option>}
+                                    </select>
+                                    {isProtected && <p className="text-[11px] text-amber-900 mt-1">{c.infoProtectedHint}</p>}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div>
+                                <label htmlFor="page-res-note" className="block text-xs font-bold text-[#202B2C] mb-1">{c.noteLbl}</label>
+                                <textarea
+                                  id="page-res-note"
+                                  rows={3}
+                                  value={actionNote}
+                                  onChange={(e) => setActionNote(e.target.value)}
+                                  className="w-full p-3 border border-[#CBD5D7] rounded text-sm bg-white focus:outline-none focus:border-[#073B3E] focus:ring-1 focus:ring-[#073B3E]"
+                                  placeholder={c.notePh}
+                                />
+                              </div>
+
+                              {actionType === 'resolve' && !isProtected && (
+                                <div className="space-y-1 text-xs">
+                                  <label className="block font-bold text-[#202B2C]">{c.afterFixLbl}</label>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      onChange={async (e) => {
+                                        const file = e.target.files?.[0];
+                                        e.target.value = '';
+                                        if (!file) return;
+                                        try {
+                                          const dataUrl = await readAfterFixPhoto(file);
+                                          setAfterFixPhoto(dataUrl);
+                                          setAfterFixPhotoName(file.name);
+                                        } catch (err) {
+                                          setError(err?.message || c.errSave);
+                                        }
+                                      }}
+                                      className="text-xs"
+                                    />
+                                    {afterFixPhotoName && (
+                                      <span className="font-semibold text-[#13805C]">
+                                        {c.afterFixAttached} {afterFixPhotoName}{' '}
+                                        <button type="button" onClick={() => { setAfterFixPhoto(''); setAfterFixPhotoName(''); }} className="underline text-[#D32F2F] ml-1 cursor-pointer">
+                                          {c.remove}
+                                        </button>
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="flex flex-wrap gap-2">
+                                <button type="submit" disabled={submitting} className="h-10 px-4 rounded bg-[#073B3E] text-white text-xs font-bold hover:bg-[#052a2c] disabled:opacity-50 cursor-pointer">
+                                  {submitting ? c.saving : c.submitAction}
+                                </button>
+                                <button type="button" onClick={() => setShowReceiptFor(activeTicket.grievance_id)} className="h-10 px-4 rounded border border-[#D6DFDF] text-xs font-semibold bg-white hover:bg-[#F4F6F6] cursor-pointer">
+                                  {c.receiptQr}
+                                </button>
+                              </div>
+
+                              {!canOfficerAct(activeTicket).canResolve && (
+                                <div className="p-3 rounded border border-[#F4DC94] bg-[#FFF5D6] text-[#8A5A00] text-xs font-bold">
+                                  {getTicketState(activeTicket) === 'awaiting_citizen_confirmation'
+                                    ? c.waitingCitizen
+                                    : c.resolvedNote(activeTicket.resolution_date)}
+                                </div>
+                              )}
+                            </form>
+                          </>
+                        )}
+                        {detailTab === 'evidence' && <EvidenceCard grievanceId={activeTicket.grievance_id} />}
+                        {detailTab === 'timeline' && (
+                          <div className="space-y-2.5">
+                            {timeline.length === 0 ? <p className="text-xs text-[#556466]">{c.noTimeline}</p> : timeline.map((ev, i) => (
+                              <div key={ev.id || i} className="p-3.5 border border-[#D6DFDF] rounded text-xs space-y-1 bg-[#FAFBFB]">
+                                <div className="font-bold text-[#073B3E]">{ev.stage_name || ev.new_status || 'Update'}</div>
+                                <div className="text-[#202B2C]">{ev.description || ev.note}</div>
+                                <div className="text-[#556466] font-mono">{ev.timestamp || ev.created_at}</div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <aside className="xl:col-span-4 space-y-3">
+                        <div className="p-4 border border-[#D6DFDF] rounded bg-[#F8FAFA] space-y-2.5 text-xs">
+                          <h2 className="font-bold text-sm text-[#073B3E]">{c.feedbackTitle}</h2>
+                          <div className="flex justify-between"><span>{c.disputesCnt}</span><strong className="font-mono">{activeTicket.dispute_count || 0}</strong></div>
+                          <div className="flex justify-between"><span>{c.repeatsCnt}</span><strong className="font-mono">{activeTicket.repeat_count || 0}</strong></div>
+                          <div>
+                            <div className="mb-1">{c.ratingLbl}</div>
+                            <div className="inline-flex items-center gap-1" aria-label={`${activeTicket.stars || 1} / 5`}>
+                              {[1, 2, 3, 4, 5].map((n) => (
+                                <Star key={n} className={`w-4 h-4 ${n <= (activeTicket.stars || 1) ? 'fill-[#F4C542] text-[#C28A00]' : 'text-slate-300'}`} aria-hidden="true" />
+                              ))}
+                              <span className="ml-1 font-mono font-bold">{activeTicket.stars || 1}/5</span>
+                            </div>
+                          </div>
+                          {activeTicket.resolution_date && <div className="flex justify-between"><span>{c.resolvedOnLbl}</span><strong className="font-mono">{activeTicket.resolution_date}</strong></div>}
+                        </div>
+
+                        {/* SLA Risk & Pre-Mortem */}
+                        <div className="p-4 border border-[#D6DFDF] rounded bg-white space-y-2.5 text-xs">
+                          <h2 className="font-bold text-sm text-[#073B3E]">{c.slaRiskLbl}</h2>
+                          <button
+                            type="button"
+                            disabled={preMortemLoading}
+                            onClick={handleCheckPreMortem}
+                            className="w-full h-9 px-3 border border-[#073B3E] text-[#073B3E] hover:bg-[#F4F7F7] rounded font-bold cursor-pointer"
+                          >
+                            {preMortemLoading ? c.checkingPreMortem : c.checkPreMortem}
+                          </button>
+                          {preMortem && (
+                            <div className="space-y-1 pt-1 text-[#202B2C]">
+                              <p>
+                                <strong>{preMortem.risk_level || preMortem.tier || activeTicket.sla_alert_tier || 'NORMAL'}</strong>
+                                {preMortem.risk_score !== undefined ? ` · ${Math.round(Number(preMortem.risk_score) * 100)}%` : ''}
+                                {preMortem.summary ? ` — ${preMortem.summary}` : ''}
+                              </p>
+                              {Array.isArray(preMortem.top_factors) && preMortem.top_factors.length > 0 && (
+                                <ul className="list-disc pl-4 space-y-0.5 text-[#4A5B5E]">
+                                  {preMortem.top_factors.map((f, idx) => <li key={idx}>{f}</li>)}
+                                </ul>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </aside>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
+            <>
+              {/* Dashboard Header (Option 4) */}
+              <div className="relative z-20 flex flex-wrap items-center justify-between gap-3 py-0.5 px-1">
+                <div className="hidden sm:block pointer-events-none select-none absolute inset-0 overflow-hidden" aria-hidden="true">
+                  <img src="/brand/building-watermark.svg" alt="" className="absolute right-24 -bottom-4 h-28 w-auto opacity-[0.07]" />
+                </div>
+                <div className="relative z-10 flex items-center gap-3 min-w-0">
+                  <span className="w-1.5 h-11 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-[#556466]">{c.welcome} {currentUser?.name || 'Officer'}</div>
+                    <h1 className="text-2xl font-bold text-[#073B3E] leading-tight tracking-tight" style={{ fontFamily: 'var(--ux4g-font-family-display)' }}>
+                      {section === 'queue'
+                        ? (isSupervisor ? c.secQueueSup : c.secQueue)
+                        : section === 'groups'
+                          ? c.secGroups
+                          : section === 'officers'
+                            ? c.secOfficers
+                            : section === 'map'
+                              ? c.secMap
+                              : section === 'alerts'
+                                ? c.secAlerts
+                                : c.secReports}
+                    </h1>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="h-9 px-3 rounded border border-[#D6DFDF] bg-white text-xs font-semibold text-[#202B2C] inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <Calendar className="w-3.5 h-3.5 text-[#556466]" />
+                    <span>{formatHeaderDate(lang)}</span>
+                  </div>
+
+                  {section === 'queue' && (
+                    <div className="hidden sm:inline-flex border border-[#D6DFDF] rounded bg-white overflow-hidden" role="group" aria-label="View mode">
+                      <button type="button" onClick={() => setViewMode('table')} className={`h-9 px-2.5 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${viewMode === 'table' ? 'bg-[#073B3E] text-white' : 'text-[#202B2C]'}`}>
+                        <Table2 className="w-3.5 h-3.5" /> {c.viewTable}
+                      </button>
+                      <button type="button" onClick={() => setViewMode('cards')} className={`h-9 px-2.5 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer border-l border-[#D6DFDF] ${viewMode === 'cards' ? 'bg-[#073B3E] text-white' : 'text-[#202B2C]'}`}>
+                        <LayoutGrid className="w-3.5 h-3.5" /> {c.viewCards}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Notification Bell Dropdown */}
+                  <div className="relative" ref={notifRef}>
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen((v) => !v)}
+                      aria-label={`${c.notifications} (${totalNotifCount})`}
+                      className="relative h-9 w-9 rounded border border-[#D6DFDF] bg-white flex items-center justify-center text-[#202B2C] hover:bg-[#F4F6F6] cursor-pointer transition-colors"
+                    >
+                      <Bell className="w-4 h-4" />
+                      {totalNotifCount > 0 && (
+                        <span className="absolute -top-1.5 -right-1.5 min-w-[1.125rem] h-[1.125rem] px-1 rounded-full bg-[#D32F2F] text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                          {totalNotifCount}
+                        </span>
+                      )}
+                    </button>
+                    {notifOpen && (
+                      <div className="absolute right-0 mt-1.5 w-72 bg-white border border-[#D6DFDF] rounded shadow-md z-50 overflow-hidden">
+                        <div className="px-3 py-2 border-b border-[#E6ECEC] flex items-center justify-between bg-[#F8FAFA]">
+                          <span className="text-xs font-bold text-[#073B3E]">{c.notifications}</span>
+                          <button type="button" onClick={() => { setNotifOpen(false); setSection('alerts'); }} className="text-[11px] font-semibold text-[#073B3E] underline cursor-pointer">
+                            {c.viewAll}
+                          </button>
+                        </div>
+                        <div className="max-h-60 overflow-y-auto divide-y divide-[#EDF1F1]">
+                          {totalNotifCount === 0 ? (
+                            <div className="px-3 py-4 text-xs text-[#556466] text-center">{c.noNotifs}</div>
+                          ) : (
+                            <>
+                              {reopenAlerts.slice(0, 3).map((t) => (
+                                <button key={`reopen-${t.grievance_id}`} type="button" onClick={() => { setNotifOpen(false); openComplaint(t.grievance_id); }} className="w-full text-left px-3 py-2.5 hover:bg-[#F4F6F6] cursor-pointer">
+                                  <div className="text-xs font-bold text-[#D32F2F] font-mono">{t.grievance_id}</div>
+                                  <div className="text-[11px] text-[#556466] truncate">{c.reopenedBanner(t.dispute_count || 1)}</div>
+                                </button>
+                              ))}
+                              {alerts.slice(0, 4).map((n) => (
+                                <button key={`notif-${n.id}`} type="button" onClick={() => { setNotifOpen(false); openComplaint(n.grievance_id); }} className="w-full text-left px-3 py-2.5 hover:bg-[#F4F6F6] cursor-pointer">
+                                  <div className="text-xs font-bold text-[#073B3E] font-mono">{n.grievance_id || n.title}</div>
+                                  <div className="text-[11px] text-[#556466] truncate">{n.message}</div>
+                                </button>
+                              ))}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {section === 'reports' && (
+                    <button
+                      type="button"
+                      onClick={() => (isSupervisor ? downloadAllDepartmentsWeeklyReport('Nanded District') : downloadWeeklyReport('Nanded District')).catch(() => setError(c.errLoad))}
+                      className="h-9 px-3 rounded border border-[#073B3E] bg-white text-[#073B3E] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#F0F5F5] cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{c.weeklyPdf}</span>
+                    </button>
+                  )}
+
+                  <button type="button" onClick={() => loadData()} className="h-9 px-3.5 rounded bg-[#E8C15A] hover:bg-[#DCB246] text-[#073B3E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors">
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>{c.refresh}</span>
+                  </button>
+                </div>
+              </div>
+
+              {section === 'queue' && (
+                <div className="space-y-4">
+                  {/* 6 Status Filter Pills */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {statCards.map((card) => {
+                      const active = statusTab === card.id;
+                      const badgeClass = active
+                        ? 'bg-[#E8C15A] text-[#073B3E]'
+                        : card.id === 'needs_action' || card.id === 'due_soon'
+                          ? 'bg-[#FFF3CD] text-[#8A5A00]'
+                          : card.id === 'reopened'
+                            ? 'bg-[#FDECEC] text-[#B71C1C]'
+                            : card.id === 'in_progress'
+                              ? 'bg-[#E6F0FA] text-[#1D4ED8]'
+                              : card.id === 'resolved'
+                                ? 'bg-[#E6F4EF] text-[#13805C]'
+                                : 'bg-[#EEF2F2] text-[#334144]';
+                      return (
+                        <button
+                          key={card.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setStatusTab(card.id)}
+                          className={`h-9 px-3.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                            active ? 'bg-[#073B3E] border-[#073B3E] text-white' : 'bg-white border-[#DCE3E3] text-[#202B2C] hover:bg-[#F4F7F7]'
+                          }`}
+                        >
+                          <span>{card.label}</span>
+                          <span className={`min-w-[1.25rem] text-center px-1.5 py-0.5 rounded font-mono text-[11px] font-bold leading-none ${badgeClass}`}>{card.count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Search & Filter Toggle */}
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1 flex items-center">
+                        <Search className="w-4 h-4 absolute left-3.5 text-[#64748B] pointer-events-none" />
+                        <input
+                          type="search"
+                          value={search}
+                          onChange={(e) => setSearch(e.target.value)}
+                          placeholder={c.searchPh}
+                          className="w-full h-10 pl-10 pr-3 border border-[#DCE3E3] rounded-lg text-sm bg-white text-[#202B2C] placeholder:text-[#64748B] focus:outline-none focus:border-[#073B3E] focus:ring-1 focus:ring-[#073B3E]"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        aria-expanded={showFilters}
+                        aria-label="Toggle filters"
+                        onClick={() => setShowFilters((v) => !v)}
+                        className={`h-10 w-10 rounded-lg border flex items-center justify-center cursor-pointer transition-colors flex-shrink-0 ${
+                          showFilters ? 'bg-[#073B3E] border-[#073B3E] text-white' : 'bg-white border-[#DCE3E3] text-[#202B2C] hover:bg-[#F4F7F7]'
+                        }`}
+                      >
+                        <Filter className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {showFilters && (
+                      <div className="bg-white border border-[#DCE3E3] rounded-lg px-3 py-2 flex flex-wrap items-center gap-1.5">
+                        <select aria-label="Sort" value={sortBy} onChange={(e) => setSortBy(e.target.value)} className="h-8 px-2 border border-[#CBD5D7] rounded-sm text-[13px] bg-white">
+                          <option value="priority">{c.sortPrio}</option>
+                          <option value="newest">{c.sortNew}</option>
+                        </select>
+                        <select aria-label="Time" value={timeFilter} onChange={(e) => setTimeFilter(e.target.value)} className="h-8 px-2 border border-[#CBD5D7] rounded-sm text-[13px] bg-white">
+                          <option value="all">{c.allTime}</option>
+                          <option value="today">{c.today}</option>
+                          <option value="week">{c.last7}</option>
+                        </select>
+                        <select aria-label="Taluka" value={talukaFilter} onChange={(e) => setTalukaFilter(e.target.value)} className="h-8 px-2 border border-[#CBD5D7] rounded-sm text-[13px] bg-white">
+                          {talukas.map((tk) => <option key={tk} value={tk}>{tk === 'ALL' ? c.allTalukas : tk}</option>)}
+                        </select>
+                        <select aria-label="Category" value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className="h-8 px-2 border border-[#CBD5D7] rounded-sm text-[13px] bg-white">
+                          {categoriesList.map((cat) => <option key={cat} value={cat}>{cat === 'ALL' ? c.allCats : cat}</option>)}
+                        </select>
+                        <select aria-label="Priority" value={prioFilter} onChange={(e) => setPrioFilter(e.target.value)} className="h-8 px-2 border border-[#CBD5D7] rounded-sm text-[13px] bg-white">
+                          <option value="ALL">{c.allPrios}</option>
+                          <option value="CRITICAL">{c.critical}</option>
+                          <option value="HIGH">{c.high}</option>
+                          <option value="MEDIUM">{c.medium}</option>
+                          <option value="LOW">{c.low}</option>
+                        </select>
+                        <select aria-label="Routing" value={gateFilter} onChange={(e) => setGateFilter(e.target.value)} className="h-8 px-2 border border-[#CBD5D7] rounded-sm text-[13px] bg-white">
+                          <option value="ALL">{c.allRouting}</option>
+                          <option value="AUTO_ROUTED">{c.autoRouted}</option>
+                          <option value="HUMAN_REVIEW_REQUIRED">{c.needsReview}</option>
+                        </select>
+                        <button
+                          type="button"
+                          aria-pressed={atRiskOnly}
+                          onClick={() => setAtRiskOnly((v) => !v)}
+                          className={`h-8 px-2.5 rounded-sm border text-[13px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                            atRiskOnly ? 'bg-[#FDECEC] border-[#D32F2F] text-[#D32F2F]' : 'bg-white border-transparent text-[#202B2C] hover:bg-[#F4F6F6]'
+                          }`}
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span>{c.atRisk}</span>
+                        </button>
+                        <button type="button" onClick={clearAllFilters} className="ml-auto h-8 px-2.5 rounded-sm border border-[#CBD5D7] bg-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer">
+                          <RefreshCw className="w-3 h-3" />
+                          <span>{c.clearFilters}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Queue Content */}
+                  {loading ? (
+                    <div className="h-48 bg-white border border-[#DCE3E3] rounded animate-pulse" />
+                  ) : filtered.length === 0 ? (
+                    <div className="p-6 bg-white border border-[#DCE3E3] rounded text-sm text-[#556466] flex flex-wrap items-center justify-between gap-2">
+                      <span>{activeFilterCount > 0 ? `${c.noMatch} (${activeFilterCount}).` : c.noTickets}</span>
+                      {activeFilterCount > 0 && (
+                        <button type="button" onClick={clearAllFilters} className="h-9 px-3 rounded bg-[#F4C542] text-[#073B3E] text-xs font-bold cursor-pointer">
+                          {c.clearFilters}
+                        </button>
+                      )}
+                    </div>
+                  ) : viewMode === 'table' ? (
+                    <div className="bg-white border border-[#DCE3E3] rounded overflow-hidden">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-sm">
+                          <thead className="bg-[#F2F6F6] text-[#073B3E] border-b border-[#DCE3E3]">
+                            <tr className="text-xs font-bold tracking-wide">
+                              <th className="py-3 px-4 whitespace-nowrap">{c.colCaseId}</th>
+                              <th className="py-3 px-4">{c.colSummary}</th>
+                              {isSupervisor && <th className="py-3 px-4 whitespace-nowrap">{c.colDept}</th>}
+                              <th className="py-3 px-4 whitespace-nowrap">{c.colLoc}</th>
+                              <th className="py-3 px-4 whitespace-nowrap">{c.colPrio}</th>
+                              <th className="py-3 px-4 whitespace-nowrap">{c.colDeadline}</th>
+                              <th className="py-3 px-4 whitespace-nowrap">{c.colStatus}</th>
+                              <th className="py-3 px-4 text-right whitespace-nowrap">{c.colAction}</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#E6ECEC]">
+                            {paginated.map((item) => {
+                              const deadline = getDeadlinePhrase(item, lang);
+                              const isUrgentDeadline = /today|overdue|hour|मुदतबाह्य|आज|अतिदेय/i.test(deadline);
+                              const isProt = Boolean(item.sensitive || item.identity_hiding);
+                              return (
+                                <tr
+                                  key={item.grievance_id}
+                                  onClick={() => openComplaint(item.grievance_id)}
+                                  className={`hover:bg-[#F8FAFA] cursor-pointer transition-colors align-middle ${getRowAccentClass(item)}`}
+                                >
+                                  <td className="py-3.5 px-4 whitespace-nowrap">
+                                    <a
+                                      href={`#/${rolePrefix}/complaints/${encodeURIComponent(item.grievance_id)}`}
+                                      onClick={(e) => { e.stopPropagation(); openComplaint(item.grievance_id); }}
+                                      className={`inline-block px-2.5 py-1 rounded-full border font-mono text-xs font-bold no-underline ${getCaseIdBadgeClass(item)}`}
+                                    >
+                                      {item.grievance_id}
+                                    </a>
+                                    {(item.stars || 1) > 1 && <span className="ml-1.5 text-xs font-bold text-amber-800">★×{item.stars}</span>}
+                                    {(item.open_info_requests_count || 0) > 0 && (
+                                      <span className="block text-[10px] font-bold text-amber-800 mt-0.5">{c.awaitingCitizen}</span>
+                                    )}
+                                  </td>
+                                  <td className="py-3.5 px-4 max-w-sm">
+                                    <p className="text-[13px] text-[#202B2C] font-medium line-clamp-1">
+                                      {item.english_translation || item.ai_summary || item.complaint_text}
+                                    </p>
+                                  </td>
+                                  {isSupervisor && <td className="py-3.5 px-4 font-mono text-xs whitespace-nowrap">{item.department_id || '—'}</td>}
+                                  <td className="py-3.5 px-4 whitespace-nowrap text-xs text-[#202B2C]">
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <MapPin className="w-3.5 h-3.5 text-[#D32F2F] flex-shrink-0" aria-hidden="true" />
+                                      <span>{isProt ? c.hidden : (item.broad_location_taluka || 'Nanded')}</span>
+                                    </span>
+                                  </td>
+                                  <td className="py-3.5 px-4 whitespace-nowrap">{renderPriorityBadge(item.priority)}</td>
+                                  <td className="py-3.5 px-4 whitespace-nowrap text-xs">
+                                    <span className={`inline-flex items-center gap-1.5 font-medium ${isUrgentDeadline ? 'text-[#D32F2F]' : 'text-[#202B2C]'}`}>
+                                      <Clock className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
+                                      <span>{deadline}</span>
+                                    </span>
+                                  </td>
+                                  <td className="py-3.5 px-4 whitespace-nowrap">{renderStatusBadge(item)}</td>
+                                  <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => { e.stopPropagation(); openComplaint(item.grievance_id); }}
+                                        className="h-8 w-8 rounded-md bg-[#E8C15A] hover:bg-[#DCB246] text-[#073B3E] inline-flex items-center justify-center cursor-pointer transition-colors"
+                                        aria-label={`${c.view} ${item.grievance_id}`}
+                                      >
+                                        <Eye className="w-4 h-4" />
+                                      </button>
+                                      {!isProt && (
+                                        <button
+                                          type="button"
+                                          aria-label={`${c.locationDetails} ${item.grievance_id}`}
+                                          onClick={(e) => { e.stopPropagation(); setShowLocationFor(item); }}
+                                          className="h-8 w-8 rounded hover:bg-[#EEF2F2] text-[#556466] inline-flex items-center justify-center cursor-pointer"
+                                        >
+                                          <MoreVertical className="w-4 h-4" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="px-4 py-3 border-t border-[#E6ECEC] bg-[#FAFBFB] flex flex-wrap items-center justify-between gap-2 text-xs text-[#556466]">
+                        <span>
+                          {c.showing} <strong className="text-[#202B2C]">{filtered.length === 0 ? 0 : startIdx + 1}–{Math.min(startIdx + PAGE_SIZE, filtered.length)}</strong> {c.of} <strong className="text-[#202B2C]">{filtered.length}</strong> {c.complaintsWord}
+                        </span>
+                        <div className="inline-flex items-center gap-1">
+                          <button type="button" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} aria-label={c.prev} className="h-8 w-8 rounded border border-[#D6DFDF] bg-white flex items-center justify-center disabled:opacity-40 cursor-pointer">
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                          {Array.from({ length: totalPages }, (_, i) => i + 1).slice(0, 5).map((n) => (
+                            <button key={n} type="button" onClick={() => setPage(n)} aria-current={safePage === n ? 'page' : undefined} className={`h-8 min-w-[2rem] px-2 rounded text-xs font-bold cursor-pointer ${safePage === n ? 'bg-[#E8C15A] text-[#073B3E]' : 'border border-[#D6DFDF] bg-white text-[#202B2C]'}`}>
+                              {n}
+                            </button>
+                          ))}
+                          <button type="button" disabled={safePage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} aria-label={c.next} className="h-8 w-8 rounded border border-[#D6DFDF] bg-white flex items-center justify-center disabled:opacity-40 cursor-pointer">
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {paginated.map((item) => {
+                        const isProt = Boolean(item.sensitive || item.identity_hiding);
+                        return (
+                          <article key={item.grievance_id} onClick={() => openComplaint(item.grievance_id)} className={`p-4 bg-white border border-[#DCE3E3] rounded space-y-2.5 cursor-pointer hover:shadow-sm transition-shadow ${getRowAccentClass(item)}`}>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <a href={`#/${rolePrefix}/complaints/${encodeURIComponent(item.grievance_id)}`} onClick={(e) => { e.stopPropagation(); openComplaint(item.grievance_id); }} className={`inline-block px-2.5 py-0.5 rounded-full border font-mono text-xs font-bold no-underline ${getCaseIdBadgeClass(item)}`}>
+                                {item.grievance_id}
+                              </a>
+                              <div className="flex items-center gap-2">{renderPriorityBadge(item.priority)}{renderStatusBadge(item)}</div>
+                            </div>
+                            <p className="text-[13px] font-medium text-[#202B2C] leading-snug line-clamp-2">{item.english_translation || item.ai_summary || item.complaint_text}</p>
+                            <div className="flex items-center justify-between text-xs text-[#556466] pt-2 border-t border-[#EDF1F1]">
+                              <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-[#D32F2F]" /> {isProt ? c.hidden : (item.broad_location_taluka || 'Nanded')}</span>
+                              <button type="button" onClick={(e) => { e.stopPropagation(); openComplaint(item.grievance_id); }} className="h-7 px-3 rounded-full bg-[#F4C542] text-[#073B3E] text-xs font-bold inline-flex items-center gap-1 cursor-pointer">
+                                <Eye className="w-3 h-3" /> {c.view}
+                              </button>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {section === 'groups' && !isSupervisor && (
+                <div className="space-y-3">
+                  {clusters.length === 0 ? (
+                    <div className="p-6 bg-white border border-[#DCE3E3] rounded-sm text-sm text-[#556466]">{c.noDups}</div>
+                  ) : clusters.map((cl, groupIdx) => {
+                    const groupId = cl.incident_group_id || cl.cluster_id;
+                    const problemTitle = cl.summary || cl.title || cl.category || cl.taluka || groupId;
+                    const embeddedMembers = Array.isArray(cl.members) ? cl.members : [];
+                    const localMembers = tickets.filter((t) => t.incident_group_id === groupId || t.cluster_id === groupId);
+                    const members = groupMembersMap[groupId] || (embeddedMembers.length > 0 ? embeddedMembers : localMembers);
+                    const memberCount = cl.count || cl.member_count || cl.complaint_count || members.length || 0;
+                    const isOpen = expandedGroupId === groupId;
+
+                    const toggleGroup = async () => {
+                      if (isOpen) { setExpandedGroupId(null); return; }
+                      setExpandedGroupId(groupId);
+                      if (!groupMembersMap[groupId] && embeddedMembers.length === 0) {
+                        setGroupMembersLoading(true);
+                        try {
+                          const res = await fetchClusterMembers(groupId);
+                          const list = Array.isArray(res?.members) ? res.members : (Array.isArray(res) ? res : []);
+                          setGroupMembersMap((prev) => ({ ...prev, [groupId]: list }));
+                        } catch {
+                          setGroupMembersMap((prev) => ({ ...prev, [groupId]: localMembers }));
+                        } finally {
+                          setGroupMembersLoading(false);
+                        }
+                      }
+                    };
+
+                    return (
+                      <div key={groupId} className="bg-white border border-[#DCE3E3] rounded-sm overflow-hidden">
+                        <button type="button" aria-expanded={isOpen} onClick={toggleGroup} className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#F4F7F7] cursor-pointer transition-colors">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-6 h-6 rounded-sm bg-[#073B3E] text-white text-xs font-bold font-mono flex items-center justify-center flex-shrink-0">{groupIdx + 1}</span>
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-[#073B3E] truncate">{problemTitle}</div>
+                              <div className="text-[11px] font-mono text-[#556466] mt-0.5">{groupId}</div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2.5 flex-shrink-0">
+                            <span className="px-2.5 py-0.5 rounded-full bg-[#E8C15A] text-[#073B3E] text-xs font-bold whitespace-nowrap">
+                              {memberCount} {c.complaintsCountWord(memberCount)}
+                            </span>
+                            <ChevronDown className={`w-4 h-4 text-[#073B3E] transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                          </div>
+                        </button>
+
+                        {isOpen && (
+                          <div className="border-t border-[#E6ECEC] bg-[#FAFBFB]">
+                            {groupMembersLoading && members.length === 0 ? (
+                              <div className="px-4 py-3 text-xs text-[#556466]">{c.loadingDetail}</div>
+                            ) : members.length === 0 ? (
+                              <div className="px-4 py-3 text-xs text-[#556466]">{c.noDups}</div>
+                            ) : (
+                              <ul className="divide-y divide-[#E6ECEC]">
+                                {members.map((m, idx) => {
+                                  const cid = m.grievance_id || m.id;
+                                  const citizen = m.citizen_name || (m.sensitive || m.identity_hiding ? c.hidden : 'Citizen');
+                                  return (
+                                    <li key={cid} className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-[#F0F5F5]">
+                                      <button type="button" onClick={() => openComplaint(cid)} className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer">
+                                        <span className="w-5 text-xs font-bold font-mono text-[#556466] flex-shrink-0">{idx + 1}.</span>
+                                        <span className="px-2 py-0.5 rounded-sm bg-[#F2F6F6] border border-[#CBD7D7] text-[#073B3E] font-mono text-xs font-bold flex-shrink-0">{cid}</span>
+                                        <span className="text-xs font-semibold text-[#202B2C] truncate">{citizen} — {m.ai_summary || m.complaint_text}</span>
+                                      </button>
+                                      <div className="flex items-center gap-2">
+                                        {!m.incident_group_id && (
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              await confirmIncidentGroup(cid, { incident_group_id: groupId });
+                                              setNotice(c.savedGroup(groupId, cid));
+                                              await loadData();
+                                            }}
+                                            className="px-2.5 py-1 bg-[#13805C] text-white rounded text-xs font-bold cursor-pointer"
+                                          >
+                                            {c.confirmGroupBtn}
+                                          </button>
+                                        )}
+                                        <button type="button" onClick={() => openComplaint(cid)} className="text-[11px] font-semibold text-[#073B3E] underline cursor-pointer">
+                                          {c.openComplaint}
+                                        </button>
+                                      </div>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {section === 'officers' && isSupervisor && (
+                <div className="space-y-5">
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setError('');
+                      setNotice('');
+                      try {
+                        await createOfficerAccount({
+                          name: offName.trim(),
+                          department_id: offDept,
+                          username: offUser.trim() || undefined,
+                          phone: offPhone.trim() || undefined,
+                          temporary_password: offPw,
+                          force_password_change: true,
+                        });
+                        setOffName(''); setOffUser(''); setOffPhone(''); setOffPw('');
+                        setNotice(c.officerCreated);
+                        await loadData();
+                      } catch (err) {
+                        setError(err?.message || c.errSave);
+                      }
+                    }}
+                    className="p-4 bg-white border border-[#DCE3E3] rounded grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+                  >
+                    <div>
+                      <label className="block text-xs font-bold mb-1">{c.fullNameReq}</label>
+                      <input required value={offName} onChange={(e) => setOffName(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-sm" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">{c.deptReq}</label>
+                      <select value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-sm">
+                        {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">{c.usernameLbl}</label>
+                      <input value={offUser} onChange={(e) => setOffUser(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-sm" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">{c.phoneLbl}</label>
+                      <input value={offPhone} onChange={(e) => setOffPhone(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-sm" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">{c.tempPwReq}</label>
+                      <input type="password" required minLength={6} value={offPw} onChange={(e) => setOffPw(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-sm" />
+                    </div>
+                    <div className="sm:col-span-2 lg:col-span-5 flex justify-end">
+                      <button type="submit" className="h-10 px-5 bg-[#073B3E] text-white text-xs font-bold rounded cursor-pointer">
+                        {c.addOfficerBtn}
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="overflow-x-auto bg-white border border-[#DCE3E3] rounded">
+                    <table className="w-full text-sm text-left">
+                      <thead className="bg-[#F2F6F6] text-[#073B3E] border-b border-[#DCE3E3] text-xs font-bold">
+                        <tr>
+                          <th className="py-3 px-4">{c.fullNameReq.replace(' *', '')}</th>
+                          <th className="py-3 px-4">{c.usernameLbl}</th>
+                          <th className="py-3 px-4">{c.phoneLbl}</th>
+                          <th className="py-3 px-4">{c.colDept}</th>
+                          <th className="py-3 px-4">{c.colStatus}</th>
+                          <th className="py-3 px-4 text-right">{c.colAction}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E6ECEC]">
+                        {officersList.map((o) => (
+                          <tr key={o.user_id} className="hover:bg-[#F8FAFA]">
+                            <td className="py-3 px-4 font-semibold">{o.name}</td>
+                            <td className="py-3 px-4 font-mono text-xs">{o.username}</td>
+                            <td className="py-3 px-4 font-mono text-xs">{o.phone || '—'}</td>
+                            <td className="py-3 px-4 font-mono text-xs">{o.department_id}</td>
+                            <td className="py-3 px-4 text-xs">{o.is_active ? c.activeWord : c.disabledWord}</td>
+                            <td className="py-3 px-4 text-right space-x-3 whitespace-nowrap text-xs">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingOfficer(o);
+                                  setEditForm({ name: o.name || '', department_id: o.department_id || 'D001', phone: o.phone || '', username: o.username || '' });
+                                }}
+                                className="text-[#073B3E] font-bold underline cursor-pointer"
+                              >
+                                {c.editBtn}
+                              </button>
+                              <button type="button" onClick={() => { setResetPwOfficer(o); setNewPasswordInput(''); }} className="text-amber-800 font-bold underline cursor-pointer">
+                                {c.resetPwBtn}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const ok = await confirmAction({
+                                    title: `${o.is_active ? c.disableBtn : c.enableBtn} · @${o.username}`,
+                                    message: `${o.name} (@${o.username})`,
+                                    confirmLabel: o.is_active ? c.disableBtn : c.enableBtn,
+                                    tone: o.is_active ? 'danger' : 'success',
+                                  });
+                                  if (!ok?.confirmed) return;
+                                  await toggleOfficerStatus(o.user_id, !o.is_active);
+                                  await loadData();
+                                }}
+                                className="text-[#073B3E] font-bold underline cursor-pointer"
+                              >
+                                {o.is_active ? c.disableBtn : c.enableBtn}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {section === 'map' && (
+                <div className="bg-white border border-[#DCE3E3] rounded p-2">
+                  <HotspotMap grievances={tickets} onViewDetails={(t) => openComplaint(typeof t === 'string' ? t : t?.grievance_id)} />
+                </div>
+              )}
+
+              {section === 'reports' && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap gap-1.5 border-b border-[#DCE3E3] pb-2" role="tablist">
+                    {[
+                      ['weekly', c.tabWeekly],
+                      ['actions', c.tabActions],
+                      ['performance', c.tabPerformance],
+                      ...(!isSupervisor ? [['backtest', c.tabBacktest]] : []),
+                      ['audit', c.tabAudit],
+                    ].map(([id, label]) => (
+                      <button key={id} type="button" role="tab" aria-selected={reportTab === id} onClick={() => setReportTab(id)} className={`h-9 px-3.5 rounded border text-xs font-semibold cursor-pointer ${reportTab === id ? 'bg-[#073B3E] text-white border-[#073B3E]' : 'bg-white text-[#202B2C] border-[#D6DFDF]'}`}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {reportTab === 'weekly' && (() => {
+                    const total = tickets.length;
+                    const resolvedCount = tickets.filter((t) => getTicketState(t) === 'resolved').length;
+                    const overdueCount = tickets.filter((t) => getTicketState(t) === 'overdue').length;
+                    const reopenedCount = tickets.filter((t) => getTicketState(t) === 'reopened').length;
+                    const openCount = total - resolvedCount;
+                    const rate = total > 0 ? ((resolvedCount / total) * 100).toFixed(1) : '0.0';
+                    const byPriority = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].map((p) => ({
+                      label: p,
+                      count: tickets.filter((t) => String(t.priority || 'MEDIUM').toUpperCase() === p).length,
+                    }));
+                    const talukaCounts = Object.entries(
+                      tickets.reduce((acc, t) => {
+                        const tk = t.broad_location_taluka || 'Unspecified';
+                        acc[tk] = (acc[tk] || 0) + 1;
+                        return acc;
+                      }, {})
+                    ).sort((a, b) => b[1] - a[1]);
+
+                    return (
+                      <div className="space-y-4">
+                        <div className="px-4 py-3 bg-white border border-[#DCE3E3] rounded-sm flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div className="text-sm font-bold text-[#073B3E]">{c.weeklyReportTitle} — {deptName}</div>
+                            <div className="text-xs text-[#556466]">{isSupervisor ? c.weeklySubSup : c.weeklySubOfficer}</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => (isSupervisor ? downloadAllDepartmentsWeeklyReport('Nanded District') : downloadWeeklyReport('Nanded District')).catch(() => setError(c.errLoad))}
+                            className="h-9 px-3.5 rounded-sm bg-[#E8C15A] hover:bg-[#DCB246] text-[#073B3E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>{isSupervisor ? c.dlAllWeeklyPdf : c.dlWeeklyPdf}</span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
+                          <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm"><div className="text-xs font-semibold text-[#4A5B5E]">{c.totalAssigned}</div><div className="text-2xl font-bold font-mono text-[#073B3E]">{total}</div></div>
+                          <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm"><div className="text-xs font-semibold text-[#4A5B5E]">{c.openActive}</div><div className="text-2xl font-bold font-mono text-[#2563EB]">{openCount}</div></div>
+                          <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm"><div className="text-xs font-semibold text-[#4A5B5E]">{c.resolved}</div><div className="text-2xl font-bold font-mono text-[#13805C]">{resolvedCount}</div></div>
+                          <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm"><div className="text-xs font-semibold text-[#4A5B5E]">{c.overdueReopened}</div><div className="text-2xl font-bold font-mono text-[#D32F2F]">{overdueCount + reopenedCount}</div></div>
+                          <div className="px-3 py-2 bg-white border border-[#DCE3E3] rounded-sm"><div className="text-xs font-semibold text-[#4A5B5E]">{c.resRate}</div><div className="text-2xl font-bold font-mono text-[#073B3E]">{rate}%</div></div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div className="bg-white border border-[#DCE3E3] rounded-sm p-4 space-y-2.5">
+                            <div className="text-sm font-bold text-[#073B3E]">{c.byPriority}</div>
+                            {total === 0 ? (
+                              <div className="text-xs text-[#556466]">{c.noLiveYet}</div>
+                            ) : byPriority.map((row) => (
+                              <div key={row.label} className="space-y-1">
+                                <div className="flex justify-between text-xs font-medium text-[#202B2C]">
+                                  <span>{row.label}</span>
+                                  <span className="font-mono font-bold">{row.count}</span>
+                                </div>
+                                <div className="h-2 bg-[#EEF3F3] rounded-full overflow-hidden">
+                                  <div className={`h-full rounded-full ${row.label === 'CRITICAL' || row.label === 'HIGH' ? 'bg-[#D32F2F]' : row.label === 'MEDIUM' ? 'bg-[#E8C15A]' : 'bg-[#64748B]'}`} style={{ width: `${total > 0 ? Math.round((row.count / total) * 100) : 0}%` }} />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="bg-white border border-[#DCE3E3] rounded-sm p-4 space-y-2.5">
+                            <div className="text-sm font-bold text-[#073B3E]">{c.byTaluka}</div>
+                            {talukaCounts.length === 0 ? (
+                              <div className="text-xs text-[#556466]">{c.noLiveYet}</div>
+                            ) : talukaCounts.map(([tk, cnt]) => (
+                              <div key={tk} className="space-y-1">
+                                <div className="flex justify-between text-xs font-medium text-[#202B2C]">
+                                  <span>{tk}</span>
+                                  <span className="font-mono font-bold">{cnt}</span>
+                                </div>
+                                <div className="h-2 bg-[#EEF3F3] rounded-full overflow-hidden">
+                                  <div className="h-full rounded-full bg-[#073B3E]" style={{ width: `${total > 0 ? Math.round((cnt / total) * 100) : 0}%` }} />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {reportTab === 'actions' && <ActionCenter />}
+                  {reportTab === 'performance' && <PerformanceTracker showBottlenecks={!isSupervisor} />}
+                  {reportTab === 'backtest' && !isSupervisor && <SLABacktestProof />}
+
+                  {reportTab === 'audit' && (() => {
+                    const actorOptions = ['ALL', ...Array.from(new Set(auditLogs.map((l) => l.actor).filter(Boolean))).sort()];
+                    const aq = auditSearch.trim().toLowerCase();
+                    const filteredAudit = auditLogs.filter((log) => {
+                      if (auditActorFilter !== 'ALL' && log.actor !== auditActorFilter) return false;
+                      if (aq) {
+                        const hay = [log.actor, log.grievance_id, log.policy_rule, log.reasoning].filter(Boolean).join(' ').toLowerCase();
+                        if (!hay.includes(aq)) return false;
+                      }
+                      return true;
+                    });
+                    return (
+                      <div className="bg-white border border-[#DCE3E3] rounded-sm overflow-hidden">
+                        <div className="px-4 py-2.5 border-b border-[#E6ECEC] flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-[#073B3E]">{c.auditTitle}</div>
+                            <div className="text-xs text-[#556466]">{c.auditSub}</div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="relative flex items-center">
+                              <Search className="w-3.5 h-3.5 absolute left-2.5 text-[#64748B] pointer-events-none" />
+                              <input type="search" value={auditSearch} onChange={(e) => setAuditSearch(e.target.value)} placeholder={c.auditSearchPh} className="h-8 w-44 sm:w-52 pl-8 pr-2.5 border border-[#CBD5D7] rounded-sm text-xs bg-white" />
+                            </div>
+                            <select aria-label="Filter by actor" value={auditActorFilter} onChange={(e) => setAuditActorFilter(e.target.value)} className="h-8 px-2 border border-[#CBD5D7] rounded-sm text-xs bg-white">
+                              {actorOptions.map((act) => <option key={act} value={act}>{act === 'ALL' ? c.allActors : act}</option>)}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => downloadAuditLogExport('csv', { grievance_id: auditSearch.trim() || undefined, actor: auditActorFilter !== 'ALL' ? auditActorFilter : undefined }).catch((e) => notify({ type: 'error', message: e.message }))}
+                              className="h-8 px-2.5 rounded-sm border border-[#CBD5D7] bg-white hover:bg-[#F4F7F7] text-xs font-semibold text-[#073B3E] cursor-pointer"
+                            >
+                              {c.exportCsv}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => downloadAuditLogExport('pdf', { grievance_id: auditSearch.trim() || undefined, actor: auditActorFilter !== 'ALL' ? auditActorFilter : undefined }).catch((e) => notify({ type: 'error', message: e.message }))}
+                              className="h-8 px-2.5 rounded-sm border border-[#CBD5D7] bg-white hover:bg-[#F4F7F7] text-xs font-semibold text-[#073B3E] cursor-pointer"
+                            >
+                              {c.exportPdf}
+                            </button>
+                            {(auditSearch || auditActorFilter !== 'ALL') && (
+                              <button type="button" onClick={() => { setAuditSearch(''); setAuditActorFilter('ALL'); }} className="h-8 px-2.5 rounded-sm border border-[#CBD5D7] bg-white text-xs font-semibold text-[#073B3E] cursor-pointer">
+                                {c.clearFilters}
+                              </button>
+                            )}
+                            <span className="px-2.5 py-0.5 rounded-full bg-[#F4F7F7] border border-[#D6DFDF] text-xs font-semibold text-[#073B3E] whitespace-nowrap">
+                              {filteredAudit.length} / {auditLogs.length}
+                            </span>
+                          </div>
+                        </div>
+                        {filteredAudit.length === 0 ? (
+                          <div className="p-6 text-sm text-[#556466] text-center">{c.noAudit}</div>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-xs border-collapse">
+                              <thead className="bg-[#F2F6F6] text-[#073B3E] border-b border-[#DCE3E3]">
+                                <tr>
+                                  <th className="py-2.5 px-4 font-bold whitespace-nowrap">{c.colActor}</th>
+                                  <th className="py-2.5 px-4 font-bold whitespace-nowrap">{c.colCaseId}</th>
+                                  <th className="py-2.5 px-4 font-bold whitespace-nowrap">{c.colPolicyRule}</th>
+                                  <th className="py-2.5 px-4 font-bold">{c.colReasoning}</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#E6ECEC]">
+                                {filteredAudit.map((log, i) => (
+                                  <tr key={log.log_id || i} className="hover:bg-[#F8FAFA] align-top transition-colors">
+                                    <td className="py-3 px-4 whitespace-nowrap"><span className="inline-block px-2 py-0.5 rounded-sm bg-[#EEF3F3] border border-[#D0DBDB] text-[#073B3E] font-mono text-[11px] font-bold">{log.actor}</span></td>
+                                    <td className="py-3 px-4 whitespace-nowrap">
+                                      {log.grievance_id ? (
+                                        <button type="button" onClick={() => openComplaint(log.grievance_id)} className="px-2 py-0.5 rounded-sm bg-[#FFF5D6] border border-[#F4DC94] text-[#8A5A00] font-mono text-[11px] font-bold hover:bg-[#E8C15A] hover:text-[#073B3E] cursor-pointer transition-colors">
+                                          {log.grievance_id}
+                                        </button>
+                                      ) : '—'}
+                                    </td>
+                                    <td className="py-3 px-4 whitespace-nowrap font-medium text-[#202B2C]">{log.policy_rule || '—'}</td>
+                                    <td className="py-3 px-4 text-[#4A5B5E] leading-relaxed">{log.reasoning || '—'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {section === 'alerts' && (
+                <div className="space-y-3">
+                  {totalNotifCount === 0 ? (
+                    <p className="p-4 bg-white border border-[#DCE3E3] rounded text-sm text-[#556466]">{c.noAlerts}</p>
+                  ) : (
+                    <>
+                      {reopenAlerts.map((t) => (
+                        <div key={`r-${t.grievance_id}`} className="p-4 bg-white border border-[#DCE3E3] border-l-4 border-l-[#D32F2F] rounded flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="font-mono font-bold text-sm text-[#073B3E]">{t.grievance_id} — {c.reopened}</div>
+                            <div className="text-xs text-[#556466]">{c.reopenedBanner(t.dispute_count || 1)} · {t.priority || 'MEDIUM'}</div>
+                          </div>
+                          <div className="flex gap-2">
+                            <button type="button" onClick={() => openComplaint(t.grievance_id)} className="h-9 px-3 rounded bg-[#F4C542] text-[#073B3E] text-xs font-bold cursor-pointer">{c.openBtn}</button>
+                            <button type="button" onClick={() => saveSeen({ ...seenMap, [t.grievance_id]: t.dispute_count || 1 })} className="h-9 px-3 rounded border border-[#D6DFDF] bg-white text-xs font-semibold cursor-pointer">{c.markSeen}</button>
+                          </div>
+                        </div>
+                      ))}
+                      {alerts.map((n) => (
+                        <div key={`n-${n.id}`} className="p-4 bg-white border border-[#DCE3E3] border-l-4 border-l-[#073B3E] rounded flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="font-bold text-sm text-[#073B3E]">{n.title}</div>
+                            <div className="text-xs text-[#556466]">{n.message}</div>
+                          </div>
+                          {n.grievance_id && (
+                            <button type="button" onClick={() => openComplaint(n.grievance_id)} className="h-9 px-3 rounded bg-[#073B3E] text-white text-xs font-bold cursor-pointer">{n.grievance_id}</button>
+                          )}
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      </div>
+
+      {showReassign && !isSupervisor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label={c.reassignBtn}>
+          <div className="bg-white border border-[#D6DFDF] rounded p-5 max-w-sm w-full space-y-4">
+            <h3 className="text-base font-bold text-[#073B3E]">{c.reassignBtn} {activeTicket?.grievance_id}</h3>
+            <select value={reassignDept} onChange={(e) => setReassignDept(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded text-sm bg-white">
+              {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_id} — {d.department_name}</option>)}
+            </select>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowReassign(false)} className="h-9 px-4 border border-[#D6DFDF] rounded text-xs font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="button" disabled={submitting} onClick={handleModalReassign} className="h-9 px-4 bg-[#073B3E] text-white rounded text-xs font-bold cursor-pointer">{c.confirmBtn}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {editingOfficer && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form
@@ -1779,43 +2767,27 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                 setError(err?.message || c.errSave);
               }
             }}
-            className="bg-white rounded-[4px] max-w-md w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm"
+            className="bg-white rounded max-w-md w-full p-5 border border-[#D6DFDF] shadow-2xl space-y-3 text-sm"
           >
-            <h3 className="font-bold text-base text-[var(--ux4g-color-primary-800)]">{c.editOfficerTitle} ({editingOfficer.username})</h3>
-            <div>
-              <label className="block font-bold text-xs mb-1">{c.fullNameReq}</label>
-              <input required value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
-            </div>
-            <div>
-              <label className="block font-bold text-xs mb-1">{c.deptReq}</label>
-              <select value={editForm.department_id} onChange={(e) => setEditForm({ ...editForm, department_id: e.target.value })} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px] bg-white">
-                {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block font-bold text-xs mb-1">{c.usernameLbl}</label>
-              <input required value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
-            </div>
-            <div>
-              <label className="block font-bold text-xs mb-1">{c.phoneLbl}</label>
-              <input value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} placeholder={c.phonePh} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
-            </div>
+            <h3 className="font-bold text-base text-[#073B3E]">{c.editOfficerTitle} ({editingOfficer.username})</h3>
+            <div><label className="block font-bold text-xs mb-1">{c.fullNameReq}</label><input required value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full h-10 px-3 border border-[#CBD5D7] rounded" /></div>
+            <div><label className="block font-bold text-xs mb-1">{c.deptReq}</label><select value={editForm.department_id} onChange={(e) => setEditForm({ ...editForm, department_id: e.target.value })} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white">{departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}</select></div>
+            <div><label className="block font-bold text-xs mb-1">{c.usernameLbl}</label><input required value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} className="w-full h-10 px-3 border border-[#CBD5D7] rounded" /></div>
+            <div><label className="block font-bold text-xs mb-1">{c.phoneLbl}</label><input value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} className="w-full h-10 px-3 border border-[#CBD5D7] rounded" /></div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditingOfficer(null)} className="min-h-[40px] px-4 py-1.5 border border-slate-300 rounded-[4px] font-semibold cursor-pointer">{c.cancel}</button>
-              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[var(--ux4g-color-primary-600)] text-white rounded-[4px] font-semibold cursor-pointer">{c.saveChanges}</button>
+              <button type="button" onClick={() => setEditingOfficer(null)} className="h-9 px-4 border border-[#D6DFDF] rounded font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="submit" className="h-9 px-4 bg-[#073B3E] text-white rounded font-semibold cursor-pointer">{c.saveChanges}</button>
             </div>
           </form>
         </div>
       )}
+
       {resetPwOfficer && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              if (newPasswordInput.length < 6) {
-                setError(c.newPwMinErr);
-                return;
-              }
+              if (newPasswordInput.length < 6) { setError(c.newPwLbl); return; }
               setError('');
               try {
                 await resetOfficerPassword(resetPwOfficer.user_id, newPasswordInput);
@@ -1827,21 +2799,22 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                 setError(err?.message || c.errSave);
               }
             }}
-            className="bg-white rounded-[4px] max-w-sm w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm"
+            className="bg-white rounded max-w-sm w-full p-5 border border-[#D6DFDF] shadow-2xl space-y-3 text-sm"
           >
-            <h3 className="font-bold text-base text-[var(--ux4g-color-primary-800)]">{c.resetPwTitle}</h3>
-            <p className="text-xs text-slate-600">{resetPwOfficer.name} (@{resetPwOfficer.username})</p>
-            <div>
-              <label className="block font-bold text-xs mb-1">{c.newPwLabel}</label>
-              <input type="password" required minLength={6} autoComplete="new-password" value={newPasswordInput} onChange={(e) => setNewPasswordInput(e.target.value)} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
-            </div>
+            <h3 className="font-bold text-base text-[#073B3E]">{c.resetPwTitle}</h3>
+            <p className="text-xs text-[#556466]">{resetPwOfficer.name} (@{resetPwOfficer.username})</p>
+            <div><label className="block font-bold text-xs mb-1">{c.newPwLbl}</label><input type="password" required minLength={6} autoComplete="new-password" value={newPasswordInput} onChange={(e) => setNewPasswordInput(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded" /></div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setResetPwOfficer(null)} className="min-h-[40px] px-4 py-1.5 border border-slate-300 rounded-[4px] font-semibold cursor-pointer">{c.cancel}</button>
-              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-amber-700 text-white rounded-[4px] font-semibold cursor-pointer">{c.resetPwBtn}</button>
+              <button type="button" onClick={() => setResetPwOfficer(null)} className="h-9 px-4 border border-[#D6DFDF] rounded font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="submit" className="h-9 px-4 bg-amber-700 text-white rounded font-semibold cursor-pointer">{c.resetPwBtn}</button>
             </div>
           </form>
         </div>
       )}
-    </GovShell>
+
+      <OfficerAccountModal isOpen={showProfile} onClose={() => setShowProfile(false)} currentUser={currentUser} />
+      <ComplaintReceiptModal grievanceId={showReceiptFor} isOpen={Boolean(showReceiptFor)} onClose={() => setShowReceiptFor(null)} />
+      {showLocationFor && <LocationDetailsModal ticket={showLocationFor} onClose={() => setShowLocationFor(null)} />}
+    </div>
   );
 }

@@ -319,6 +319,27 @@ def test_phase5_3_reassignment_autoclose_and_scheduler_notifications(db_session,
 
 def test_phase5_5_supervisor_taluka_category_bottlenecks(db_session, citizen_session, officer_headers):
     """Task 5.5: Supervisor taluka x category bottleneck endpoint enforces roles and aggregates counts."""
+    from datetime import datetime
+    from models import LiveGrievance
+
+    db_session.add(
+        LiveGrievance(
+            grievance_id="TEST-BN-D001",
+            complaint_text="Sample pothole live grievance for bottleneck aggregation",
+            category_id="C001",
+            category="Roads",
+            department_id="D001",
+            broad_location_taluka="Nanded",
+            broad_location_locality="Station Road",
+            submission_date=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            status="In Progress",
+            priority="MEDIUM",
+            sla_days=5,
+            data_origin="LIVE_PORTAL",
+        )
+    )
+    db_session.commit()
+
     client = TestClient(main.app)
     assert client.get("/api/performance/bottlenecks").status_code == 401
     assert client.get("/api/performance/bottlenecks", headers=citizen_session["headers"]).status_code == 403

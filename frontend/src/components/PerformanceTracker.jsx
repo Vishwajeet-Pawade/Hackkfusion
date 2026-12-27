@@ -22,7 +22,7 @@ const COPY = {
     avgSuffix: 'd avg',
     rateSuffix: '% rate',
     lbTitle: 'Department & Officer SLA Leaderboard',
-    lbSub: 'Departmental redressal velocity and SLA compliance rankings (demo seed + live activity)',
+    lbSub: 'Departmental redressal velocity and SLA compliance rankings (live operational data)',
     searchPh: 'Search department...',
     refreshAria: 'Refresh Leaderboard',
     compKey: 'Compliance Key:',
@@ -32,6 +32,10 @@ const COPY = {
     sortHint: 'Click column headers to sort',
     loadingLb: 'Loading department leaderboard...',
     noMatch: 'No departments match your search',
+    emptyLiveTitle: 'No live grievances recorded yet',
+    emptyLiveSub: 'Performance metrics will appear here once citizens submit live complaints.',
+    emptyBnTitle: 'No taluka or category bottlenecks yet',
+    emptyBnSub: 'Live grievance volume by taluka and category will populate here once tickets exist.',
     clearSearch: 'Clear search',
     cols: {
       rank: 'Rank',
@@ -76,6 +80,10 @@ const COPY = {
     sortHint: 'क्रमवारीसाठी रकान्यावर क्लिक करा',
     loadingLb: 'विभाग कामगिरी तक्ता लोड होत आहे...',
     noMatch: 'शोधानुसार विभाग आढळला नाही',
+    emptyLiveTitle: 'अद्याप थेट तक्रारी नोंदवलेल्या नाहीत',
+    emptyLiveSub: 'नागरिकांनी थेट तक्रारी दाखल केल्यावर कामगिरी आकडेवारी येथे दिसेल.',
+    emptyBnTitle: 'अद्याप तालुका किंवा प्रवर्ग अडथळे नाहीत',
+    emptyBnSub: 'थेट तक्रारी नोंदवल्यानंतर तालुका व प्रवर्गनिहाय विश्लेषण येथे दिसेल.',
     clearSearch: 'शोध रिकामा करा',
     cols: {
       rank: 'क्रमांक',
@@ -120,6 +128,10 @@ const COPY = {
     sortHint: 'क्रम बदलने के लिए कॉलम शीर्षक पर क्लिक करें',
     loadingLb: 'विभाग लीडरबोर्ड लोड हो रहा है...',
     noMatch: 'खोज के अनुसार कोई विभाग नहीं मिला',
+    emptyLiveTitle: 'अभी तक कोई लाइव शिकायत दर्ज नहीं है',
+    emptyLiveSub: 'नागरिकों द्वारा लाइव शिकायत दर्ज करने पर प्रदर्शन आंकड़े यहाँ दिखेंगे।',
+    emptyBnTitle: 'अभी तक कोई तालुका या श्रेणी अवरोध नहीं है',
+    emptyBnSub: 'लाइव शिकायतें दर्ज होने पर तालुका और श्रेणी विश्लेषण यहाँ दिखाई देगा।',
     clearSearch: 'खोज साफ़ करें',
     cols: {
       rank: 'रैंक',
@@ -350,6 +362,13 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
               onAction={searchTerm ? () => setSearchTerm('') : undefined}
             />
           </div>
+        ) : totals.totalAssigned === 0 && !searchTerm ? (
+          <div className="p-6">
+            <EmptyState
+              title={c.emptyLiveTitle}
+              description={c.emptyLiveSub}
+            />
+          </div>
         ) : (
           <>
             <div className="hidden md:block overflow-x-auto">
@@ -434,6 +453,12 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
           </>
         )}
       </SectionPanel>
+
+      {showBottlenecks && bottlenecks.length === 0 && !loading && (
+        <SectionPanel title={c.bnTitle} subtitle={c.bnSub} bodyClassName="p-6">
+          <EmptyState title={c.emptyBnTitle} description={c.emptyBnSub} />
+        </SectionPanel>
+      )}
 
       {bottlenecks.length > 0 && (
         <SectionPanel title={c.bnTitle} subtitle={c.bnSub} bodyClassName="p-0">

@@ -166,6 +166,39 @@ export function getProgressStepIndex(ticket) {
   return 0;
 }
 
+export function getTicketState(ticket) {
+  if (!ticket) return 'in_progress';
+  const raw = String(ticket.status || '').toLowerCase();
+  if (isTicketResolved(ticket)) return 'resolved';
+  if (isAwaitingConfirmation(ticket)) return 'awaiting_citizen_confirmation';
+  if (raw.includes('reopen') || (Number(ticket.dispute_count || 0) > 0 && !raw.includes('resolved'))) return 'reopened';
+  if (String(ticket.policy_status || '').toUpperCase() === 'HUMAN_REVIEW_REQUIRED') return 'needs_review';
+  const metrics = getDeadlineMetrics(ticket);
+  if (metrics?.isOverdue || raw.includes('overdue')) return 'overdue';
+  if (typeof metrics?.daysLeft === 'number' && metrics.daysLeft <= 2) return 'due_soon';
+  return 'in_progress';
+}
+
+export function compareTickets(a, b) {
+  const rank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+  const pa = rank[String(a?.priority || 'MEDIUM').toUpperCase()] ?? 2;
+  const pb = rank[String(b?.priority || 'MEDIUM').toUpperCase()] ?? 2;
+  if (pa !== pb) return pa - pb;
+  const stateRank = { reopened: 0, overdue: 1, needs_review: 2, due_soon: 3, in_progress: 4, awaiting_citizen_confirmation: 5, resolved: 6 };
+  const sa = stateRank[getTicketState(a)] ?? 4;
+  const sb = stateRank[getTicketState(b)] ?? 4;
+  if (sa !== sb) return sa - sb;
+  return (b?.id || 0) - (a?.id || 0);
+}
+
+export function canOfficerAct(ticket) {
+  const st = getTicketState(ticket);
+  return {
+    canResolve: st !== 'resolved' && st !== 'awaiting_citizen_confirmation',
+    canReassign: st !== 'resolved',
+  };
+}
+
 export function getAgeBucket(ticket, lang = 'en') {
   let days = 0;
   if (ticket?.submission_date) {

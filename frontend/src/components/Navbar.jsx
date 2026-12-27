@@ -21,8 +21,8 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
 
   return (
     <header className="bg-white border-b border-slate-300">
-      {/* 1. GIGW 3.0 Top Utility Bar */}
-      <div className="bg-[#17513A] text-white border-b border-[#0F3D2B] no-print">
+      {/* 1. Institutional Top Utility Bar */}
+      <div className="bg-[#05333A] text-white border-b border-[#0A3A40] no-print">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-1 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-3 flex-wrap">
             <a
@@ -52,7 +52,7 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
                   aria-pressed={fontScale === id}
                   onClick={() => setFontScale(id)}
                   className={`min-h-[32px] min-w-[32px] px-2 text-xs font-bold cursor-pointer border-r border-white/20 last:border-r-0 ${
-                    fontScale === id ? 'bg-amber-500 text-slate-950' : 'text-white hover:bg-white/10'
+                    fontScale === id ? 'bg-white text-[#05333A]' : 'text-white hover:bg-white/10'
                   }`}
                 >
                   {label}
@@ -68,7 +68,7 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
               aria-label="Toggle high contrast mode"
               className={`min-h-[32px] inline-flex items-center gap-1 px-2.5 rounded border text-xs font-bold cursor-pointer ${
                 highContrast
-                  ? 'bg-amber-400 text-black border-amber-300'
+                  ? 'bg-[#E8C15A] text-[#05333A] border-[#E8C15A]'
                   : 'border-white/30 text-white hover:bg-white/10'
               }`}
             >
@@ -116,7 +116,10 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <span className="text-2xl sm:text-[26px] font-bold tracking-tight text-[#17513A]">
+            <span
+              className="text-2xl font-bold tracking-[0.08em] uppercase text-[#05333A]"
+              style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+            >
               SamadhanAI
             </span>
             <span className="text-sm sm:text-base font-medium text-[#1A1A1A]">
@@ -145,7 +148,7 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
                   }}
                   className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 border border-slate-300 bg-[#F7F8FA] hover:bg-slate-200 rounded text-sm font-semibold text-[#1A1A1A] cursor-pointer"
                 >
-                  <User className="w-4 h-4 text-[#17513A]" aria-hidden="true" />
+                  <User className="w-4 h-4 text-[#05333A]" aria-hidden="true" />
                   <span className="max-w-[160px] truncate">{currentUser.name}</span>
                   <span className="text-xs uppercase font-bold text-[#4B5563] border-l border-slate-300 pl-2">
                     {currentUser.role}

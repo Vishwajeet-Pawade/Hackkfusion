@@ -1,101 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import {
   Landmark, User, Shield, Lock, Phone, KeyRound,
-  LogIn, UserPlus, AlertCircle, RefreshCw, Settings
+  LogIn, UserPlus, AlertCircle, RefreshCw, Settings, Eye, EyeOff
 } from 'lucide-react';
 import { loginUser, signupCitizen, guestLogin, requestCitizenOtp, verifyCitizenOtp } from '../api';
 import { useUi } from '../context/UiContext';
 
 export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen', onPortalChange }) {
-  const { lang, t, notify } = useUi();
-  const L = lang === 'mr' ? {
-    createAcc: 'नवीन नागरिक खाते तयार करा',
-    fullName: 'पूर्ण नाव',
-    enterName: 'पूर्ण नाव टाका',
-    phoneNum: 'मोबाइल क्रमांक',
-    phonePh: '१० अंकी मोबाइल क्रमांक',
-    pwMin: 'पासवर्ड (किमान ६ अक्षरे)',
-    pwCreate: 'पासवर्ड तयार करा',
-    regSignIn: 'नोंदणी करा व लॉग इन करा',
-    alreadyReg: 'आधीच नोंदणी केली आहे? लॉग इनकडे जा',
-    otpTitle: 'फोन + OTP द्वारे लॉग इन',
-    usePw: 'पासवर्ड वापरा',
-    optName: 'पूर्ण नाव (नवीन नागरिकांसाठी ऐच्छिक)',
-    optNamePh: 'प्रथमच येत असल्यास नाव टाका',
-    sendOtp: '६-अंकी OTP पाठवा',
-    demoOtp: 'चाचणीसाठी डेमो OTP:',
-    enterOtpFor: 'या क्रमांकावर आलेला ६-अंकी OTP टाका:',
-    otpPh: '६-अंकी OTP',
-    verifyOtpBtn: 'OTP पडताळून लॉग इन करा',
-    changeNum: 'क्रमांक बदला',
-    resendOtp: 'पुन्हा OTP पाठवा',
-    identCit: 'फोन क्रमांक / युजरनेम',
-    identOff: 'युजरनेम',
-    identCitPh: '१० अंकी फोन किंवा युजरनेम',
-    identOffPh: 'युजरनेम टाका',
-    pwLabel: 'पासवर्ड',
-    pwPh: 'पासवर्ड टाका',
-    offNote: 'अधिकारी, पर्यवेक्षक आणि क्षेत्रीय कर्मचाऱ्यांसाठी. जिल्हा प्रशासनाकडून खाते दिले जाते.',
-    otherNote: 'प्रशासन आणि डेव्हलपर खात्यांसाठी. पुढे जाण्यासाठी युजरनेम व पासवर्ड टाका.',
-  } : lang === 'hi' ? {
-    createAcc: 'नया नागरिक खाता बनाएं',
-    fullName: 'पूरा नाम',
-    enterName: 'पूरा नाम दर्ज करें',
-    phoneNum: 'मोबाइल नंबर',
-    phonePh: '10 अंकों का मोबाइल नंबर',
-    pwMin: 'पासवर्ड (न्यूनतम 6 अक्षर)',
-    pwCreate: 'पासवर्ड बनाएं',
-    regSignIn: 'पंजीकरण करें व साइन इन करें',
-    alreadyReg: 'पहले से पंजीकृत? लॉग इन पर लौटें',
-    otpTitle: 'फ़ोन + OTP से साइन इन',
-    usePw: 'पासवर्ड उपयोग करें',
-    optName: 'पूरा नाम (नए नागरिकों के लिए वैकल्पिक)',
-    optNamePh: 'पहली बार हों तो अपना नाम दर्ज करें',
-    sendOtp: '6-अंकीय OTP भेजें',
-    demoOtp: 'परीक्षण के लिए डेमो OTP:',
-    enterOtpFor: 'इस नंबर पर भेजा गया 6-अंकीय OTP दर्ज करें:',
-    otpPh: '6-अंकीय OTP',
-    verifyOtpBtn: 'OTP सत्यापित कर लॉग इन करें',
-    changeNum: 'नंबर बदलें',
-    resendOtp: 'OTP पुनः भेजें',
-    identCit: 'फ़ोन नंबर / यूज़रनेम',
-    identOff: 'यूज़रनेम',
-    identCitPh: '10 अंकों का फ़ोन या यूज़रनेम',
-    identOffPh: 'यूज़रनेम दर्ज करें',
-    pwLabel: 'पासवर्ड',
-    pwPh: 'पासवर्ड दर्ज करें',
-    offNote: 'अधिकारी, पर्यवेक्षक और फ़ील्ड कर्मियों के लिए। जिला प्रशासन द्वारा आवंटित।',
-    otherNote: 'प्रशासन व डेवलपर खातों के लिए। आगे बढ़ने के लिए यूज़रनेम व पासवर्ड दर्ज करें।',
-  } : {
-    createAcc: 'Create Citizen Account',
-    fullName: 'Full Name',
-    enterName: 'Enter full name',
-    phoneNum: 'Phone Number',
-    phonePh: '10-digit mobile number',
-    pwMin: 'Password (min 6 chars)',
-    pwCreate: 'Create password',
-    regSignIn: 'Register & Sign In',
-    alreadyReg: 'Already registered? Back to Login',
-    otpTitle: 'Phone + OTP Sign In',
-    usePw: 'Use Password',
-    optName: 'Full Name (optional for new citizens)',
-    optNamePh: 'Your name if first time',
-    sendOtp: 'Send 6-Digit OTP',
-    demoOtp: 'Demo OTP for testing:',
-    enterOtpFor: 'Enter 6-Digit OTP sent to',
-    otpPh: '6-digit OTP',
-    verifyOtpBtn: 'Verify OTP & Sign In',
-    changeNum: 'Change Number',
-    resendOtp: 'Resend OTP',
-    identCit: 'Phone Number / Username',
-    identOff: 'Username',
-    identCitPh: 'Enter 10-digit phone or username',
-    identOffPh: 'Enter username',
-    pwLabel: 'Password',
-    pwPh: 'Enter password',
-    offNote: 'For officer, supervisor, and field worker accounts. Provisioned by District Administration.',
-    otherNote: 'For admin and developer accounts. Enter your username and password to continue.',
-  };
+  const { t, notify } = useUi();
   // Three portal choices: Citizen, Officer (Officer / Supervisor / Field Worker), Other (Admin / Developer).
   const [portalChoice, setPortalChoice] = useState(initialPortal); // 'citizen' | 'officer' | 'other'
   const [isSignup, setIsSignup] = useState(false);
@@ -126,6 +38,9 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showSignupPassword, setShowSignupPassword] = useState(false);
+  const [showOtp, setShowOtp] = useState(true);
 
   const handlePortalSwitch = (choice) => {
     setPortalChoice(choice);
@@ -253,8 +168,8 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
       ? t('officerSignIn')
       : t('otherSignIn');
 
-  const identifierLabel = portalChoice === 'citizen' ? L.identCit : L.identOff;
-  const identifierPlaceholder = portalChoice === 'citizen' ? L.identCitPh : L.identOffPh;
+  const identifierLabel = portalChoice === 'citizen' ? 'Phone Number / Username' : 'Username';
+  const identifierPlaceholder = portalChoice === 'citizen' ? 'Enter 10-digit phone or username' : 'Enter username';
 
   return (
     <div className="max-w-md mx-auto my-6 sm:my-10 bg-white rounded-sm border border-slate-200 shadow-sm overflow-hidden">
@@ -328,11 +243,11 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
           <form onSubmit={handleSignupSubmit} className="space-y-4">
             <div className="text-base font-bold text-slate-900 flex items-center gap-2">
               <UserPlus className="w-5 h-5 text-blue-700" />
-              <span>{L.createAcc}</span>
+              <span>Create Citizen Account</span>
             </div>
 
             <div>
-              <label htmlFor="signup-name" className="block text-sm font-bold text-slate-800 mb-1">{L.fullName}</label>
+              <label htmlFor="signup-name" className="block text-sm font-bold text-slate-800 mb-1">Full Name</label>
               <div className="relative flex items-center">
                 <User className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                 <input
@@ -340,14 +255,14 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={L.enterName}
+                  placeholder="Enter full name"
                   className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
                 />
               </div>
             </div>
 
             <div>
-              <label htmlFor="signup-phone" className="block text-sm font-bold text-slate-800 mb-1">{L.phoneNum}</label>
+              <label htmlFor="signup-phone" className="block text-sm font-bold text-slate-800 mb-1">Phone Number</label>
               <div className="relative flex items-center">
                 <Phone className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                 <input
@@ -355,24 +270,32 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                   type="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder={L.phonePh}
+                  placeholder="10-digit mobile number"
                   className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
                 />
               </div>
             </div>
 
             <div>
-              <label htmlFor="signup-pw" className="block text-sm font-bold text-slate-800 mb-1">{L.pwMin}</label>
+              <label htmlFor="signup-pw" className="block text-sm font-bold text-slate-800 mb-1">Password (min 6 chars)</label>
               <div className="relative flex items-center">
                 <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                 <input
                   id="signup-pw"
-                  type="password"
+                  type={showSignupPassword ? 'text' : 'password'}
                   value={signupPassword}
                   onChange={(e) => setSignupPassword(e.target.value)}
-                  placeholder={L.pwCreate}
-                  className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
+                  placeholder="Create password"
+                  className="w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-sm border border-slate-300 text-base outline-none focus:ring-2 focus:ring-[#0A3A40]"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowSignupPassword((v) => !v)}
+                  aria-label={showSignupPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 p-1 text-slate-600 hover:text-[#05333A] cursor-pointer"
+                >
+                  {showSignupPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
@@ -382,7 +305,7 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
               className="w-full min-h-[48px] py-2.5 bg-blue-800 hover:bg-blue-900 disabled:bg-slate-400 text-white font-bold text-base rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
             >
               {loading ? <RefreshCw className="w-5 h-5 animate-spin" /> : <UserPlus className="w-5 h-5" />}
-              <span>{L.regSignIn}</span>
+              <span>Register &amp; Sign In</span>
             </button>
 
             <div className="text-center pt-2 border-t border-slate-200">
@@ -391,7 +314,7 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                 onClick={() => { setIsSignup(false); setErrorMsg(''); }}
                 className="min-h-[44px] px-3 text-sm font-bold text-blue-800 hover:underline cursor-pointer"
               >
-                {L.alreadyReg}
+                Already registered? Back to Login
               </button>
             </div>
           </form>
@@ -400,7 +323,7 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Phone className="w-5 h-5 text-blue-700" />
-                <span>{L.otpTitle}</span>
+                <span>Phone + OTP Sign In</span>
               </div>
               <button
                 type="button"
@@ -412,14 +335,14 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                 }}
                 className="min-h-[44px] px-2 text-sm font-bold text-blue-800 hover:underline cursor-pointer"
               >
-                {L.usePw}
+                Use Password
               </button>
             </div>
 
             {!otpSent ? (
               <form onSubmit={handleRequestOtp} className="space-y-3.5">
                 <div>
-                  <label htmlFor="otp-phone" className="block text-sm font-bold text-slate-800 mb-1">{L.phoneNum}</label>
+                  <label htmlFor="otp-phone" className="block text-sm font-bold text-slate-800 mb-1">Phone Number</label>
                   <div className="relative flex items-center">
                     <Phone className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                     <input
@@ -427,13 +350,13 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                       type="tel"
                       value={otpPhone}
                       onChange={(e) => setOtpPhone(e.target.value)}
-                      placeholder={L.phonePh}
+                      placeholder="10-digit mobile number"
                       className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
                     />
                   </div>
                 </div>
                 <div>
-                  <label htmlFor="otp-name" className="block text-sm font-bold text-slate-800 mb-1">{L.optName}</label>
+                  <label htmlFor="otp-name" className="block text-sm font-bold text-slate-800 mb-1">Full Name (optional for new citizens)</label>
                   <div className="relative flex items-center">
                     <User className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                     <input
@@ -441,7 +364,7 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                       type="text"
                       value={otpName}
                       onChange={(e) => setOtpName(e.target.value)}
-                      placeholder={L.optNamePh}
+                      placeholder="Your name if first time"
                       className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
                     />
                   </div>
@@ -452,32 +375,40 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                   className="w-full min-h-[48px] py-2.5 bg-blue-800 hover:bg-blue-900 disabled:bg-slate-400 text-white font-bold text-base rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {loading ? <RefreshCw className="w-5 h-5 animate-spin" /> : <Phone className="w-5 h-5" />}
-                  <span>{L.sendOtp}</span>
+                  <span>Send 6-Digit OTP</span>
                 </button>
               </form>
             ) : (
               <form onSubmit={handleVerifyOtp} className="space-y-3.5">
                 {demoOtpHint && (
                   <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-sm font-semibold">
-                    {L.demoOtp} <span className="font-mono font-extrabold tracking-widest">{demoOtpHint}</span>
+                    Demo OTP for testing: <span className="font-mono font-extrabold tracking-widest">{demoOtpHint}</span>
                   </div>
                 )}
                 <div>
                   <label htmlFor="otp-code" className="block text-sm font-bold text-slate-800 mb-1">
-                    {L.enterOtpFor} {otpPhone}
+                    Enter 6-Digit OTP sent to {otpPhone}
                   </label>
                   <div className="relative flex items-center">
                     <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                     <input
                       id="otp-code"
-                      type="text"
+                      type={showOtp ? 'text' : 'password'}
                       inputMode="numeric"
                       maxLength={6}
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value)}
-                      placeholder={L.otpPh}
-                      className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-blue-700"
+                      placeholder="6-digit OTP"
+                      className="w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-sm border border-slate-300 text-base font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-[#0A3A40]"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowOtp((v) => !v)}
+                      aria-label={showOtp ? 'Hide OTP' : 'Show OTP'}
+                      className="absolute right-2.5 p-1 text-slate-600 hover:text-[#05333A] cursor-pointer"
+                    >
+                      {showOtp ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
                 </div>
                 <button
@@ -486,7 +417,7 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                   className="w-full min-h-[48px] py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-400 text-white font-bold text-base rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {loading ? <RefreshCw className="w-5 h-5 animate-spin" /> : <LogIn className="w-5 h-5" />}
-                  <span>{L.verifyOtpBtn}</span>
+                  <span>Verify OTP &amp; Sign In</span>
                 </button>
                 <div className="flex items-center justify-between pt-1">
                   <button
@@ -494,7 +425,7 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                     onClick={() => { setOtpSent(false); setOtpCode(''); setDemoOtpHint(''); }}
                     className="min-h-[44px] px-2 text-sm text-slate-700 hover:underline font-semibold cursor-pointer"
                   >
-                    {L.changeNum}
+                    Change Number
                   </button>
                   <button
                     type="button"
@@ -502,7 +433,7 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                     disabled={loading}
                     className="min-h-[44px] px-2 text-sm text-blue-800 hover:underline font-bold cursor-pointer"
                   >
-                    {L.resendOtp}
+                    Resend OTP
                   </button>
                 </div>
               </form>
@@ -569,17 +500,25 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
             </div>
 
             <div>
-              <label htmlFor="login-pw" className="block text-sm font-bold text-slate-800 mb-1">{L.pwLabel}</label>
+              <label htmlFor="login-pw" className="block text-sm font-bold text-slate-800 mb-1">Password</label>
               <div className="relative flex items-center">
                 <Lock className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                 <input
                   id="login-pw"
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={L.pwPh}
-                  className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
+                  placeholder="Enter password"
+                  className="w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-sm border border-slate-300 text-base outline-none focus:ring-2 focus:ring-[#0A3A40]"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 p-1 text-slate-600 hover:text-[#05333A] cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
@@ -614,11 +553,11 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
               </div>
             ) : portalChoice === 'officer' ? (
               <p className="text-xs text-slate-600 text-center pt-2 border-t border-slate-200">
-                {L.offNote}
+                For officer, supervisor, and field worker accounts. Provisioned by District Administration.
               </p>
             ) : (
               <p className="text-xs text-slate-600 text-center pt-2 border-t border-slate-200">
-                {L.otherNote}
+                For admin and developer accounts. Enter your username and password to continue.
               </p>
             )}
           </form>

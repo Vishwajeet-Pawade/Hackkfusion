@@ -1934,21 +1934,15 @@ def create_grievance_internal(
             and evidence_data.get("verdict") == "STRONG"
             and confidence >= 0.85
         ):
-            initial_status = "Resolved - awaiting citizen confirmation"
-            precedent_str = ", ".join(retrieved_case_ids) if retrieved_case_ids else "historical records"
-            resolution_text = (
-                f"AI-suggested, based on similar past cases ({precedent_str}): "
-                f"Standard {subcategory_name} remediation steps prepared and routed to department. "
-                f"Physical field work is NOT claimed as completed; please confirm if fixed or report 'Not fixed'."
-            )
-            ai_auto_closed = True
-            resolution_actor = "AI_SYSTEM"
-            awaiting_conf_since = now_str
+            # Real-world rule: AI never marks a new physical complaint as resolved.
+            # Route to the assigned department officer who updates status after actual work.
+            initial_status = "In Progress"
+            ai_auto_closed = False
+            resolution_actor = "HUMAN_OFFICER_QUEUED"
         elif policy_status == "AUTO_RESOLVED" and not is_d020_fallback and not is_weak_evidence and not is_guard_or_sensitive:
-            initial_status = "Resolved"
-            resolution_text = f"Auto-resolved under policy {category_id}: standard automated routine process completed."
-            ai_auto_closed = True
-            resolution_actor = "AI_SYSTEM_DEMO"
+            initial_status = "In Progress"
+            ai_auto_closed = False
+            resolution_actor = "HUMAN_OFFICER_QUEUED"
         elif policy_status == "AUTO_ROUTED":
             initial_status = "In Progress"
             resolution_actor = "AI_SYSTEM"

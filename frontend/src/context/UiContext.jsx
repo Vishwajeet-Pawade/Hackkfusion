@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { WifiOff, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 
 const LANG_STORAGE_KEY = 'samadhan_ui_lang';
+const LANG_CHOSEN_KEY = 'samadhan_ui_lang_chosen';
 const THEME_STORAGE_KEY = 'samadhan_ui_theme';
 const FONT_SCALE_STORAGE_KEY = 'samadhan_font_scale';
 const HIGH_CONTRAST_STORAGE_KEY = 'samadhan_high_contrast';
@@ -538,6 +539,13 @@ export function UiProvider({ children, onSessionExpired }) {
     return false;
   });
 
+  const [showLangPrompt, setShowLangPrompt] = useState(() => {
+    try {
+      return !localStorage.getItem(LANG_CHOSEN_KEY);
+    } catch {
+      return false;
+    }
+  });
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
   const [sessionNotice, setSessionNotice] = useState('');
   const [helpOpen, setHelpOpen] = useState(false);
@@ -554,7 +562,9 @@ export function UiProvider({ children, onSessionExpired }) {
     setLangState(valid);
     try {
       localStorage.setItem(LANG_STORAGE_KEY, valid);
+      localStorage.setItem(LANG_CHOSEN_KEY, '1');
     } catch {}
+    setShowLangPrompt(false);
   }, []);
 
   const setTheme = useCallback((nextTheme) => {
@@ -875,6 +885,50 @@ export function UiProvider({ children, onSessionExpired }) {
                 {dialog.confirmLabel}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {showLangPrompt && (
+        <div
+          className="fixed inset-0 z-[120] bg-[#05333A]/85 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lang-picker-title"
+        >
+          <div className="bg-white border border-[#D6DFDF] rounded-md max-w-md w-full p-6 space-y-5 text-center shadow-lg">
+            <div className="space-y-1">
+              <div
+                className="text-xl font-bold text-[#05333A] tracking-[0.06em] uppercase"
+                style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+              >
+                SamadhanAI
+              </div>
+              <h2 id="lang-picker-title" className="text-base font-bold text-[#202B2C]">
+                Choose your language / भाषा निवडा / भाषा चुनें
+              </h2>
+              <p className="text-xs text-[#556466]">
+                You can change this anytime from the top bar.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5">
+              {[
+                ['mr', 'मराठी (Marathi)'],
+                ['hi', 'हिंदी (Hindi)'],
+                ['en', 'English'],
+              ].map(([code, label]) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setLang(code)}
+                  className="min-h-[48px] px-4 py-2.5 rounded-sm border-2 border-[#05333A] bg-white hover:bg-[#05333A] hover:text-white text-[#05333A] font-bold text-base cursor-pointer transition-colors"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-[#556466]">
+              Prototype, not an official government website.
+            </p>
           </div>
         </div>
       )}
