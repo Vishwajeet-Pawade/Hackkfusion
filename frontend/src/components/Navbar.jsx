@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Landmark, User, ShieldCheck, LogOut, ChevronDown, Globe, Sun, Moon } from 'lucide-react';
+import TrustBanner from './TrustBanner';
 import CitizenAccountModal from './CitizenAccountModal';
 import OfficerAccountModal from './OfficerAccountModal';
 import { useUi } from '../context/UiContext';
@@ -23,22 +24,7 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout }) {
     <header className="sticky top-0 z-40 bg-white border-b border-civic-300">
       {/* Solid Official Civic Top Rule */}
       <div className="h-1 bg-civic-800" />
-
-      {/* Compact Top Utility Strip */}
-      <div className="bg-slate-900 text-slate-200 px-3 sm:px-6 lg:px-8 py-1.5 border-b border-slate-800">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 font-semibold min-w-0">
-            <span className="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-extrabold text-xs uppercase tracking-wide whitespace-nowrap">
-              DEMO
-            </span>
-            <span className="text-slate-200 truncate">{t('demoStrip')}</span>
-          </div>
-          <div className="hidden sm:flex items-center gap-1.5 text-slate-300">
-            <ShieldCheck className="w-4 h-4 text-blue-400" />
-            <span>Nanded District Prototype</span>
-          </div>
-        </div>
-      </div>
+      <TrustBanner departmentLabel={currentUser?.department_id ? `${currentUser.department_id}` : ''} />
 
       {/* Main Navigation Bar */}
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">

@@ -27,6 +27,7 @@ import {
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import { useUi } from '../context/UiContext';
+import TrustBanner from './TrustBanner';
 
 // Re-export ComplaintDetailsView as TicketReportCard so AdminDashboard stays compatible.
 export const TicketReportCard = ComplaintDetailsView;
@@ -1555,6 +1556,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Top Command Bar */}
         <header className="sticky top-0 z-20 bg-white border-b border-slate-200">
+          <TrustBanner departmentLabel={isSupervisor ? 'Supervisor Oversight' : (officerDeptName || currentUser?.department_id || '')} />
           <div className="px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <button
