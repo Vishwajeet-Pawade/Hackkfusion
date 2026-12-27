@@ -4126,6 +4126,78 @@ def get_audit_logs(
     return rows
 
 
+@app.get("/api/audit-logs/export")
+def export_audit_logs(
+    format: str = Query("csv", description="Export format: csv or pdf"),
+    grievance_id: Optional[str] = None,
+    actor: Optional[str] = None,
+    limit: int = Query(500, ge=1, le=2000),
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor")),
+):
+    """Exports audit logs in CSV or PDF with the exact same role/department scoping as /api/reports/weekly."""
+    from report_generator import generate_audit_log_csv, generate_audit_log_pdf
+
+    fmt = (format or "csv").strip().lower()
+    if fmt not in ("csv", "pdf"):
+        raise HTTPException(status_code=400, detail="Unsupported export format. Use 'csv' or 'pdf'.")
+
+    query = db.query(AuditLog)
+    scope_label = "All Departments"
+    if isinstance(current_user, AuthPrincipal) and current_user.role == "officer":
+        if not current_user.department_id:
+            raise HTTPException(status_code=403, detail="Officer has no assigned department.")
+        scope_label = f"Department {current_user.department_id}"
+        dept_ids = {
+            t.grievance_id
+            for t in db.query(LiveGrievance.grievance_id)
+            .filter(LiveGrievance.department_id == current_user.department_id)
+            .all()
+        }
+        query = query.filter(AuditLog.grievance_id.in_(dept_ids))
+
+    if grievance_id:
+        query = query.filter(AuditLog.grievance_id == grievance_id)
+    if actor:
+        query = query.filter(AuditLog.actor == actor)
+
+    rows = query.order_by(desc(AuditLog.log_id)).limit(limit).all()
+    protected_ids = {
+        t.grievance_id
+        for t in db.query(LiveGrievance.grievance_id).filter(
+            (LiveGrievance.sensitive == True) | (LiveGrievance.identity_hiding == True)
+        ).all()
+    }
+    serialized: List[Dict[str, Any]] = []
+    for r in rows:
+        item = AuditLogOut.model_validate(r).model_dump()
+        if r.grievance_id in protected_ids and item.get("reasoning"):
+            item["reasoning"] = policy_agent.mask_pii(item["reasoning"])["masked_text"]
+        serialized.append(item)
+
+    stamp = datetime.now().strftime("%Y%m%d")
+    if fmt == "pdf":
+        pdf_bytes = generate_audit_log_pdf(serialized, scope_label=scope_label)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f"attachment; filename=audit_log_export_{stamp}.pdf",
+                "Access-Control-Expose-Headers": "Content-Disposition",
+            },
+        )
+
+    csv_bytes = generate_audit_log_csv(serialized)
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename=audit_log_export_{stamp}.csv",
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
+
+
 # -------------------------------------------------------------
 # Role-Based Auth, Admin & Developer Endpoints
 # -------------------------------------------------------------
@@ -4840,7 +4912,7 @@ def download_weekly_pdf_report(
 def download_weekly_all_departments_pdf_report(
     district: str = "Nanded District",
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("admin", "supervisor"))
+    current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
     """Supervisor/Admin-only all-department weekly AI PDF report."""
     from report_generator import generate_weekly_pdf_report

@@ -8,7 +8,7 @@ import {
   fetchLiveGrievances, fetchGrievanceById, fetchAuditLogs, fetchAdminOfficers,
   createOfficerAccount, toggleOfficerStatus, updateOfficerAccount, resetOfficerPassword,
   assignGrievance, updateGrievanceStatus, confirmIncidentGroup, releaseFlaggedGrievance,
-  downloadAllDepartmentsWeeklyReport, fetchPerformanceLeaderboard, fetchSupervisorBottlenecks
+  downloadAllDepartmentsWeeklyReport, downloadAuditLogExport, fetchPerformanceLeaderboard, fetchSupervisorBottlenecks
 } from '../api';
 import { useUi } from '../context/UiContext';
 import { TicketReportCard } from './OfficerDashboard';
@@ -1192,9 +1192,23 @@ export default function AdminDashboard({ departments = [] }) {
               <button
                 type="button"
                 onClick={() => { setAuditActorFilter('ALL'); setAuditTicketFilter(''); setAuditDateFilter(''); }}
-                className="w-full min-h-[44px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-lg border border-slate-300 cursor-pointer"
+                className="min-h-[44px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-lg border border-slate-300 cursor-pointer"
               >
                 Reset ({filteredAuditLogs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadAuditLogExport('csv', { actor: auditActorFilter }).catch((e) => notify({ type: 'error', message: e.message }))}
+                className="min-h-[44px] px-3 py-2 bg-white hover:bg-slate-50 text-slate-900 font-bold rounded-lg border border-slate-300 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download size={13} /> CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadAuditLogExport('pdf', { actor: auditActorFilter }).catch((e) => notify({ type: 'error', message: e.message }))}
+                className="min-h-[44px] px-3 py-2 bg-white hover:bg-slate-50 text-slate-900 font-bold rounded-lg border border-slate-300 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download size={13} /> PDF
               </button>
             </div>
           </div>

@@ -602,6 +602,18 @@ export async function downloadAllDepartmentsWeeklyReport(district = 'Nanded Dist
   );
 }
 
+export async function downloadAuditLogExport(format = 'csv', filters = {}) {
+  const params = new URLSearchParams({ format });
+  if (filters.grievance_id) params.set('grievance_id', filters.grievance_id);
+  if (filters.actor && filters.actor !== 'ALL') params.set('actor', filters.actor);
+  const ext = format === 'pdf' ? 'pdf' : 'csv';
+  return downloadAuthenticatedFile(
+    `${API_BASE}/audit-logs/export?${params.toString()}`,
+    `audit_log_export_${new Date().toISOString().slice(0, 10)}.${ext}`,
+    'Failed to export audit logs'
+  );
+}
+
 export async function fetchSLABacktest(params = {}) {
   const query = new URLSearchParams(params).toString();
   const res = await fetch(`${API_BASE}/sla/backtest${query ? `?${query}` : ''}`, {

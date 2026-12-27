@@ -22,7 +22,7 @@ import {
   fetchLiveGrievances, fetchGrievanceById, confirmIncidentGroup,
   assignGrievance, updateGrievanceStatus, fetchAuditLogs,
   fetchClusterReport, fetchClusterMembers, downloadWeeklyReport,
-  downloadAllDepartmentsWeeklyReport, addTimelineMilestone,
+  downloadAllDepartmentsWeeklyReport, downloadAuditLogExport, addTimelineMilestone,
   releaseFlaggedGrievance, fetchNotifications
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
@@ -2167,6 +2167,20 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                       <option value="SYSTEM">Automated / AI</option>
                       <option value="CITIZEN">Citizens</option>
                     </select>
+                    <button
+                      type="button"
+                      onClick={() => downloadAuditLogExport('csv', { grievance_id: auditSearchFilter.trim() }).catch((e) => notify({ type: 'error', message: e.message }))}
+                      className="min-h-[44px] px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-md text-xs font-semibold text-slate-900 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download size={13} /> Export CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => downloadAuditLogExport('pdf', { grievance_id: auditSearchFilter.trim() }).catch((e) => notify({ type: 'error', message: e.message }))}
+                      className="min-h-[44px] px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-md text-xs font-semibold text-slate-900 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download size={13} /> Export PDF
+                    </button>
                     <button
                       type="button"
                       onClick={() => loadAuditLogs('')}
