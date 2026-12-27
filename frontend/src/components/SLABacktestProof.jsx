@@ -124,10 +124,10 @@ export default function SLABacktestProof() {
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
           <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
             <span>Train Set (Oldest 75%)</span>
-            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+            <Calendar className="w-3.5 h-3.5 text-slate-600" aria-hidden="true" />
           </div>
           <div className="text-xl font-extrabold text-slate-900 mt-1.5 officer-tabular">{summary.train_cases_count} cases</div>
-          <div className="text-[11px] text-slate-400 mt-0.5 truncate">{summary.train_time_window}</div>
+          <div className="text-xs text-slate-600 mt-0.5 truncate">{summary.train_time_window}</div>
           <div className="text-[11px] text-emerald-700 font-semibold mt-1 officer-tabular">Breach Rate: {(summary.train_breach_rate * 100).toFixed(1)}%</div>
         </div>
 
@@ -137,7 +137,7 @@ export default function SLABacktestProof() {
             <Target className="w-3.5 h-3.5 text-blue-600" />
           </div>
           <div className="text-xl font-extrabold text-slate-900 mt-1.5 officer-tabular">{summary.test_cases_count} cases</div>
-          <div className="text-[11px] text-slate-400 mt-0.5 truncate">{summary.test_time_window}</div>
+          <div className="text-xs text-slate-600 mt-0.5 truncate">{summary.test_time_window}</div>
           <div className="text-[11px] text-blue-700 font-semibold mt-1 officer-tabular">Breach Rate: {(summary.test_breach_rate * 100).toFixed(1)}%</div>
         </div>
 
@@ -150,7 +150,7 @@ export default function SLABacktestProof() {
             {perfModel?.avg_warning_lead_time_days} Days
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5">Equals ticket SLA window</div>
-          <div className="text-[11px] text-slate-400 font-mono mt-1">Day-0 intake evaluation</div>
+          <div className="text-xs text-slate-600 font-mono mt-1">Intake evaluation</div>
         </div>
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
@@ -312,7 +312,7 @@ export default function SLABacktestProof() {
               <BarChart2 className="w-4 h-4 text-blue-700" />
               <span>Confusion Matrix ({testTotal} Test Cases)</span>
             </h3>
-            <span className="text-[11px] text-slate-400 font-mono">Orange + Red Warning</span>
+            <span className="text-xs text-slate-600 font-mono">Orange + Red Warning</span>
           </div>
 
           <div className="grid grid-cols-2 gap-3 text-center officer-tabular">

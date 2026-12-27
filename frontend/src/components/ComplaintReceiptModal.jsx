@@ -78,10 +78,10 @@ export default function ComplaintReceiptModal({ grievanceId, isOpen, onClose }) 
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition cursor-pointer"
-            aria-label="Close"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-200 hover:text-white rounded-lg hover:bg-slate-800 transition cursor-pointer"
+            aria-label="Close receipt modal"
           >
-            <X size={18} />
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
 

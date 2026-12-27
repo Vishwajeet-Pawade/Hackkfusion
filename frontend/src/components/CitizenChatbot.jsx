@@ -1222,20 +1222,20 @@ export default function CitizenChatbot({
                 />
                 <span>
                   <strong className="text-slate-900 block">File Anonymously</strong>
-                  <span className="text-[10px] text-slate-600">Hide name, phone, photo &amp; exact location</span>
+                  <span className="text-xs text-slate-700">Hide name, phone, photo &amp; exact location</span>
                 </span>
               </label>
 
-              <label className="flex items-start gap-2 p-2 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer">
+              <label className="flex items-start gap-2 p-2.5 min-h-[44px] rounded-lg border border-slate-200 bg-slate-50 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={smsWhatsappOptIn}
                   onChange={(e) => setSmsWhatsappOptIn(e.target.checked)}
-                  className="mt-0.5 rounded text-blue-700"
+                  className="mt-1 rounded text-blue-700"
                 />
                 <span>
                   <strong className="text-slate-900 block">SMS / WhatsApp Opt-In</strong>
-                  <span className="text-[10px] text-slate-600">Receive status &amp; SLA alerts on phone</span>
+                  <span className="text-xs text-slate-700">Receive status &amp; deadline alerts on phone</span>
                 </span>
               </label>
             </div>
@@ -1508,7 +1508,7 @@ export default function CitizenChatbot({
         </form>
 
         {/* Bottom micro-info */}
-        <div className="flex items-center justify-between text-[10px] text-slate-500 px-1">
+        <div className="flex items-center justify-between text-xs text-slate-600 px-1">
           <span>Supported: <strong>मराठी</strong> · <strong>हिंदी</strong> · <strong>English</strong> · Hinglish/Colloquial</span>
           {readyForConfirmation && !showConfirmationCard && !submittedTicket && (
             <button
@@ -1544,8 +1544,9 @@ export default function CitizenChatbot({
               </div>
               <button
                 type="button"
+                aria-label="Close lifecycle timeline"
                 onClick={() => setShowTimelineModal(false)}
-                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-700 hover:text-slate-900 cursor-pointer"
               >
                 ✕
               </button>

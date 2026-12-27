@@ -2344,15 +2344,15 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                       <button
                         type="button"
                         onClick={handleStopRecording}
-                        className="px-3.5 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1.5 shadow-sm"
+                        className="min-h-[44px] px-3.5 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1.5 shadow-sm"
                       >
-                        <Square size={12} className="fill-current" />
+                        <Square size={12} className="fill-current" aria-hidden="true" />
                         <span>Stop &amp; Clean Transcript</span>
                       </button>
                       <button
                         type="button"
                         onClick={handleCancelRecording}
-                        className="px-2.5 py-1.5 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg text-xs font-semibold cursor-pointer"
+                        className="min-h-[44px] px-3 py-2 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg text-xs font-semibold cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -2415,7 +2415,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                     <span className="text-[11px] text-slate-600 font-bold uppercase tracking-wider">
                       Quick Grievance Topic Presets ({language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'}):
                     </span>
-                    <span className="text-[10px] text-slate-500 font-medium">Click to populate description in {language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'}</span>
+                    <span className="text-xs text-slate-600 font-medium">Click to populate description in {language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'}</span>
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap text-xs">
                     {getLanguagePresets().map((preset, idx) => (
@@ -2440,7 +2440,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 <div>
                   <label className="block text-xs font-bold text-slate-800 mb-1">Citizen Full Name / नागरिकाचे पूर्ण नाव</label>
                   <div className="relative flex items-center">
-                    <User className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                    <User className="w-4 h-4 text-slate-600 absolute left-3 pointer-events-none" aria-hidden="true" />
                     <input
                       type="text"
                       value={citizenName}
@@ -2452,7 +2452,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 <div>
                   <label className="block text-xs font-bold text-slate-800 mb-1">Contact Phone Number / संपर्क क्रमांक</label>
                   <div className="relative flex items-center">
-                    <Phone className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                    <Phone className="w-4 h-4 text-slate-600 absolute left-3 pointer-events-none" aria-hidden="true" />
                     <input
                       type="text"
                       value={citizenContact}
@@ -3137,19 +3137,19 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                               type="button"
                               disabled={editGpsLoading}
                               onClick={handleCaptureEditGPS}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg text-[11px] font-bold text-blue-900 cursor-pointer"
+                              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg text-xs font-bold text-blue-900 cursor-pointer"
                             >
-                              {editGpsLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Navigation className="w-3.5 h-3.5" />}
+                              {editGpsLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Navigation className="w-3.5 h-3.5" aria-hidden="true" />}
                               <span>{editGps ? 'Update Live GPS' : 'Tag Live GPS'}</span>
                             </button>
                             {editPhoto && (
-                              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-800 font-bold">
+                              <span className="inline-flex items-center gap-1 text-xs text-emerald-800 font-bold">
                                 ✓ New photo ready
-                                <button type="button" onClick={() => setEditPhoto(null)} className="text-rose-700 underline cursor-pointer">Remove</button>
+                                <button type="button" onClick={() => setEditPhoto(null)} className="min-h-[44px] px-1.5 text-rose-700 underline cursor-pointer">Remove</button>
                               </span>
                             )}
                             {editGps && (
-                              <span className="text-[10px] font-mono text-blue-900 font-bold">
+                              <span className="text-xs font-mono text-blue-900 font-bold">
                                 📍 {Number(editGps.lat).toFixed(4)}, {Number(editGps.lng).toFixed(4)}
                               </span>
                             )}
@@ -3202,10 +3202,10 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                         return (
                           <div key={req.id} className="bg-white border border-amber-200 rounded-lg p-3 space-y-2.5">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold text-[10px] border border-amber-300">
+                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold text-xs border border-amber-300">
                                 {req.type}
                               </span>
-                              <span className="text-[10px] text-slate-500">{req.created_at}</span>
+                              <span className="text-xs text-slate-600">{req.created_at}</span>
                             </div>
                             <p className="text-slate-900 font-medium text-xs leading-relaxed">{req.note}</p>
 

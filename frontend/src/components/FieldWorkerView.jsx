@@ -337,7 +337,7 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
 
           {selectedTicket.original_text && selectedTicket.original_text !== selectedTicket.complaint_text && (
             <div className="space-y-1 pt-2 border-t border-slate-100">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Original Complaint Text</div>
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-600">Original Complaint Text</div>
               <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">{selectedTicket.original_text}</p>
             </div>
           )}
@@ -615,7 +615,7 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
       {/* Search & Quick Filters */}
       <div className="bg-white rounded-2xl border border-slate-200 p-3 space-y-2.5 shadow-xs">
         <div className="relative">
-          <Search size={15} className="absolute left-3 top-2.5 text-slate-400" />
+          <Search size={15} className="absolute left-3 top-2.5 text-slate-600" aria-hidden="true" />
           <input
             type="text"
             value={searchQuery}
@@ -674,7 +674,7 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
                   <span className="font-mono text-xs font-extrabold text-blue-900">{t.grievance_id}</span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <StatusBadge ticket={t} />
-                    <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase ${getPriorityPillClass(t.priority)}`}>
+                    <span className={`px-2 py-0.5 rounded-md border text-xs font-bold uppercase ${getPriorityPillClass(t.priority)}`}>
                       {t.priority || 'MEDIUM'}
                     </span>
                   </div>

@@ -29,11 +29,13 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser }) {
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+            aria-label="Close Profile"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-200 hover:text-white hover:bg-slate-800 transition cursor-pointer"
             title="Close Profile"
           >
-            <X className="w-5 h-5" />
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
@@ -44,7 +46,7 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser }) {
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-300 relative">
             <div className="flex items-start justify-between">
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+                <span className="text-xs uppercase font-bold text-slate-600 tracking-wider">
                   Registered Citizen Name
                 </span>
                 <h3 className="text-lg font-extrabold text-slate-900">

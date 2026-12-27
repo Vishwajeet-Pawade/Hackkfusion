@@ -866,7 +866,7 @@ export default function AdminDashboard({ departments = [] }) {
                         <td className="px-4 py-3">
                           <StatusBadge ticket={t} />
                           {t.spam_flagged && t.spam_reason && (
-                            <div className="text-[10px] text-amber-800 font-medium max-w-[200px] truncate mt-1" title={t.spam_reason}>
+                            <div className="text-xs text-amber-900 font-medium max-w-[200px] truncate mt-1" title={t.spam_reason}>
                               {t.spam_reason}
                             </div>
                           )}
@@ -939,7 +939,7 @@ export default function AdminDashboard({ departments = [] }) {
             <div>
               <label htmlFor="admin-off-dept" className="block text-xs font-bold text-slate-700 mb-1">Department</label>
               <div className="relative flex items-center">
-                <Building2 size={14} className="text-slate-400 absolute left-2.5 pointer-events-none" />
+                <Building2 size={14} className="text-slate-600 absolute left-2.5 pointer-events-none" aria-hidden="true" />
                 <select
                   id="admin-off-dept"
                   value={offDept}
@@ -1159,7 +1159,7 @@ export default function AdminDashboard({ departments = [] }) {
             <div>
               <label htmlFor="audit-ticket-filter" className="block font-bold text-slate-700 mb-1">Ticket ID / Action</label>
               <div className="relative">
-                <Search size={13} className="absolute left-3 top-3.5 text-slate-400" />
+                <Search size={13} className="absolute left-3 top-3.5 text-slate-600" aria-hidden="true" />
                 <input
                   id="audit-ticket-filter"
                   type="text"
@@ -1198,7 +1198,7 @@ export default function AdminDashboard({ departments = [] }) {
               <div key={l.log_id} className="p-3.5 rounded-lg border border-slate-200 bg-slate-50 text-xs space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-slate-900">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-slate-900 text-white text-[10px]">{l.actor}</span>
+                    <span className="px-2 py-0.5 rounded bg-slate-900 text-white text-xs">{l.actor}</span>
                     <span>{l.tool_action}</span>
                     {l.grievance_id && (
                       <button

@@ -274,7 +274,7 @@ export default function ComplaintDetailsView({
               <button
                 type="button"
                 onClick={onRetry}
-                className="px-2.5 py-1 bg-white border border-rose-300 rounded font-semibold hover:bg-rose-100 cursor-pointer"
+                className="min-h-[44px] px-3 py-2 bg-white border border-rose-300 rounded font-semibold hover:bg-rose-100 cursor-pointer"
               >
                 Retry
               </button>
