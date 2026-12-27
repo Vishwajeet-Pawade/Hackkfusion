@@ -59,6 +59,48 @@
   --color-bg: #ffffff;
   --color-border: #d5dce6;
   --color-ink: #1a1a1a;
+  --sidebar-width: 12rem;
+  --sidebar-width-collapsed: 3.5rem;
+
+  /* Shared Type Scale (rem, base 16px = 100%) */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.875rem;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* 4px Spacing Scale & Radius */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+  --radius: 4px;
+
+  /* Semantic Accent Tokens (max 5 hues, >= 3:1 contrast) */
+  --accent-location: #b91c1c;
+  --accent-warning: #b45309;
+  --accent-success: #15803d;
+  --accent-info: #1d4ed8;
+  --accent-danger: #b91c1c;
+
+  /* Shared Citizen-Matched Status Tokens */
+  --status-success: #15803d;
+  --status-awaiting: #92400e;
+  --notice-bg: #fffbeb;
+  --notice-border: #d97706;
+  --status-danger: #b91c1c;
+  --status-progress: #166534;
 
   /* Back-compat aliases */
   --gov-navy: var(--color-header);
@@ -71,38 +113,102 @@
   --gov-border: var(--color-border);
 }
 
-/* Text Size Controls: A- / A / A+ */
+/* Text Size Controls: A- = 87.5%, A = 100% (default), A+ = 125% */
 html[data-font-scale="sm"] {
-  font-size: 14px;
+  font-size: 87.5%;
 }
 html[data-font-scale="md"] {
-  font-size: 16px;
+  font-size: 100%;
 }
 html[data-font-scale="lg"] {
-  font-size: 18px;
+  font-size: 125%;
 }
 
-/* High-Contrast Mode */
+/* High-Contrast Mode (applies across ALL roles: Citizen, Officer, Supervisor, Admin, Dev) */
+html.high-contrast,
 html.high-contrast body {
   background-color: #000000 !important;
   color: #ffffff !important;
+  --accent-location: #fde047;
+  --accent-warning: #fde047;
+  --accent-success: #4ade80;
+  --accent-info: #93c5fd;
+  --accent-danger: #fca5a5;
 }
 html.high-contrast .bg-white,
 html.high-contrast .bg-\[\#F7F8FA\],
+html.high-contrast .bg-\[\#F4F7F7\],
+html.high-contrast .bg-\[\#F4F6F6\],
+html.high-contrast .bg-\[\#F8FAFA\],
+html.high-contrast .bg-\[\#FAFBFB\],
+html.high-contrast .bg-\[\#F2F6F6\],
+html.high-contrast .bg-\[var\(--ux4g-color-primary-50\)\],
 html.high-contrast .bg-slate-50,
-html.high-contrast .bg-slate-100 {
+html.high-contrast .bg-slate-100,
+html.high-contrast .bg-slate-200 {
+  background-color: #0d1117 !important;
+  color: #ffffff !important;
+  border-color: #64748b !important;
+}
+html.high-contrast header,
+html.high-contrast main,
+html.high-contrast section,
+html.high-contrast article,
+html.high-contrast table,
+html.high-contrast tbody,
+html.high-contrast tr,
+html.high-contrast td {
   background-color: #000000 !important;
   color: #ffffff !important;
-  border-color: #ffffff !important;
+  border-color: #64748b !important;
+}
+html.high-contrast thead,
+html.high-contrast th {
+  background-color: #111827 !important;
+  color: #fde047 !important;
+  border-color: #94a3b8 !important;
+}
+html.high-contrast tbody tr:hover,
+html.high-contrast tbody tr:hover td {
+  background-color: #1e293b !important;
+  color: #ffffff !important;
+}
+html.high-contrast button:not(:disabled) {
+  border-color: #94a3b8 !important;
+}
+html.high-contrast button:not(:disabled):hover {
+  outline: 2px solid #fde047 !important;
+  outline-offset: 0px !important;
+}
+html.high-contrast input,
+html.high-contrast textarea,
+html.high-contrast select {
+  background-color: #111827 !important;
+  color: #ffffff !important;
+  border-color: #94a3b8 !important;
+}
+html.high-contrast input::placeholder,
+html.high-contrast textarea::placeholder {
+  color: #cbd5e1 !important;
 }
 html.high-contrast .text-\[\#1A1A1A\],
+html.high-contrast .text-\[\#202B2C\],
+html.high-contrast .text-\[\#243133\],
+html.high-contrast .text-\[\#334144\],
+html.high-contrast .text-\[\#4A5B5E\],
 html.high-contrast .text-\[\#4B5563\],
+html.high-contrast .text-\[\#556466\],
+html.high-contrast .text-\[\#05333A\],
+html.high-contrast .text-\[\#073B3E\],
+html.high-contrast .text-\[\#0A3A40\],
+html.high-contrast .text-\[\#0B1F22\],
 html.high-contrast .text-slate-950,
 html.high-contrast .text-slate-900,
 html.high-contrast .text-slate-800,
 html.high-contrast .text-slate-700,
-html.high-contrast .text-slate-600 {
-  color: #ffffff !important;
+html.high-contrast .text-slate-600,
+html.high-contrast .text-slate-500 {
+  color: #f8fafc !important;
 }
 html.high-contrast a,
 html.high-contrast .text-\[\#1F3A6E\] {
@@ -373,3 +479,165 @@ html.dark .leaflet-popup-tip {
   --color-band: #f4f7f7;
 }
 
+
+
+/* ── SAMADHANAI Officer Workbench: restrained production UI refinement ───── */
+.officer-portal-shell {
+  --officer-teal: #073b3e;
+  --officer-teal-deep: #05333a;
+  --officer-yellow: #f4c542;
+  --officer-red: #b4232f;
+  --officer-border: #dce4e4;
+  --officer-muted: #5e6b6d;
+  background: #f3f6f6;
+  color: #1d292b;
+}
+
+.officer-portal-shell .officer-topbar {
+  min-height: 3.25rem;
+  box-shadow: 0 1px 0 rgba(255,255,255,.12);
+}
+
+.officer-portal-shell .officer-sidebar-inner {
+  box-shadow: 1px 0 0 rgba(7,59,62,.04);
+}
+
+.officer-portal-shell #officer-sidebar-nav > div {
+  border-bottom: 1px solid #e1e7e7;
+}
+
+.officer-portal-shell #officer-sidebar-nav button {
+  min-height: 3.25rem;
+  padding-top: .7rem;
+  padding-bottom: .7rem;
+  transition: background-color .16s ease, color .16s ease, border-color .16s ease;
+}
+
+.officer-portal-shell #officer-sidebar-nav button[aria-current="page"] {
+  box-shadow: inset 0 0 0 1px rgba(234,179,8,.12);
+}
+
+.officer-portal-shell #officer-sidebar-nav button:not([aria-current="page"]):hover {
+  background: #f4f7f6;
+}
+
+.officer-portal-shell .officer-main {
+  padding: clamp(1rem, 2vw, 1.75rem);
+}
+
+.officer-portal-shell .officer-queue {
+  gap: 1rem;
+}
+
+.officer-portal-shell .officer-status-tab {
+  min-height: 2.85rem;
+  padding-left: .95rem;
+  padding-right: .95rem;
+  border-color: #e0e6e6;
+  border-radius: 3px 3px 0 0;
+}
+
+.officer-portal-shell .officer-status-tab[aria-selected="true"] {
+  box-shadow: inset 0 -2px 0 var(--officer-yellow);
+}
+
+.officer-portal-shell .officer-filter-panel {
+  border-color: var(--officer-border);
+  border-radius: 4px;
+  padding: 1rem;
+  box-shadow: 0 1px 2px rgba(16,42,43,.025);
+}
+
+.officer-portal-shell .officer-filter-panel input,
+.officer-portal-shell .officer-filter-panel select,
+.officer-portal-shell .officer-filter-panel button {
+  min-height: 2.55rem;
+  border-radius: 3px;
+}
+
+.officer-portal-shell .officer-filter-panel input:focus,
+.officer-portal-shell .officer-filter-panel select:focus {
+  border-color: var(--officer-teal);
+  box-shadow: 0 0 0 2px rgba(7,59,62,.10);
+}
+
+.officer-portal-shell .officer-table-wrap {
+  border-color: var(--officer-border);
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgba(16,42,43,.035);
+}
+
+.officer-portal-shell .officer-table-wrap table {
+  min-width: 850px;
+}
+
+.officer-portal-shell .officer-table-wrap thead th {
+  height: 2.9rem;
+  background: #edf2f2;
+  color: #344447;
+  font-size: .7rem;
+  letter-spacing: .045em;
+}
+
+.officer-portal-shell .officer-table-wrap tbody tr {
+  min-height: 3.65rem;
+  transition: background-color .14s ease;
+}
+
+.officer-portal-shell .officer-table-wrap tbody tr:hover {
+  background: #f7f9f8;
+}
+
+.officer-portal-shell .officer-table-wrap tbody td {
+  padding-top: .9rem;
+  padding-bottom: .9rem;
+  border-color: #e8eded;
+}
+
+.officer-portal-shell .officer-detail-header,
+.officer-portal-shell .officer-detail-content {
+  border-color: var(--officer-border);
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgba(16,42,43,.03);
+}
+
+.officer-portal-shell .officer-detail-tab {
+  min-height: 3rem;
+  padding-left: 1rem;
+  padding-right: 1rem;
+  transition: color .15s ease, border-color .15s ease;
+}
+
+.officer-portal-shell button:focus-visible,
+.officer-portal-shell a:focus-visible,
+.officer-portal-shell input:focus-visible,
+.officer-portal-shell select:focus-visible,
+.officer-portal-shell textarea:focus-visible {
+  outline: 2px solid #c28a00;
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .officer-portal-shell .officer-main {
+    padding: .85rem;
+  }
+  .officer-portal-shell .officer-filter-panel {
+    padding: .75rem;
+  }
+  .officer-portal-shell .officer-status-tab {
+    min-height: 2.65rem;
+    padding-left: .7rem;
+    padding-right: .7rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .officer-portal-shell *,
+  .officer-portal-shell *::before,
+  .officer-portal-shell *::after {
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

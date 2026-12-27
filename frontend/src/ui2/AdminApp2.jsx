@@ -106,7 +106,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
       return (
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-8">
           <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">Admin Home</h1>
-          {error && <p role="alert" className="text-sm text-[var(--ux4g-text-error-default, #991b1b)] font-semibold">{error}</p>}
+          {error && <p role="alert" className="text-sm text-[var(--ux4g-text-error-default,#991b1b)] font-semibold">{error}</p>}
 
           <section className="space-y-2">
             <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)]">Department-wise complaints</h2>
@@ -124,7 +124,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
                     <tr key={r.id}>
                       <td className="py-2.5 px-4 font-mono">{r.id}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums">{r.total}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-[var(--ux4g-text-error-default, #991b1b)] font-semibold">{r.overdue}</td>
+                      <td className="py-2.5 px-4 text-right tabular-nums text-[var(--ux4g-text-error-default,#991b1b)] font-semibold">{r.overdue}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -191,8 +191,8 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
       return (
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
           <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">Officers</h1>
-          {notice && <p role="status" className="p-3 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-text-success-default, #166534)] text-sm font-semibold rounded-[4px]">{notice}</p>}
-          {error && <p role="alert" className="p-3 bg-[var(--ux4g-bg-warning-soft, #fffbeb)] border border-[var(--ux4g-text-error-default, #991b1b)] text-sm font-semibold text-[var(--ux4g-text-error-default, #991b1b)] rounded-[4px]">{error}</p>}
+          {notice && <p role="status" className="p-3 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-text-success-default,#166534)] text-sm font-semibold rounded-[4px]">{notice}</p>}
+          {error && <p role="alert" className="p-3 bg-[var(--ux4g-bg-warning-soft,#fffbeb)] border border-[var(--ux4g-text-error-default,#991b1b)] text-sm font-semibold text-[var(--ux4g-text-error-default,#991b1b)] rounded-[4px]">{error}</p>}
 
           <form onSubmit={handleCreateOfficer} className="p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
             <div>

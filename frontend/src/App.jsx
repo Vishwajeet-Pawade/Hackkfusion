@@ -287,8 +287,8 @@ function AppShell() {
     !loadingInitial &&
     (
       (!currentUser && !showAuth && !useOldUi) ||
-      (!useOldUi && ['citizen', 'guest', 'officer', 'supervisor', 'admin'].includes(currentUser?.role)) ||
-      (useOldUi && isOfficerSession)
+      (!useOldUi && ['citizen', 'guest', 'admin'].includes(currentUser?.role)) ||
+      isOfficerSession
     );
 
   if (usesOwnShell) {

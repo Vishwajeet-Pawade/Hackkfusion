@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Landmark, User, Shield, Lock, Phone, KeyRound,
-  LogIn, UserPlus, AlertCircle, RefreshCw, Settings
+  LogIn, UserPlus, AlertCircle, RefreshCw, Settings, Eye, EyeOff
 } from 'lucide-react';
 import { loginUser, signupCitizen, guestLogin, requestCitizenOtp, verifyCitizenOtp } from '../api';
 import { useUi } from '../context/UiContext';
@@ -38,6 +38,9 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showSignupPassword, setShowSignupPassword] = useState(false);
+  const [showOtp, setShowOtp] = useState(true);
 
   const handlePortalSwitch = (choice) => {
     setPortalChoice(choice);
@@ -93,9 +96,6 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
       setErrorMsg(err.message || 'OTP verification failed.');
     } finally {
       setLoading(false);
-    }
-    if (onPortalChange) {
-      onPortalChange(choice);
     }
   };
 
@@ -282,12 +282,20 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                 <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                 <input
                   id="signup-pw"
-                  type="password"
+                  type={showSignupPassword ? 'text' : 'password'}
                   value={signupPassword}
                   onChange={(e) => setSignupPassword(e.target.value)}
                   placeholder="Create password"
-                  className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
+                  className="w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-sm border border-slate-300 text-base outline-none focus:ring-2 focus:ring-[#0A3A40]"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowSignupPassword((v) => !v)}
+                  aria-label={showSignupPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 p-1 text-slate-600 hover:text-[#05333A] cursor-pointer"
+                >
+                  {showSignupPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
@@ -385,14 +393,22 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                     <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                     <input
                       id="otp-code"
-                      type="text"
+                      type={showOtp ? 'text' : 'password'}
                       inputMode="numeric"
                       maxLength={6}
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value)}
                       placeholder="6-digit OTP"
-                      className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-blue-700"
+                      className="w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-sm border border-slate-300 text-base font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-[#0A3A40]"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowOtp((v) => !v)}
+                      aria-label={showOtp ? 'Hide OTP' : 'Show OTP'}
+                      className="absolute right-2.5 p-1 text-slate-600 hover:text-[#05333A] cursor-pointer"
+                    >
+                      {showOtp ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
                 </div>
                 <button
@@ -489,12 +505,20 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                 <Lock className="w-4 h-4 text-slate-500 absolute left-3 pointer-events-none" />
                 <input
                   id="login-pw"
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter password"
-                  className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-base outline-none focus:ring-2 focus:ring-blue-700"
+                  className="w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-sm border border-slate-300 text-base outline-none focus:ring-2 focus:ring-[#0A3A40]"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 p-1 text-slate-600 hover:text-[#05333A] cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 

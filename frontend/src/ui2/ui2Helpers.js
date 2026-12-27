@@ -21,7 +21,7 @@ export function getDeadlinePhrase(ticket) {
     return 'Met';
   }
   if (isAwaitingConfirmation(ticket)) {
-    return 'Awaiting confirmation';
+    return 'Met';
   }
   let daysLeft = null;
   if (ticket.sla_due_date) {
@@ -51,30 +51,68 @@ export function getDeadlinePhrase(ticket) {
 export function getDeadlineColorClass(ticket) {
   const phrase = getDeadlinePhrase(ticket);
   if (phrase === 'Met') return 'text-[var(--ux4g-text-success-default, #166534)] font-semibold';
-  if (phrase.startsWith('Overdue')) return 'text-[var(--ux4g-text-error-default, #991b1b)] font-semibold';
-  if (phrase === 'Due today' || /^[0-2] day/.test(phrase) || phrase === 'Awaiting confirmation') {
-    return 'text-[var(--ux4g-text-warning-default, #92400e)] font-semibold';
+  if (phrase.startsWith('Overdue')) return 'text-red-700 font-semibold';
+  if (phrase === 'Due today' || /^[0-2] day/.test(phrase)) {
+    return 'text-amber-700 font-semibold';
   }
   return 'text-[var(--ux4g-text-neutral-primary)]';
 }
 
 export function getPlainStatusLabel(status = '') {
-  const st = String(status || '').toLowerCase();
-  if (st === 'resolved' || st === 'closed' || st === 'auto_resolved') return 'Resolved';
-  if (st.includes('awaiting') || st === 'proposed resolved') return 'Fixed - please confirm';
-  if (st.includes('dispute') || st.includes('reopen')) return 'Reopened';
+  const raw = (status && typeof status === 'object') ? (status.status || '') : status;
+  const st = String(raw || '').toLowerCase();
+  if (st === 'resolved' || st === 'closed' || st === 'auto_resolved' || st.includes('awaiting') || st === 'proposed resolved') return 'Resolved';
+  if (st.includes('dispute') || st.includes('reopen')) return 'Unresolved (Reopened)';
   if (st.includes('spam')) return 'Under review';
   if (st === 'in progress') return 'In progress';
   if (st === 'assigned') return 'Assigned';
-  return status || 'Received';
+  return raw || 'Received';
 }
 
 export function getStatusColorClass(status = '') {
   const label = getPlainStatusLabel(status);
   if (label === 'Resolved') return 'text-[var(--ux4g-text-success-default, #166534)] font-semibold';
-  if (label === 'Reopened') return 'text-[var(--ux4g-text-error-default, #991b1b)] font-semibold';
-  if (label === 'Fixed - please confirm' || label === 'Under review') return 'text-[var(--ux4g-text-warning-default, #92400e)] font-semibold';
-  return 'text-[var(--ux4g-color-primary-600)] font-semibold';
+  if (label === 'Reopened') return 'text-red-700 font-semibold';
+  if (label === 'Under review') return 'text-amber-700 font-semibold';
+  return 'text-[#05333A] font-semibold';
+}
+
+export function getTicketState(ticket) {
+  if (!ticket) return 'needs_review';
+  const st = String(ticket.status || '').trim().toLowerCase();
+  if (st.startsWith('reopened') || st.includes('dispute')) return 'reopened';
+  if (st === 'proposed resolved' || st.includes('awaiting')) return 'awaiting_citizen_confirmation';
+  if (st === 'resolved' || st === 'closed' || st === 'auto_resolved' || st.includes('confirmed')) return 'resolved';
+  if (st.includes('pending') || st.includes('spam') || st === '') return 'needs_review';
+  const phrase = getDeadlinePhrase(ticket);
+  if (phrase.startsWith('Overdue')) return 'overdue';
+  if (phrase === 'Due today' || /^[0-2] day/.test(phrase)) return 'due_soon';
+  return 'in_progress';
+}
+
+const PRIORITY_RANK = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+
+export function compareTickets(a, b) {
+  const pa = PRIORITY_RANK[String(a?.priority || 'MEDIUM').toUpperCase()] ?? 2;
+  const pb = PRIORITY_RANK[String(b?.priority || 'MEDIUM').toUpperCase()] ?? 2;
+  if (pa !== pb) return pa - pb;
+  const ra = getTicketState(a) === 'reopened' ? 0 : 1;
+  const rb = getTicketState(b) === 'reopened' ? 0 : 1;
+  if (ra !== rb) return ra - rb;
+  const da = a?.sla_due_date ? new Date(a.sla_due_date).getTime() : Number.MAX_SAFE_INTEGER;
+  const db = b?.sla_due_date ? new Date(b.sla_due_date).getTime() : Number.MAX_SAFE_INTEGER;
+  return da - db;
+}
+
+export function canOfficerAct(ticket) {
+  const state = getTicketState(ticket);
+  const allowed = state !== 'resolved' && state !== 'awaiting_citizen_confirmation';
+  return {
+    state,
+    canResolve: allowed,
+    canReassign: allowed,
+    canAddNote: allowed,
+  };
 }
 
 export function getProgressStepIndex(ticket) {

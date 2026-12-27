@@ -205,6 +205,8 @@ export default function LandingPageUx4g({
                   style={{
                     fontWeight: lang === code ? 700 : 400,
                     textDecoration: lang === code ? 'underline' : 'none',
+                    textDecorationColor: lang === code ? '#D4A03C' : undefined,
+                    textUnderlineOffset: lang === code ? '3px' : undefined,
                   }}
                 >
                   {label}
@@ -242,10 +244,18 @@ export default function LandingPageUx4g({
       <header className="w-full bg-white border-b border-slate-200">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-8 py-4 flex flex-col md:flex-row items-center justify-between gap-4">
           <nav aria-label="Left navigation" className="flex items-center gap-8 text-sm font-semibold text-[#1A1A1A]">
-            <button type="button" onClick={() => setPage('types')} className="cursor-pointer hover:text-[#05333A] hover:underline">
+            <button
+              type="button"
+              onClick={() => setPage('types')}
+              className="cursor-pointer hover:text-[#05333A] border-b-2 border-transparent hover:border-[#D4A03C] pb-0.5 transition-colors"
+            >
               {c.typesAZ}
             </button>
-            <button type="button" onClick={() => { setPage('home'); setTimeout(() => document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' }), 50); }} className="cursor-pointer hover:text-[#05333A] hover:underline">
+            <button
+              type="button"
+              onClick={() => { setPage('home'); setTimeout(() => document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' }), 50); }}
+              className="cursor-pointer hover:text-[#05333A] border-b-2 border-transparent hover:border-[#D4A03C] pb-0.5 transition-colors"
+            >
               {c.howToGuides}
             </button>
           </nav>
@@ -266,16 +276,24 @@ export default function LandingPageUx4g({
           </button>
 
           <nav aria-label="Right navigation" className="flex flex-wrap items-center justify-center gap-6 text-sm font-semibold text-[#1A1A1A]">
-            <button type="button" onClick={() => setPage('types')} className="cursor-pointer hover:text-[#05333A] hover:underline">
+            <button
+              type="button"
+              onClick={() => setPage('types')}
+              className="cursor-pointer hover:text-[#05333A] border-b-2 border-transparent hover:border-[#D4A03C] pb-0.5 transition-colors"
+            >
               {c.departments}
             </button>
-            <button type="button" onClick={() => setPage('contact')} className="cursor-pointer hover:text-[#05333A] hover:underline">
+            <button
+              type="button"
+              onClick={() => setPage('contact')}
+              className="cursor-pointer hover:text-[#05333A] border-b-2 border-transparent hover:border-[#D4A03C] pb-0.5 transition-colors"
+            >
               {c.contactUs}
             </button>
             <button
               type="button"
               onClick={onOfficerLogin}
-              className="px-4 py-1.5 rounded-sm border border-[#05333A] text-[#05333A] hover:bg-[#05333A] hover:text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition"
+              className="px-4 py-1.5 rounded-sm border-2 border-[#05333A] text-[#05333A] hover:bg-[#05333A] hover:border-[#D4A03C] hover:text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition"
             >
               {c.signIn}
             </button>
@@ -302,7 +320,7 @@ export default function LandingPageUx4g({
 
               {/* Overlapping White Card */}
               <div className="relative z-10 max-w-[1280px] w-full mx-auto px-4 sm:px-8 py-12 flex justify-end">
-                <div className="w-full md:w-[54%] bg-white text-[#1A1A1A] p-8 sm:p-12 shadow-lg border border-slate-100">
+                <div className="w-full md:w-[54%] bg-white text-[#1A1A1A] p-8 sm:p-12 shadow-lg border border-slate-100 border-l-4 border-l-[#D4A03C]">
                   <h1
                     className="text-4xl sm:text-5xl font-bold leading-tight text-[#0B1F22]"
                     style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
@@ -316,15 +334,15 @@ export default function LandingPageUx4g({
                     <button
                       type="button"
                       onClick={() => onLodgeComplaint('')}
-                      className="inline-flex items-center gap-3 px-6 py-3 rounded-sm border border-[#05333A]/60 text-[#05333A] hover:bg-[#05333A] hover:text-white font-semibold text-xs uppercase tracking-[0.12em] cursor-pointer transition min-h-[48px]"
+                      className="group inline-flex items-center gap-3 px-6 py-3 rounded-sm bg-[#D4A03C] hover:bg-[#c2902e] text-[#05333A] font-bold text-xs uppercase tracking-[0.12em] cursor-pointer transition min-h-[48px] shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4A03C]"
                     >
                       <span>{c.lodgeCta}</span>
-                      <ArrowRight size={16} aria-hidden="true" />
+                      <ArrowRight size={16} className="transition-transform duration-150 group-hover:translate-x-1" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       onClick={onTrackComplaint}
-                      className="text-sm font-semibold underline cursor-pointer text-[#05333A] hover:text-[#0A3A40]"
+                      className="text-sm font-semibold underline cursor-pointer text-[#05333A] hover:text-[#D4A03C] transition-colors"
                     >
                       {c.trackCta}
                     </button>
@@ -350,10 +368,13 @@ export default function LandingPageUx4g({
                       else if (qs.id === 'guide') document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' });
                       else if (qs.id === 'contact') setPage('contact');
                     }}
-                    className="p-4 border border-slate-200 hover:border-[#05333A] bg-white rounded-sm text-left cursor-pointer transition"
+                    className="group p-4 border border-slate-200 border-l-4 border-l-transparent hover:border-[#D4A03C] hover:border-l-[#D4A03C] hover:shadow-sm bg-white rounded-sm text-left cursor-pointer transition-all flex items-start justify-between gap-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#D4A03C]"
                   >
-                    <div className="text-sm font-bold text-[#05333A]">{qs.title}</div>
-                    <div className="text-xs text-slate-600 mt-1">{qs.desc}</div>
+                    <div>
+                      <div className="text-sm font-bold text-[#05333A]">{qs.title}</div>
+                      <div className="text-xs text-slate-600 mt-1">{qs.desc}</div>
+                    </div>
+                    <ArrowRight size={15} className="mt-1 flex-shrink-0 text-[#D4A03C] opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all" aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -382,14 +403,14 @@ export default function LandingPageUx4g({
                       key={tile.id}
                       type="button"
                       onClick={() => onLodgeComplaint(tile.title)}
-                      className="ux4g-card ux4g-card-outline ux4g-card-vertical p-5 rounded-sm border text-left flex flex-col gap-2 cursor-pointer"
+                      className="group ux4g-card ux4g-card-outline ux4g-card-vertical p-5 rounded-sm border hover:border-[#D4A03C] hover:shadow-sm text-left flex flex-col gap-2 cursor-pointer transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#D4A03C]"
                       style={{
                         backgroundColor: 'var(--ux4g-bg-neutral-primary)',
                         borderColor: 'var(--ux4g-border-color-neutral-subtle)',
                       }}
                     >
                       <span
-                        className="w-10 h-10 rounded-full flex items-center justify-center"
+                        className="w-10 h-10 rounded-full flex items-center justify-center transition-colors group-hover:bg-[#D4A03C] group-hover:text-[#05333A]"
                         style={{ backgroundColor: 'var(--ux4g-color-primary-50)', color: 'var(--ux4g-color-primary-700)' }}
                       >
                         <Icon size={19} aria-hidden="true" />

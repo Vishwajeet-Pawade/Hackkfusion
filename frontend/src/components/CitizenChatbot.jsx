@@ -749,7 +749,7 @@ export default function CitizenChatbot({
   };
 
   return (
-    <div className="bg-white rounded-sm border border-slate-200 shadow-sm flex flex-col min-h-[540px] h-[720px] max-h-[84vh] overflow-hidden">
+    <div className={`bg-white rounded-sm border border-slate-200 shadow-sm flex flex-col overflow-hidden transition-all duration-200 ${messages.length <= 1 ? 'min-h-[320px] h-[380px]' : 'min-h-[480px] h-[680px]'} max-h-[84vh]`}>
       
       {/* Top Bar: Title & Voice/Language Controls */}
       <div className="px-4 py-3 bg-[#05333A] text-white flex flex-wrap items-center justify-between gap-2.5 border-b border-[#0A3A40]">

@@ -286,7 +286,7 @@ function TicketCard({
                   <span className="inline-flex flex-wrap items-center gap-2">
                     <span>Suggested: <span className="font-mono font-semibold">{ticket.suggested_incident_id}</span></span>
                     {onConfirmGroup && (
-                      <button type="button" onClick={() => onConfirmGroup(ticket)} className="text-blue-700 hover:underline font-bold cursor-pointer">
+                      <button type="button" onClick={() => onConfirmGroup(ticket)} className="text-[#05333A] hover:underline font-bold cursor-pointer">
                         Confirm
                       </button>
                     )}
@@ -329,7 +329,7 @@ function TicketCard({
             <button
               type="button"
               onClick={() => onSelectTicket(ticket)}
-              className="min-h-[44px] px-3.5 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-md transition-colors cursor-pointer"
+              className="min-h-[44px] px-3.5 py-2 text-xs font-semibold bg-[#05333A] hover:bg-[#0A3A40] text-white rounded-md transition-colors cursor-pointer"
             >
               View Details
             </button>
@@ -432,7 +432,7 @@ function ClusterMembersPanel({
       <div className="p-5">
         <div className="flex items-center justify-between mb-4">
           <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
-            <Users size={15} className="text-blue-700" />
+            <Users size={15} className="text-[#05333A]" />
             <span>Individual Citizen Submissions ({memberCount})</span>
           </h4>
           <span className="text-xs text-slate-600">Select View Details on any submission to open its case dossier</span>
@@ -572,7 +572,7 @@ function ClusterPanel({
           {/* Filters */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 bg-slate-50 p-3.5 rounded-md border border-slate-200">
             <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5 flex-shrink-0">
-              <Filter size={13} className="text-blue-700" /> Filter:
+              <Filter size={13} className="text-[#05333A]" /> Filter:
             </span>
 
             <div className="flex-1 min-w-[190px] relative flex items-center">
@@ -592,7 +592,7 @@ function ClusterPanel({
             </div>
 
             <div className="flex-1 min-w-[190px] relative flex items-center">
-              <Building2 size={14} className="absolute left-3 text-blue-700 pointer-events-none" />
+              <Building2 size={14} className="absolute left-3 text-[#05333A] pointer-events-none" />
               <select
                 aria-label="Filter clusters by category"
                 value={categoryFilter}
@@ -646,7 +646,7 @@ function ClusterPanel({
                     className="w-full text-left p-4 bg-white hover:bg-slate-50 border border-slate-200 hover:border-blue-400 rounded-lg transition-colors group cursor-pointer block"
                   >
                     <div className="flex items-start sm:items-center gap-4">
-                      <div className="w-14 h-14 rounded-md bg-slate-900 text-white flex flex-col items-center justify-center flex-shrink-0 officer-tabular">
+                      <div className="w-14 h-14 rounded-md bg-[#05333A] text-white flex flex-col items-center justify-center flex-shrink-0 officer-tabular">
                         <span className="text-lg font-extrabold leading-none">{count}</span>
                         <span className="text-[10px] uppercase font-bold text-slate-300 tracking-wider mt-1">Reports</span>
                       </div>
@@ -1366,8 +1366,8 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
     <div className="officer-workbench min-h-screen bg-[#F1F5F9] text-slate-900 flex flex-col lg:flex-row">
       {/* ── Left Navigation Sidebar (Desktop) ── */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-3 bg-slate-900 text-white">
-          <div className="w-9 h-9 rounded-md bg-blue-700 text-white flex items-center justify-center flex-shrink-0">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-3 bg-[#05333A] text-white">
+          <div className="w-9 h-9 rounded-md bg-[#05333A] text-white flex items-center justify-center flex-shrink-0">
             <Landmark size={18} />
           </div>
           <div className="min-w-0">
@@ -1387,19 +1387,19 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 key={item.id}
                 type="button"
                 onClick={() => switchTab(item.id)}
-                className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2 rounded-md text-sm transition cursor-pointer ${
+                className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2 rounded-sm text-sm transition cursor-pointer ${
                   active
-                    ? 'bg-blue-50 text-slate-950 font-bold border-l-[3px] border-l-blue-700 border-y border-r border-y-blue-200/70 border-r-blue-200/70'
-                    : 'text-slate-800 font-medium hover:bg-slate-50 hover:text-slate-950 border border-transparent'
+                    ? 'bg-[#F4F7F7] text-[#05333A] font-bold border-l-[3px] border-l-[#05333A] border-y border-r border-y-slate-200 border-r-slate-200'
+                    : 'text-slate-800 font-medium hover:bg-slate-50 hover:text-[#05333A] border border-transparent'
                 }`}
               >
                 <span className="flex items-center gap-2.5 truncate">
-                  <item.icon size={16} className={active ? 'text-blue-700' : 'text-slate-600'} />
+                  <item.icon size={16} className={active ? 'text-[#05333A]' : 'text-slate-600'} />
                   <span className="truncate">{item.label}</span>
                 </span>
                 {typeof item.badge === 'number' && (
                   <span className={`px-2 py-0.5 rounded text-[11px] font-bold officer-tabular ${
-                    active ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-800 border border-slate-200'
+                    active ? 'bg-[#05333A] text-white' : 'bg-slate-100 text-slate-800 border border-slate-200'
                   }`}>
                     {item.badge}
                   </span>
@@ -1431,7 +1431,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-950 truncate">{currentUser?.name || 'Duty Officer'}</span>
-                <span className="px-1.5 py-0.5 text-[11px] font-mono font-bold bg-slate-900 text-white rounded">
+                <span className="px-1.5 py-0.5 text-[11px] font-mono font-bold bg-[#05333A] text-white rounded">
                   {currentUser?.department_id || 'ALL'}
                 </span>
               </div>
@@ -1459,9 +1459,9 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       {/* ── Mobile Sidebar Drawer ── */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex" role="dialog" aria-modal="true" aria-label="Officer mobile menu">
-          <div className="fixed inset-0 bg-slate-900/55" onClick={() => setMobileNavOpen(false)} />
+          <div className="fixed inset-0 bg-[#05333A]/55" onClick={() => setMobileNavOpen(false)} />
           <div className="relative w-72 max-w-[85vw] bg-white h-full shadow-xl flex flex-col z-10">
-            <div className="px-4 py-4 border-b border-slate-200 bg-slate-900 text-white flex items-center justify-between">
+            <div className="px-4 py-4 border-b border-slate-200 bg-[#05333A] text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <Landmark size={18} />
                 <span className="font-bold text-sm">{t('officerConsoleSub')}</span>
@@ -1512,7 +1512,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     type="button"
                     onClick={() => setLang(item.id)}
                     className={`flex-1 min-h-[44px] rounded text-xs font-bold transition cursor-pointer ${
-                      lang === item.id ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-white'
+                      lang === item.id ? 'bg-[#05333A] text-white' : 'text-slate-700 hover:bg-white'
                     }`}
                   >
                     {item.label}
@@ -1541,7 +1541,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 <button
                   type="button"
                   onClick={onLogout}
-                  className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold bg-slate-900 text-white rounded-md cursor-pointer"
+                  className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold bg-[#05333A] text-white rounded-md cursor-pointer"
                 >
                   {t('signOut')}
                 </button>
@@ -1600,7 +1600,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     onClick={() => setLang(item.id)}
                     aria-pressed={lang === item.id}
                     className={`min-h-[40px] min-w-[40px] px-2.5 rounded text-xs font-bold transition cursor-pointer ${
-                      lang === item.id ? 'bg-slate-900 text-white' : 'text-slate-700 hover:text-slate-950'
+                      lang === item.id ? 'bg-[#05333A] text-white' : 'text-slate-700 hover:text-slate-950'
                     }`}
                   >
                     {item.label}
@@ -1630,10 +1630,10 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 rounded-md text-xs font-semibold transition cursor-pointer"
                   aria-label="Open alerts and notifications"
                 >
-                  <Bell size={14} className={combinedAlerts.length > 0 ? 'text-blue-700' : 'text-slate-700'} />
+                  <Bell size={14} className={combinedAlerts.length > 0 ? 'text-[#05333A]' : 'text-slate-700'} />
                   <span className="hidden md:inline">{t('alerts')}</span>
                   {combinedAlerts.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded bg-blue-700 text-white text-[11px] font-bold leading-none officer-tabular">
+                    <span className="px-1.5 py-0.5 rounded bg-[#05333A] text-white text-[11px] font-bold leading-none officer-tabular">
                       {combinedAlerts.length}
                     </span>
                   )}
@@ -1689,7 +1689,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 onClick={handleDownloadReport}
                 disabled={downloadingReport}
                 aria-label="Download Weekly PDF Report"
-                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 text-white rounded-md text-xs font-semibold transition cursor-pointer"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#05333A] hover:bg-[#0A3A40] disabled:bg-slate-400 text-white rounded-md text-xs font-semibold transition cursor-pointer"
               >
                 {downloadingReport ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
                 <span className="hidden sm:inline">{downloadingReport ? 'Generating...' : t('weeklyPdf')}</span>
@@ -1721,7 +1721,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   type="button"
                   aria-label="Sign out"
                   onClick={onLogout}
-                  className="hidden sm:inline-flex lg:hidden min-h-[44px] min-w-[44px] items-center justify-center px-3 py-2 bg-slate-900 text-white rounded-md text-xs font-semibold cursor-pointer"
+                  className="hidden sm:inline-flex lg:hidden min-h-[44px] min-w-[44px] items-center justify-center px-3 py-2 bg-[#05333A] text-white rounded-md text-xs font-semibold cursor-pointer"
                 >
                   <LogOut size={14} />
                 </button>
@@ -1780,7 +1780,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               {/* Officer / Supervisor Jurisdiction Bar */}
               <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-md bg-slate-900 text-white flex items-center justify-center flex-shrink-0">
+                  <div className="w-10 h-10 rounded-md bg-[#05333A] text-white flex items-center justify-center flex-shrink-0">
                     <ShieldCheck size={19} />
                   </div>
                   <div>
@@ -1805,7 +1805,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   <button
                     type="button"
                     onClick={() => switchTab('all')}
-                    className="min-h-[44px] px-4 py-2 text-xs sm:text-sm font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-md cursor-pointer inline-flex items-center gap-1.5"
+                    className="min-h-[44px] px-4 py-2 text-xs sm:text-sm font-semibold bg-[#05333A] hover:bg-[#0A3A40] text-white rounded-md cursor-pointer inline-flex items-center gap-1.5"
                   >
                     {t('openFullQueue')} <ArrowUpRight size={15} />
                   </button>
@@ -1821,7 +1821,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 >
                   <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
                     <span>{t('totalComplaints')}</span>
-                    <FileText size={15} className="text-blue-700" />
+                    <FileText size={15} className="text-[#05333A]" />
                   </div>
                   <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{total}</div>
                   <div className="text-xs text-slate-700 mt-1">{resolvedCount} {t('resolved').toLowerCase()}</div>
@@ -1863,7 +1863,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                 >
                   <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600">
                     <span>{t('incidentClustersTab')}</span>
-                    <Layers size={15} className="text-blue-700" />
+                    <Layers size={15} className="text-[#05333A]" />
                   </div>
                   <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{pendingGroupsCount}</div>
                   <div className="text-xs text-slate-700 mt-1">
@@ -1930,7 +1930,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                               <button
                                 type="button"
                                 onClick={() => openTicketDetail(item)}
-                                className="min-h-[40px] px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-md text-xs font-semibold cursor-pointer"
+                                className="min-h-[40px] px-3 py-1.5 bg-[#05333A] hover:bg-slate-800 text-white rounded-md text-xs font-semibold cursor-pointer"
                               >
                                 Inspect
                               </button>
@@ -2022,7 +2022,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                         onClick={() => switchTab('reports')}
                         className="min-h-[44px] p-3 rounded-md border border-slate-200 hover:bg-slate-50 text-left text-xs font-bold text-slate-900 cursor-pointer flex items-center gap-2"
                       >
-                        <FileBarChart2 size={15} className="text-blue-700" /> Reports &amp; Audit
+                        <FileBarChart2 size={15} className="text-[#05333A]" /> Reports &amp; Audit
                       </button>
                     </div>
                   </SectionPanel>
@@ -2061,7 +2061,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                     type="button"
                     onClick={handleDownloadReport}
                     disabled={downloadingReport}
-                    className="min-h-[44px] px-4 py-2 bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 text-white rounded-md text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                    className="min-h-[44px] px-4 py-2 bg-[#05333A] hover:bg-[#0A3A40] disabled:bg-slate-400 text-white rounded-md text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
                   >
                     {downloadingReport ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
                     <span>{downloadingReport ? 'Generating PDF...' : 'Download Weekly PDF Report'}</span>
@@ -2124,7 +2124,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                               log.actor === 'AI_SYSTEM' || log.actor === 'SYSTEM'
                                 ? 'bg-blue-50 text-blue-900 border border-blue-200'
                                 : log.actor === 'HUMAN_OFFICER'
-                                  ? 'bg-slate-900 text-white'
+                                  ? 'bg-[#05333A] text-white'
                                   : 'bg-emerald-50 text-emerald-900 border border-emerald-200'
                             }`}>
                               {log.actor === 'AI_SYSTEM' ? 'AUTOMATED_SYSTEM' : log.actor}
@@ -2171,7 +2171,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                       onClick={() => setQueueTab(tab.id)}
                       className={`min-h-[44px] px-3.5 py-2 rounded-md text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer ${
                         active
-                          ? 'bg-slate-900 text-white'
+                          ? 'bg-[#05333A] text-white'
                           : 'bg-slate-50 text-slate-800 hover:bg-slate-100 border border-slate-200'
                       }`}
                     >
@@ -2249,7 +2249,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   </div>
 
                   <div className="min-h-[44px] flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-md px-2.5 py-1.5">
-                    <Clock size={13} className="text-blue-700 flex-shrink-0" />
+                    <Clock size={13} className="text-[#05333A] flex-shrink-0" />
                     <select
                       aria-label="Filter by timeframe"
                       value={timeFilter}
@@ -2453,7 +2453,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                                     <button
                                       type="button"
                                       onClick={() => openTicketDetail(row)}
-                                      className="min-h-[44px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-md text-xs font-semibold cursor-pointer"
+                                      className="min-h-[44px] px-3.5 py-2 bg-[#05333A] hover:bg-[#0A3A40] text-white rounded-md text-xs font-semibold cursor-pointer"
                                     >
                                       {t('viewBtn')}
                                     </button>
@@ -2503,7 +2503,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
       {/* ── Audit Drawer ── */}
       {showAuditDrawer && (
         <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Official Audit Log">
-          <div className="absolute inset-0 bg-slate-900/50" onClick={() => setShowAuditDrawer(false)} />
+          <div className="absolute inset-0 bg-[#05333A]/50" onClick={() => setShowAuditDrawer(false)} />
           <div className="relative w-full max-w-md bg-white h-full shadow-2xl flex flex-col border-l border-slate-300">
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-white">
               <div>
@@ -2529,7 +2529,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
                       log.actor === 'AI_SYSTEM' || log.actor === 'SYSTEM' ? 'bg-blue-50 text-blue-900 border border-blue-200' :
-                      log.actor === 'HUMAN_OFFICER' ? 'bg-slate-900 text-white' :
+                      log.actor === 'HUMAN_OFFICER' ? 'bg-[#05333A] text-white' :
                       'bg-emerald-50 text-emerald-900 border border-emerald-200'
                     }`}>{log.actor === 'AI_SYSTEM' ? 'AUTOMATED_SYSTEM' : log.actor}</span>
                     <span className="text-slate-600 text-[11px] font-mono officer-tabular">{log.timestamp}</span>
@@ -2563,7 +2563,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
               type="button"
               disabled={reassignSubmitting || !targetDept || !officerNotes.trim()}
               onClick={handleAssignSubmit}
-              className="min-h-[44px] px-4 py-2 text-xs bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 text-white rounded-md font-semibold cursor-pointer"
+              className="min-h-[44px] px-4 py-2 text-xs bg-[#05333A] hover:bg-[#0A3A40] disabled:bg-slate-400 text-white rounded-md font-semibold cursor-pointer"
             >
               {reassignSubmitting ? 'Transferring...' : 'Confirm Transfer'}
             </button>
@@ -2705,7 +2705,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
           <button
             type="button"
             onClick={() => setPhotoModalUrl(null)}
-            className="min-h-[44px] px-4 py-2 bg-slate-900 text-white rounded-md text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+            className="min-h-[44px] px-4 py-2 bg-[#05333A] text-white rounded-md text-xs font-semibold hover:bg-slate-800 cursor-pointer"
           >
             Close Inspection
           </button>
