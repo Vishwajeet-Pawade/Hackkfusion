@@ -366,10 +366,44 @@ html.dark .leaflet-popup-tip {
   --ux4g-color-primary-800: #05333a;
   --ux4g-color-primary-900: #032126;
   --ux4g-color-primary-950: #021619;
+  --ux4g-bg-neutral-primary: #ffffff;
+  --ux4g-bg-neutral-secondary: #f4f7f7;
+  --ux4g-text-neutral-primary: #1a1a1a;
+  --ux4g-text-neutral-secondary: #4b5563;
+  --ux4g-text-neutral-inverse: #ffffff;
+  --ux4g-border-color-neutral-subtle: #cbd5e1;
+  --ux4g-text-success-default: #166534;
+  --ux4g-text-warning-default: #92400e;
+  --ux4g-bg-warning-soft: #fffbeb;
+  --ux4g-text-error-default: #991b1b;
+  --ux4g-font-family-base: "Noto Sans Devanagari", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --ux4g-font-family-display: Georgia, "Times New Roman", "Noto Sans Devanagari", serif;
   --color-header: #05333a;
   --color-primary: #0a3a40;
   --color-primary-hover: #05333a;
   --color-band: #f4f7f7;
+}
+
+.ux4g-btn-primary {
+  background-color: var(--ux4g-color-primary-800);
+  color: #ffffff;
+}
+.ux4g-btn-primary:hover {
+  background-color: var(--ux4g-color-primary-600);
+}
+.ux4g-btn-outline-neutral {
+  background-color: #ffffff;
+  border-color: var(--ux4g-border-color-neutral-subtle);
+  color: var(--ux4g-text-neutral-primary);
+}
+.ux4g-alert-warning {
+  background-color: #fffbeb;
+  border-color: #f59e0b;
+  color: #78350f;
+}
+.ux4g-alert-success {
+  background-color: #ecfdf5;
+  border-color: #10b981;
+  color: #065f46;
 }
 

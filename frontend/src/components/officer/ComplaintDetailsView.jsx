@@ -38,7 +38,153 @@ export default function ComplaintDetailsView({
   onInspectCluster,
   isSupervisor = false,
 }) {
-  const { t, notify, confirmAction } = useUi();
+  const { lang: uiLang, t, notify, confirmAction } = useUi();
+  const cd = ({
+    mr: {
+      unableOpen: 'तक्रारीचा तपशील उघडता आला नाही',
+      loadingDossier: 'तक्रारीचा संपूर्ण तपशील लोड होत आहे...',
+      sensitiveTitle: 'संवेदनशील प्रकरण — मानवी निर्णय आवश्यक.',
+      sensitiveDesc: 'गोपनीयता सुरक्षा लागू आहे. नागरिकाची ओळख, संपर्क, नेमके ठिकाण, GPS आणि फोटो लपवलेले आहेत.',
+      syncing: 'ताजी माहिती लोड होत आहे...',
+      protectedBadge: 'संरक्षित',
+      submittedOn: 'नोंदणी:',
+      acceptInProgress: 'स्वीकारा व काम सुरू करा',
+      confirmDupGroup: 'दुबार गट निश्चित करा',
+      releaseSpam: 'स्पॅममधून मुक्त करा',
+      rejectSpam: 'स्पॅम म्हणून नाकारा',
+      askCitizenTitle: 'नागरिकांकडे अधिक माहिती मागा',
+      close: 'बंद करा',
+      reqTypeLbl: 'विनंती प्रकार',
+      msgCitizenLbl: 'नागरिकांना संदेश',
+      sendReqBtn: 'माहिती विनंती पाठवा',
+      sending: 'पाठवत आहे...',
+      citizenInfoTitle: 'नागरिकाची माहिती',
+      citizenNameLbl: 'नागरिकाचे नाव',
+      contactLbl: 'संपर्क क्रमांक',
+      jurisdictionLbl: 'कार्यक्षेत्र',
+      repeatStarsLbl: 'पुनरावृत्ती प्राधान्य तारे',
+      assignedDeptLbl: 'नेमलेला विभाग',
+      assignedOfficerLbl: 'नेमलेला अधिकारी',
+      catSubLbl: 'प्रवर्ग व उपप्रवर्ग',
+      clusterLbl: 'घटना गट',
+      standalone: 'स्वतंत्र तक्रार',
+      addrLbl: 'पत्ता / परिसर',
+      resolvedLocLbl: 'ओळखलेले ठिकाण',
+      gpsLbl: 'GPS निर्देशांक (WGS84)',
+      openMapBtn: 'नकाशा पहा',
+      slaTargetLbl: 'SLA अंतिम मुदत',
+      slaTierLbl: 'स्थिती / धोका स्तर',
+      infoReqTitle: 'नागरिक माहिती विनंत्या',
+      awaitingCitizen: 'नागरिक उत्तराची प्रतीक्षा',
+      engDirect: 'मूळ तक्रार थेट इंग्रजीमध्ये नोंदवली आहे (भाषांतर केलेले नाही).',
+      aiGenBadge: 'AI-अनुवादित',
+      engTransUnavail: 'इंग्रजी भाषांतर उपलब्ध नाही.',
+      citizenReasonLbl: 'नागरिकाचे कारण:',
+      attachedPhotoLbl: 'नागरिकाने जोडलेला पुरावा फोटो',
+      loadingInfoReq: 'माहिती विनंत्या लोड होत आहेत...',
+      broadTalukaOpt: 'तालुका / परिसर मजकूर',
+      landmarkOpt: 'रस्ता / खूण मजकूर',
+      moreDetailsOpt: 'अधिक सविस्तर माहिती',
+      gpsOpt: 'GPS स्थान निर्देशांक',
+      photoOpt: 'जागेचा फोटो (कमाल 6 MB)',
+    },
+    hi: {
+      unableOpen: 'शिकायत का विवरण नहीं खुल सका',
+      loadingDossier: 'शिकायत का पूरा विवरण लोड हो रहा है...',
+      sensitiveTitle: 'संवेदनशील मामला — मानवीय निर्णय आवश्यक।',
+      sensitiveDesc: 'गोपनीयता सुरक्षा सक्रिय है। नागरिक की पहचान, संपर्क, सटीक स्थान, GPS और फ़ोटो सुरक्षित हैं।',
+      syncing: 'नवीनतम विवरण सिंक हो रहा है...',
+      protectedBadge: 'गोपनीय',
+      submittedOn: 'दर्ज:',
+      acceptInProgress: 'स्वीकारें और प्रगति पर चिह्नित करें',
+      confirmDupGroup: 'डुप्लिकेट समूह पक्का करें',
+      releaseSpam: 'स्पैम रोक हटाएँ',
+      rejectSpam: 'स्पैम के रूप में अस्वीकार करें',
+      askCitizenTitle: 'नागरिक से अधिक जानकारी माँगें',
+      close: 'बंद करें',
+      reqTypeLbl: 'अनुरोध प्रकार',
+      msgCitizenLbl: 'नागरिक को संदेश',
+      sendReqBtn: 'जानकारी अनुरोध भेजें',
+      sending: 'भेजा जा रहा है...',
+      citizenInfoTitle: 'नागरिक जानकारी',
+      citizenNameLbl: 'नागरिक का नाम',
+      contactLbl: 'संपर्क',
+      jurisdictionLbl: 'कार्यक्षेत्र',
+      repeatStarsLbl: 'पुनरावृत्ति प्राथमिकता सितारे',
+      assignedDeptLbl: 'आवंटित विभाग',
+      assignedOfficerLbl: 'आवंटित अधिकारी',
+      catSubLbl: 'श्रेणी व उप-श्रेणी',
+      clusterLbl: 'घटना समूह',
+      standalone: 'एकल शिकायत',
+      addrLbl: 'पता / इलाका',
+      resolvedLocLbl: 'पहचाना गया स्थान',
+      gpsLbl: 'GPS निर्देशांक (WGS84)',
+      openMapBtn: 'मानचित्र देखें',
+      slaTargetLbl: 'SLA लक्ष्य तिथि',
+      slaTierLbl: 'अतिदेय / जोखिम स्तर',
+      infoReqTitle: 'नागरिक जानकारी अनुरोध',
+      awaitingCitizen: 'नागरिक उत्तर प्रतीक्षारत',
+      engDirect: 'सीधे अंग्रेज़ी में दर्ज की गई (कोई मशीनी अनुवाद नहीं)।',
+      aiGenBadge: 'AI-अनुवादित',
+      engTransUnavail: 'अंग्रेज़ी अनुवाद उपलब्ध नहीं है।',
+      citizenReasonLbl: 'नागरिक कारण:',
+      attachedPhotoLbl: 'नागरिक द्वारा संलग्न प्रमाण फ़ोटो',
+      loadingInfoReq: 'जानकारी अनुरोध लोड हो रहे हैं...',
+      broadTalukaOpt: 'तालुका / क्षेत्र पाठ',
+      landmarkOpt: 'सड़क / पहचान चिह्न पाठ',
+      moreDetailsOpt: 'अधिक विवरण',
+      gpsOpt: 'GPS निर्देशांक',
+      photoOpt: 'स्थल फ़ोटो (अधिकतम 6 MB)',
+    },
+    en: {
+      unableOpen: 'Unable to Open Grievance Details',
+      loadingDossier: 'Loading complete case dossier...',
+      sensitiveTitle: 'Sensitive Case — Human Decision Required.',
+      sensitiveDesc: 'Privacy safeguards are active. Citizen identity, contact details, exact locality, GPS, and evidence photos remain masked.',
+      syncing: 'Syncing latest case record...',
+      protectedBadge: 'Protected',
+      submittedOn: 'Submitted',
+      acceptInProgress: 'Accept & Mark In Progress',
+      confirmDupGroup: 'Confirm Duplicate Group',
+      releaseSpam: 'Release Spam',
+      rejectSpam: 'Reject Spam',
+      askCitizenTitle: 'Ask Citizen for More Information',
+      close: 'Close',
+      reqTypeLbl: 'Request Type',
+      msgCitizenLbl: 'Message to Citizen',
+      sendReqBtn: 'Send Information Request',
+      sending: 'Sending...',
+      citizenInfoTitle: 'Citizen Information',
+      citizenNameLbl: 'Citizen Name',
+      contactLbl: 'Authorized Contact',
+      jurisdictionLbl: 'Jurisdiction',
+      repeatStarsLbl: 'Repeat Urgency Indicator',
+      assignedDeptLbl: 'Assigned Department',
+      assignedOfficerLbl: 'Assigned Officer',
+      catSubLbl: 'Category & Subcategory',
+      clusterLbl: 'Incident Cluster',
+      standalone: 'Standalone incident',
+      addrLbl: 'Address / Locality',
+      resolvedLocLbl: 'Resolved Site Reference',
+      gpsLbl: 'GPS Coordinates (WGS84)',
+      openMapBtn: 'Open Map Preview',
+      slaTargetLbl: 'SLA Target Deadline',
+      slaTierLbl: 'Overdue / Risk Tier',
+      infoReqTitle: 'Citizen Information Requests',
+      awaitingCitizen: 'Awaiting citizen response',
+      engDirect: 'Submitted directly in English (no machine translation applied).',
+      aiGenBadge: 'AI-GENERATED',
+      engTransUnavail: 'English translation unavailable.',
+      citizenReasonLbl: 'Citizen Reason:',
+      attachedPhotoLbl: 'Attached Citizen Photo Evidence',
+      loadingInfoReq: 'Loading information requests...',
+      broadTalukaOpt: 'Broad Taluka / Area Text',
+      landmarkOpt: 'Street / Landmark Text',
+      moreDetailsOpt: 'More Incident Details',
+      gpsOpt: 'GPS Coordinates',
+      photoOpt: 'Site Photo (max 6 MB)',
+    },
+  })[uiLang] || {};
 
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [showAiEvidence, setShowAiEvidence] = useState(false);
@@ -86,7 +232,7 @@ export default function ComplaintDetailsView({
           <ArrowLeft size={16} /> {t('backToQueue')}
         </button>
         <ErrorState
-          title="Unable to Open Grievance Details"
+          title={cd.unableOpen}
           message={detailError}
           onRetry={onRetry}
         />
@@ -95,7 +241,7 @@ export default function ComplaintDetailsView({
   }
 
   if (!ticket) {
-    return <LoadingState message="Loading complete case dossier..." />;
+    return <LoadingState message={cd.loadingDossier} />;
   }
 
   const isSensitive = Boolean(
@@ -254,9 +400,9 @@ export default function ComplaintDetailsView({
           <div className="px-5 py-3 bg-amber-50 border-b border-amber-200 text-amber-950 text-xs sm:text-sm flex items-start gap-2.5">
             <ShieldAlert size={18} className="text-amber-700 flex-shrink-0 mt-0.5" />
             <div>
-              <span className="font-bold">Sensitive Case — Human Decision Required.</span>{' '}
+              <span className="font-bold">{cd.sensitiveTitle}</span>{' '}
               <span className="text-amber-900">
-                Privacy safeguards are active. Citizen identity, contact details, exact locality, GPS, and evidence photos remain masked.
+                {cd.sensitiveDesc}
               </span>
             </div>
           </div>
@@ -283,7 +429,7 @@ export default function ComplaintDetailsView({
         {detailLoading && (
           <div className="px-5 py-1.5 bg-blue-50 border-b border-blue-200 text-blue-900 text-xs flex items-center gap-2 font-medium">
             <RefreshCw size={13} className="animate-spin" />
-            <span>Syncing latest case record...</span>
+            <span>{cd.syncing}</span>
           </div>
         )}
 
@@ -307,14 +453,14 @@ export default function ComplaintDetailsView({
                 <LangTag lang={lang} />
                 {isProtected && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 text-xs font-bold">
-                    <Lock size={12} /> Protected
+                    <Lock size={12} /> {cd.protectedBadge}
                   </span>
                 )}
               </div>
               <div className="mt-1 text-xs sm:text-sm text-slate-700 flex flex-wrap items-center gap-x-3 gap-y-1 officer-tabular">
                 <span className="inline-flex items-center gap-1.5">
                   <Calendar size={14} className="text-slate-600" />
-                  Submitted {ticket.submission_date || 'N/A'}
+                  {cd.submittedOn} {ticket.submission_date || 'N/A'}
                 </span>
                 <span className="text-slate-300 hidden sm:inline">|</span>
                 <span className="font-semibold text-slate-800">{deptDisplay}</span>
@@ -381,7 +527,7 @@ export default function ComplaintDetailsView({
                 <div className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-md text-xs text-slate-700 flex items-center gap-2">
                   <span className="font-bold uppercase tracking-wider text-slate-700">{t('englishTranslationLabel')}</span>
                   <span className="text-slate-400">|</span>
-                  <span>Submitted directly in English (no machine translation applied).</span>
+                  <span>{cd.engDirect}</span>
                 </div>
               ) : (
                 <div className="bg-white border border-slate-200 rounded-md p-4">
@@ -391,7 +537,7 @@ export default function ComplaintDetailsView({
                     </span>
                     {hasValidTranslation && (
                       <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-bold">
-                        AI-GENERATED
+                        {cd.aiGenBadge}
                       </span>
                     )}
                   </div>
@@ -401,7 +547,7 @@ export default function ComplaintDetailsView({
                     </p>
                   ) : (
                     <p className="mt-2 text-sm italic text-slate-600">
-                      English translation unavailable.
+                      {cd.engTransUnavail}
                     </p>
                   )}
                 </div>
@@ -422,7 +568,7 @@ export default function ComplaintDetailsView({
                   </div>
                   {ticket.dispute_reason && (
                     <p className="mt-1.5 text-sm text-rose-900 leading-relaxed">
-                      <strong>Citizen Reason:</strong> "{ticket.dispute_reason}"
+                      <strong>{cd.citizenReasonLbl}</strong> "{ticket.dispute_reason}"
                     </p>
                   )}
                 </div>
@@ -456,7 +602,7 @@ export default function ComplaintDetailsView({
                 <div className="pt-2 border-t border-slate-200">
                   <div className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5 mb-2">
                     <Camera size={14} className="text-slate-700" />
-                    <span>Attached Citizen Photo Evidence</span>
+                    <span>{cd.attachedPhotoLbl}</span>
                   </div>
                   <div className="inline-block border border-slate-200 rounded-md p-2 bg-slate-50">
                     <img
@@ -486,7 +632,7 @@ export default function ComplaintDetailsView({
                       className="min-h-[44px] px-3 py-1.5 bg-white hover:bg-slate-50 text-blue-800 border border-slate-300 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <MapPin size={14} className="text-rose-600" />
-                      <span>Open Map Preview</span>
+                      <span>{cd.openMapBtn}</span>
                     </button>
                   )}
                   {googleMapsUrl && (
@@ -505,14 +651,14 @@ export default function ComplaintDetailsView({
             }
           >
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <MetaField label="Address / Locality" value={addressDisplay} />
-              <MetaField label="District & Taluka Jurisdiction" value={jurisdictionDisplay} />
+              <MetaField label={cd.addrLbl} value={addressDisplay} />
+              <MetaField label={cd.jurisdictionLbl} value={jurisdictionDisplay} />
               <MetaField
-                label="Resolved Site Reference"
+                label={cd.resolvedLocLbl}
                 value={resolvedLocationLabel}
               />
               <MetaField
-                label="GPS Coordinates (WGS84)"
+                label={cd.gpsLbl}
                 mono
                 value={
                   isProtected
@@ -606,9 +752,9 @@ export default function ComplaintDetailsView({
               {/* SLA Summary Grid */}
               <div className="bg-slate-50 border border-slate-200 rounded-md p-4">
                 <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <MetaField label="SLA Target Deadline" value={ticket.sla_due_date || 'Standard Target SLA'} mono />
+                  <MetaField label={cd.slaTargetLbl} value={ticket.sla_due_date || 'Standard Target SLA'} mono />
                   <MetaField
-                    label="Overdue / Risk Tier"
+                    label={cd.slaTierLbl}
                     value={
                       ticket.is_overdue
                         ? 'OVERDUE'
@@ -639,16 +785,16 @@ export default function ComplaintDetailsView({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-amber-950 flex items-center gap-1.5">
                       <MessageSquare size={14} className="text-amber-700" />
-                      <span>Citizen Information Requests ({infoRequests.filter((r) => r.status === 'OPEN').length} Open)</span>
+                      <span>{cd.infoReqTitle} ({infoRequests.filter((r) => r.status === 'OPEN').length})</span>
                     </h3>
                     {openInfoCount > 0 && (
                       <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300 text-xs font-semibold">
-                        Awaiting citizen response
+                        {cd.awaitingCitizen}
                       </span>
                     )}
                   </div>
                   {infoLoading ? (
-                    <p className="text-xs text-slate-600">Loading information requests...</p>
+                    <p className="text-xs text-slate-600">{cd.loadingInfoReq}</p>
                   ) : (
                     <div className="space-y-2">
                       {infoRequests.map((req) => (
@@ -719,7 +865,7 @@ export default function ComplaintDetailsView({
                   className="w-full min-h-[44px] px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-md text-sm font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
                 >
                   <Clock size={16} />
-                  <span>Accept &amp; Mark In Progress</span>
+                  <span>{cd.acceptInProgress}</span>
                 </button>
               )}
 
@@ -795,7 +941,7 @@ export default function ComplaintDetailsView({
                   className="w-full min-h-[44px] px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-300 rounded-md text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
                 >
                   <Layers size={14} />
-                  <span>Confirm Duplicate Group ({ticket.suggested_incident_id})</span>
+                  <span>{cd.confirmDupGroup} ({ticket.suggested_incident_id})</span>
                 </button>
               )}
 
@@ -807,7 +953,7 @@ export default function ComplaintDetailsView({
                       onClick={() => onReleaseSpam(ticket)}
                       className="min-h-[44px] px-3 py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-md text-xs font-semibold cursor-pointer"
                     >
-                      Release Spam
+                      {cd.releaseSpam}
                     </button>
                   )}
                   {onRejectSpam && (
@@ -816,7 +962,7 @@ export default function ComplaintDetailsView({
                       onClick={() => onRejectSpam(ticket)}
                       className="min-h-[44px] px-3 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-md text-xs font-semibold cursor-pointer"
                     >
-                      Reject Spam
+                      {cd.rejectSpam}
                     </button>
                   )}
                 </div>
@@ -826,34 +972,34 @@ export default function ComplaintDetailsView({
               {!isSupervisor && showInfoReqForm && (
                 <form onSubmit={handleSubmitInfoRequest} className="mt-3 p-3.5 bg-amber-50/70 border border-amber-200 rounded-md space-y-2.5 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-amber-950">Ask Citizen for More Information</span>
+                    <span className="font-bold text-amber-950">{cd.askCitizenTitle}</span>
                     <button type="button" onClick={() => setShowInfoReqForm(false)} className="text-slate-700 hover:text-slate-950 font-semibold cursor-pointer">
-                      Close
+                      {cd.close}
                     </button>
                   </div>
                   {infoReqError && (
                     <div className="p-2 bg-rose-50 border border-rose-300 rounded text-rose-900 font-semibold">{infoReqError}</div>
                   )}
                   <label className="block font-semibold text-slate-800">
-                    Request Type
+                    {cd.reqTypeLbl}
                     <select
                       value={infoReqType}
                       onChange={(e) => setInfoReqType(e.target.value)}
                       className="mt-1 w-full min-h-[40px] px-2.5 py-1.5 bg-white border border-slate-300 rounded-md font-semibold text-slate-900 outline-none focus:ring-2 focus:ring-blue-700"
                     >
-                      <option value="LOCATION_TEXT">{isProtected ? 'Broad Taluka / Area Text' : 'Street / Landmark Text'}</option>
-                      <option value="DETAILS">More Incident Details</option>
-                      {!isProtected && <option value="GPS">GPS Coordinates</option>}
-                      {!isProtected && <option value="PHOTO">Site Photo (max 6 MB)</option>}
+                      <option value="LOCATION_TEXT">{isProtected ? cd.broadTalukaOpt : cd.landmarkOpt}</option>
+                      <option value="DETAILS">{cd.moreDetailsOpt}</option>
+                      {!isProtected && <option value="GPS">{cd.gpsOpt}</option>}
+                      {!isProtected && <option value="PHOTO">{cd.photoOpt}</option>}
                     </select>
                   </label>
                   <label className="block font-semibold text-slate-800">
-                    Message to Citizen
+                    {cd.msgCitizenLbl}
                     <input
                       type="text"
                       value={infoReqNote}
                       onChange={(e) => setInfoReqNote(e.target.value)}
-                      placeholder="Short note (localized automatically)..."
+                      placeholder="..."
                       className="mt-1 w-full min-h-[40px] px-2.5 py-1.5 bg-white border border-slate-300 rounded-md font-normal text-slate-900 outline-none focus:ring-2 focus:ring-blue-700"
                     />
                   </label>
@@ -862,7 +1008,7 @@ export default function ComplaintDetailsView({
                     disabled={infoReqSubmitting}
                     className="w-full min-h-[44px] px-3 py-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white rounded-md font-semibold cursor-pointer"
                   >
-                    {infoReqSubmitting ? 'Sending...' : 'Send Information Request'}
+                    {infoReqSubmitting ? cd.sending : cd.sendReqBtn}
                   </button>
                 </form>
               )}
@@ -871,33 +1017,33 @@ export default function ComplaintDetailsView({
 
           {/* B. CITIZEN INFORMATION */}
           <SectionPanel
-            title="Citizen Information"
-            subtitle={isProtected ? 'Identity redacted under privacy policy' : 'Submitted reporter metadata'}
+            title={cd.citizenInfoTitle}
+            subtitle={isProtected ? cd.sensitiveDesc : ''}
             icon={User}
           >
             <dl className="grid grid-cols-1 gap-3.5">
-              <MetaField label="Citizen Name" value={citizenDisplayName} />
-              <MetaField label="Authorized Contact" value={citizenContactDisplay} mono={!isProtected && Boolean(ticket.citizen_contact)} />
-              <MetaField label="Jurisdiction" value={jurisdictionDisplay} />
-              <MetaField label="Repeat Urgency Indicator" value={`★ ${repeatStars} / 5`} mono />
+              <MetaField label={cd.citizenNameLbl} value={citizenDisplayName} />
+              <MetaField label={cd.contactLbl} value={citizenContactDisplay} mono={!isProtected && Boolean(ticket.citizen_contact)} />
+              <MetaField label={cd.jurisdictionLbl} value={jurisdictionDisplay} />
+              <MetaField label={cd.repeatStarsLbl} value={`★ ${repeatStars} / 5`} mono />
             </dl>
           </SectionPanel>
 
           {/* E. CLASSIFICATION & ASSIGNMENT */}
           <SectionPanel
             title={t('classificationAssignmentHeading')}
-            subtitle="Department ownership and cluster linkage"
+            subtitle={cd.catSubLbl}
             icon={Layers}
           >
             <dl className="grid grid-cols-1 gap-3.5">
-              <MetaField label="Assigned Department" value={deptDisplay} />
-              <MetaField label="Assigned Officer" value={assignedOfficerDisplay} />
+              <MetaField label={cd.assignedDeptLbl} value={deptDisplay} />
+              <MetaField label={cd.assignedOfficerLbl} value={assignedOfficerDisplay} />
               <MetaField
-                label="Category & Subcategory"
+                label={cd.catSubLbl}
                 value={`${ticket.category || 'General'}${ticket.subcategory ? ` → ${ticket.subcategory}` : ''}`}
               />
               <div>
-                <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Incident Cluster</dt>
+                <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-600">{cd.clusterLbl}</dt>
                 <dd className="mt-1">
                   {ticket.incident_group_id ? (
                     onInspectCluster ? (

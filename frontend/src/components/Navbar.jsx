@@ -29,11 +29,11 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
               href="#main-content"
               className="underline underline-offset-2 font-semibold hover:text-amber-300 focus-visible:outline-amber-300 py-1"
             >
-              Skip to main content
+              {lang === 'mr' ? 'मुख्य मजकुराकडे जा' : lang === 'hi' ? 'मुख्य सामग्री पर जाएं' : 'Skip to main content'}
             </a>
             <span className="hidden md:inline text-white/40">|</span>
             <span className="hidden md:inline text-white/90">
-              Demonstration system - not an official government portal
+              {t('demoStrip')}
             </span>
           </div>
 
@@ -73,7 +73,7 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
               }`}
             >
               <Contrast className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Contrast</span>
+              <span className="hidden sm:inline">{lang === 'mr' ? 'कॉन्ट्रास्ट' : lang === 'hi' ? 'कॉन्ट्रास्ट' : 'Contrast'}</span>
             </button>
 
             {/* Light / Dark Toggle */}
@@ -120,11 +120,15 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
               SamadhanAI
             </span>
             <span className="text-sm sm:text-base font-medium text-[#1A1A1A]">
-              Public Grievance Redressal Portal — Nanded District
+              {lang === 'mr'
+                ? 'सार्वजनिक तक्रार निवारण पोर्टल — नांदेड जिल्हा'
+                : lang === 'hi'
+                  ? 'सार्वजनिक शिकायत निवारण पोर्टल — नांदेड़ जिला'
+                  : 'Public Grievance Redressal Portal — Nanded District'}
             </span>
           </div>
           <p className="text-xs text-[#4B5563] mt-0.5">
-            Demonstration system built with the UX4G design guidelines. Not an official government portal.
+            {t('demoStrip')}
           </p>
         </div>
 

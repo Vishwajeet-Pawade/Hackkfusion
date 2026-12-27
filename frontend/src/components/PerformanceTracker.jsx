@@ -5,8 +5,146 @@ import {
 } from 'lucide-react';
 import { fetchPerformanceLeaderboard, fetchSupervisorBottlenecks } from '../api';
 import { SectionPanel, EmptyState, ErrorState, LoadingState } from './officer/OfficerUi';
+import { useUi } from '../context/UiContext';
+
+const COPY = {
+  en: {
+    errTitle: 'Performance Metrics Unavailable',
+    errLoad: 'Unable to load departmental performance metrics.',
+    totalAssigned: 'Total Assigned',
+    acrossDepts: 'Across all departments',
+    totalResolved: 'Total Resolved',
+    overallRate: 'Overall rate:',
+    slaBreaches: 'SLA Breaches',
+    requiresReview: 'Requires supervisory review',
+    topPerforming: 'Top Performing',
+    noData: 'No data',
+    avgSuffix: 'd avg',
+    rateSuffix: '% rate',
+    lbTitle: 'Department & Officer SLA Leaderboard',
+    lbSub: 'Departmental redressal velocity and SLA compliance rankings (demo seed + live activity)',
+    searchPh: 'Search department...',
+    refreshAria: 'Refresh Leaderboard',
+    compKey: 'Compliance Key:',
+    compHigh: '≥ 80% Compliant',
+    compMod: '50–79% Moderate',
+    compLow: '< 50% Lagging',
+    sortHint: 'Click column headers to sort',
+    loadingLb: 'Loading department leaderboard...',
+    noMatch: 'No departments match your search',
+    clearSearch: 'Clear search',
+    cols: {
+      rank: 'Rank',
+      department_name: 'Department',
+      total_assigned: 'Assigned',
+      resolved: 'Resolved',
+      avg_days: 'Avg Days',
+      sla_breached: 'SLA Breached',
+      resolution_rate: 'Rate %',
+    },
+    bnTitle: 'Supervisor Bottleneck Matrix (Taluka × Category)',
+    bnSub: 'High-friction taluka and grievance category intersections ranked by SLA breach risk and backlog',
+    bnTaluka: 'Taluka',
+    bnCat: 'Category',
+    bnTotal: 'Total',
+    bnOpen: 'Open',
+    bnBreach: 'SLA Breached / Risk',
+    bnRate: 'Breach Rate',
+    bnAvg: 'Avg Days',
+  },
+  mr: {
+    errTitle: 'कामगिरी आकडेवारी उपलब्ध नाही',
+    errLoad: 'विभागीय कामगिरी आकडेवारी लोड करता आली नाही.',
+    totalAssigned: 'एकूण नेमलेल्या तक्रारी',
+    acrossDepts: 'सर्व विभागांमध्ये',
+    totalResolved: 'एकूण सोडवलेल्या',
+    overallRate: 'एकूण दर:',
+    slaBreaches: 'SLA मुदतबाह्य',
+    requiresReview: 'पर्यवेक्षक तपासणी आवश्यक',
+    topPerforming: 'सर्वोत्तम कामगिरी',
+    noData: 'माहिती नाही',
+    avgSuffix: 'दि. सरासरी',
+    rateSuffix: '% दर',
+    lbTitle: 'विभाग व अधिकारी SLA कामगिरी तक्ता',
+    lbSub: 'विभागीय निराकरण वेग आणि SLA पूर्तता क्रमवारी',
+    searchPh: 'विभाग शोधा...',
+    refreshAria: 'ताजे करा',
+    compKey: 'पूर्तता श्रेणी:',
+    compHigh: '≥ ८०% उत्तम',
+    compMod: '५०–७९% मध्यम',
+    compLow: '< ५०% मागे',
+    sortHint: 'क्रमवारीसाठी रकान्यावर क्लिक करा',
+    loadingLb: 'विभाग कामगिरी तक्ता लोड होत आहे...',
+    noMatch: 'शोधानुसार विभाग आढळला नाही',
+    clearSearch: 'शोध रिकामा करा',
+    cols: {
+      rank: 'क्रमांक',
+      department_name: 'विभाग',
+      total_assigned: 'नेमलेल्या',
+      resolved: 'सोडवलेल्या',
+      avg_days: 'सरासरी दिवस',
+      sla_breached: 'मुदतबाह्य',
+      resolution_rate: 'दर %',
+    },
+    bnTitle: 'अडथळा विश्लेषण तक्ता (तालुका × प्रवर्ग)',
+    bnSub: 'SLA मुदतबाह्य धोका व प्रलंबित संख्येनुसार तालुका आणि प्रवर्गांची क्रमवारी',
+    bnTaluka: 'तालुका',
+    bnCat: 'प्रवर्ग',
+    bnTotal: 'एकूण',
+    bnOpen: 'प्रलंबित',
+    bnBreach: 'मुदतबाह्य / धोका',
+    bnRate: 'उल्लंघन दर',
+    bnAvg: 'सरासरी दिवस',
+  },
+  hi: {
+    errTitle: 'प्रदर्शन आंकड़े उपलब्ध नहीं हैं',
+    errLoad: 'विभागीय प्रदर्शन आंकड़े लोड नहीं हो सके।',
+    totalAssigned: 'कुल आवंटित',
+    acrossDepts: 'सभी विभागों में',
+    totalResolved: 'कुल निस्तारित',
+    overallRate: 'कुल दर:',
+    slaBreaches: 'SLA उल्लंघन',
+    requiresReview: 'पर्यवेक्षक समीक्षा आवश्यक',
+    topPerforming: 'सर्वश्रेष्ठ प्रदर्शन',
+    noData: 'कोई डेटा नहीं',
+    avgSuffix: 'दिन औसत',
+    rateSuffix: '% दर',
+    lbTitle: 'विभाग एवं अधिकारी SLA लीडरबोर्ड',
+    lbSub: 'विभागीय निस्तारण गति और SLA अनुपालन रैंकिंग',
+    searchPh: 'विभाग खोजें...',
+    refreshAria: 'रीफ़्रेश करें',
+    compKey: 'अनुपालन स्तर:',
+    compHigh: '≥ 80% उत्तम',
+    compMod: '50–79% मध्यम',
+    compLow: '< 50% पिछड़ा',
+    sortHint: 'क्रम बदलने के लिए कॉलम शीर्षक पर क्लिक करें',
+    loadingLb: 'विभाग लीडरबोर्ड लोड हो रहा है...',
+    noMatch: 'खोज के अनुसार कोई विभाग नहीं मिला',
+    clearSearch: 'खोज साफ़ करें',
+    cols: {
+      rank: 'रैंक',
+      department_name: 'विभाग',
+      total_assigned: 'आवंटित',
+      resolved: 'निस्तारित',
+      avg_days: 'औसत दिन',
+      sla_breached: 'अतिदेय',
+      resolution_rate: 'दर %',
+    },
+    bnTitle: 'अवरोध मैट्रिक्स (तालुका × श्रेणी)',
+    bnSub: 'SLA जोखिम और लंबित मामलों के अनुसार तालुका व श्रेणी का विश्लेषण',
+    bnTaluka: 'तालुका',
+    bnCat: 'श्रेणी',
+    bnTotal: 'कुल',
+    bnOpen: 'सक्रिय',
+    bnBreach: 'अतिदेय / जोखिम',
+    bnRate: 'उल्लंघन दर',
+    bnAvg: 'औसत दिन',
+  },
+};
 
 export default function PerformanceTracker({ showBottlenecks = true }) {
+  const { lang } = useUi();
+  const c = COPY[lang] || COPY.en;
   const [data, setData] = useState([]);
   const [bottlenecks, setBottlenecks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -29,7 +167,7 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
       setBottlenecks(Array.isArray(bnRes?.rows) ? bnRes.rows : []);
     } catch (err) {
       console.error('Failed to load performance leaderboard:', err);
-      setLoadError(err?.message || 'Unable to load departmental performance metrics.');
+      setLoadError(err?.message || c.errLoad);
     } finally {
       setLoading(false);
     }
@@ -44,7 +182,6 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
       (d.department_name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (d.department_id || '').toLowerCase().includes(searchTerm.toLowerCase())
     );
-
     result.sort((a, b) => {
       let valA = a[sortField];
       let valB = b[sortField];
@@ -54,7 +191,6 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
       if (valA > valB) return sortAsc ? 1 : -1;
       return 0;
     });
-
     return result;
   }, [data, searchTerm, sortField, sortAsc]);
 
@@ -112,56 +248,54 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
   return (
     <div className="space-y-5">
       {loadError && (
-        <ErrorState title="Performance Metrics Unavailable" message={loadError} onRetry={loadPerformanceData} />
+        <ErrorState title={c.errTitle} message={loadError} onRetry={loadPerformanceData} />
       )}
 
-      {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-2xs">
           <div className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center justify-between">
-            <span>Total Assigned</span>
+            <span>{c.totalAssigned}</span>
             <Building2 size={15} className="text-blue-700" />
           </div>
           <div className="text-2xl font-extrabold text-slate-950 mt-2 officer-tabular">{totals.totalAssigned}</div>
-          <div className="text-xs text-slate-600 mt-1">Across all departments</div>
+          <div className="text-xs text-slate-600 mt-1">{c.acrossDepts}</div>
         </div>
 
         <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-2xs">
           <div className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center justify-between">
-            <span>Total Resolved</span>
+            <span>{c.totalResolved}</span>
             <CheckCircle2 size={15} className="text-emerald-700" />
           </div>
           <div className="text-2xl font-extrabold text-emerald-800 mt-2 officer-tabular">{totals.totalResolved}</div>
-          <div className="text-xs text-slate-600 mt-1 officer-tabular">Overall rate: <strong className="text-slate-900">{totals.overallRate}%</strong></div>
+          <div className="text-xs text-slate-600 mt-1 officer-tabular">{c.overallRate} <strong className="text-slate-900">{totals.overallRate}%</strong></div>
         </div>
 
         <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-2xs">
           <div className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center justify-between">
-            <span>SLA Breaches</span>
+            <span>{c.slaBreaches}</span>
             <AlertTriangle size={15} className="text-rose-700" />
           </div>
           <div className="text-2xl font-extrabold text-rose-800 mt-2 officer-tabular">{totals.totalBreached}</div>
-          <div className="text-xs text-slate-600 mt-1">Requires supervisory review</div>
+          <div className="text-xs text-slate-600 mt-1">{c.requiresReview}</div>
         </div>
 
         <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-2xs">
           <div className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center justify-between">
-            <span>Top Performing</span>
+            <span>{c.topPerforming}</span>
             <Trophy size={15} className="text-amber-600" />
           </div>
           <div className="text-sm font-bold text-slate-950 truncate mt-2">
-            {totals.topDept ? totals.topDept.department_name : 'N/A'}
+            {totals.topDept ? totals.topDept.department_name : c.noData}
           </div>
           <div className="text-xs text-emerald-800 font-semibold mt-1 officer-tabular">
-            {totals.topDept ? `${totals.topDept.resolution_rate}% rate · ${totals.topDept.avg_days}d avg` : 'No data'}
+            {totals.topDept ? `${totals.topDept.resolution_rate}${c.rateSuffix} · ${totals.topDept.avg_days} ${c.avgSuffix}` : c.noData}
           </div>
         </div>
       </div>
 
-      {/* Leaderboard */}
       <SectionPanel
-        title="Department & Officer SLA Leaderboard"
-        subtitle="Departmental redressal velocity and SLA compliance rankings (demo seed + live activity)"
+        title={c.lbTitle}
+        subtitle={c.lbSub}
         icon={Trophy}
         bodyClassName="p-0"
         headerRight={
@@ -170,8 +304,8 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
               <Search size={14} className="absolute left-3 top-3.5 text-slate-500" />
               <input
                 type="text"
-                aria-label="Search department"
-                placeholder="Search department..."
+                aria-label={c.searchPh}
+                placeholder={c.searchPh}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="min-h-[44px] pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-md outline-none focus:bg-white focus:ring-2 focus:ring-blue-700"
@@ -182,7 +316,7 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
               type="button"
               onClick={loadPerformanceData}
               disabled={loading}
-              aria-label="Refresh Leaderboard"
+              aria-label={c.refreshAria}
               className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-md transition cursor-pointer"
             >
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
@@ -192,45 +326,44 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
       >
         <div className="bg-slate-50 px-5 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
           <div className="flex flex-wrap items-center gap-4">
-            <span className="font-bold text-slate-800">Compliance Key:</span>
+            <span className="font-bold text-slate-800">{c.compKey}</span>
             <span className="inline-flex items-center gap-1.5 text-emerald-900 font-semibold">
-              <span className="w-2 h-2 rounded-full bg-emerald-700" /> &ge; 80% Compliant
+              <span className="w-2 h-2 rounded-full bg-emerald-700" /> {c.compHigh}
             </span>
             <span className="inline-flex items-center gap-1.5 text-amber-900 font-semibold">
-              <span className="w-2 h-2 rounded-full bg-amber-600" /> 50–79% Moderate
+              <span className="w-2 h-2 rounded-full bg-amber-600" /> {c.compMod}
             </span>
             <span className="inline-flex items-center gap-1.5 text-rose-900 font-semibold">
-              <span className="w-2 h-2 rounded-full bg-rose-700" /> &lt; 50% Lagging
+              <span className="w-2 h-2 rounded-full bg-rose-700" /> {c.compLow}
             </span>
           </div>
-          <span className="hidden md:inline text-slate-600 font-medium">Click column headers to sort</span>
+          <span className="hidden md:inline text-slate-600 font-medium">{c.sortHint}</span>
         </div>
 
         {loading ? (
-          <div className="p-6"><LoadingState message="Loading department leaderboard..." /></div>
+          <div className="p-6"><LoadingState message={c.loadingLb} /></div>
         ) : filteredData.length === 0 ? (
           <div className="p-6">
             <EmptyState
-              title="No departments match your search"
-              actionLabel={searchTerm ? 'Clear search' : undefined}
+              title={c.noMatch}
+              actionLabel={searchTerm ? c.clearSearch : undefined}
               onAction={searchTerm ? () => setSearchTerm('') : undefined}
             />
           </div>
         ) : (
           <>
-            {/* Desktop Table */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 text-xs font-bold uppercase tracking-wider">
                     {[
-                      { key: 'rank', label: 'Rank', align: 'text-left' },
-                      { key: 'department_name', label: 'Department', align: 'text-left' },
-                      { key: 'total_assigned', label: 'Assigned', align: 'text-center' },
-                      { key: 'resolved', label: 'Resolved', align: 'text-center' },
-                      { key: 'avg_days', label: 'Avg Days', align: 'text-center' },
-                      { key: 'sla_breached', label: 'SLA Breached', align: 'text-center' },
-                      { key: 'resolution_rate', label: 'Rate %', align: 'text-center' },
+                      { key: 'rank', label: c.cols.rank, align: 'text-left' },
+                      { key: 'department_name', label: c.cols.department_name, align: 'text-left' },
+                      { key: 'total_assigned', label: c.cols.total_assigned, align: 'text-center' },
+                      { key: 'resolved', label: c.cols.resolved, align: 'text-center' },
+                      { key: 'avg_days', label: c.cols.avg_days, align: 'text-center' },
+                      { key: 'sla_breached', label: c.cols.sla_breached, align: 'text-center' },
+                      { key: 'resolution_rate', label: c.cols.resolution_rate, align: 'text-center' },
                     ].map((col) => (
                       <th key={col.key} className={`py-3 px-4 ${col.align}`}>
                         <button
@@ -276,7 +409,6 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
               </table>
             </div>
 
-            {/* Mobile Stacked Cards */}
             <div className="md:hidden divide-y divide-slate-200">
               {filteredData.map((d) => (
                 <div key={d.department_id} className="p-4 space-y-2">
@@ -291,10 +423,10 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
                     {getRateBadge(d.resolution_rate)}
                   </div>
                   <div className="grid grid-cols-4 gap-2 pt-2 text-xs text-slate-700 officer-tabular">
-                    <div><span className="text-slate-600 block text-[11px]">Assigned</span><strong>{d.total_assigned}</strong></div>
-                    <div><span className="text-slate-600 block text-[11px]">Resolved</span><strong className="text-emerald-800">{d.resolved}</strong></div>
-                    <div><span className="text-slate-600 block text-[11px]">Avg Days</span><strong>{d.avg_days}d</strong></div>
-                    <div><span className="text-slate-600 block text-[11px]">Breached</span><strong className="text-rose-800">{d.sla_breached}</strong></div>
+                    <div><span className="text-slate-600 block text-[11px]">{c.cols.total_assigned}</span><strong>{d.total_assigned}</strong></div>
+                    <div><span className="text-slate-600 block text-[11px]">{c.cols.resolved}</span><strong className="text-emerald-800">{d.resolved}</strong></div>
+                    <div><span className="text-slate-600 block text-[11px]">{c.cols.avg_days}</span><strong>{d.avg_days}d</strong></div>
+                    <div><span className="text-slate-600 block text-[11px]">{c.cols.sla_breached}</span><strong className="text-rose-800">{d.sla_breached}</strong></div>
                   </div>
                 </div>
               ))}
@@ -303,24 +435,19 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
         )}
       </SectionPanel>
 
-      {/* Supervisor Bottleneck Matrix */}
       {bottlenecks.length > 0 && (
-        <SectionPanel
-          title="Supervisor Bottleneck Matrix (Taluka × Category)"
-          subtitle="High-friction taluka and grievance category intersections ranked by SLA breach risk and backlog"
-          bodyClassName="p-0"
-        >
+        <SectionPanel title={c.bnTitle} subtitle={c.bnSub} bodyClassName="p-0">
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  <th className="py-3 px-4">Taluka</th>
-                  <th className="py-3 px-4">Category</th>
-                  <th className="py-3 px-4 text-center">Total</th>
-                  <th className="py-3 px-4 text-center">Open</th>
-                  <th className="py-3 px-4 text-center">SLA Breached / Risk</th>
-                  <th className="py-3 px-4 text-center">Breach Rate</th>
-                  <th className="py-3 px-4 text-center">Avg Days</th>
+                  <th className="py-3 px-4">{c.bnTaluka}</th>
+                  <th className="py-3 px-4">{c.bnCat}</th>
+                  <th className="py-3 px-4 text-center">{c.bnTotal}</th>
+                  <th className="py-3 px-4 text-center">{c.bnOpen}</th>
+                  <th className="py-3 px-4 text-center">{c.bnBreach}</th>
+                  <th className="py-3 px-4 text-center">{c.bnRate}</th>
+                  <th className="py-3 px-4 text-center">{c.bnAvg}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
@@ -357,10 +484,10 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
                 </div>
                 <div className="font-semibold text-slate-800">{b.category}</div>
                 <div className="grid grid-cols-4 gap-2 pt-1 text-slate-700 officer-tabular">
-                  <div>Total: <strong>{b.total}</strong></div>
-                  <div>Open: <strong className="text-amber-800">{b.open_count}</strong></div>
-                  <div>Breach: <strong className="text-rose-800">{b.breach_count}</strong></div>
-                  <div>Rate: <strong>{b.breach_rate}%</strong></div>
+                  <div>{c.bnTotal}: <strong>{b.total}</strong></div>
+                  <div>{c.bnOpen}: <strong className="text-amber-800">{b.open_count}</strong></div>
+                  <div>{c.bnBreach}: <strong className="text-rose-800">{b.breach_count}</strong></div>
+                  <div>{c.bnRate}: <strong>{b.breach_rate}%</strong></div>
                 </div>
               </div>
             ))}

@@ -5,8 +5,59 @@ import {
 } from 'lucide-react';
 import { fetchSLABacktest } from '../api';
 import { SectionPanel, LoadingState, ErrorState } from './officer/OfficerUi';
+import { useUi } from '../context/UiContext';
+
+const BT_COPY = {
+  en: {
+    loading: 'Computing time-split backtest proof on unseen cases (zero leakage)...',
+    errTitle: 'Unable to Load Backtest Proof',
+    errMsg: 'Failed to fetch backtest results.',
+    notice: 'Synthetic demo data — validates the time-split evaluation methodology, not production empirical accuracy.',
+    title: 'SLA Weather Forecast: Time-Split Backtest & Validation',
+    subtitle: 'Chronological evaluation on unseen test cases at ticket intake (Day 0, u = 0); lookup tables fitted exclusively on oldest 75% history.',
+    smoothing: (on) => `Bayesian Smoothing (k=5): ${on ? 'ON' : 'OFF'}`,
+    badgeProof: 'DAY-0 VALIDATION PROOF',
+    badgeEst: 'LABEL: ESTIMATE',
+    trainSet: 'Train Set (Oldest 75%)',
+    testSet: 'Test Set (Newest 25%)',
+    leadTime: 'Warning Lead Time',
+    alertFreq: 'Alert Frequency',
+  },
+  mr: {
+    loading: 'अदृश्य प्रकरणांवर वेळ-विभागित चाचणी गणना सुरू आहे...',
+    errTitle: 'बॅकटेस्ट अहवाल लोड करता आला नाही',
+    errMsg: 'बॅकटेस्ट निकाल आणण्यात अयशस्वी.',
+    notice: 'कृत्रिम नमुना डेटा — ही पद्धतीची अचूकता तपासणी आहे, प्रत्यक्ष उत्पादन आकडेवारी नाही.',
+    title: 'SLA पूर्वानुमान: वेळ-विभागित पडताळणी अहवाल',
+    subtitle: 'तक्रार नोंदणीच्या दिवशी (Day 0) भविष्यातील प्रकरणांचे मूल्यमापन; ७५% जुन्या नोंदींवर आधारित.',
+    smoothing: (on) => `बायेशियन स्मूथिंग (k=5): ${on ? 'सुरू' : 'बंद'}`,
+    badgeProof: 'दिवस-० पडताळणी',
+    badgeEst: 'अंदाज अहवाल',
+    trainSet: 'प्रशिक्षण संच (जुन्या ७५%)',
+    testSet: 'चाचणी संच (नवीन २५%)',
+    leadTime: 'आगाऊ सूचना कालावधी',
+    alertFreq: 'सूचना वारंवारता',
+  },
+  hi: {
+    loading: 'अनदेखे मामलों पर समय-विभाजित बैकटैस्ट गणना हो रही है...',
+    errTitle: 'बैकटैस्ट रिपोर्ट लोड नहीं हो सकी',
+    errMsg: 'बैकटैस्ट परिणाम लाने में विफल।',
+    notice: 'सिंथेटिक डेमो डेटा — यह समय-विभाजित मूल्यांकन पद्धति की जांच है, वास्तविक उत्पादन डेटा नहीं।',
+    title: 'SLA पूर्वानुमान: समय-विभाजित सत्यापन रिपोर्ट',
+    subtitle: 'शिकायत दर्ज होने के दिन (Day 0) मूल्यांकन; पुराने 75% इतिहास पर आधारित।',
+    smoothing: (on) => `बायेसियन स्मूथिंग (k=5): ${on ? 'चालू' : 'बंद'}`,
+    badgeProof: 'दिन-0 सत्यापन प्रमाण',
+    badgeEst: 'लेबल: अनुमान',
+    trainSet: 'प्रशिक्षण सेट (पुराने 75%)',
+    testSet: 'परीक्षण सेट (नए 25%)',
+    leadTime: 'पूर्व चेतावनी समय',
+    alertFreq: 'अलर्ट आवृत्ति',
+  },
+};
 
 export default function SLABacktestProof() {
+  const { lang } = useUi();
+  const c = BT_COPY[lang] || BT_COPY.en;
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -20,7 +71,7 @@ export default function SLABacktestProof() {
       setData(res);
     } catch (err) {
       console.error(err);
-      setError('Failed to fetch backtest results.');
+      setError(c.errMsg);
     } finally {
       setLoading(false);
     }
@@ -32,15 +83,15 @@ export default function SLABacktestProof() {
 
   if (loading && !data) {
     return (
-      <LoadingState message="Computing time-split backtest proof on unseen cases (zero leakage)..." />
+      <LoadingState message={c.loading} />
     );
   }
 
   if (error || !data) {
     return (
       <ErrorState
-        title="Unable to Load Backtest Proof"
-        message={error || 'Backtest metrics unavailable.'}
+        title={c.errTitle}
+        message={error || c.errMsg}
         onRetry={() => loadData(useSmoothing)}
       />
     );
@@ -74,13 +125,13 @@ export default function SLABacktestProof() {
       {/* Synthetic Notice */}
       <div className="bg-amber-50 border border-amber-200 text-amber-950 px-4 py-3 rounded-lg text-xs font-semibold flex items-center gap-2">
         <AlertTriangle className="w-4 h-4 text-amber-700 flex-shrink-0" />
-        <span>Synthetic demo data — validates the time-split evaluation methodology, not production empirical accuracy.</span>
+        <span>{c.notice}</span>
       </div>
 
       {/* Header Card */}
       <SectionPanel
-        title="SLA Weather Forecast: Time-Split Backtest & Validation"
-        subtitle="Chronological evaluation on unseen test cases at ticket intake (Day 0, u = 0); lookup tables fitted exclusively on oldest 75% history."
+        title={c.title}
+        subtitle={c.subtitle}
         icon={ShieldCheck}
         headerRight={
           <div className="flex flex-wrap items-center gap-2">
@@ -93,7 +144,7 @@ export default function SLABacktestProof() {
                   : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
               }`}
             >
-              Bayesian Smoothing (k=5): {useSmoothing ? 'ON' : 'OFF'}
+              {c.smoothing(useSmoothing)}
             </button>
             <button
               type="button"
@@ -108,10 +159,10 @@ export default function SLABacktestProof() {
       >
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="px-2 py-0.5 rounded font-bold bg-emerald-50 text-emerald-900 border border-emerald-200">
-            DAY-0 VALIDATION PROOF
+            {c.badgeProof}
           </span>
           <span className="px-2 py-0.5 rounded font-bold bg-amber-50 text-amber-900 border border-amber-300">
-            LABEL: ESTIMATE
+            {c.badgeEst}
           </span>
           <span className="text-slate-700 font-mono">
             {data.disclaimer || 'Estimate based on historical synthetic dataset; not a guarantee.'}
@@ -123,7 +174,7 @@ export default function SLABacktestProof() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
           <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
-            <span>Train Set (Oldest 75%)</span>
+            <span>{c.trainSet}</span>
             <Calendar className="w-3.5 h-3.5 text-slate-400" />
           </div>
           <div className="text-xl font-extrabold text-slate-900 mt-1.5 officer-tabular">{summary.train_cases_count} cases</div>
@@ -133,7 +184,7 @@ export default function SLABacktestProof() {
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
           <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
-            <span>Test Set (Newest 25%)</span>
+            <span>{c.testSet}</span>
             <Target className="w-3.5 h-3.5 text-blue-600" />
           </div>
           <div className="text-xl font-extrabold text-slate-900 mt-1.5 officer-tabular">{summary.test_cases_count} cases</div>
@@ -143,7 +194,7 @@ export default function SLABacktestProof() {
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
           <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
-            <span>Warning Lead Time</span>
+            <span>{c.leadTime}</span>
             <Clock className="w-3.5 h-3.5 text-emerald-600" />
           </div>
           <div className="text-xl font-extrabold text-emerald-700 mt-1.5 officer-tabular">
@@ -155,7 +206,7 @@ export default function SLABacktestProof() {
 
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
           <div className="flex items-center justify-between text-slate-500 text-xs font-semibold">
-            <span>Alert Frequency</span>
+            <span>{c.alertFreq}</span>
             <Zap className="w-3.5 h-3.5 text-amber-500" />
           </div>
           <div className="text-xl font-extrabold text-slate-900 mt-1.5 officer-tabular">

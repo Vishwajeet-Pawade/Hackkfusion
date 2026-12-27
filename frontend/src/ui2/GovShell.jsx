@@ -51,7 +51,12 @@ const NAV_LABELS = {
     'Alerts': 'सूचना',
     'Officers': 'अधिकारी',
     'Departments': 'विभाग',
-    'Audit Log': 'ऑडिट लॉग',
+    'Departments and Performance': 'विभाग व कामगिरी',
+    'Audit Log': 'ऑडिट नोंदवही',
+    'Weekly report': 'साप्ताहिक अहवाल',
+    'Action Center': 'कृती केंद्र',
+    'Prediction Accuracy Report': 'अंदाज अचूकता अहवाल',
+    'Audit entries': 'ऑडिट नोंदी',
   },
   hi: {
     'Home': 'होम',
@@ -68,7 +73,12 @@ const NAV_LABELS = {
     'Alerts': 'अलर्ट',
     'Officers': 'अधिकारी',
     'Departments': 'विभाग',
+    'Departments and Performance': 'विभाग व प्रदर्शन',
     'Audit Log': 'ऑडिट लॉग',
+    'Weekly report': 'साप्ताहिक रिपोर्ट',
+    'Action Center': 'कार्रवाई केंद्र',
+    'Prediction Accuracy Report': 'पूर्वानुमान सटीकता रिपोर्ट',
+    'Audit entries': 'ऑडिट प्रविष्टियां',
   },
 };
 

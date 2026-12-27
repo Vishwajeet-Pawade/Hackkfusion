@@ -74,7 +74,7 @@ function getPathForPortal(portal) {
 }
 
 function AppShell() {
-  const { setSessionNotice, t } = useUi();
+  const { setSessionNotice, lang, t } = useUi();
   const [currentUser, setCurrentUser] = useState(null);
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -82,6 +82,7 @@ function AppShell() {
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [bootError, setBootError] = useState('');
   const [showAuth, setShowAuth] = useState(false);
+  const [pendingCategory, setPendingCategory] = useState('');
   const [pathname, setPathname] = useState(() => normalizePath(window.location.pathname));
 
   const navigate = (nextPath, { replace = false } = {}) => {
@@ -163,6 +164,7 @@ function AppShell() {
     await logoutUser();
     setCurrentUser(null);
     setShowAuth(false);
+    setPendingCategory('');
     setLiveTickets([]);
     navigate('/', { replace: true });
   };
@@ -195,9 +197,19 @@ function AppShell() {
         return (
           <LandingPageUx4g
             categories={categories}
-            onLodgeComplaint={() => setShowAuth(true)}
-            onTrackComplaint={() => setShowAuth(true)}
-            onOfficerLogin={() => setShowAuth(true)}
+            onLodgeComplaint={(cat = '') => {
+              setPendingCategory(typeof cat === 'string' ? cat : '');
+              navigate('/', { replace: true });
+              setShowAuth(true);
+            }}
+            onTrackComplaint={() => {
+              navigate('/', { replace: true });
+              setShowAuth(true);
+            }}
+            onOfficerLogin={() => {
+              navigate('/officer/login');
+              setShowAuth(true);
+            }}
           />
         );
       }
@@ -209,7 +221,7 @@ function AppShell() {
               onClick={() => setShowAuth(false)}
               className="min-h-[44px] px-4 py-2 text-sm font-semibold text-[#05333A] bg-white border border-slate-300 rounded-sm hover:bg-[#F4F7F7] cursor-pointer"
             >
-              &larr; Back to Home
+              {lang === 'mr' ? '← मुख्यपृष्ठावर परत जा' : lang === 'hi' ? '← होम पर लौटें' : '← Back to Home'}
             </button>
           )}
           {renderLoginScreen()}
@@ -223,6 +235,7 @@ function AppShell() {
             categories={categories}
             currentUser={currentUser}
             liveTickets={liveTickets}
+            initialCategory={pendingCategory}
             onTicketSubmitted={handleTicketSubmitted}
             onLogout={handleLogout}
           />
@@ -315,7 +328,7 @@ function AppShell() {
           {loadingInitial ? (
             <div className="flex flex-col items-center justify-center py-24 gap-3 text-slate-700 text-base font-semibold">
               <div className="w-8 h-8 border-4 border-blue-700 border-t-transparent rounded-full animate-spin" />
-              <span>Loading SamadhanAI Portal...</span>
+              <span>{lang === 'mr' ? 'समाधानAI पोर्टल लोड होत आहे...' : lang === 'hi' ? 'समाधानAI पोर्टल लोड हो रहा है...' : 'Loading SamadhanAI Portal...'}</span>
             </div>
           ) : bootError ? (
             <div className="max-w-md mx-auto bg-white border border-rose-300 rounded-2xl p-6 text-center space-y-4 my-12">

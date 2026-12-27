@@ -4,7 +4,32 @@ import { fetchCommunityFeed, upvoteGrievance } from '../api';
 import { useUi } from '../context/UiContext';
 
 export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false }) {
-  const { notify, t } = useUi();
+  const { lang, notify, t } = useUi();
+  const cf = lang === 'mr' ? {
+    filterLabel: 'तालुक्यानुसार फिल्टर करा',
+    allTalukas: 'सर्व तालुके (नांदेड जिल्हा)',
+    dismiss: 'बंद करा',
+    loadingFeed: 'परिसर तक्रारी लोड होत आहेत...',
+    emptyFeed: 'सध्या कोणत्याही सार्वजनिक तक्रारी नाहीत.',
+    reported: 'नोंदवले:',
+    supported: 'पाठिंबा दिला',
+  } : lang === 'hi' ? {
+    filterLabel: 'तालुका के अनुसार फ़िल्टर करें',
+    allTalukas: 'सभी तालुका (नांदेड़ जिला)',
+    dismiss: 'बंद करें',
+    loadingFeed: 'सामुदायिक शिकायतें लोड हो रही हैं...',
+    emptyFeed: 'अभी कोई सार्वजनिक नागरिक शिकायत उपलब्ध नहीं है।',
+    reported: 'दर्ज:',
+    supported: 'समर्थन दिया',
+  } : {
+    filterLabel: 'Filter by Taluka',
+    allTalukas: 'All Talukas (Nanded District)',
+    dismiss: 'Dismiss',
+    loadingFeed: 'Loading public community issues...',
+    emptyFeed: 'No public civic issues reported in this taluka yet.',
+    reported: 'Reported:',
+    supported: 'Supported',
+  };
   const [feed, setFeed] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -72,14 +97,14 @@ export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false 
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <label htmlFor="community-taluka-filter" className="sr-only">Filter by Taluka</label>
+          <label htmlFor="community-taluka-filter" className="sr-only">{cf.filterLabel}</label>
           <select
             id="community-taluka-filter"
             value={talukaFilter}
             onChange={e => setTalukaFilter(e.target.value)}
             className="flex-1 sm:flex-initial min-h-[44px] px-3 py-2 text-sm font-semibold bg-white border border-slate-300 rounded-xl text-slate-900 outline-none focus:ring-2 focus:ring-blue-700 cursor-pointer"
           >
-            <option value="ALL">All Talukas (Nanded District)</option>
+            <option value="ALL">{cf.allTalukas}</option>
             <option value="Nanded">Nanded</option>
             <option value="Mukhed">Mukhed</option>
             <option value="Degloor">Degloor</option>
@@ -111,7 +136,7 @@ export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false 
             onClick={() => setVoteError(null)}
             className="min-h-[44px] px-3 text-rose-800 hover:text-rose-950 font-bold cursor-pointer"
           >
-            Dismiss
+            {cf.dismiss}
           </button>
         </div>
       )}

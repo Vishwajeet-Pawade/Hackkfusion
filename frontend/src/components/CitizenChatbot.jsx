@@ -36,6 +36,285 @@ export default function CitizenChatbot({
       setLanguage(uiLang);
     }
   }, [uiLang]);
+
+  const cs = ({
+    mr: {
+      title: 'AI व्हॉइस आणि चॅट सहाय्यक',
+      subtitle: 'नांदेड जिल्हा · मराठी, हिंदी आणि इंग्रजी',
+      stop: 'थांबा',
+      stopTitle: 'बोलणे थांबवा',
+      voiceOn: 'आवाज सुरू',
+      muted: 'म्यूट',
+      muteTitle: 'स्वयं-आवाज बंद करा',
+      unmuteTitle: 'स्वयं-आवाज सुरू करा',
+      newConvTitle: 'नवीन संवाद सुरू करा',
+      managingTitle: 'AI चॅटबॉट तक्रार व्यवस्थापन',
+      viewTracing: 'प्रगती पहा',
+      newChat: 'नवीन तक्रार चॅट',
+      officerRequested: 'अधिकाऱ्यांनी अतिरिक्त माहिती मागितली आहे',
+      changeFile: 'फाईल बदला',
+      uploadFile: 'फोटो / PDF अपलोड करा (<6MB)',
+      fileAttached: '✓ फाईल जोडली',
+      tagGps: 'थेट GPS जोडा',
+      enterResponse: 'उत्तराचा तपशील लिहा...',
+      submitAnswer: 'उत्तर पाठवा',
+      cantProvide: 'देऊ शकत नाही',
+      confirmedFixed: 'दुरुस्त झाले निश्चित केले आणि तक्रार बंद केली.',
+      confirmFixedBtn: 'दुरुस्त झाल्याची पुष्टी करा',
+      descOriginal: 'तक्रारीचा तपशील (मूळ भाषा जपली आहे)',
+      talukaPh: 'तालुका',
+      localityPh: 'परिसर / खूण',
+      changeAtt: 'फाईल बदला',
+      attachEvidence: 'फोटो / PDF जोडा (<6MB)',
+      updateGps: 'GPS अद्ययावत करा',
+      attReady: '✓ फाईल तयार आहे',
+      saving: 'जतन करत आहे...',
+      resubmitFlagged: 'पुनर्पडताळणीसाठी पाठवा',
+      saveNotify: 'बदल जतन करा व अधिकाऱ्याला कळवा',
+      expectedBy: 'अपेक्षित निराकरण तारीख:',
+      copiedMsg: 'आयडी कॉपी केला',
+      copyId: 'ID कॉपी करा',
+      pdfReceipt: 'PDF पावती',
+      qrReceipt: 'QR पावती',
+      trackProgress: 'प्रगती पहा',
+      listen: 'ऐका',
+      listenTitle: 'आवाजात ऐका',
+      dupTitle: 'जवळपास अशीच एक तक्रार आढळली',
+      dupOthers: (n, grp) => `इतर ${n} नागरिकांनी हीच समस्या नोंदवली आहे; तुम्हाला त्याच गटात जोडले जाईल (गट ID: ${grp}).`,
+      dupSingle: (tal, grp) => `${tal || 'तुमच्या भागात'} अशीच तक्रार नोंदवली गेली आहे (गट ID: ${grp}).`,
+      dupLinkedToast: 'गटाशी जोडले गेले',
+      dupLinkedBtn: '✓ गटाशी जोडले',
+      dupJoinBtn: 'विद्यमान गटात सामील व्हा',
+      dupSeparateBtn: 'स्वतंत्र तक्रार नोंदवा',
+      verifyHeading: 'तक्रार तपशील पडताळणी',
+      draftReady: 'मसुदा तयार (खाली पुष्टी करा)',
+      catLbl: 'प्रवर्ग:',
+      issueLbl: 'समस्येचा प्रकार:',
+      generalCat: 'सामान्य',
+      civicCat: 'नागरी सुविधा',
+      talukaLbl: 'तालुका:',
+      talukaInputPh: 'तालुका लिहा (उदा. नांदेड)',
+      localityLbl: 'परिसर:',
+      localityInputPh: 'परिसर / रस्ता / खूण लिहा',
+      priorityLbl: 'प्राधान्य:',
+      summaryLbl: 'इंग्रजी सारांश तपशील:',
+      originalLbl: 'मूळ तक्रार मजकूर:',
+      citizenLbl: 'नागरिक:',
+      regCitizen: 'नोंदणीकृत नागरिक',
+      contactLbl: 'संपर्क:',
+      onFile: 'नोंदीवर',
+      fileAnonTitle: 'नाव गुप्त ठेवून तक्रार नोंदवा',
+      fileAnonSub: 'नाव, फोन, फोटो आणि अचूक ठिकाण लपवा',
+      smsOptTitle: 'SMS / WhatsApp सूचना सुरू ठेवा',
+      smsOptSub: 'फोनवर स्थिती व मुदतीचे संदेश मिळवा',
+      onlyImgPdf: 'फक्त इमेज फाईल किंवा PDF दस्तऐवज स्वीकारले जातात.',
+      sizeLimit: 'फाईलचा आकार 6 MB पेक्षा कमी असणे आवश्यक आहे.',
+      pdfAttached: 'PDF जोडली',
+      photoAttached: 'फोटो जोडला',
+      removeAttAria: 'जोडलेली फाईल काढा',
+      removeLocation: 'लोकेशन काढा',
+      removeBtn: 'काढा',
+      photoHintTitle: 'फोटोवरून सुचवलेला प्रवर्ग:',
+      confirmedTag: 'निश्चित केले',
+      useCategory: 'हा प्रवर्ग वापरा',
+      dismiss: 'रद्द करा',
+      editInChat: 'चॅटमध्ये बदला',
+      confirmRegister: 'पुष्टी करा व नोंदवा',
+      examples: 'उदाहरणे:',
+      stopVoiceAria: 'आवाज इनपुट थांबवा',
+      startVoiceAria: 'आवाज इनपुट सुरू करा',
+      describeAria: 'आपली तक्रार लिहा',
+      sendAria: 'संदेश पाठवा',
+      supportedNote: 'समर्थित भाषा: मराठी · हिंदी · English · बोलचाल भाषा',
+      reviewDraft: 'मसुदा सारांश पहा →',
+      timelineHeading: 'तक्रार प्रगती कालक्रम',
+      close: 'बंद करा',
+    },
+    hi: {
+      title: 'AI वॉइस और चैट सहायक',
+      subtitle: 'नांदेड़ जिला · मराठी, हिंदी और अंग्रेज़ी',
+      stop: 'रोकें',
+      stopTitle: 'बोलना रोकें',
+      voiceOn: 'आवाज़ चालू',
+      muted: 'म्यूट',
+      muteTitle: 'ऑटो-आवाज़ बंद करें',
+      unmuteTitle: 'ऑटो-आवाज़ चालू करें',
+      newConvTitle: 'नई बातचीत शुरू करें',
+      managingTitle: 'AI चैटबॉट शिकायत प्रबंधन',
+      viewTracing: 'प्रगति देखें',
+      newChat: 'नई शिकायत चैट',
+      officerRequested: 'अधिकारी ने अतिरिक्त जानकारी माँगी है',
+      changeFile: 'फ़ाइल बदलें',
+      uploadFile: 'फ़ोटो / PDF अपलोड करें (<6MB)',
+      fileAttached: '✓ फ़ाइल संलग्न',
+      tagGps: 'लाइव GPS जोड़ें',
+      enterResponse: 'जवाब का विवरण लिखें...',
+      submitAnswer: 'जवाब भेजें',
+      cantProvide: 'उपलब्ध नहीं है',
+      confirmedFixed: 'समस्या ठीक होने की पुष्टि हुई और शिकायत बंद की गई।',
+      confirmFixedBtn: 'ठीक होने की पुष्टि करें',
+      descOriginal: 'शिकायत विवरण (मूल भाषा सुरक्षित)',
+      talukaPh: 'तालुका',
+      localityPh: 'इलाका / पहचान',
+      changeAtt: 'अटैचमेंट बदलें',
+      attachEvidence: 'फ़ोटो / PDF संलग्न करें (<6MB)',
+      updateGps: 'GPS अपडेट करें',
+      attReady: '✓ फ़ाइल तैयार है',
+      saving: 'सहेजा जा रहा है...',
+      resubmitFlagged: 'पुनः समीक्षा के लिए भेजें',
+      saveNotify: 'बदलाव सहेजें और अधिकारी को सूचित करें',
+      expectedBy: 'अपेक्षित समाधान तिथि:',
+      copiedMsg: 'आईडी कॉपी हुई',
+      copyId: 'ID कॉपी करें',
+      pdfReceipt: 'PDF रसीद',
+      qrReceipt: 'QR रसीद',
+      trackProgress: 'प्रगति देखें',
+      listen: 'सुनें',
+      listenTitle: 'आवाज़ में सुनें',
+      dupTitle: 'पास में एक समान शिकायत मिली है',
+      dupOthers: (n, grp) => `${n} अन्य नागरिक भी यही समस्या दर्ज कर चुके हैं; आपको उसी समूह में जोड़ा जाएगा (समूह ID: ${grp})।`,
+      dupSingle: (tal, grp) => `${tal || 'आपके क्षेत्र'} में एक समान शिकायत दर्ज हुई है (समूह ID: ${grp})।`,
+      dupLinkedToast: 'समूह से जोड़ा गया',
+      dupLinkedBtn: '✓ समूह से जुड़ा',
+      dupJoinBtn: 'मौजूदा समूह से जुड़ें',
+      dupSeparateBtn: 'अलग शिकायत दर्ज करें',
+      verifyHeading: 'शिकायत विवरण की पुष्टि करें',
+      draftReady: 'ड्राफ़्ट तैयार (नीचे पुष्टि करें)',
+      catLbl: 'श्रेणी:',
+      issueLbl: 'समस्या प्रकार:',
+      generalCat: 'सामान्य',
+      civicCat: 'नागरिक सुविधा',
+      talukaLbl: 'तालुका:',
+      talukaInputPh: 'तालुका लिखें (जैसे नांदेड़)',
+      localityLbl: 'इलाका:',
+      localityInputPh: 'इलाका / सड़क / पहचान लिखें',
+      priorityLbl: 'प्राथमिकता:',
+      summaryLbl: 'सारांश विवरण (अंग्रेज़ी):',
+      originalLbl: 'मूल शिकायत:',
+      citizenLbl: 'नागरिक:',
+      regCitizen: 'पंजीकृत नागरिक',
+      contactLbl: 'संपर्क:',
+      onFile: 'रिकॉर्ड में',
+      fileAnonTitle: 'गुमनाम रूप से दर्ज करें',
+      fileAnonSub: 'नाम, फ़ोन, फ़ोटो और सटीक स्थान छुपाएँ',
+      smsOptTitle: 'SMS / WhatsApp सूचनाएँ चालू रखें',
+      smsOptSub: 'फ़ोन पर स्थिति और समय-सीमा अपडेट पाएँ',
+      onlyImgPdf: 'केवल इमेज फ़ाइल या PDF दस्तावेज़ ही मान्य हैं।',
+      sizeLimit: 'अटैचमेंट का आकार 6 MB से कम होना चाहिए।',
+      pdfAttached: 'PDF संलग्न',
+      photoAttached: 'फ़ोटो संलग्न',
+      removeAttAria: 'अटैचमेंट हटाएँ',
+      removeLocation: 'लोकेशन हटाएँ',
+      removeBtn: 'हटाएँ',
+      photoHintTitle: 'फ़ोटो से सुझाई गई श्रेणी:',
+      confirmedTag: 'पुष्ट',
+      useCategory: 'पुष्टि करें और चुनें',
+      dismiss: 'बंद करें',
+      editInChat: 'चैट में बदलें',
+      confirmRegister: 'पुष्टि करें और दर्ज करें',
+      examples: 'उदाहरण:',
+      stopVoiceAria: 'वॉइस इनपुट रोकें',
+      startVoiceAria: 'वॉइस इनपुट शुरू करें',
+      describeAria: 'अपनी शिकायत लिखें',
+      sendAria: 'संदेश भेजें',
+      supportedNote: 'समर्थित भाषाएँ: मराठी · हिंदी · English · बोलचाल की भाषा',
+      reviewDraft: 'ड्राफ़्ट सारांश देखें →',
+      timelineHeading: 'शिकायत प्रगति टाइमलाइन',
+      close: 'बंद करें',
+    },
+    en: {
+      title: 'AI Voice & Chat Assistant',
+      subtitle: 'Nanded District · Marathi, Hindi & English',
+      stop: 'Stop',
+      stopTitle: 'Stop speaking',
+      voiceOn: 'Voice On',
+      muted: 'Muted',
+      muteTitle: 'Mute Auto-Voice',
+      unmuteTitle: 'Enable Auto-Voice',
+      newConvTitle: 'Start New Conversation',
+      managingTitle: 'Managing AI Chatbot Complaint',
+      viewTracing: 'View Tracking',
+      newChat: 'New Complaint Chat',
+      officerRequested: 'Officer Requested Additional Details',
+      changeFile: 'Change File',
+      uploadFile: 'Upload Photo / PDF (<6MB)',
+      fileAttached: '✓ File attached',
+      tagGps: 'Tag Live GPS',
+      enterResponse: 'Enter response details...',
+      submitAnswer: 'Submit Answer',
+      cantProvide: "Can't Provide",
+      confirmedFixed: 'Confirmed fixed and closed.',
+      confirmFixedBtn: 'Confirm Fixed',
+      descOriginal: 'Complaint Description (Original Language Preserved)',
+      talukaPh: 'Taluka',
+      localityPh: 'Locality / Landmark',
+      changeAtt: 'Change Attachment',
+      attachEvidence: 'Attach Photo / PDF (<6MB)',
+      updateGps: 'Update GPS',
+      attReady: '✓ Attachment ready',
+      saving: 'Saving...',
+      resubmitFlagged: 'Resubmit Flagged Complaint',
+      saveNotify: 'Save Updates & Notify Officer',
+      expectedBy: 'Expected resolution by:',
+      copiedMsg: 'Copied ID',
+      copyId: 'Copy ID',
+      pdfReceipt: 'PDF Receipt',
+      qrReceipt: 'QR Receipt',
+      trackProgress: 'Track Progress',
+      listen: 'Listen',
+      listenTitle: 'Listen in voice mode',
+      dupTitle: 'Similar Grievance Incident Detected Nearby',
+      dupOthers: (n, grp) => `${n} other ${n === 1 ? 'citizen' : 'citizens'} reported the same issue; you will be placed in the same group (Cluster ID: ${grp}).`,
+      dupSingle: (tal, grp) => `A similar report was recorded in ${tal || 'your area'} (Cluster ID: ${grp}).`,
+      dupLinkedToast: 'Linked to Community Group',
+      dupLinkedBtn: '✓ Linked to Group',
+      dupJoinBtn: 'Join Existing Incident Group',
+      dupSeparateBtn: 'File Separate Ticket',
+      verifyHeading: 'Verify Complaint Details',
+      draftReady: 'Draft Ready (Confirm Below)',
+      catLbl: 'Category:',
+      issueLbl: 'Issue Type:',
+      generalCat: 'General',
+      civicCat: 'Civic Infrastructure',
+      talukaLbl: 'Taluka:',
+      talukaInputPh: 'Enter Taluka (e.g. Nanded)',
+      localityLbl: 'Locality:',
+      localityInputPh: 'Enter Locality / Street / Landmark',
+      priorityLbl: 'Priority:',
+      summaryLbl: 'Summary Description (English):',
+      originalLbl: 'Original Statement:',
+      citizenLbl: 'Citizen:',
+      regCitizen: 'Registered Citizen',
+      contactLbl: 'Contact:',
+      onFile: 'On file',
+      fileAnonTitle: 'File Anonymously',
+      fileAnonSub: 'Hide name, phone, photo & exact location',
+      smsOptTitle: 'SMS / WhatsApp Opt-In',
+      smsOptSub: 'Receive status & SLA alerts on phone',
+      onlyImgPdf: 'Only image files or PDF documents are supported.',
+      sizeLimit: 'Attachment size must be strictly less than 6 MB.',
+      pdfAttached: 'PDF attached',
+      photoAttached: 'Photo attached',
+      removeAttAria: 'Remove attachment',
+      removeLocation: 'Remove location',
+      removeBtn: 'Remove location',
+      photoHintTitle: 'Photo Category Suggestion:',
+      confirmedTag: 'Confirmed',
+      useCategory: 'Confirm & Use Category',
+      dismiss: 'Dismiss',
+      editInChat: 'Edit in Chat',
+      confirmRegister: 'Confirm & Register',
+      examples: 'Examples:',
+      stopVoiceAria: 'Stop voice input',
+      startVoiceAria: 'Start voice input',
+      describeAria: 'Describe your grievance',
+      sendAria: 'Send message',
+      supportedNote: 'Supported: Marathi · Hindi · English · Colloquial',
+      reviewDraft: 'Review Draft Summary →',
+      timelineHeading: 'Lifecycle Timeline',
+      close: 'Close',
+    },
+  })[language] || {};
   const [sessionId, setSessionId] = useState(() => `CHAT-${Date.now().toString(36).toUpperCase()}`);
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
@@ -762,10 +1041,10 @@ export default function CitizenChatbot({
               className="font-bold text-sm sm:text-base text-white leading-snug"
               style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
             >
-              AI Voice &amp; Chat Assistant
+              {cs.title}
             </h3>
             <p className="text-xs text-white/80 leading-snug">
-              Nanded District · Marathi, Hindi &amp; English
+              {cs.subtitle}
             </p>
           </div>
         </div>
@@ -795,11 +1074,11 @@ export default function CitizenChatbot({
             <button
               type="button"
               onClick={stopBotSpeech}
-              title="Stop speaking"
+              title={cs.stopTitle}
               className="min-h-[40px] flex items-center gap-1.5 px-3 rounded-sm bg-amber-400 text-[#1A1A1A] text-xs font-bold animate-pulse cursor-pointer"
             >
               <Volume2 size={15} />
-              <span>Stop</span>
+              <span>{cs.stop}</span>
             </button>
           )}
           <button
@@ -809,7 +1088,7 @@ export default function CitizenChatbot({
               setVoiceEnabled(next);
               if (next) unlockVoicePlayback();
             }}
-            aria-label={voiceEnabled ? 'Mute Auto-Voice' : 'Enable Auto-Voice'}
+            aria-label={voiceEnabled ? cs.muteTitle : cs.unmuteTitle}
             className={`min-h-[40px] min-w-[40px] flex items-center justify-center gap-1.5 px-3 rounded-sm border text-xs font-bold transition cursor-pointer ${
               voiceEnabled
                 ? 'bg-white/15 border-white/40 text-white hover:bg-white/25'
@@ -817,14 +1096,14 @@ export default function CitizenChatbot({
             }`}
           >
             {voiceEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-            <span className="hidden sm:inline">{voiceEnabled ? 'Voice On' : 'Muted'}</span>
+            <span className="hidden sm:inline">{voiceEnabled ? cs.voiceOn : cs.muted}</span>
           </button>
 
           <button
             type="button"
             onClick={resetChat}
-            aria-label="Start new conversation"
-            title="Start New Conversation"
+            aria-label={cs.newConvTitle}
+            title={cs.newConvTitle}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white transition cursor-pointer"
           >
             <RefreshCw size={16} />
@@ -841,7 +1120,7 @@ export default function CitizenChatbot({
               <div className="flex items-center gap-2">
                 <Bot size={16} className="text-blue-800" />
                 <span className="font-bold text-xs sm:text-sm text-slate-900">
-                  Managing AI Chatbot Complaint · <span className="font-mono text-blue-900">{activeManaged.grievance_id}</span>
+                  {cs.managingTitle} · <span className="font-mono text-blue-900">{activeManaged.grievance_id}</span>
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-900 border border-blue-200">
                   {activeManaged.status}
@@ -854,7 +1133,7 @@ export default function CitizenChatbot({
                     onClick={() => onTrackTicket(activeManaged)}
                     className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-[11px] font-bold cursor-pointer"
                   >
-                    View Tracing
+                    {cs.viewTracing}
                   </button>
                 )}
                 <button
@@ -865,7 +1144,7 @@ export default function CitizenChatbot({
                   }}
                   className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-bold cursor-pointer"
                 >
-                  New Complaint Chat
+                  {cs.newChat}
                 </button>
               </div>
             </div>
@@ -884,7 +1163,7 @@ export default function CitizenChatbot({
             {mgmtInfoRequests.filter((r) => r.status === 'OPEN').length > 0 && (
               <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2.5">
                 <span className="text-xs font-bold text-amber-950 block">
-                  Officer Requested Additional Details ({mgmtInfoRequests.filter((r) => r.status === 'OPEN').length})
+                  {cs.officerRequested} ({mgmtInfoRequests.filter((r) => r.status === 'OPEN').length})
                 </span>
                 {mgmtInfoRequests.filter((r) => r.status === 'OPEN').map((req) => (
                   <div key={req.id} className="bg-white border border-amber-200 rounded-lg p-2.5 space-y-2 text-xs">
@@ -896,15 +1175,15 @@ export default function CitizenChatbot({
                     {req.type === 'PHOTO' ? (
                       <div className="flex flex-wrap items-center gap-2">
                         <label className="px-2.5 py-1 bg-slate-100 border border-slate-300 rounded text-[11px] font-bold cursor-pointer">
-                          {mgmtFileAns[req.id] ? 'Change File' : 'Upload Photo / PDF (<6MB)'}
+                          {mgmtFileAns[req.id] ? cs.changeFile : cs.uploadFile}
                           <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => handleMgmtFileSelect((val) => setMgmtFileAns((p) => ({ ...p, [req.id]: val })), e)} />
                         </label>
-                        {mgmtFileAns[req.id] && <span className="text-[11px] text-emerald-700 font-bold">✓ File attached</span>}
+                        {mgmtFileAns[req.id] && <span className="text-[11px] text-emerald-700 font-bold">{cs.fileAttached}</span>}
                       </div>
                     ) : req.type === 'GPS' ? (
                       <div className="flex items-center gap-2">
                         <button type="button" onClick={() => handleMgmtCaptureGps((g) => setMgmtGpsAns((p) => ({ ...p, [req.id]: g })))} className="px-2.5 py-1 bg-blue-50 border border-blue-200 rounded text-[11px] font-bold text-blue-900 cursor-pointer">
-                          Tag Live GPS
+                          {cs.tagGps}
                         </button>
                         {mgmtGpsAns[req.id] && <span className="text-[11px] font-mono text-blue-900">📍 {mgmtGpsAns[req.id].lat.toFixed(4)}, {mgmtGpsAns[req.id].lng.toFixed(4)}</span>}
                       </div>
@@ -913,16 +1192,16 @@ export default function CitizenChatbot({
                         type="text"
                         value={mgmtTextAns[req.id] || ''}
                         onChange={(e) => setMgmtTextAns((p) => ({ ...p, [req.id]: e.target.value }))}
-                        placeholder="Enter response details..."
+                        placeholder={cs.enterResponse}
                         className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs"
                       />
                     )}
                     <div className="flex gap-2">
                       <button type="button" disabled={mgmtSaving} onClick={() => handleMgmtAnswerInfo(req, 'ANSWER')} className="px-3 py-1 bg-emerald-700 text-white rounded text-[11px] font-bold cursor-pointer">
-                        Submit Answer
+                        {cs.submitAnswer}
                       </button>
                       <button type="button" disabled={mgmtSaving} onClick={() => handleMgmtAnswerInfo(req, 'DECLINE')} className="px-3 py-1 bg-slate-100 border border-slate-300 text-slate-700 rounded text-[11px] font-bold cursor-pointer">
-                        Can&apos;t Provide
+                        {cs.cantProvide}
                       </button>
                     </div>
                   </div>
@@ -933,28 +1212,28 @@ export default function CitizenChatbot({
             {!['Resolved', 'Closed'].includes(activeManaged.status) && (
               <form onSubmit={handleMgmtSaveEdit} className="space-y-2.5 text-xs">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Complaint Description (Original Language Preserved)</label>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">{cs.descOriginal}</label>
                   <textarea rows={2} value={mgmtEditText} onChange={(e) => setMgmtEditText(e.target.value)} className="w-full p-2 border border-slate-300 rounded-lg text-xs" />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input type="text" value={mgmtEditTaluka} onChange={(e) => setMgmtEditTaluka(e.target.value)} placeholder="Taluka" className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs" />
-                  <input type="text" value={mgmtEditLocality} onChange={(e) => setMgmtEditLocality(e.target.value)} placeholder="Locality / Landmark" className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs" />
+                  <input type="text" value={mgmtEditTaluka} onChange={(e) => setMgmtEditTaluka(e.target.value)} placeholder={cs.talukaPh} className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs" />
+                  <input type="text" value={mgmtEditLocality} onChange={(e) => setMgmtEditLocality(e.target.value)} placeholder={cs.localityPh} className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs" />
                 </div>
                 {!(activeManaged.sensitive || activeManaged.identity_hiding) && activeManaged.status !== 'Flagged - Spam Review' && (
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg text-[11px] font-bold cursor-pointer">
-                      {mgmtEditFile ? 'Change Attachment' : 'Attach Photo / PDF (<6MB)'}
+                      {mgmtEditFile ? cs.changeAtt : cs.attachEvidence}
                       <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => handleMgmtFileSelect(setMgmtEditFile, e)} />
                     </label>
                     <button type="button" onClick={() => handleMgmtCaptureGps(setMgmtEditGps)} className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg text-[11px] font-bold text-blue-900 cursor-pointer">
-                      {mgmtEditGps ? 'Update GPS' : 'Tag Live GPS'}
+                      {mgmtEditGps ? cs.updateGps : cs.tagGps}
                     </button>
-                    {mgmtEditFile && <span className="text-[11px] text-emerald-700 font-bold">✓ Attachment ready</span>}
+                    {mgmtEditFile && <span className="text-[11px] text-emerald-700 font-bold">{cs.attReady}</span>}
                     {mgmtEditGps && <span className="text-[11px] font-mono text-blue-900">📍 {Number(mgmtEditGps.lat).toFixed(4)}, {Number(mgmtEditGps.lng).toFixed(4)}</span>}
                   </div>
                 )}
                 <button type="submit" disabled={mgmtSaving} className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-lg font-bold text-xs cursor-pointer">
-                  {mgmtSaving ? 'Saving...' : activeManaged.status === 'Flagged - Spam Review' ? 'Resubmit Flagged Complaint' : 'Save Updates & Notify Officer'}
+                  {mgmtSaving ? cs.saving : activeManaged.status === 'Flagged - Spam Review' ? cs.resubmitFlagged : cs.saveNotify}
                 </button>
               </form>
             )}
@@ -969,11 +1248,11 @@ export default function CitizenChatbot({
                     });
                     setActiveManaged(updated);
                     if (onTicketUpdated) onTicketUpdated(updated);
-                    setMgmtMsg('Confirmed fixed and closed.');
+                    setMgmtMsg(cs.confirmedFixed);
                   }}
                   className="px-3 py-1.5 bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer"
                 >
-                  Confirm Fixed
+                  {cs.confirmFixedBtn}
                 </button>
               </div>
             )}
@@ -1011,7 +1290,7 @@ export default function CitizenChatbot({
                   <div className="mt-3 pt-2.5 border-t border-emerald-200 space-y-2">
                     {msg.slaDueDate && (
                       <p className="text-xs font-bold text-emerald-900">
-                        Expected resolution by: <span className="font-mono">{msg.slaDueDate}</span>
+                        {cs.expectedBy} <span className="font-mono">{msg.slaDueDate}</span>
                       </p>
                     )}
                     <div className="flex flex-wrap gap-2">
@@ -1019,12 +1298,12 @@ export default function CitizenChatbot({
                         type="button"
                         onClick={() => {
                           navigator.clipboard?.writeText(msg.ticketId);
-                          notify({ type: 'success', message: `Copied ID ${msg.ticketId}` });
+                          notify({ type: 'success', message: `${cs.copiedMsg} ${msg.ticketId}` });
                         }}
                         className="min-h-[44px] px-3 py-2 bg-white border border-emerald-400 text-emerald-900 hover:bg-emerald-100 rounded-xl font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
                       >
                         <Copy size={14} />
-                        <span>Copy ID</span>
+                        <span>{cs.copyId}</span>
                       </button>
                       <button
                         type="button"
@@ -1032,7 +1311,7 @@ export default function CitizenChatbot({
                         className="min-h-[44px] px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
                       >
                         <FileText size={14} />
-                        <span>PDF Receipt</span>
+                        <span>{cs.pdfReceipt}</span>
                       </button>
                       <button
                         type="button"
@@ -1040,7 +1319,7 @@ export default function CitizenChatbot({
                         className="min-h-[44px] px-3 py-2 bg-white border border-emerald-400 text-emerald-900 hover:bg-emerald-100 rounded-xl font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
                       >
                         <FileText size={14} />
-                        <span>QR Receipt</span>
+                        <span>{cs.qrReceipt}</span>
                       </button>
                       <button
                         type="button"
@@ -1048,7 +1327,7 @@ export default function CitizenChatbot({
                         className="min-h-[44px] px-3 py-2 bg-white border border-emerald-400 text-emerald-900 hover:bg-emerald-100 rounded-xl font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
                       >
                         <Calendar size={14} />
-                        <span>Track Progress</span>
+                        <span>{cs.trackProgress}</span>
                       </button>
                     </div>
                   </div>
@@ -1062,10 +1341,10 @@ export default function CitizenChatbot({
                       type="button"
                       onClick={() => speakBotReply(msg.text, language, { force: true })}
                       className="min-h-[44px] px-2 -ml-2 inline-flex items-center gap-1.5 text-xs font-sans font-bold text-blue-800 hover:text-blue-950 cursor-pointer"
-                      title="Listen in voice mode"
+                      title={cs.listenTitle}
                     >
                       <Volume2 size={14} />
-                      <span>Listen</span>
+                      <span>{cs.listen}</span>
                     </button>
                   )}
                   <span>{msg.timestamp}</span>
@@ -1094,19 +1373,19 @@ export default function CitizenChatbot({
           <div className="ml-9 p-3 bg-amber-50 border border-amber-300 rounded-xl space-y-2 text-xs text-amber-950 animate-in fade-in">
             <div className="flex items-center gap-1.5 font-bold text-amber-900">
               <Users size={15} className="text-amber-700" />
-              <span>Similar Grievance Incident Detected Nearby</span>
+              <span>{cs.dupTitle}</span>
             </div>
             <p className="text-[11px] text-amber-900">
               {Number(duplicateWarning.other_reporters_count || 0) > 0
-                ? `${duplicateWarning.other_reporters_count} other ${duplicateWarning.other_reporters_count === 1 ? 'citizen' : 'citizens'} reported the same issue; you will be placed in the same group (Cluster ID: ${duplicateWarning.incident_group_id}).`
-                : `A similar report was recorded in ${collectedDraft?.taluka || 'your area'} (Cluster ID: ${duplicateWarning.incident_group_id}).`}
+                ? cs.dupOthers(duplicateWarning.other_reporters_count, duplicateWarning.incident_group_id)
+                : cs.dupSingle(collectedDraft?.taluka, duplicateWarning.incident_group_id)}
             </p>
             <div className="flex items-center gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => {
                   setSelectedIncidentGroup(duplicateWarning.incident_group_id);
-                  notify({ type: 'info', message: `Linked to Community Group ${duplicateWarning.incident_group_id}` });
+                  notify({ type: 'info', message: `${cs.dupLinkedToast} ${duplicateWarning.incident_group_id}` });
                 }}
                 className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer border ${
                   selectedIncidentGroup === duplicateWarning.incident_group_id
@@ -1114,7 +1393,7 @@ export default function CitizenChatbot({
                     : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
                 }`}
               >
-                {selectedIncidentGroup === duplicateWarning.incident_group_id ? '✓ Linked to Group' : 'Join Existing Incident Group'}
+                {selectedIncidentGroup === duplicateWarning.incident_group_id ? cs.dupLinkedBtn : cs.dupJoinBtn}
               </button>
               <button
                 type="button"
@@ -1124,7 +1403,7 @@ export default function CitizenChatbot({
                 }}
                 className="min-h-[44px] px-3 text-slate-700 hover:text-slate-900 text-xs font-bold cursor-pointer"
               >
-                File Separate Ticket
+                {cs.dupSeparateBtn}
               </button>
             </div>
           </div>
@@ -1136,65 +1415,65 @@ export default function CitizenChatbot({
             <div className="flex items-center justify-between pb-2 border-b border-slate-200">
               <div className="flex items-center space-x-1.5 font-black text-slate-900 text-xs sm:text-sm">
                 <CheckCircle2 size={16} className="text-blue-900" />
-                <span>Verify Complaint Details / तक्रार पडताळणी</span>
+                <span>{cs.verifyHeading}</span>
               </div>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-950">
-                Draft Ready (Confirm Below)
+                {cs.draftReady}
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
               <div>
-                <span className="text-slate-500 font-bold block">Category / प्रवर्ग:</span>
-                <p className="font-bold text-slate-900">{collectedDraft.category || collectedDraft.category_name || collectedDraft.category_id || 'General'}</p>
+                <span className="text-slate-500 font-bold block">{cs.catLbl}</span>
+                <p className="font-bold text-slate-900">{collectedDraft.category || collectedDraft.category_name || collectedDraft.category_id || cs.generalCat}</p>
               </div>
               <div>
-                <span className="text-slate-500 font-bold block">Issue Type / प्रकार:</span>
-                <p className="font-bold text-slate-900">{collectedDraft.problem || collectedDraft.problem_type || 'Civic Infrastructure'}</p>
+                <span className="text-slate-500 font-bold block">{cs.issueLbl}</span>
+                <p className="font-bold text-slate-900">{collectedDraft.problem || collectedDraft.problem_type || cs.civicCat}</p>
               </div>
               <div>
-                <span className="text-slate-500 font-bold block mb-0.5">Taluka / तालुका:</span>
+                <span className="text-slate-500 font-bold block mb-0.5">{cs.talukaLbl}</span>
                 <input
                   type="text"
                   value={collectedDraft.taluka || ''}
                   onChange={(e) => setCollectedDraft({ ...collectedDraft, taluka: e.target.value })}
-                  placeholder="Enter Taluka (e.g. Nanded)"
+                  placeholder={cs.talukaInputPh}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-900 text-xs outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
               <div>
-                <span className="text-slate-500 font-bold block mb-0.5">Locality / परिसर:</span>
+                <span className="text-slate-500 font-bold block mb-0.5">{cs.localityLbl}</span>
                 <input
                   type="text"
                   value={collectedDraft.locality || ''}
                   onChange={(e) => setCollectedDraft({ ...collectedDraft, locality: e.target.value })}
-                  placeholder="Enter Locality / Street / Landmark"
+                  placeholder={cs.localityInputPh}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-900 text-xs outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
               <div>
-                <span className="text-slate-500 font-bold block">Priority / निकड:</span>
+                <span className="text-slate-500 font-bold block">{cs.priorityLbl}</span>
                 <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
                   {collectedDraft.priority || 'MEDIUM'}
                 </span>
               </div>
               <div className="sm:col-span-2">
-                <span className="text-slate-500 font-bold block">Summary Description (English) / तपशील:</span>
+                <span className="text-slate-500 font-bold block">{cs.summaryLbl}</span>
                 <p className="font-medium text-slate-800 bg-slate-50 p-2 rounded-lg border border-slate-200">
                   {collectedDraft.description || collectedDraft.original_text}
                 </p>
               </div>
               {collectedDraft.original_text && collectedDraft.original_text !== collectedDraft.description && (
                 <div className="sm:col-span-2">
-                  <span className="text-slate-500 font-bold block">Original Statement / मूळ तक्रार:</span>
+                  <span className="text-slate-500 font-bold block">{cs.originalLbl}</span>
                   <p className="italic text-slate-700 bg-slate-50 p-2 rounded-lg border border-slate-200">
                     "{collectedDraft.original_text}"
                   </p>
                 </div>
               )}
               <div className="sm:col-span-2 flex items-center justify-between text-slate-600 pt-1">
-                <span>Citizen: <strong>{activeCitizen?.name || 'Registered Citizen'}</strong></span>
-                <span>Contact: <strong>{activeCitizen?.phone || 'On file'}</strong></span>
+                <span>{cs.citizenLbl} <strong>{activeCitizen?.name || cs.regCitizen}</strong></span>
+                <span>{cs.contactLbl} <strong>{activeCitizen?.phone || cs.onFile}</strong></span>
               </div>
             </div>
 
@@ -1222,8 +1501,8 @@ export default function CitizenChatbot({
                   className="mt-0.5 rounded text-blue-700"
                 />
                 <span>
-                  <strong className="text-slate-900 block">File Anonymously</strong>
-                  <span className="text-[10px] text-slate-600">Hide name, phone, photo &amp; exact location</span>
+                  <strong className="text-slate-900 block">{cs.fileAnonTitle}</strong>
+                  <span className="text-[10px] text-slate-600">{cs.fileAnonSub}</span>
                 </span>
               </label>
 
@@ -1235,8 +1514,8 @@ export default function CitizenChatbot({
                   className="mt-0.5 rounded text-blue-700"
                 />
                 <span>
-                  <strong className="text-slate-900 block">SMS / WhatsApp Opt-In</strong>
-                  <span className="text-[10px] text-slate-600">Receive status &amp; SLA alerts on phone</span>
+                  <strong className="text-slate-900 block">{cs.smsOptTitle}</strong>
+                  <span className="text-[10px] text-slate-600">{cs.smsOptSub}</span>
                 </span>
               </label>
             </div>
@@ -1265,12 +1544,12 @@ export default function CitizenChatbot({
                     const isPdf = file.type === 'application/pdf' || file.name?.toLowerCase().endsWith('.pdf');
                     const isImg = file.type?.startsWith('image/');
                     if (!isPdf && !isImg) {
-                      setDraftError('Only image files or PDF documents are supported.');
+                      setDraftError(cs.onlyImgPdf);
                       e.target.value = '';
                       return;
                     }
                     if (file.size >= 6 * 1024 * 1024) {
-                      setDraftError('Attachment size must be strictly less than 6 MB.');
+                      setDraftError(cs.sizeLimit);
                       e.target.value = '';
                       return;
                     }
@@ -1316,7 +1595,7 @@ export default function CitizenChatbot({
                   className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-slate-300 rounded-xl hover:bg-slate-50 font-semibold text-xs text-slate-800 cursor-pointer disabled:opacity-50"
                 >
                   <Camera size={15} />
-                  <span>{photoPreview ? 'Change Attachment' : 'Attach Photo / PDF (<6MB)'}</span>
+                  <span>{photoPreview ? cs.changeAtt : cs.attachEvidence}</span>
                 </button>
                 <button
                   type="button"
@@ -1325,7 +1604,7 @@ export default function CitizenChatbot({
                   className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-blue-300 bg-blue-50 hover:bg-blue-100 rounded-xl font-semibold text-xs text-blue-900 cursor-pointer disabled:opacity-50"
                 >
                   {gpsLoading ? <RefreshCw size={14} className="animate-spin" /> : <Navigation size={14} />}
-                  <span>{gpsCoords ? 'Update GPS' : 'Tag Live GPS'}</span>
+                  <span>{gpsCoords ? cs.updateGps : cs.tagGps}</span>
                 </button>
                 {photoPreview && (
                   <span className="inline-flex items-center gap-1.5 text-xs text-emerald-800 font-bold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
@@ -1334,8 +1613,8 @@ export default function CitizenChatbot({
                     ) : (
                       <img src={photoPreview} alt="Attached evidence" className="w-6 h-6 rounded object-cover border border-emerald-300" />
                     )}
-                    {photoPreview.startsWith('data:application/pdf') ? 'PDF attached' : 'Photo attached'}
-                    <button type="button" onClick={() => { photoHintReqRef.current += 1; setPhotoPreview(null); setPhotoCategoryHint(null); }} aria-label="Remove attachment" className="min-w-[36px] min-h-[36px] flex items-center justify-center text-rose-700 hover:text-rose-900 cursor-pointer">
+                    {photoPreview.startsWith('data:application/pdf') ? cs.pdfAttached : cs.photoAttached}
+                    <button type="button" onClick={() => { photoHintReqRef.current += 1; setPhotoPreview(null); setPhotoCategoryHint(null); }} aria-label={cs.removeAttAria} className="min-w-[36px] min-h-[36px] flex items-center justify-center text-rose-700 hover:text-rose-900 cursor-pointer">
                       <Trash2 size={14} />
                     </button>
                   </span>
@@ -1350,10 +1629,10 @@ export default function CitizenChatbot({
                         setGpsAddress('');
                       }}
                       className="min-h-[36px] inline-flex items-center gap-1 px-2 py-1 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer"
-                      title="Remove location"
+                      title={cs.removeLocation}
                     >
                       <Trash2 size={12} />
-                      <span>Remove</span>
+                      <span>{cs.removeBtn}</span>
                     </button>
                   </span>
                 )}
@@ -1364,7 +1643,7 @@ export default function CitizenChatbot({
                   <div>
                     <span className="font-bold text-indigo-950 flex items-center gap-1">
                       <Sparkles size={13} className="text-indigo-700" />
-                      Photo Category Suggestion: {photoCategoryHint.name}
+                      {cs.photoHintTitle} {photoCategoryHint.name}
                     </span>
                     {photoCategoryHint.reason && (
                       <p className="text-indigo-900">{photoCategoryHint.reason}</p>
@@ -1372,7 +1651,7 @@ export default function CitizenChatbot({
                   </div>
                   {photoCategoryHint.confirmed ? (
                     <span className="px-2 py-1 rounded-lg bg-emerald-100 text-emerald-900 font-bold border border-emerald-300">
-                      Confirmed
+                      {cs.confirmedTag}
                     </span>
                   ) : (
                     <div className="flex items-center gap-1.5">
@@ -1393,14 +1672,14 @@ export default function CitizenChatbot({
                         }}
                         className="px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white font-bold cursor-pointer"
                       >
-                        Confirm &amp; Use Category
+                        {cs.useCategory}
                       </button>
                       <button
                         type="button"
                         onClick={() => setPhotoCategoryHint(null)}
                         className="px-2 py-1 rounded-lg border border-indigo-300 text-indigo-900 hover:bg-indigo-100 cursor-pointer"
                       >
-                        Dismiss
+                        {cs.dismiss}
                       </button>
                     </div>
                   )}
@@ -1413,7 +1692,7 @@ export default function CitizenChatbot({
                   onClick={() => setShowConfirmationCard(false)}
                   className="min-h-[44px] px-3.5 py-2 border border-slate-300 text-slate-800 rounded-xl font-bold text-xs hover:bg-slate-50 cursor-pointer"
                 >
-                  Edit in Chat
+                  {cs.editInChat}
                 </button>
                 <button
                   type="button"
@@ -1422,7 +1701,7 @@ export default function CitizenChatbot({
                   className="min-h-[44px] px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-xl font-bold text-xs sm:text-sm transition shadow-sm cursor-pointer flex items-center gap-1.5 disabled:bg-slate-400"
                 >
                   {loading ? <RefreshCw size={15} className="animate-spin" /> : <Check size={16} />}
-                  <span>Confirm &amp; Register</span>
+                  <span>{cs.confirmRegister}</span>
                 </button>
               </div>
               </div>
@@ -1437,7 +1716,7 @@ export default function CitizenChatbot({
       {messages.length <= 2 && (
         <div className="px-3 sm:px-4 py-2.5 bg-slate-100/80 border-t border-slate-200 flex flex-wrap gap-2">
           <span className="text-xs font-bold text-slate-700 uppercase self-center">
-            Examples:
+            {cs.examples}
           </span>
           {quickPrompts[language]?.map((prompt, idx) => (
             <button
@@ -1458,7 +1737,7 @@ export default function CitizenChatbot({
           <div role="alert" className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold flex items-center justify-between gap-2">
             <span>{voiceError}</span>
             <button type="button" onClick={() => setVoiceError('')} className="min-h-[44px] px-2 font-bold cursor-pointer">
-              Dismiss
+              {cs.dismiss}
             </button>
           </div>
         )}
@@ -1473,7 +1752,7 @@ export default function CitizenChatbot({
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={toggleVoiceRecording}
-            aria-label={isRecording ? 'Stop voice input' : 'Start voice input'}
+            aria-label={isRecording ? cs.stopVoiceAria : cs.startVoiceAria}
             className={`min-w-[44px] min-h-[44px] p-2.5 rounded-xl border transition cursor-pointer flex-shrink-0 flex items-center justify-center ${
               isRecording
                 ? 'bg-rose-600 text-white border-rose-700 animate-pulse'
@@ -1486,7 +1765,7 @@ export default function CitizenChatbot({
           <input
             ref={chatInputRef}
             type="text"
-            aria-label="Describe your grievance"
+            aria-label={cs.describeAria}
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             placeholder={
@@ -1501,7 +1780,7 @@ export default function CitizenChatbot({
           <button
             type="submit"
             disabled={!inputText.trim() || loading}
-            aria-label="Send message"
+            aria-label={cs.sendAria}
             className="min-w-[44px] min-h-[44px] p-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-xl transition disabled:bg-slate-300 disabled:cursor-not-allowed cursor-pointer flex-shrink-0 flex items-center justify-center"
           >
             <Send size={18} />
@@ -1510,14 +1789,14 @@ export default function CitizenChatbot({
 
         {/* Bottom micro-info */}
         <div className="flex items-center justify-between text-[10px] text-slate-500 px-1">
-          <span>Supported: <strong>मराठी</strong> · <strong>हिंदी</strong> · <strong>English</strong> · Hinglish/Colloquial</span>
+          <span>{cs.supportedNote}</span>
           {readyForConfirmation && !showConfirmationCard && !submittedTicket && (
             <button
               type="button"
               onClick={() => setShowConfirmationCard(true)}
               className="text-blue-900 font-bold hover:underline cursor-pointer"
             >
-              Review Draft Summary →
+              {cs.reviewDraft}
             </button>
           )}
         </div>
@@ -1540,7 +1819,7 @@ export default function CitizenChatbot({
               <div className="flex items-center gap-2">
                 <Calendar size={18} className="text-blue-900" />
                 <h3 className="font-bold text-sm text-slate-900">
-                  Lifecycle Timeline · {submittedTicket.grievance_id}
+                  {cs.timelineHeading} · {submittedTicket.grievance_id}
                 </h3>
               </div>
               <button
@@ -1564,7 +1843,7 @@ export default function CitizenChatbot({
                 onClick={() => setShowTimelineModal(false)}
                 className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold hover:bg-slate-800"
               >
-                Close
+                {cs.close}
               </button>
             </div>
           </div>

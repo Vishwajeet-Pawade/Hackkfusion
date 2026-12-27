@@ -1,3 +1,66 @@
+const STATUS_I18N = {
+  en: {
+    resolved: 'Resolved',
+    confirm: 'Fixed - please confirm',
+    reopened: 'Reopened',
+    review: 'Under review',
+    in_progress: 'In progress',
+    assigned: 'Assigned',
+    received: 'Received',
+    rejected: 'Rejected',
+  },
+  mr: {
+    resolved: 'निराकरण पूर्ण',
+    confirm: 'दुरुस्त - कृपया खात्री करा',
+    reopened: 'पुन्हा उघडले',
+    review: 'तपासणी सुरू',
+    in_progress: 'काम सुरू',
+    assigned: 'नेमलेले',
+    received: 'नोंदवले',
+    rejected: 'नाकारले',
+  },
+  hi: {
+    resolved: 'निस्तारित',
+    confirm: 'ठीक हो गया - पुष्टि करें',
+    reopened: 'पुनः खोला गया',
+    review: 'समीक्षाधीन',
+    in_progress: 'प्रगति पर',
+    assigned: 'आवंटित',
+    received: 'दर्ज',
+    rejected: 'अस्वीकृत',
+  },
+};
+
+const DEADLINE_I18N = {
+  en: {
+    met: 'Met',
+    awaiting: 'Awaiting confirmation',
+    overdue: (n) => `Overdue by ${n} ${n === 1 ? 'day' : 'days'}`,
+    dueToday: 'Due today',
+    daysLeft: (n) => `${n} ${n === 1 ? 'day' : 'days'} left`,
+    days: (n) => `${n} days`,
+    onTrack: 'On track',
+  },
+  mr: {
+    met: 'पूर्ण झाले',
+    awaiting: 'खात्री प्रतीक्षेत',
+    overdue: (n) => `${n} ${n === 1 ? 'दिवस' : 'दिवस'} उशीर`,
+    dueToday: 'आज शेवटची तारीख',
+    daysLeft: (n) => `${n} दिवस शिल्लक`,
+    days: (n) => `${n} दिवस`,
+    onTrack: 'वेळेवर',
+  },
+  hi: {
+    met: 'समय पर पूर्ण',
+    awaiting: 'पुष्टि लंबित',
+    overdue: (n) => `${n} दिन विलंबित`,
+    dueToday: 'आज अंतिम तिथि',
+    daysLeft: (n) => `${n} दिन शेष`,
+    days: (n) => `${n} दिन`,
+    onTrack: 'समय पर',
+  },
+};
+
 export function isTicketResolved(ticket) {
   if (!ticket) return false;
   const st = String(ticket.status || '').toLowerCase();
@@ -15,14 +78,11 @@ export function isAwaitingConfirmation(ticket) {
   return st.includes('awaiting') || st === 'proposed resolved';
 }
 
-export function getDeadlinePhrase(ticket) {
-  if (!ticket) return '—';
-  if (isTicketResolved(ticket)) {
-    return 'Met';
-  }
-  if (isAwaitingConfirmation(ticket)) {
-    return 'Awaiting confirmation';
-  }
+export function getDeadlineMetrics(ticket) {
+  if (!ticket) return { kind: 'none', days: null };
+  if (isTicketResolved(ticket)) return { kind: 'met', days: 0 };
+  if (isAwaitingConfirmation(ticket)) return { kind: 'awaiting', days: 0 };
+
   let daysLeft = null;
   if (ticket.sla_due_date) {
     const dueMs = new Date(String(ticket.sla_due_date).replace(' ', 'T')).getTime();
@@ -39,42 +99,61 @@ export function getDeadlinePhrase(ticket) {
 
   if (ticket.is_overdue || (daysLeft !== null && daysLeft < 0)) {
     const past = daysLeft !== null && daysLeft < 0 ? Math.abs(daysLeft) : 1;
-    return `Overdue by ${past} ${past === 1 ? 'day' : 'days'}`;
+    return { kind: 'overdue', days: past };
   }
-  if (daysLeft === 0) return 'Due today';
-  if (daysLeft !== null) {
-    return `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`;
-  }
-  return ticket.sla_days ? `${ticket.sla_days} days` : 'On track';
+  if (daysLeft === 0) return { kind: 'due_today', days: 0 };
+  if (daysLeft !== null) return { kind: 'days_left', days: daysLeft };
+  if (ticket.sla_days) return { kind: 'days', days: Number(ticket.sla_days) };
+  return { kind: 'on_track', days: null };
+}
+
+export function getDeadlinePhrase(ticket, lang = 'en') {
+  if (!ticket) return '—';
+  const loc = DEADLINE_I18N[lang] || DEADLINE_I18N.en;
+  const m = getDeadlineMetrics(ticket);
+  if (m.kind === 'met') return loc.met;
+  if (m.kind === 'awaiting') return loc.awaiting;
+  if (m.kind === 'overdue') return loc.overdue(m.days);
+  if (m.kind === 'due_today') return loc.dueToday;
+  if (m.kind === 'days_left') return loc.daysLeft(m.days);
+  if (m.kind === 'days') return loc.days(m.days);
+  return loc.onTrack;
 }
 
 export function getDeadlineColorClass(ticket) {
-  const phrase = getDeadlinePhrase(ticket);
-  if (phrase === 'Met') return 'text-[var(--ux4g-text-success-default, #166534)] font-semibold';
-  if (phrase.startsWith('Overdue')) return 'text-[var(--ux4g-text-error-default, #991b1b)] font-semibold';
-  if (phrase === 'Due today' || /^[0-2] day/.test(phrase) || phrase === 'Awaiting confirmation') {
-    return 'text-[var(--ux4g-text-warning-default, #92400e)] font-semibold';
+  const m = getDeadlineMetrics(ticket);
+  if (m.kind === 'met') return 'text-[#166534] font-semibold';
+  if (m.kind === 'overdue') return 'text-[#991b1b] font-semibold';
+  if (m.kind === 'due_today' || m.kind === 'awaiting' || (m.kind === 'days_left' && m.days <= 2)) {
+    return 'text-[#92400e] font-semibold';
   }
-  return 'text-[var(--ux4g-text-neutral-primary)]';
+  return 'text-[#1a1a1a]';
 }
 
-export function getPlainStatusLabel(status = '') {
+function resolveStatusKey(status = '') {
   const st = String(status || '').toLowerCase();
-  if (st === 'resolved' || st === 'closed' || st === 'auto_resolved') return 'Resolved';
-  if (st.includes('awaiting') || st === 'proposed resolved') return 'Fixed - please confirm';
-  if (st.includes('dispute') || st.includes('reopen')) return 'Reopened';
-  if (st.includes('spam')) return 'Under review';
-  if (st === 'in progress') return 'In progress';
-  if (st === 'assigned') return 'Assigned';
-  return status || 'Received';
+  if (st.startsWith('rejected')) return 'rejected';
+  if (st === 'resolved' || st === 'closed' || st === 'auto_resolved') return 'resolved';
+  if (st.includes('awaiting') || st === 'proposed resolved') return 'confirm';
+  if (st.includes('dispute') || st.includes('reopen')) return 'reopened';
+  if (st.includes('spam') || st.includes('review')) return 'review';
+  if (st === 'in progress') return 'in_progress';
+  if (st === 'assigned') return 'assigned';
+  return 'received';
+}
+
+export function getPlainStatusLabel(status = '', lang = 'en') {
+  const loc = STATUS_I18N[lang] || STATUS_I18N.en;
+  const key = resolveStatusKey(status);
+  return loc[key] || status || loc.received;
 }
 
 export function getStatusColorClass(status = '') {
-  const label = getPlainStatusLabel(status);
-  if (label === 'Resolved') return 'text-[var(--ux4g-text-success-default, #166534)] font-semibold';
-  if (label === 'Reopened') return 'text-[var(--ux4g-text-error-default, #991b1b)] font-semibold';
-  if (label === 'Fixed - please confirm' || label === 'Under review') return 'text-[var(--ux4g-text-warning-default, #92400e)] font-semibold';
-  return 'text-[var(--ux4g-color-primary-600)] font-semibold';
+  const key = resolveStatusKey(status);
+  if (key === 'resolved') return 'text-[#166534] font-semibold';
+  if (key === 'reopened' || key === 'rejected') return 'text-[#991b1b] font-semibold';
+  if (key === 'confirm' || key === 'review') return 'text-[#92400e] font-semibold';
+  return 'text-[#0a3a40] font-semibold';
 }
 
 export function getProgressStepIndex(ticket) {
@@ -87,13 +166,17 @@ export function getProgressStepIndex(ticket) {
   return 0;
 }
 
-export function getAgeBucket(ticket) {
-  if (!ticket?.submission_date) return '0-2 days';
-  const subMs = new Date(String(ticket.submission_date).replace(' ', 'T')).getTime();
-  if (Number.isNaN(subMs)) return '0-2 days';
-  const days = Math.max(0, Math.floor((Date.now() - subMs) / (1000 * 60 * 60 * 24)));
-  if (days <= 2) return '0-2 days';
-  if (days <= 7) return '3-7 days';
-  if (days <= 14) return '8-14 days';
-  return '15+ days';
+export function getAgeBucket(ticket, lang = 'en') {
+  let days = 0;
+  if (ticket?.submission_date) {
+    const subMs = new Date(String(ticket.submission_date).replace(' ', 'T')).getTime();
+    if (!Number.isNaN(subMs)) {
+      days = Math.max(0, Math.floor((Date.now() - subMs) / (1000 * 60 * 60 * 24)));
+    }
+  }
+  const suffix = lang === 'mr' ? 'दिवस' : lang === 'hi' ? 'दिन' : 'days';
+  if (days <= 2) return `0-2 ${suffix}`;
+  if (days <= 7) return `3-7 ${suffix}`;
+  if (days <= 14) return `8-14 ${suffix}`;
+  return `15+ ${suffix}`;
 }
