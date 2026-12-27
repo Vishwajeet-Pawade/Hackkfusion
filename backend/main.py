@@ -652,7 +652,7 @@ def track_grievance_by_id(
 def get_grievance_by_id(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "supervisor", "admin", "developer"))
 ):
     """Retrieves a single live grievance by ID (scoped by role)."""
     _auto_close_expired_confirmations(db)
@@ -689,7 +689,7 @@ def get_grievance_by_id(
 def get_grievance_evidence(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin", "developer"))
 ):
     """
     Read-only evidence inspection endpoint.

@@ -98,7 +98,7 @@ def get_complaint_timeline(
     grievance_id: str,
     role: str = Query("citizen", description="Role requesting timeline: 'citizen' or 'officer'"),
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "supervisor", "admin", "developer"))
 ):
     """
     Returns the complete chronological lifecycle timeline for a complaint.
@@ -267,7 +267,7 @@ def get_complaint_receipt(
     grievance_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "supervisor", "admin", "developer"))
 ):
     """
     Returns demo complaint receipt JSON with embedded vector QR code data URL.
@@ -289,7 +289,7 @@ def download_complaint_receipt_pdf(
     grievance_id: str,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "supervisor", "admin", "developer"))
 ):
     """
     Generates and downloads a formal A4 PDF acknowledgment receipt with embedded QR code.

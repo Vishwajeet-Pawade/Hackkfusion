@@ -205,3 +205,79 @@ def test_demo_otp_hidden_for_non_demo_citizen_account(db_session):
     body = res.json()
     assert body["is_demo_otp"] is False
     assert "demo_otp" not in body
+
+
+def test_supervisor_can_read_details_evidence_timeline_and_bottlenecks(db_session, citizen_session):
+    from auth import AuthPrincipal, create_auth_session
+    client = TestClient(main.app)
+
+    r1 = client.post(
+        "/api/grievances",
+        headers=citizen_session["headers"],
+        json={
+            "complaint_text": "Main road streetlight broken near Station Road Nanded",
+            "category_id": "C001",
+            "broad_location_taluka": "Nanded",
+            "broad_location_locality": "Station Road",
+        },
+    )
+    assert r1.status_code == 201
+    gid = r1.json()["grievance_id"]
+
+    sup_tok = create_auth_session(
+        db_session,
+        AuthPrincipal(
+            user_id="USR-TEST-SUP",
+            role="supervisor",
+            name="Test Supervisor",
+            username="test_supervisor",
+            department_id=None,
+        ),
+    )
+    sup_headers = {"Authorization": f"Bearer {sup_tok}"}
+
+    assert client.get(f"/api/grievances/{gid}", headers=sup_headers).status_code == 200
+    assert client.get(f"/api/grievances/{gid}/evidence", headers=sup_headers).status_code == 200
+    assert client.get(f"/api/grievances/{gid}/timeline", headers=sup_headers).status_code == 200
+    assert client.get("/api/performance/bottlenecks", headers=sup_headers).status_code == 200
+
+
+def test_developer_masked_in_cluster_members(db_session, citizen_session):
+    from auth import AuthPrincipal, create_auth_session
+    client = TestClient(main.app)
+
+    r1 = client.post(
+        "/api/grievances",
+        headers=citizen_session["headers"],
+        json={
+            "complaint_text": "Waterlogging near Vazirabad Market Nanded",
+            "citizen_name": "Ramesh Kulkarni",
+            "citizen_contact": "9876543210",
+            "category_id": "C001",
+            "broad_location_taluka": "Nanded",
+            "broad_location_locality": "Vazirabad",
+        },
+    )
+    assert r1.status_code == 201
+    gid = r1.json()["grievance_id"]
+    ticket = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == gid).first()
+    ticket.incident_group_id = "GRP-TEST-DEV-MASK"
+    db_session.commit()
+
+    dev_tok = create_auth_session(
+        db_session,
+        AuthPrincipal(
+            user_id="ENV-DEV",
+            role="developer",
+            name="Developer",
+            username="developer",
+        ),
+    )
+    dev_headers = {"Authorization": f"Bearer {dev_tok}"}
+    res = client.get("/api/mcp/cluster-members/GRP-TEST-DEV-MASK", headers=dev_headers)
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    members = payload["members"] if isinstance(payload, dict) else payload
+    assert len(members) >= 1
+    assert all(m["citizen_name"] == "[MASKED_CITIZEN]" for m in members)
+    assert all(m["citizen_contact"] == "[MASKED_CONTACT]" for m in members)

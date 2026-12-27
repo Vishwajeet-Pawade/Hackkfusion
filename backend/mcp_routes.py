@@ -179,7 +179,7 @@ def get_cluster_report(
 def get_cluster_members(
     incident_group_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles_or_mcp_service("officer", "admin", "developer")),
+    current_user: AuthPrincipal = Depends(require_roles_or_mcp_service("officer", "supervisor", "admin", "developer")),
 ):
     """
     Get all tickets in a specific cluster with full details.
@@ -202,7 +202,7 @@ def get_cluster_members(
             {u.user_id: u for u in db.query(User).filter(User.user_id.in_(user_ids)).all()}
             if user_ids else {}
         )
-        is_mcp_service = isinstance(current_user, AuthPrincipal) and current_user.role == "mcp_service"
+        is_masked_viewer = isinstance(current_user, AuthPrincipal) and current_user.role in ("mcp_service", "developer")
 
         result = []
         TALUKA_CENTERS = {
@@ -222,7 +222,7 @@ def get_cluster_members(
             linked_user = users_by_id.get(m.citizen_user_id) if getattr(m, "citizen_user_id", None) else None
             c_name = m.citizen_name or (linked_user.name if linked_user else None)
             c_contact = m.citizen_contact or (linked_user.phone if linked_user else None)
-            if is_mcp_service:
+            if is_masked_viewer:
                 c_name = "[MASKED_CITIZEN]"
                 c_contact = "[MASKED_CONTACT]"
 
