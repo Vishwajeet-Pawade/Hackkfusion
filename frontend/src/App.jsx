@@ -11,6 +11,8 @@ import OfficerApp2 from './ui2/OfficerApp2';
 import AdminApp2 from './ui2/AdminApp2';
 import FieldWorkerView from './components/FieldWorkerView';
 import Footer from './components/Footer';
+import HelpFaqModal from './components/HelpFaqModal';
+import ForcePasswordChangeModal from './components/ForcePasswordChangeModal';
 import { UiProvider, useUi } from './context/UiContext';
 import {
   fetchCategories, fetchDepartments, fetchLiveGrievances,
@@ -36,8 +38,8 @@ class ErrorBoundary extends React.Component {
             ⚠️
           </div>
           <h2 className="text-lg font-bold text-slate-900 mb-2">Portal Session Notice</h2>
-          <p className="text-xs text-slate-600 mb-4 leading-relaxed">
-            The view encountered a temporary display issue ({this.state.error?.message || 'Unexpected state'}).
+          <p className="text-xs sm:text-sm text-slate-700 mb-4 leading-relaxed">
+            This screen could not load cleanly right now. Your data is safe—please reload the page to continue.
           </p>
           <button
             onClick={() => {
@@ -74,7 +76,7 @@ function getPathForPortal(portal) {
 }
 
 function AppShell() {
-  const { setSessionNotice, lang, t } = useUi();
+  const { setSessionNotice, lang, t, helpOpen, closeHelp } = useUi();
   const [currentUser, setCurrentUser] = useState(null);
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -228,6 +230,21 @@ function AppShell() {
         </div>
       );
     }
+    if (currentUser.must_change_password) {
+      return (
+        <ForcePasswordChangeModal
+          currentUser={currentUser}
+          onPasswordChanged={async (updatedUser) => {
+            setCurrentUser(updatedUser);
+            if (updatedUser?.role && updatedUser.role !== 'guest') {
+              const live = await fetchLiveGrievances().catch(() => []);
+              setLiveTickets(Array.isArray(live) ? live : []);
+            }
+          }}
+          onLogout={handleLogout}
+        />
+      );
+    }
     if (currentUser.role === 'citizen' || currentUser.role === 'guest') {
       if (!useOldUi) {
         return (
@@ -295,9 +312,13 @@ function AppShell() {
     return renderLoginScreen();
   };
 
-  const isOfficerSession = !loadingInitial && (currentUser?.role === 'officer' || currentUser?.role === 'supervisor');
+  const isOfficerSession =
+    !loadingInitial &&
+    !currentUser?.must_change_password &&
+    (currentUser?.role === 'officer' || currentUser?.role === 'supervisor');
   const usesOwnShell =
     !loadingInitial &&
+    !currentUser?.must_change_password &&
     (
       (!currentUser && !showAuth && !useOldUi) ||
       (!useOldUi && ['citizen', 'guest', 'officer', 'supervisor', 'admin'].includes(currentUser?.role)) ||
@@ -310,6 +331,7 @@ function AppShell() {
         <ErrorBoundary>
           {renderRoleView()}
         </ErrorBoundary>
+        <HelpFaqModal isOpen={helpOpen} onClose={closeHelp} />
       </ErrorBoundary>
     );
   }
@@ -349,6 +371,7 @@ function AppShell() {
         </main>
 
         <Footer />
+        <HelpFaqModal isOpen={helpOpen} onClose={closeHelp} />
       </div>
     </ErrorBoundary>
   );

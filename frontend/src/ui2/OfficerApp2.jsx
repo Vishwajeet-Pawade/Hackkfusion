@@ -13,8 +13,9 @@ import {
   fetchLiveGrievances, fetchGrievanceById, fetchComplaintTimeline, updateGrievanceStatus,
   assignGrievance, addTimelineMilestone, createInfoRequest, fetchInfoRequests,
   fetchClusterReport, fetchClusterMembers, downloadWeeklyReport, downloadAllDepartmentsWeeklyReport,
-  confirmIncidentGroup, releaseFlaggedGrievance, executeActions, fetchAuditLogs,
-  fetchNotifications, fetchSLARisk, fetchSLAPreMortem
+  downloadAuditLogExport, confirmIncidentGroup, releaseFlaggedGrievance, executeActions, fetchAuditLogs,
+  fetchNotifications, fetchSLARisk, fetchSLAPreMortem,
+  fetchAdminOfficers, createOfficerAccount, updateOfficerAccount, resetOfficerPassword, toggleOfficerStatus
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
@@ -26,6 +27,7 @@ const OFFICER_NAV = [
   { id: 'home', label: 'Home' },
   { id: 'complaints', label: 'Complaints' },
   { id: 'groups', label: 'Duplicate Groups' },
+  { id: 'officers', label: 'Officers' },
   { id: 'map', label: 'Map' },
   {
     id: 'reports-menu',
@@ -145,6 +147,32 @@ const COPY = {
     systemActor: 'Automated / AI',
     citizenActor: 'Citizens',
     refresh: 'Refresh',
+    exportCsv: 'Export CSV',
+    exportPdf: 'Export PDF',
+    officersTitle: 'Department Officers',
+    fullNameReq: 'Full name *',
+    deptReq: 'Department *',
+    usernameLbl: 'Username',
+    phoneLbl: 'Phone',
+    phonePh: '10-digit mobile (optional)',
+    tempPwReq: 'Temporary password *',
+    addOfficerBtn: 'Add officer',
+    officerCreated: 'Officer account created. Temporary password must be changed on next login.',
+    officerUpdated: 'Officer account updated.',
+    pwResetDone: 'Temporary password set. Officer must change password on next login.',
+    nameCol: 'Name',
+    active: 'Active',
+    disabled: 'Disabled',
+    editBtn: 'Edit',
+    resetPwBtn: 'Reset Password',
+    disableBtn: 'Disable',
+    enableBtn: 'Enable',
+    editOfficerTitle: 'Edit Officer',
+    cancel: 'Cancel',
+    saveChanges: 'Save Changes',
+    resetPwTitle: 'Reset Officer Password',
+    newPwLabel: 'New Password (min 6 characters)',
+    newPwMinErr: 'New password must be at least 6 characters.',
     actorCol: 'Actor',
     ticketCol: 'Ticket',
     detailsCol: 'Details',
@@ -275,6 +303,32 @@ const COPY = {
     systemActor: 'स्वयंचलित / AI',
     citizenActor: 'नागरिक',
     refresh: 'ताजे करा',
+    exportCsv: 'CSV डाउनलोड',
+    exportPdf: 'PDF डाउनलोड',
+    officersTitle: 'विभाग अधिकारी व्यवस्थापन',
+    fullNameReq: 'पूर्ण नाव *',
+    deptReq: 'विभाग *',
+    usernameLbl: 'युझरनेम',
+    phoneLbl: 'फोन क्रमांक',
+    phonePh: '१० अंकी मोबाईल (ऐच्छिक)',
+    tempPwReq: 'तात्पुरता पासवर्ड *',
+    addOfficerBtn: 'अधिकारी जोडा',
+    officerCreated: 'अधिकारी खाते तयार झाले. पुढील लॉगिनला पासवर्ड बदलणे आवश्यक राहील.',
+    officerUpdated: 'अधिकाऱ्याची माहिती अद्ययावत झाली.',
+    pwResetDone: 'तात्पुरता पासवर्ड सेट केला. पुढील लॉगिनला अधिकाऱ्याने पासवर्ड बदलणे आवश्यक राहील.',
+    nameCol: 'नाव',
+    active: 'सक्रिय',
+    disabled: 'निष्क्रिय',
+    editBtn: 'संपादन',
+    resetPwBtn: 'पासवर्ड बदला',
+    disableBtn: 'निष्क्रिय करा',
+    enableBtn: 'सक्रिय करा',
+    editOfficerTitle: 'अधिकारी माहिती संपादन',
+    cancel: 'रद्द करा',
+    saveChanges: 'बदल जतन करा',
+    resetPwTitle: 'अधिकारी पासवर्ड रीसेट',
+    newPwLabel: 'नवीन पासवर्ड (किमान ६ अक्षरे)',
+    newPwMinErr: 'नवीन पासवर्ड किमान ६ अक्षरांचा असावा.',
     actorCol: 'घटक',
     ticketCol: 'तक्रार',
     detailsCol: 'तपशील',
@@ -405,6 +459,32 @@ const COPY = {
     systemActor: 'स्वचालित / AI',
     citizenActor: 'नागरिक',
     refresh: 'रीफ़्रेश करें',
+    exportCsv: 'CSV डाउनलोड',
+    exportPdf: 'PDF डाउनलोड',
+    officersTitle: 'विभाग अधिकारी प्रबंधन',
+    fullNameReq: 'पूरा नाम *',
+    deptReq: 'विभाग *',
+    usernameLbl: 'यूज़रनेम',
+    phoneLbl: 'फ़ोन नंबर',
+    phonePh: '10 अंकों का मोबाइल (वैकल्पिक)',
+    tempPwReq: 'अस्थायी पासवर्ड *',
+    addOfficerBtn: 'अधिकारी जोड़ें',
+    officerCreated: 'अधिकारी खाता बनाया गया। अगले लॉगिन पर अस्थायी पासवर्ड बदलना होगा।',
+    officerUpdated: 'अधिकारी विवरण अपडेट हो गया।',
+    pwResetDone: 'अस्थायी पासवर्ड सेट किया गया। अगले लॉगिन पर अधिकारी को पासवर्ड बदलना होगा।',
+    nameCol: 'नाम',
+    active: 'सक्रिय',
+    disabled: 'निष्क्रिय',
+    editBtn: 'संपादित करें',
+    resetPwBtn: 'पासवर्ड रीसेट',
+    disableBtn: 'निष्क्रिय करें',
+    enableBtn: 'सक्रिय करें',
+    editOfficerTitle: 'अधिकारी विवरण संपादित करें',
+    cancel: 'रद्द करें',
+    saveChanges: 'बदलाव सहेजें',
+    resetPwTitle: 'अधिकारी पासवर्ड रीसेट करें',
+    newPwLabel: 'नया पासवर्ड (न्यूनतम 6 अक्षर)',
+    newPwMinErr: 'नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।',
     actorCol: 'कर्ता',
     ticketCol: 'शिकायत',
     detailsCol: 'विवरण',
@@ -435,13 +515,17 @@ const COPY = {
 };
 
 export default function OfficerApp2({ currentUser, departments = [], onLogout }) {
-  const { lang, notify } = useUi();
+  const { lang, notify, confirmAction } = useUi();
   const c = COPY[lang] || COPY.en;
   const isSupervisor = currentUser?.role === 'supervisor';
 
   const navItems = useMemo(
     () =>
-      OFFICER_NAV.filter((item) => !isSupervisor || item.id !== 'groups').map((item) =>
+      OFFICER_NAV.filter((item) => {
+        if (isSupervisor && item.id === 'groups') return false;
+        if (!isSupervisor && item.id === 'officers') return false;
+        return true;
+      }).map((item) =>
         item.children && isSupervisor
           ? { ...item, children: item.children.filter((ch) => ch.id !== 'backtest') }
           : item
@@ -451,6 +535,16 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
 
   const [nav, setNav] = useState('home');
   const [tickets, setTickets] = useState([]);
+  const [officersList, setOfficersList] = useState([]);
+  const [offName, setOffName] = useState('');
+  const [offDept, setOffDept] = useState(departments[0]?.department_id || 'D001');
+  const [offUser, setOffUser] = useState('');
+  const [offPhone, setOffPhone] = useState('');
+  const [offPw, setOffPw] = useState('');
+  const [editingOfficer, setEditingOfficer] = useState(null);
+  const [editForm, setEditForm] = useState({ name: '', department_id: '', phone: '', username: '' });
+  const [resetPwOfficer, setResetPwOfficer] = useState(null);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
   const [clusters, setClusters] = useState([]);
   const [expandedCluster, setExpandedCluster] = useState(null);
   const [clusterMembers, setClusterMembers] = useState([]);
@@ -496,11 +590,12 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     setLoading(true);
     setError('');
     try {
-      const [list, cl, al, notif] = await Promise.all([
+      const [list, cl, al, notif, offs] = await Promise.all([
         fetchLiveGrievances(),
         isSupervisor ? Promise.resolve({ clusters: [] }) : fetchClusterReport(2).catch(() => ({ clusters: [] })),
         fetchAuditLogs({ limit: 120 }).catch(() => []),
         fetchNotifications().catch(() => ({ notifications: [] })),
+        isSupervisor ? fetchAdminOfficers().catch(() => []) : Promise.resolve([]),
       ]);
       const safe = Array.isArray(list) ? list : [];
       const deptFiltered = currentUser?.role === 'officer' && currentUser?.department_id
@@ -510,6 +605,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       setClusters(Array.isArray(cl?.clusters) ? cl.clusters : []);
       setAuditLogs(Array.isArray(al) ? al : []);
       setAlerts(Array.isArray(notif?.notifications) ? notif.notifications : []);
+      setOfficersList(Array.isArray(offs) ? offs : []);
     } catch (err) {
       setError(err?.message || c.errLoad);
     } finally {
@@ -1396,6 +1492,26 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
             </select>
             <button
               type="button"
+              onClick={() => downloadAuditLogExport('csv', {
+                grievance_id: auditSearch.trim() || undefined,
+                actor: auditActor !== 'ALL' ? auditActor : undefined,
+              }).catch((e) => notify({ type: 'error', message: e.message }))}
+              className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer bg-white hover:bg-slate-50"
+            >
+              {c.exportCsv}
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadAuditLogExport('pdf', {
+                grievance_id: auditSearch.trim() || undefined,
+                actor: auditActor !== 'ALL' ? auditActor : undefined,
+              }).catch((e) => notify({ type: 'error', message: e.message }))}
+              className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer bg-white hover:bg-slate-50"
+            >
+              {c.exportPdf}
+            </button>
+            <button
+              type="button"
               onClick={loadData}
               className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer"
             >
@@ -1421,6 +1537,135 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                     <td className="py-2.5 px-4 font-semibold">{l.tool_action}</td>
                     <td className="py-2.5 px-4 font-mono">{l.grievance_id || '—'}</td>
                     <td className="py-2.5 px-4 max-w-md truncate">{l.reasoning || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      );
+    }
+
+    if (nav === 'officers' && isSupervisor) {
+      return (
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
+          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.officersTitle}</h1>
+          {notice && <p role="status" className="p-3 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-text-success-default)] text-sm font-semibold rounded-[4px]">{notice}</p>}
+          {error && <p role="alert" className="p-3 bg-rose-50 border border-rose-300 text-sm font-semibold text-rose-900 rounded-[4px]">{error}</p>}
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setError('');
+              setNotice('');
+              try {
+                await createOfficerAccount({
+                  name: offName.trim(),
+                  department_id: offDept,
+                  username: offUser.trim() || undefined,
+                  phone: offPhone.trim() || undefined,
+                  temporary_password: offPw,
+                  force_password_change: true,
+                });
+                setOffName(''); setOffUser(''); setOffPhone(''); setOffPw('');
+                setNotice(c.officerCreated);
+                await loadData();
+              } catch (err) {
+                setError(err?.message || c.errSave);
+              }
+            }}
+            className="p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+          >
+            <div>
+              <label className="block text-xs font-bold mb-1">{c.fullNameReq}</label>
+              <input required value={offName} onChange={(e) => setOffName(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1">{c.deptReq}</label>
+              <select value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm">
+                {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1">{c.usernameLbl}</label>
+              <input value={offUser} onChange={(e) => setOffUser(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1">{c.phoneLbl}</label>
+              <input value={offPhone} onChange={(e) => setOffPhone(e.target.value)} placeholder={c.phonePh} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold mb-1">{c.tempPwReq}</label>
+              <input type="password" required minLength={6} value={offPw} onChange={(e) => setOffPw(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
+            </div>
+            <div className="sm:col-span-2 lg:col-span-5 flex justify-end">
+              <button type="submit" className="min-h-[44px] px-5 py-2 bg-[var(--ux4g-color-primary-600)] text-white text-sm font-semibold rounded-[4px] cursor-pointer">
+                {c.addOfficerBtn}
+              </button>
+            </div>
+          </form>
+
+          <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
+                <tr>
+                  <th className="py-2.5 px-4 font-bold">{c.nameCol}</th>
+                  <th className="py-2.5 px-4 font-bold">{c.usernameLbl}</th>
+                  <th className="py-2.5 px-4 font-bold">{c.phoneLbl}</th>
+                  <th className="py-2.5 px-4 font-bold">{c.deptCol}</th>
+                  <th className="py-2.5 px-4 font-bold">{c.statusCol}</th>
+                  <th className="py-2.5 px-4 font-bold text-right">{c.actionCol}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+                {officersList.map((o) => (
+                  <tr key={o.user_id}>
+                    <td className="py-2.5 px-4 font-semibold">{o.name}</td>
+                    <td className="py-2.5 px-4 font-mono">{o.username}</td>
+                    <td className="py-2.5 px-4 font-mono">{o.phone || '—'}</td>
+                    <td className="py-2.5 px-4 font-mono">{o.department_id}</td>
+                    <td className="py-2.5 px-4">{o.is_active ? c.active : c.disabled}</td>
+                    <td className="py-2.5 px-4 text-right space-x-3 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingOfficer(o);
+                          setEditForm({
+                            name: o.name || '',
+                            department_id: o.department_id || (departments[0]?.department_id || 'D001'),
+                            phone: o.phone || '',
+                            username: o.username || '',
+                          });
+                        }}
+                        className="text-[var(--ux4g-color-primary-600)] font-semibold underline cursor-pointer"
+                      >
+                        {c.editBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setResetPwOfficer(o); setNewPasswordInput(''); }}
+                        className="text-amber-800 font-semibold underline cursor-pointer"
+                      >
+                        {c.resetPwBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const ok = await confirmAction({
+                            title: `${o.is_active ? c.disableBtn : c.enableBtn} · @${o.username}`,
+                            message: `${o.name} (@${o.username})`,
+                            confirmLabel: o.is_active ? c.disableBtn : c.enableBtn,
+                            tone: o.is_active ? 'danger' : 'success',
+                          });
+                          if (!ok?.confirmed) return;
+                          await toggleOfficerStatus(o.user_id, !o.is_active);
+                          await loadData();
+                        }}
+                        className="text-[var(--ux4g-color-primary-600)] font-semibold underline cursor-pointer"
+                      >
+                        {o.is_active ? c.disableBtn : c.enableBtn}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1513,6 +1758,89 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       <ComplaintReceiptModal grievanceId={showReceiptFor} isOpen={Boolean(showReceiptFor)} onClose={() => setShowReceiptFor(null)} />
       {showLocationFor && (
         <LocationDetailsModal ticket={showLocationFor} onClose={() => setShowLocationFor(null)} />
+      )}
+      {editingOfficer && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setError('');
+              try {
+                await updateOfficerAccount(editingOfficer.user_id, {
+                  name: editForm.name.trim(),
+                  department_id: editForm.department_id,
+                  phone: editForm.phone.trim(),
+                  username: editForm.username.trim(),
+                });
+                setNotice(c.officerUpdated);
+                setEditingOfficer(null);
+                await loadData();
+              } catch (err) {
+                setError(err?.message || c.errSave);
+              }
+            }}
+            className="bg-white rounded-[4px] max-w-md w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm"
+          >
+            <h3 className="font-bold text-base text-[var(--ux4g-color-primary-800)]">{c.editOfficerTitle} ({editingOfficer.username})</h3>
+            <div>
+              <label className="block font-bold text-xs mb-1">{c.fullNameReq}</label>
+              <input required value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
+            </div>
+            <div>
+              <label className="block font-bold text-xs mb-1">{c.deptReq}</label>
+              <select value={editForm.department_id} onChange={(e) => setEditForm({ ...editForm, department_id: e.target.value })} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px] bg-white">
+                {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block font-bold text-xs mb-1">{c.usernameLbl}</label>
+              <input required value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
+            </div>
+            <div>
+              <label className="block font-bold text-xs mb-1">{c.phoneLbl}</label>
+              <input value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} placeholder={c.phonePh} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setEditingOfficer(null)} className="min-h-[40px] px-4 py-1.5 border border-slate-300 rounded-[4px] font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[var(--ux4g-color-primary-600)] text-white rounded-[4px] font-semibold cursor-pointer">{c.saveChanges}</button>
+            </div>
+          </form>
+        </div>
+      )}
+      {resetPwOfficer && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (newPasswordInput.length < 6) {
+                setError(c.newPwMinErr);
+                return;
+              }
+              setError('');
+              try {
+                await resetOfficerPassword(resetPwOfficer.user_id, newPasswordInput);
+                setNotice(c.pwResetDone);
+                setResetPwOfficer(null);
+                setNewPasswordInput('');
+                await loadData();
+              } catch (err) {
+                setError(err?.message || c.errSave);
+              }
+            }}
+            className="bg-white rounded-[4px] max-w-sm w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm"
+          >
+            <h3 className="font-bold text-base text-[var(--ux4g-color-primary-800)]">{c.resetPwTitle}</h3>
+            <p className="text-xs text-slate-600">{resetPwOfficer.name} (@{resetPwOfficer.username})</p>
+            <div>
+              <label className="block font-bold text-xs mb-1">{c.newPwLabel}</label>
+              <input type="password" required minLength={6} autoComplete="new-password" value={newPasswordInput} onChange={(e) => setNewPasswordInput(e.target.value)} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setResetPwOfficer(null)} className="min-h-[40px] px-4 py-1.5 border border-slate-300 rounded-[4px] font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-amber-700 text-white rounded-[4px] font-semibold cursor-pointer">{c.resetPwBtn}</button>
+            </div>
+          </form>
+        </div>
       )}
     </GovShell>
   );

@@ -12,6 +12,8 @@ import { useUi } from '../../context/UiContext';
 import ComplaintTimeline from '../ComplaintTimeline';
 import ComplaintReceiptModal from '../ComplaintReceiptModal';
 import EvidenceCard from '../EvidenceCard';
+import StatusBadge from '../StatusBadge';
+import ProgressStepper from '../ProgressStepper';
 import {
   LANG_CONFIG, detectLang, isTicketResolved,
   LangTag, PriorityTag, StatusTag, SlaTag,
@@ -418,7 +420,7 @@ export default function ComplaintDetailsView({
               <button
                 type="button"
                 onClick={onRetry}
-                className="px-2.5 py-1 bg-white border border-rose-300 rounded font-semibold hover:bg-rose-100 cursor-pointer"
+                className="min-h-[44px] px-3 py-2 bg-white border border-rose-300 rounded font-semibold hover:bg-rose-100 cursor-pointer"
               >
                 Retry
               </button>
@@ -494,6 +496,8 @@ export default function ComplaintDetailsView({
           </div>
         </div>
       </div>
+
+      <ProgressStepper ticket={ticket} />
 
       {/* ── MAIN TWO-COLUMN ENTERPRISE CASE LAYOUT ─────────────────────────── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -695,7 +699,8 @@ export default function ComplaintDetailsView({
                     <span>·</span>
                     <span>Model Confidence: {confidencePct}</span>
                     <span>·</span>
-                    <span>Gate: {ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' ? 'Human Review Required' : (ticket.policy_gate_status || 'Auto-Routed')}</span>
+                    <span>Routing:</span>
+                    <StatusBadge variant={ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' ? 'human_review' : 'auto_routed'} />
                   </div>
                 </div>
               </div>
@@ -716,12 +721,12 @@ export default function ComplaintDetailsView({
                 <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white border border-slate-200 rounded-md p-4">
                   <MetaField label="AI Classification" value={`${ticket.category || 'Unknown'}${ticket.subcategory ? ` → ${ticket.subcategory}` : ''}`} />
                   <MetaField label="Routing Recommendation" value={deptDisplay} />
-                  <MetaField label="Model Confidence (Not a Guarantee)" value={confidencePct} mono />
-                  <MetaField label="Policy Gate Decision" value={ticket.policy_gate_status || 'AUTO_ROUTED'} mono />
+                  <MetaField label="Suggestion Confidence (Advisory)" value={confidencePct} mono />
+                  <MetaField label="Review Decision" value={ticket.policy_gate_status || 'AUTO_ROUTED'} mono />
                   {ticket.policy_gate_reason && (
                     <MetaField
                       span2
-                      label="Routing & Policy Gate Rationale"
+                      label="Routing & Review Reason"
                       value={ticket.policy_gate_reason}
                       valueClassName="font-normal leading-relaxed"
                     />
@@ -729,7 +734,7 @@ export default function ComplaintDetailsView({
                   {ticket.sla_premortem_explanation && (
                     <MetaField
                       span2
-                      label="SLA Pre-Mortem Risk Estimate"
+                      label="Early Deadline Risk Estimate"
                       value={ticket.sla_premortem_explanation}
                       valueClassName="font-normal leading-relaxed"
                     />

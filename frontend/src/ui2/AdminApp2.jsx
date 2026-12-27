@@ -11,8 +11,8 @@ import {
   fetchLiveGrievances, fetchGrievanceById, fetchAdminOfficers, fetchAuditLogs,
   fetchPerformanceLeaderboard, createOfficerAccount, updateOfficerAccount,
   toggleOfficerStatus, resetOfficerPassword, downloadAllDepartmentsWeeklyReport,
-  assignGrievance, updateGrievanceStatus, confirmIncidentGroup, releaseFlaggedGrievance,
-  addTimelineMilestone
+  downloadAuditLogExport, assignGrievance, updateGrievanceStatus, confirmIncidentGroup,
+  releaseFlaggedGrievance, addTimelineMilestone
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
@@ -73,9 +73,9 @@ const COPY = {
     phonePh: '10-digit mobile (optional)',
     tempPwReq: 'Temporary password *',
     addOfficerBtn: 'Add officer',
-    officerCreated: 'Officer account created.',
+    officerCreated: 'Officer account created. Temporary password must be changed on next login.',
     officerUpdated: 'Officer account updated.',
-    pwResetDone: 'Officer password reset. Existing sessions revoked.',
+    pwResetDone: 'Temporary password set. Officer must change password on next login.',
     nameCol: 'Name',
     active: 'Active',
     disabled: 'Disabled',
@@ -103,6 +103,8 @@ const COPY = {
     systemActor: 'Automated / AI',
     citizenActor: 'Citizens',
     refresh: 'Refresh',
+    exportCsv: 'Export CSV',
+    exportPdf: 'Export PDF',
     dateCol: 'Date',
     actorCol: 'Actor',
     detailsCol: 'Details',
@@ -153,9 +155,9 @@ const COPY = {
     phonePh: '१० अंकी मोबाईल (ऐच्छिक)',
     tempPwReq: 'तात्पुरता पासवर्ड *',
     addOfficerBtn: 'अधिकारी जोडा',
-    officerCreated: 'अधिकारी खाते तयार झाले.',
+    officerCreated: 'अधिकारी खाते तयार झाले. पुढील लॉगिनला पासवर्ड बदलणे आवश्यक राहील.',
     officerUpdated: 'अधिकाऱ्याची माहिती अद्ययावत झाली.',
-    pwResetDone: 'अधिकाऱ्याचा पासवर्ड बदलला. जुनी सत्रे रद्द केली.',
+    pwResetDone: 'तात्पुरता पासवर्ड सेट केला. पुढील लॉगिनला अधिकाऱ्याने पासवर्ड बदलणे आवश्यक राहील.',
     nameCol: 'नाव',
     active: 'सक्रिय',
     disabled: 'निष्क्रिय',
@@ -183,6 +185,8 @@ const COPY = {
     systemActor: 'स्वयंचलित / AI',
     citizenActor: 'नागरिक',
     refresh: 'ताजे करा',
+    exportCsv: 'CSV डाउनलोड',
+    exportPdf: 'PDF डाउनलोड',
     dateCol: 'दिनांक',
     actorCol: 'घटक',
     detailsCol: 'तपशील',
@@ -233,9 +237,9 @@ const COPY = {
     phonePh: '10 अंकों का मोबाइल (वैकल्पिक)',
     tempPwReq: 'अस्थायी पासवर्ड *',
     addOfficerBtn: 'अधिकारी जोड़ें',
-    officerCreated: 'अधिकारी खाता बनाया गया।',
+    officerCreated: 'अधिकारी खाता बनाया गया। अगले लॉगिन पर अस्थायी पासवर्ड बदलना होगा।',
     officerUpdated: 'अधिकारी विवरण अपडेट हो गया।',
-    pwResetDone: 'अधिकारी पासवर्ड रीसेट हुआ। पुराने सत्र समाप्त किए गए।',
+    pwResetDone: 'अस्थायी पासवर्ड सेट किया गया। अगले लॉगिन पर अधिकारी को पासवर्ड बदलना होगा।',
     nameCol: 'नाम',
     active: 'सक्रिय',
     disabled: 'निष्क्रिय',
@@ -263,6 +267,8 @@ const COPY = {
     systemActor: 'स्वचालित / AI',
     citizenActor: 'नागरिक',
     refresh: 'रीफ़्रेश करें',
+    exportCsv: 'CSV डाउनलोड',
+    exportPdf: 'PDF डाउनलोड',
     dateCol: 'दिनांक',
     actorCol: 'कर्ता',
     detailsCol: 'विवरण',
@@ -445,6 +451,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
         username: offUser.trim() || undefined,
         phone: offPhone.trim() || undefined,
         temporary_password: offPw,
+        force_password_change: true,
       });
       setOffName(''); setOffUser(''); setOffPhone(''); setOffPw('');
       setNotice(c.officerCreated);
@@ -925,6 +932,26 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
             <option value="SYSTEM">{c.systemActor}</option>
             <option value="CITIZEN">{c.citizenActor}</option>
           </select>
+          <button
+            type="button"
+            onClick={() => downloadAuditLogExport('csv', {
+              grievance_id: auditSearch.trim() || undefined,
+              actor: auditActor !== 'ALL' ? auditActor : undefined,
+            }).catch((e) => notify({ type: 'error', message: e.message }))}
+            className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer bg-white hover:bg-slate-50"
+          >
+            {c.exportCsv}
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadAuditLogExport('pdf', {
+              grievance_id: auditSearch.trim() || undefined,
+              actor: auditActor !== 'ALL' ? auditActor : undefined,
+            }).catch((e) => notify({ type: 'error', message: e.message }))}
+            className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer bg-white hover:bg-slate-50"
+          >
+            {c.exportPdf}
+          </button>
           <button
             type="button"
             onClick={loadAll}

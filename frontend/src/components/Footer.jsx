@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import InfoPagesModal from './InfoPagesModal';
 import { useUi } from '../context/UiContext';
+import { HELPLINE_CONTACT } from '../data/helpFaq';
 
 const FOOTER_I18N = {
   en: {
     subtitle: 'Demonstration system - not an official government portal. Nanded District Public Grievance Prototype.',
+    helplineLbl: 'Helpline:',
     browsers: 'Supported browsers: Chrome, Edge, Firefox, Safari (desktop & mobile). Use browser Print (Ctrl+P) for A4 copy.',
     version: 'Last updated: 27 Dec 2026 | Version 2.0 (Demo)',
     links: {
@@ -18,6 +20,7 @@ const FOOTER_I18N = {
   },
   mr: {
     subtitle: 'नमुना प्रणाली - अधिकृत शासकीय पोर्टल नाही. नांदेड जिल्हा सार्वजनिक तक्रार निवारण प्रोटोटाइप.',
+    helplineLbl: 'हेल्पलाइन:',
     browsers: 'समर्थित ब्राउझर: Chrome, Edge, Firefox, Safari. A4 प्रतीसाठी प्रिंट (Ctrl+P) वापरा.',
     version: 'अद्ययावत: २७ डिसेंबर २०२६ | आवृत्ती २.० (डेमो)',
     links: {
@@ -31,6 +34,7 @@ const FOOTER_I18N = {
   },
   hi: {
     subtitle: 'डेमो प्रणाली - आधिकारिक सरकारी पोर्टल नहीं। नांदेड़ जिला जनशिकायत निवारण प्रोटोटाइप।',
+    helplineLbl: 'हेल्पलाइन:',
     browsers: 'समर्थित ब्राउज़र: Chrome, Edge, Firefox, Safari। A4 प्रति के लिए प्रिंट (Ctrl+P) उपयोग करें।',
     version: 'अद्यतन: 27 दिसंबर 2026 | संस्करण 2.0 (डेमो)',
     links: {
@@ -45,7 +49,7 @@ const FOOTER_I18N = {
 };
 
 export default function Footer() {
-  const { lang } = useUi();
+  const { lang, openHelp } = useUi();
   const f = FOOTER_I18N[lang] || FOOTER_I18N.en;
   const [activeInfoPage, setActiveInfoPage] = useState(null);
 
@@ -58,13 +62,16 @@ export default function Footer() {
           <div>
             <div className="text-lg font-bold text-[#05333A]">SamadhanAI</div>
             <p className="text-xs text-[#4B5563] mt-0.5">{f.subtitle}</p>
+            <p className="text-xs text-[#05333A] font-semibold mt-1">
+              {f.helplineLbl} {HELPLINE_CONTACT.phone} · {HELPLINE_CONTACT.email}
+            </p>
           </div>
           <nav aria-label="Footer links" className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
             {linkKeys.map((key) => (
               <button
                 key={key}
                 type="button"
-                onClick={() => setActiveInfoPage(key)}
+                onClick={() => (key === 'faq' && openHelp ? openHelp() : setActiveInfoPage(key))}
                 className="min-h-[44px] text-[#05333A] hover:underline font-semibold cursor-pointer"
               >
                 {f.links[key]}

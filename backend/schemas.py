@@ -333,11 +333,17 @@ class AuthUserOut(BaseModel):
     username: str
     phone: Optional[str] = None
     department_id: Optional[str] = None
+    must_change_password: bool = False
 
 
 class AuthSessionOut(BaseModel):
     token: str
     user: AuthUserOut
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
 
 
 class OfficerCreateRequest(BaseModel):
@@ -346,6 +352,7 @@ class OfficerCreateRequest(BaseModel):
     temporary_password: str
     username: Optional[str] = None
     phone: Optional[str] = None
+    force_password_change: bool = False
 
 
 class OfficerUpdateRequest(BaseModel):
@@ -357,6 +364,7 @@ class OfficerUpdateRequest(BaseModel):
 
 class OfficerResetPasswordRequest(BaseModel):
     new_password: str
+    force_change: bool = True
 
 
 class OfficerStatusToggleRequest(BaseModel):
@@ -371,6 +379,7 @@ class OfficerAccountOut(BaseModel):
     phone: Optional[str] = None
     department_id: Optional[str] = None
     is_active: bool
+    must_change_password: bool = False
     created_by: Optional[str] = None
     created_at: str
 

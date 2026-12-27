@@ -19,27 +19,11 @@ import CitizenAccountModal from './CitizenAccountModal';
 import CitizenChatbot from './CitizenChatbot';
 import ComplaintTimeline from './ComplaintTimeline';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
+import StatusBadge from './StatusBadge';
+import ProgressStepper from './ProgressStepper';
+import { HELPLINE_CONTACT, getHelpFaqItems } from '../data/helpFaq';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 import { captureVoiceSelection, spliceVoiceSegment, setCaretPosition } from '../utils/voiceInsert';
-
-const CITIZEN_FAQ_ITEMS = [
-  {
-    q: 'How do I file a civic grievance in Marathi, Hindi, or English?',
-    a: 'Sign in with a citizen account and use either the Multilingual AI Chatbot or Standard Form Filing. Your original words in Marathi, Hindi, or English are preserved verbatim alongside an administrative summary.',
-  },
-  {
-    q: 'What does "N other citizens reported the same issue; you are in the same group" mean?',
-    a: 'When multiple citizens report the exact same civic problem at the same location within an active window, our 9-stage matcher links the reports under a single Incident Group ID so officers can act faster while keeping every citizen’s tracking ID separate and private.',
-  },
-  {
-    q: 'How does Guest Tracking protect citizen privacy?',
-    a: 'Guests can browse non-sensitive community issues, read FAQs, and verify status/timeline for a specific ticket only by providing both the Grievance ID and the last 4 digits of the registered phone number. Names, phone numbers, complaint narratives, photos, and GPS coordinates are never shown in Guest mode.',
-  },
-  {
-    q: 'What if my complaint is flagged for review or SLA target passes?',
-    a: 'Flagged complaints are never deleted — you can edit and resubmit on the same ticket ID. If a resolution is marked complete before field work finishes, you can dispute it to reopen the case with elevated priority.',
-  },
-];
 
 export default function CitizenPortal({ categories, currentUser, liveTickets = [], onTicketSubmitted }) {
   const { lang: uiLang, setLang: setUiLang, notify, confirmAction, t } = useUi();
@@ -1349,27 +1333,31 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
               </button>
             </div>
 
-            {/* Two Big Primary Actions */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setManagedFormTicket(null);
-                  setSubmittedTicket(null);
-                  setFormStep(1);
-                  setPortalTab('submit');
-                }}
-                className="min-h-[88px] p-5 rounded-2xl bg-blue-700 hover:bg-blue-600 text-left text-white border border-blue-500 transition cursor-pointer flex items-center justify-between gap-4 shadow-sm"
-              >
-                <div>
-                  <span className="text-lg font-extrabold block">{t('fileComplaintTitle')}</span>
-                  <span className="text-xs sm:text-sm text-blue-100 block mt-0.5">{t('fileComplaintDesc')}</span>
-                </div>
-                <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center flex-shrink-0">
-                  <Mic className="w-6 h-6" />
-                </div>
-              </button>
+            {/* Single Dominant Primary Action: File a Complaint */}
+            <button
+              type="button"
+              onClick={() => {
+                setManagedFormTicket(null);
+                setSubmittedTicket(null);
+                setFormStep(1);
+                setPortalTab('submit');
+              }}
+              className="w-full min-h-[112px] p-6 rounded-2xl bg-accent-700 hover:bg-accent-800 text-left text-white border border-accent-600 transition cursor-pointer flex items-center justify-between gap-4 shadow-sm"
+            >
+              <div className="space-y-1">
+                <span className="text-xl sm:text-2xl font-bold block">{t('fileComplaintTitle')}</span>
+                <span className="text-sm text-teal-50 block">{t('fileComplaintDesc')}</span>
+                <span className="text-xs text-teal-100 block pt-0.5">
+                  {t('fileComplaintReassure')}
+                </span>
+              </div>
+              <div className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center flex-shrink-0">
+                <Mic className="w-6 h-6" aria-hidden="true" />
+              </div>
+            </button>
 
+            {/* Secondary Actions */}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => {
@@ -1379,33 +1367,25 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   }
                   setPortalTab('citizen_track');
                 }}
-                className="min-h-[88px] p-5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-left text-white border border-slate-600 transition cursor-pointer flex items-center justify-between gap-4 shadow-sm"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs sm:text-sm font-bold text-white cursor-pointer inline-flex items-center gap-2"
               >
-                <div>
-                  <span className="text-lg font-extrabold block">{t('trackComplaintTitle')}</span>
-                  <span className="text-xs sm:text-sm text-slate-300 block mt-0.5">{t('trackComplaintDesc')}</span>
-                </div>
-                <div className="w-11 h-11 rounded-xl bg-white/10 flex items-center justify-center flex-shrink-0">
-                  <Clock className="w-6 h-6 text-amber-400" />
-                </div>
+                <Clock size={16} className="text-slate-300" aria-hidden="true" />
+                <span>{t('trackComplaintTitle')}</span>
               </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => setPortalTab('chatbot')}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-bold text-slate-100 cursor-pointer inline-flex items-center gap-2"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-bold text-slate-100 cursor-pointer inline-flex items-center gap-2"
               >
-                <Bot size={16} className="text-blue-400" />
+                <Bot size={16} className="text-blue-400" aria-hidden="true" />
                 <span>{t('openAiAssistant')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setPortalTab('community')}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-bold text-slate-100 cursor-pointer inline-flex items-center gap-2"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-bold text-slate-100 cursor-pointer inline-flex items-center gap-2"
               >
-                <ThumbsUp size={16} className="text-emerald-400" />
+                <ThumbsUp size={16} className="text-slate-300" aria-hidden="true" />
                 <span>{t('browseCommunityFeed')}</span>
               </button>
             </div>
@@ -1424,7 +1404,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   </h2>
                   {notifUnreadCount > 0 && (
                     <span className="px-2.5 py-0.5 rounded-full bg-amber-700 text-white text-xs font-bold">
-                      {notifUnreadCount} Action Needed
+                      {notifUnreadCount} {t('actionNeededSuffix')}
                     </span>
                   )}
                 </div>
@@ -1502,9 +1482,8 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                         <span className="font-mono font-bold text-xs text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
                           {tItem.grievance_id}
                         </span>
-                        <span className="text-xs font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                          {toPlainCitizenStatus(tItem)}
-                        </span>
+                        <StatusBadge ticket={tItem} />
+                        {tItem.sla_breach_risk && <StatusBadge variant="sla_breach_risk" />}
                       </div>
                       <p className="text-sm font-semibold text-slate-900 line-clamp-2">
                         {tItem.original_text || tItem.original_complaint_text || tItem.complaint_text}
@@ -1565,10 +1544,10 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
             <div>
               <h2 className="font-bold text-slate-900 text-base flex items-center gap-2">
                 <Clock className="w-5 h-5 text-blue-800" />
-                <span>Track Complaint Progress &amp; Tracing</span>
+                <span>{t('trackHeading')}</span>
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">
-                Live status, 5-stage progress bar, assigned department, SLA timeline, and officer updates.
+                {t('trackSub')}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1576,29 +1555,29 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 type="text"
                 value={trackingId}
                 onChange={(e) => setTrackingId(e.target.value)}
-                placeholder="Enter Grievance ID (e.g. GRV-LIVE-0001)"
+                placeholder={t('enterGrievanceIdPlaceholder')}
                 className="px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono font-bold uppercase outline-none focus:ring-2 focus:ring-blue-600"
               />
               <button
                 type="button"
                 onClick={() => handleTrackTicket(trackingId)}
                 disabled={trackingLoading}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+                className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold cursor-pointer"
               >
-                {trackingLoading ? 'Loading...' : 'Track'}
+                {trackingLoading ? t('loading') : t('track')}
               </button>
             </div>
           </div>
 
           {!trackedTicket ? (
-            <div className="py-12 text-center space-y-2 text-xs text-slate-500">
-              <p className="font-semibold text-slate-700">Select any complaint from &ldquo;My Complaints&rdquo; or enter a Grievance ID above to view its live tracing.</p>
+            <div className="py-12 text-center space-y-2 text-xs text-slate-600">
+              <p className="font-semibold text-slate-700">{t('selectComplaintEmpty')}</p>
               <button
                 type="button"
                 onClick={() => { setPortalTab('my_complaints'); loadMyComplaints(); }}
-                className="px-3 py-1.5 bg-blue-50 text-blue-800 border border-blue-200 rounded-lg font-bold cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 bg-blue-50 text-blue-800 border border-blue-200 rounded-lg font-bold cursor-pointer"
               >
-                Go to My Complaints
+                {t('goToMyComplaints')}
               </button>
             </div>
           ) : (
@@ -1616,23 +1595,19 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className={`px-3 py-1 rounded-full font-bold text-xs ${
-                    trackedTicket.status === 'Resolved' ? 'bg-emerald-100 text-emerald-900' :
-                    trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved' ? 'bg-teal-100 text-teal-900' :
-                    trackedTicket.status?.includes('Dispute') ? 'bg-rose-100 text-rose-900' :
-                    'bg-blue-100 text-blue-900'
-                  }`}>
-                    {toPlainCitizenStatus(trackedTicket)}
-                  </span>
+                  <StatusBadge ticket={trackedTicket} size="md" />
+                  {trackedTicket.sla_breach_risk && <StatusBadge variant="sla_breach_risk" />}
                   <button
                     type="button"
                     onClick={() => openTicketManage(trackedTicket)}
                     className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold cursor-pointer"
                   >
-                    Manage Complaint
+                    {t('manageComplaintBtn')}
                   </button>
                 </div>
               </div>
+
+              <ProgressStepper ticket={trackedTicket} compact />
 
               {(trackedTicket.sensitive || trackedTicket.identity_hiding) && (
                 <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-950 text-xs sm:text-sm font-semibold flex items-start gap-2.5">
@@ -1654,7 +1629,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                     onClick={() => openTicketManage(trackedTicket)}
                     className="min-h-[44px] px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-xl font-bold text-xs cursor-pointer"
                   >
-                    Edit &amp; Resubmit Complaint
+                    {t('editResubmitBtn')}
                   </button>
                 </div>
               )}
@@ -1667,15 +1642,15 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-sm">
                 <div>
-                  <span className="text-xs text-slate-600 block">Department / Category</span>
+                  <span className="text-xs text-slate-600 block">{t('deptCategoryLabel')}</span>
                   <strong className="text-slate-900">{trackedTicket.category} {trackedTicket.subcategory ? `· ${trackedTicket.subcategory}` : ''}</strong>
                 </div>
                 <div>
-                  <span className="text-xs text-slate-600 block">Location</span>
+                  <span className="text-xs text-slate-600 block">{t('locationLabel')}</span>
                   <strong className="text-slate-900">{trackedTicket.broad_location_taluka}{trackedTicket.broad_location_locality ? `, ${trackedTicket.broad_location_locality}` : ''}</strong>
                 </div>
                 <div>
-                  <span className="text-xs text-slate-600 block">Expected Resolution Window</span>
+                  <span className="text-xs text-slate-600 block">{t('expectedWindowLabel')}</span>
                   <strong className="text-slate-900">{formatPlainSlaText(trackedTicket)}</strong>
                 </div>
               </div>
@@ -1683,7 +1658,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
               {(trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved') && (
                 <div className="p-4 rounded-xl bg-teal-50 border-2 border-teal-300 space-y-3">
                   <p className="text-sm font-bold text-teal-950">
-                    The department marked this issue as fixed. Please confirm whether the work is complete:
+                    {t('confirmFixPrompt')}
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <button
@@ -1705,7 +1680,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
               )}
 
               <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                <span className="text-xs font-bold text-slate-600 uppercase block mb-1">Original Submitted Complaint</span>
+                <span className="text-xs font-bold text-slate-600 uppercase block mb-1">{t('originalSubmittedLabel')}</span>
                 <p className="text-sm text-slate-900 font-medium italic leading-relaxed">
                   &ldquo;{trackedTicket.original_text || trackedTicket.original_complaint_text || trackedTicket.complaint_text}&rdquo;
                 </p>
@@ -1850,9 +1825,8 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                           <span className="text-[11px] text-slate-500">{t.broad_location_taluka || ''} {t.broad_location_locality ? `· ${t.broad_location_locality}` : ''}</span>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-white border border-slate-300 text-slate-800">
-                            {toPlainCitizenStatus(t)}
-                          </span>
+                          <StatusBadge ticket={t} />
+                          {t.sla_breach_risk && <StatusBadge variant="sla_breach_risk" />}
                           <button
                             type="button"
                             onClick={() => openTicketTrack(t)}
@@ -1962,15 +1936,21 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
         </div>
       ) : portalTab === 'faq' ? (
         <div className="bg-white rounded-2xl border border-slate-300 p-6 shadow-xs space-y-4">
-          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <HelpCircle className="w-5 h-5 text-blue-800" />
-            <span>Citizen Grievance Portal — Help &amp; FAQs</span>
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <HelpCircle className="w-5 h-5 text-civic-800" aria-hidden="true" />
+              <span>{t('faq')}</span>
+            </h2>
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-civic-50 border border-civic-200 text-xs font-bold text-civic-950">
+              <Phone className="w-3.5 h-3.5 text-accent-700" aria-hidden="true" />
+              <span>{HELPLINE_CONTACT.phone}</span>
+            </div>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {CITIZEN_FAQ_ITEMS.map((item, idx) => (
+            {getHelpFaqItems(uiLang).map((item, idx) => (
               <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5">
-                <h3 className="text-xs font-bold text-slate-900">{item.q}</h3>
-                <p className="text-xs text-slate-600 leading-relaxed">{item.a}</p>
+                <h3 className="text-xs sm:text-sm font-bold text-slate-900">{item.q}</h3>
+                <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">{item.a}</p>
               </div>
             ))}
           </div>
@@ -2061,6 +2041,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
               )}
             </div>
           </div>
+          <ProgressStepper ticket={submittedTicket} compact />
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -2353,15 +2334,15 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                       <button
                         type="button"
                         onClick={handleStopRecording}
-                        className="px-3.5 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1.5 shadow-sm"
+                        className="min-h-[44px] px-3.5 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1.5 shadow-sm"
                       >
-                        <Square size={12} className="fill-current" />
+                        <Square size={12} className="fill-current" aria-hidden="true" />
                         <span>Stop &amp; Clean Transcript</span>
                       </button>
                       <button
                         type="button"
                         onClick={handleCancelRecording}
-                        className="px-2.5 py-1.5 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg text-xs font-semibold cursor-pointer"
+                        className="min-h-[44px] px-3 py-2 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-lg text-xs font-semibold cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -2424,7 +2405,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                     <span className="text-[11px] text-slate-600 font-bold uppercase tracking-wider">
                       Quick Grievance Topic Presets ({language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'}):
                     </span>
-                    <span className="text-[10px] text-slate-500 font-medium">Click to populate description in {language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'}</span>
+                    <span className="text-xs text-slate-600 font-medium">Click to populate description in {language === 'mr' ? 'मराठी' : language === 'hi' ? 'हिंदी' : 'English'}</span>
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap text-xs">
                     {getLanguagePresets().map((preset, idx) => (
@@ -2449,7 +2430,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 <div>
                   <label className="block text-xs font-bold text-slate-800 mb-1">Citizen Full Name / नागरिकाचे पूर्ण नाव</label>
                   <div className="relative flex items-center">
-                    <User className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                    <User className="w-4 h-4 text-slate-600 absolute left-3 pointer-events-none" aria-hidden="true" />
                     <input
                       type="text"
                       value={citizenName}
@@ -2461,7 +2442,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 <div>
                   <label className="block text-xs font-bold text-slate-800 mb-1">Contact Phone Number / संपर्क क्रमांक</label>
                   <div className="relative flex items-center">
-                    <Phone className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+                    <Phone className="w-4 h-4 text-slate-600 absolute left-3 pointer-events-none" aria-hidden="true" />
                     <input
                       type="text"
                       value={citizenContact}
@@ -2866,7 +2847,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   <div className="bg-white p-3 rounded-xl border border-amber-200 flex flex-wrap items-center gap-3">
                     {fileAnonymously && (
                       <span className="text-xs font-bold text-blue-900 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">
-                        Anonymous Filing Active (PII Redacted)
+                        Anonymous Filing Active (Identity Hidden)
                       </span>
                     )}
                     {photoPreview && (
@@ -2900,7 +2881,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                   {extractedDraft.identity_hiding_flag && (
                     <span className="flex items-center space-x-1 px-3 py-1 rounded-full bg-blue-100 text-blue-900 font-bold text-xs border border-blue-300">
                       <Eye className="w-3.5 h-3.5" />
-                      <span>PII Identity Redaction Active</span>
+                      <span>Identity Protection Active</span>
                     </span>
                   )}
                   <span className={`px-3 py-1 rounded-full font-bold text-xs ${
@@ -3005,15 +2986,12 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                       {'★'.repeat(trackedTicket.stars || 1)}{'☆'.repeat(Math.max(0, 5 - (trackedTicket.stars || 1)))} ({trackedTicket.stars || 1}/5)
                     </span>
                   </div>
-                  <span className={`px-2.5 py-0.5 rounded-full font-bold text-xs ${
-                    trackedTicket.status === 'Resolved' ? 'bg-emerald-100 text-emerald-900' :
-                    trackedTicket.status === 'Resolved - awaiting citizen confirmation' || trackedTicket.status === 'Proposed Resolved' ? 'bg-teal-100 text-teal-900' :
-                    trackedTicket.status?.includes('Dispute') ? 'bg-rose-100 text-rose-900' :
-                    'bg-blue-100 text-blue-900'
-                  }`}>
-                    {trackedTicket.status}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge ticket={trackedTicket} />
+                    {trackedTicket.sla_breach_risk && <StatusBadge variant="sla_breach_risk" />}
+                  </div>
                 </div>
+                <ProgressStepper ticket={trackedTicket} compact />
                 <div>
                   <span className="text-slate-500 font-medium block">Category:</span>
                   <p className="font-bold text-slate-900">{trackedTicket.category} - {trackedTicket.subcategory}</p>
@@ -3157,19 +3135,19 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                               type="button"
                               disabled={editGpsLoading}
                               onClick={handleCaptureEditGPS}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg text-[11px] font-bold text-blue-900 cursor-pointer"
+                              className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg text-xs font-bold text-blue-900 cursor-pointer"
                             >
-                              {editGpsLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Navigation className="w-3.5 h-3.5" />}
+                              {editGpsLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Navigation className="w-3.5 h-3.5" aria-hidden="true" />}
                               <span>{editGps ? 'Update Live GPS' : 'Tag Live GPS'}</span>
                             </button>
                             {editPhoto && (
-                              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-800 font-bold">
+                              <span className="inline-flex items-center gap-1 text-xs text-emerald-800 font-bold">
                                 ✓ New photo ready
-                                <button type="button" onClick={() => setEditPhoto(null)} className="text-rose-700 underline cursor-pointer">Remove</button>
+                                <button type="button" onClick={() => setEditPhoto(null)} className="min-h-[44px] px-1.5 text-rose-700 underline cursor-pointer">Remove</button>
                               </span>
                             )}
                             {editGps && (
-                              <span className="text-[10px] font-mono text-blue-900 font-bold">
+                              <span className="text-xs font-mono text-blue-900 font-bold">
                                 📍 {Number(editGps.lat).toFixed(4)}, {Number(editGps.lng).toFixed(4)}
                               </span>
                             )}
@@ -3222,10 +3200,10 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                         return (
                           <div key={req.id} className="bg-white border border-amber-200 rounded-lg p-3 space-y-2.5">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold text-[10px] border border-amber-300">
+                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold text-xs border border-amber-300">
                                 {req.type}
                               </span>
-                              <span className="text-[10px] text-slate-500">{req.created_at}</span>
+                              <span className="text-xs text-slate-600">{req.created_at}</span>
                             </div>
                             <p className="text-slate-900 font-medium text-xs leading-relaxed">{req.note}</p>
 

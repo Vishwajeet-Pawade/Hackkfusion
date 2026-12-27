@@ -299,3 +299,129 @@ def generate_weekly_pdf_report(
     pdf_bytes = buffer.getvalue()
     buffer.close()
     return pdf_bytes
+
+
+def _safe_csv_cell(value: Any) -> str:
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def generate_audit_log_csv(rows: List[Dict[str, Any]]) -> bytes:
+    """Exports audit log records to UTF-8 CSV with spreadsheet formula neutralization."""
+    import csv
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([
+        "log_id",
+        "timestamp",
+        "actor",
+        "grievance_id",
+        "tool_action",
+        "policy_rule",
+        "confidence",
+        "reasoning",
+    ])
+    for r in rows:
+        writer.writerow([
+            _safe_csv_cell(r.get("log_id")),
+            _safe_csv_cell(r.get("timestamp")),
+            _safe_csv_cell(r.get("actor")),
+            _safe_csv_cell(r.get("grievance_id") or ""),
+            _safe_csv_cell(r.get("tool_action")),
+            _safe_csv_cell(r.get("policy_rule") or ""),
+            _safe_csv_cell(r.get("confidence") if r.get("confidence") is not None else ""),
+            _safe_csv_cell(r.get("reasoning") or ""),
+        ])
+    return buf.getvalue().encode("utf-8")
+
+
+def generate_audit_log_pdf(rows: List[Dict[str, Any]], scope_label: str = "All Departments") -> bytes:
+    """Exports governance audit log rows into an administrative PDF table."""
+    from html import escape as html_escape
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=28,
+        leftMargin=28,
+        topMargin=28,
+        bottomMargin=28,
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "AuditTitle",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=15,
+        leading=18,
+        textColor=colors.HexColor("#0f172a"),
+    )
+    meta_style = ParagraphStyle(
+        "AuditMeta",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=9,
+        leading=12,
+        textColor=colors.HexColor("#475569"),
+    )
+    cell_style = ParagraphStyle(
+        "AuditCell",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=7.5,
+        leading=10,
+        textColor=colors.HexColor("#1e293b"),
+    )
+    head_style = ParagraphStyle(
+        "AuditHead",
+        parent=cell_style,
+        fontName="Helvetica-Bold",
+        textColor=colors.HexColor("#0f172a"),
+    )
+
+    story: List[Any] = [
+        Paragraph("District Grievance Redressal · Audit Log Export", title_style),
+        Spacer(1, 4),
+        Paragraph(
+            f"Scope: <b>{html_escape(scope_label)}</b> · Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} · Records: {len(rows)}",
+            meta_style,
+        ),
+        Spacer(1, 10),
+    ]
+
+    table_data: List[List[Any]] = [[
+        Paragraph("ID", head_style),
+        Paragraph("Timestamp", head_style),
+        Paragraph("Actor / Ticket", head_style),
+        Paragraph("Action", head_style),
+        Paragraph("Summary / Details", head_style),
+    ]]
+    for r in rows[:250]:
+        actor_ticket = f"{r.get('actor', '')}"
+        if r.get("grievance_id"):
+            actor_ticket += f"<br/>{r.get('grievance_id')}"
+        table_data.append([
+            Paragraph(html_escape(str(r.get("log_id", ""))), cell_style),
+            Paragraph(html_escape(str(r.get("timestamp", ""))), cell_style),
+            Paragraph(html_escape(actor_ticket).replace("&lt;br/&gt;", "<br/>"), cell_style),
+            Paragraph(html_escape(str(r.get("tool_action", ""))), cell_style),
+            Paragraph(html_escape(str(r.get("reasoning") or "")[:240]), cell_style),
+        ])
+
+    tbl = Table(table_data, colWidths=[34, 82, 86, 105, 228], repeatRows=1)
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f1f5f9")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(tbl)
+    doc.build(story)
+    pdf_bytes = buffer.getvalue()
+    buffer.close()
+    return pdf_bytes
