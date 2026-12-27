@@ -143,6 +143,15 @@ export async function guestLogin() {
   return data;
 }
 
+export async function changeOwnPassword({ current_password, new_password }) {
+  const res = await fetch(`${API_BASE}/auth/change-password`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ current_password, new_password }),
+  });
+  return parseJsonOrThrow(res, 'Failed to change password');
+}
+
 export async function trackGuestGrievance(grievanceId, phoneLast4) {
   const query = new URLSearchParams({
     grievance_id: (grievanceId || '').trim(),

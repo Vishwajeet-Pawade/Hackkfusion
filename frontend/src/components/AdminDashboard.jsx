@@ -293,6 +293,7 @@ export default function AdminDashboard({ departments = [] }) {
         temporary_password: offTempPw,
         username: offUsername.trim() || undefined,
         phone: offPhone.trim() || undefined,
+        force_password_change: true,
       });
       const text = `Created officer ${created.name} (username: ${created.username}, dept: ${created.department_id})`;
       setMsg(text);
@@ -350,7 +351,7 @@ export default function AdminDashboard({ departments = [] }) {
     }
     try {
       await resetOfficerPassword(resetPwOfficer.user_id, newPasswordInput);
-      const text = `Password reset for officer ${resetPwOfficer.username}. Existing sessions revoked.`;
+      const text = `Temporary password set for officer ${resetPwOfficer.username}. Officer must change password on next login.`;
       setMsg(text);
       notify({ type: 'success', message: text });
       setResetPwOfficer(null);
@@ -1032,15 +1033,22 @@ export default function AdminDashboard({ departments = [] }) {
                               {deptObj && <div className="text-[11px] text-slate-500">{deptObj.department_name}</div>}
                             </td>
                             <td className="px-4 py-3">
-                              {o.is_active ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[11px]">
-                                  <CheckCircle2 size={11} /> Active
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-bold text-[11px]">
-                                  <Ban size={11} /> Disabled
-                                </span>
-                              )}
+                              <div className="flex flex-wrap items-center gap-1">
+                                {o.is_active ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-xs">
+                                    <CheckCircle2 size={11} /> Active
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-bold text-xs">
+                                    <Ban size={11} /> Disabled
+                                  </span>
+                                )}
+                                {o.must_change_password && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-bold text-xs">
+                                    PW Change Pending
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-4 py-3">
                               <div className="flex flex-wrap gap-1.5">
@@ -1300,11 +1308,11 @@ export default function AdminDashboard({ departments = [] }) {
                 <X size={16} />
               </button>
             </div>
-            <p className="text-slate-600">
-              Set a new password for <strong>{resetPwOfficer.name}</strong> (<code>@{resetPwOfficer.username}</code>). The password is saved hashed and will never be shown back.
+            <p className="text-slate-700 leading-relaxed">
+              Set a temporary password for <strong>{resetPwOfficer.name}</strong> (<code>@{resetPwOfficer.username}</code>). Active sessions will be revoked and the officer will be required to change this password on their next login.
             </p>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">New Password (min 6 characters)</label>
+              <label className="block font-bold text-slate-700 mb-1">Temporary Password (min 6 characters)</label>
               <input
                 type="password"
                 required

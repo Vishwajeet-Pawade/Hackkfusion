@@ -8,6 +8,7 @@ import DeveloperConsole from './components/DeveloperConsole';
 import FieldWorkerView from './components/FieldWorkerView';
 import Footer from './components/Footer';
 import HelpFaqModal from './components/HelpFaqModal';
+import ForcePasswordChangeModal from './components/ForcePasswordChangeModal';
 import { UiProvider, useUi } from './context/UiContext';
 import {
   fetchCategories, fetchDepartments, fetchLiveGrievances,
@@ -185,6 +186,21 @@ function AppShell() {
     if (!currentUser) {
       return renderLoginScreen();
     }
+    if (currentUser.must_change_password) {
+      return (
+        <ForcePasswordChangeModal
+          currentUser={currentUser}
+          onPasswordChanged={async (updatedUser) => {
+            setCurrentUser(updatedUser);
+            if (updatedUser?.role && updatedUser.role !== 'guest') {
+              const live = await fetchLiveGrievances().catch(() => []);
+              setLiveTickets(Array.isArray(live) ? live : []);
+            }
+          }}
+          onLogout={handleLogout}
+        />
+      );
+    }
     if (currentUser.role === 'citizen' || currentUser.role === 'guest') {
       return (
         <CitizenPortal
@@ -222,7 +238,10 @@ function AppShell() {
     return renderLoginScreen();
   };
 
-  const isOfficerSession = !loadingInitial && (currentUser?.role === 'officer' || currentUser?.role === 'supervisor');
+  const isOfficerSession =
+    !loadingInitial &&
+    !currentUser?.must_change_password &&
+    (currentUser?.role === 'officer' || currentUser?.role === 'supervisor');
 
   if (isOfficerSession) {
     return (
