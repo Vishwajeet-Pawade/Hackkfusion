@@ -710,7 +710,7 @@ const COPY = {
 };
 
 export default function OfficerApp2({ currentUser, departments = [], onLogout }) {
-  const { lang, setLang, fontScale, setFontScale, theme, toggleTheme, notify, confirmAction } = useUi();
+  const { lang, setLang, fontScale, setFontScale, theme, toggleTheme, notify, confirmAction, t } = useUi();
   const c = COPY[lang] || COPY.en;
   const isAdmin = currentUser?.role === 'admin';
   const isSupervisor = currentUser?.role === 'supervisor';
@@ -1428,7 +1428,9 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
         <div className="bg-[#05333A] text-white text-xs no-print">
           <div className="px-4 sm:px-8 py-1.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <a href="#officer-main" className="sr-only focus:not-sr-only underline font-semibold text-white">Skip to main content</a>
+              <a href="#officer-main" className="sr-only focus:not-sr-only underline font-semibold text-white">
+                {lang === 'mr' ? 'मुख्य मजकुराकडे जा' : lang === 'hi' ? 'मुख्य सामग्री पर जाएं' : 'Skip to main content'}
+              </a>
               <button
                 ref={drawerBtnRef}
                 type="button"
@@ -1449,6 +1451,8 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                 <Menu className="w-4 h-4" />
               </button>
               <span className="truncate opacity-95 font-medium">{c.portalTitle}</span>
+              <span className="text-white/40">|</span>
+              <span className="text-[#E8C15A] font-semibold">{t('demoStrip')}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1706,7 +1710,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                               <div><dt className="text-[#556466]">{c.citizenLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{isProtected ? c.hidden : (activeTicket.citizen_name || '—')}</dd></div>
                               <div><dt className="text-[#556466]">{c.contactLbl}</dt><dd className="font-bold font-mono text-[#202B2C] mt-0.5">{isProtected ? c.hidden : (activeTicket.citizen_contact || activeTicket.citizen_phone || '—')}</dd></div>
                               <div><dt className="text-[#556466]">{c.colDept}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeDeptName ? `${activeDeptName} (${activeTicket.department_id})` : (activeTicket.department_id || '—')}</dd></div>
-                              <div><dt className="text-[#556466]">Category</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.category || '—'}</dd></div>
+                              <div><dt className="text-[#556466]">{lang === 'mr' ? 'प्रवर्ग' : lang === 'hi' ? 'श्रेणी' : 'Category'}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.category || '—'}</dd></div>
                               <div><dt className="text-[#556466]">{c.colLoc}</dt><dd className="font-bold text-[#202B2C] mt-0.5 inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-[#D32F2F]" /> {isProtected ? c.hidden : ([activeTicket.broad_location_locality, activeTicket.broad_location_taluka, activeTicket.district].filter(Boolean).join(', ') || 'Nanded')}</dd></div>
                               <div><dt className="text-[#556466]">{c.aiConfLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.ai_confidence != null ? `${Math.round(Number(activeTicket.ai_confidence) * 100)}%` : '—'}</dd></div>
                               {(activeTicket.policy_gate_reason || activeTicket.policy_gate_status) && (

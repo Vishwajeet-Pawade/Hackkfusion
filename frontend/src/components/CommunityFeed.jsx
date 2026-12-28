@@ -13,22 +13,52 @@ export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false 
     emptyFeed: 'सध्या कोणत्याही सार्वजनिक तक्रारी नाहीत.',
     reported: 'नोंदवले:',
     supported: 'पाठिंबा दिला',
+    savingVote: 'जतन होत आहे...',
+    affected: 'प्रभावित नागरिक',
+    guestReadOnly: 'अतिथी पाहणी दृश्य',
+    civicInfra: 'नागरी पायाभूत सुविधा',
+    recentLbl: 'अलीकडील',
+    districtArea: 'जिल्हा परिसर',
+    emptySub: 'सर्व तालुके निवडा किंवा नवीन तक्रार नोंदवा.',
+    voteOk: 'या नागरी समस्येला तुमचा पाठिंबा नोंदवला आहे.',
+    voteErr: 'पाठिंबा नोंदवता आला नाही. कृपया पुन्हा प्रयत्न करा.',
+    loadErr: 'समुदाय फीड लोड करता आला नाही. कृपया पुन्हा प्रयत्न करा.',
   } : lang === 'hi' ? {
     filterLabel: 'तालुका के अनुसार फ़िल्टर करें',
     allTalukas: 'सभी तालुका (नांदेड़ जिला)',
     dismiss: 'बंद करें',
     loadingFeed: 'सामुदायिक शिकायतें लोड हो रही हैं...',
-    emptyFeed: 'अभी कोई सार्वजनिक नागरिक शिकायत उपलब्ध नहीं है।',
+    emptyFeed: 'इस तालुका में अभी कोई सार्वजनिक नागरिक शिकायत नहीं मिली।',
     reported: 'दर्ज:',
     supported: 'समर्थन दिया',
+    savingVote: 'सहेजा जा रहा है...',
+    affected: 'प्रभावित नागरिक',
+    guestReadOnly: 'केवल पढ़ने योग्य अतिथि दृश्य',
+    civicInfra: 'नागरिक बुनियादी ढाँचा',
+    recentLbl: 'हालिया',
+    districtArea: 'जिला क्षेत्र',
+    emptySub: 'सभी तालुका चुनें या नई शिकायत दर्ज करें।',
+    voteOk: 'इस नागरिक समस्या को आपका समर्थन जोड़ा गया।',
+    voteErr: 'समर्थन दर्ज नहीं हो सका। कृपया पुनः प्रयास करें।',
+    loadErr: 'सामुदायिक फ़ीड लोड नहीं हो सका। कृपया पुनः प्रयास करें।',
   } : {
     filterLabel: 'Filter by Taluka',
     allTalukas: 'All Talukas (Nanded District)',
     dismiss: 'Dismiss',
     loadingFeed: 'Loading public community issues...',
-    emptyFeed: 'No public civic issues reported in this taluka yet.',
+    emptyFeed: 'No active public issues found in this taluka.',
     reported: 'Reported:',
     supported: 'Supported',
+    savingVote: 'Saving...',
+    affected: 'Affected',
+    guestReadOnly: 'Read-only guest view',
+    civicInfra: 'Civic Infrastructure',
+    recentLbl: 'Recent',
+    districtArea: 'District Area',
+    emptySub: 'Try selecting All Talukas or file a new grievance.',
+    voteOk: 'Your support was added to this civic issue.',
+    voteErr: 'Unable to submit vote. Please try again.',
+    loadErr: 'Unable to load community feed. Please retry.',
   };
   const [feed, setFeed] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -74,9 +104,9 @@ export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false 
       try {
         localStorage.setItem('district_citizen_voted_grievances', JSON.stringify(nextMap));
       } catch {}
-      notify({ type: 'success', message: 'Your support was added to this civic issue.' });
+      notify({ type: 'success', message: cf.voteOk });
     } catch (err) {
-      setVoteError(err?.message || 'Unable to submit vote. Please try again.');
+      setVoteError(err?.message || cf.voteErr);
     } finally {
       setVotingId(null);
     }
@@ -144,7 +174,7 @@ export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false 
       {loading ? (
         <div className="py-16 flex items-center justify-center text-slate-600 text-sm font-semibold bg-white rounded-2xl border border-slate-200">
           <RefreshCw size={18} className="animate-spin mr-2 text-blue-700" />
-          Loading Community Grievance Feed...
+          {cf.loadingFeed}
         </div>
       ) : loadError ? (
         <div className="py-14 text-center bg-white rounded-2xl border border-rose-300 p-6 space-y-3">
@@ -154,14 +184,14 @@ export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false 
             onClick={loadFeed}
             className="min-h-[44px] px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-sm font-bold cursor-pointer"
           >
-            Retry
+            {t('retry')}
           </button>
         </div>
       ) : feed.length === 0 ? (
         <div className="py-14 text-center text-slate-600 bg-white rounded-2xl border border-slate-200 p-6">
           <AlertCircle size={28} className="mx-auto text-slate-400 mb-2" />
-          <p className="font-bold text-base text-slate-800">No active public issues found in this taluka.</p>
-          <p className="text-sm text-slate-600 mt-1">Try selecting All Talukas or file a new grievance.</p>
+          <p className="font-bold text-base text-slate-800">{cf.emptyFeed}</p>
+          <p className="text-sm text-slate-600 mt-1">{cf.emptySub}</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -177,10 +207,10 @@ export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false 
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 mb-3">
                     <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-900 border border-blue-200">
-                      {ticket.category || 'Civic Infrastructure'}
+                      {ticket.category || cf.civicInfra}
                     </span>
                     <span className="text-xs font-semibold text-slate-600 flex items-center gap-1">
-                      <Clock size={14} /> {ticket.submission_date ? ticket.submission_date.split(' ')[0] : 'Recent'}
+                      <Clock size={14} /> {ticket.submission_date ? ticket.submission_date.split(' ')[0] : cf.recentLbl}
                     </span>
                   </div>
 
@@ -194,7 +224,7 @@ export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false 
                       {ticket.broad_location_locality && ticket.broad_location_locality !== 'District Area'
                         ? `${ticket.broad_location_locality}, `
                         : ''}
-                      {ticket.broad_location_taluka || 'District Area'} ({ticket.district || 'Maharashtra'})
+                      {ticket.broad_location_taluka || cf.districtArea} ({ticket.district || 'Maharashtra'})
                     </span>
                   </div>
                 </div>
@@ -204,12 +234,12 @@ export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false 
                     <span className="w-8 h-8 rounded-full bg-slate-100 border border-slate-300 flex items-center justify-center text-sm text-blue-900">
                       👍
                     </span>
-                    <span>{ticket.vote_count || 0} Affected</span>
+                    <span>{ticket.vote_count || 0} {cf.affected}</span>
                   </div>
 
                   {readOnly ? (
                     <span className="text-xs font-semibold text-slate-600">
-                      Read-only guest view
+                      {cf.guestReadOnly}
                     </span>
                   ) : hasVoted ? (
                     <button
@@ -218,17 +248,17 @@ export default function CommunityFeed({ defaultTaluka = 'ALL', readOnly = false 
                       className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-bold bg-emerald-50 text-emerald-900 border border-emerald-300 cursor-default"
                     >
                       <Check size={16} className="text-emerald-700" />
-                      <span>Supported</span>
+                      <span>{cf.supported}</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => handleVote(ticket.grievance_id)}
                       disabled={isSubmittingVote}
-                      className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-bold bg-blue-800 hover:bg-blue-900 text-white transition cursor-pointer disabled:bg-slate-400"
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-sm text-sm font-bold bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] transition cursor-pointer disabled:opacity-50"
                     >
                       <ThumbsUp size={15} />
-                      <span>{isSubmittingVote ? 'Saving...' : t('iHaveThisProblemToo')}</span>
+                      <span>{isSubmittingVote ? cf.savingVote : t('iHaveThisProblemToo')}</span>
                     </button>
                   )}
                 </div>

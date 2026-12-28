@@ -695,11 +695,11 @@ export default function ComplaintDetailsView({
                     </span>
                   </div>
                   <div className="text-xs text-slate-600 mt-0.5 flex flex-wrap items-center gap-2 officer-tabular">
-                    <span>Classification: {ticket.category || 'Unclassified'}</span>
+                    <span>{uiLang === 'mr' ? 'वर्गीकरण:' : uiLang === 'hi' ? 'श्रेणी:' : 'Classification:'} {ticket.category || (uiLang === 'mr' ? 'अवर्गीकृत' : uiLang === 'hi' ? 'अवर्गीकृत' : 'Unclassified')}</span>
                     <span>·</span>
-                    <span>Model Confidence: {confidencePct}</span>
+                    <span>{uiLang === 'mr' ? 'मॉडेल विश्वास:' : uiLang === 'hi' ? 'मॉडल विश्वास:' : 'Model Confidence:'} {confidencePct}</span>
                     <span>·</span>
-                    <span>Routing:</span>
+                    <span>{uiLang === 'mr' ? 'रूटिंग:' : uiLang === 'hi' ? 'रूटिंग:' : 'Routing:'}</span>
                     <StatusBadge variant={ticket.policy_gate_status === 'HUMAN_REVIEW_REQUIRED' ? 'human_review' : 'auto_routed'} />
                   </div>
                 </div>
@@ -1071,7 +1071,9 @@ export default function ComplaintDetailsView({
                       Suggested: <span className="font-mono">{ticket.suggested_incident_id}</span>
                     </span>
                   ) : (
-                    <span className="text-sm font-medium text-slate-700">Standalone incident</span>
+                    <span className="text-sm font-medium text-slate-700">
+                      {uiLang === 'mr' ? 'स्वतंत्र तक्रार' : uiLang === 'hi' ? 'स्वतंत्र शिकायत' : 'Standalone incident'}
+                    </span>
                   )}
                 </dd>
               </div>

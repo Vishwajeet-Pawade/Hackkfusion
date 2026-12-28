@@ -95,7 +95,7 @@ export default function GovShell({
   onOpenProfile,
   children,
 }) {
-  const { lang, setLang, fontScale, setFontScale, theme, toggleTheme } = useUi();
+  const { lang, setLang, fontScale, setFontScale, theme, toggleTheme, t } = useUi();
   const s = SHELL_COPY[lang] || SHELL_COPY.en;
   const trNav = (label) => (NAV_LABELS[lang] && NAV_LABELS[lang][label]) || label;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -127,9 +127,15 @@ export default function GovShell({
           <a href="#main-content" className="sr-only focus:not-sr-only underline font-semibold text-white">
             {s.skip}
           </a>
-          <span className="truncate opacity-95 font-medium">
-            {s.portalName}
-          </span>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
+            <span className="truncate opacity-95 font-medium">
+              {s.portalName}
+            </span>
+            <span className="text-white/40">|</span>
+            <span className="text-[#E8C15A] font-semibold">
+              {t('demoStrip')}
+            </span>
+          </div>
           <div className="flex flex-wrap items-center gap-3">
             <div className="inline-flex border border-white/25 rounded-sm overflow-hidden" role="group" aria-label="Language">
               {[['mr', 'MR'], ['hi', 'HI'], ['en', 'EN']].map(([code, label]) => (

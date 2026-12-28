@@ -76,7 +76,16 @@ function getPathForPortal(portal) {
 }
 
 function AppShell() {
-  const { setSessionNotice, lang, t, helpOpen, closeHelp } = useUi();
+  const {
+    setSessionNotice,
+    lang,
+    t,
+    helpOpen,
+    closeHelp,
+    triggerDailyHomeLangPrompt,
+    triggerCitizenLoginLangPrompt,
+    hideLangPrompt,
+  } = useUi();
   const [currentUser, setCurrentUser] = useState(null);
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -143,12 +152,35 @@ function AppShell() {
     return () => window.removeEventListener('samadhan:session-expired', onExpired);
   }, []);
 
+  const useOldUi = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ui') === 'old';
+
+  useEffect(() => {
+    if (loadingInitial) return;
+    if (currentUser) {
+      if (['officer', 'supervisor', 'admin', 'developer', 'field_worker'].includes(currentUser.role)) {
+        hideLangPrompt();
+      }
+      return;
+    }
+    const isStaffLoginPath = pathname === '/officer/login' || pathname === '/admin/login';
+    if (!showAuth && !useOldUi && !isStaffLoginPath) {
+      triggerDailyHomeLangPrompt();
+    } else {
+      hideLangPrompt();
+    }
+  }, [loadingInitial, currentUser, showAuth, useOldUi, pathname, triggerDailyHomeLangPrompt, hideLangPrompt]);
+
   const handleAuthenticated = async (user) => {
     setSessionNotice('');
     setShowAuth(false);
     setCurrentUser(user);
     if (pathname === '/officer/login' || pathname === '/admin/login') {
       navigate('/', { replace: true });
+    }
+    if (user?.role === 'citizen') {
+      triggerCitizenLoginLangPrompt();
+    } else {
+      hideLangPrompt();
     }
     if (user?.role === 'guest') {
       setLiveTickets([]);
@@ -182,8 +214,6 @@ function AppShell() {
       return [newTicket, ...list];
     });
   };
-
-  const useOldUi = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ui') === 'old';
 
   const renderLoginScreen = () => (
     <LoginScreen

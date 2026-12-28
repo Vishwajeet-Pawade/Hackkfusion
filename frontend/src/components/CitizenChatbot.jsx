@@ -1148,62 +1148,62 @@ export default function CitizenChatbot({
                 <span>Verify Complaint Details / तक्रार पडताळणी</span>
               </div>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-950">
-                Draft Ready (Confirm Below)
+                {language === 'mr' ? 'मसुदा तयार (खाली पुष्टी करा)' : language === 'hi' ? 'ड्राफ़्ट तैयार (नीचे पुष्टि करें)' : 'Draft Ready (Confirm Below)'}
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
               <div>
-                <span className="text-slate-500 font-bold block">Category / प्रवर्ग:</span>
-                <p className="font-bold text-slate-900">{collectedDraft.category || collectedDraft.category_name || collectedDraft.category_id || 'General'}</p>
+                <span className="text-slate-500 font-bold block">{language === 'mr' ? 'प्रवर्ग:' : language === 'hi' ? 'श्रेणी:' : 'Category:'}</span>
+                <p className="font-bold text-slate-900">{collectedDraft.category || collectedDraft.category_name || collectedDraft.category_id || (language === 'mr' ? 'सामान्य' : language === 'hi' ? 'सामान्य' : 'General')}</p>
               </div>
               <div>
-                <span className="text-slate-500 font-bold block">Issue Type / प्रकार:</span>
-                <p className="font-bold text-slate-900">{collectedDraft.problem || collectedDraft.problem_type || 'Civic Infrastructure'}</p>
+                <span className="text-slate-500 font-bold block">{language === 'mr' ? 'समस्येचा प्रकार:' : language === 'hi' ? 'समस्या प्रकार:' : 'Issue Type:'}</span>
+                <p className="font-bold text-slate-900">{collectedDraft.problem || collectedDraft.problem_type || (language === 'mr' ? 'नागरी समस्या' : language === 'hi' ? 'नागरिक समस्या' : 'Civic Infrastructure')}</p>
               </div>
               <div>
-                <span className="text-slate-500 font-bold block mb-0.5">Taluka / तालुका:</span>
+                <span className="text-slate-500 font-bold block mb-0.5">{language === 'mr' ? 'तालुका:' : language === 'hi' ? 'तालुका:' : 'Taluka:'}</span>
                 <input
                   type="text"
                   value={collectedDraft.taluka || ''}
                   onChange={(e) => setCollectedDraft({ ...collectedDraft, taluka: e.target.value })}
-                  placeholder="Enter Taluka (e.g. Nanded)"
+                  placeholder={language === 'mr' ? 'तालुका टाका (उदा. नांदेड)' : language === 'hi' ? 'तालुका लिखें (जैसे नांदेड़)' : 'Enter Taluka (e.g. Nanded)'}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-900 text-xs outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
               <div>
-                <span className="text-slate-500 font-bold block mb-0.5">Locality / परिसर:</span>
+                <span className="text-slate-500 font-bold block mb-0.5">{language === 'mr' ? 'परिसर / पत्ता:' : language === 'hi' ? 'क्षेत्र / स्थान:' : 'Locality:'}</span>
                 <input
                   type="text"
                   value={collectedDraft.locality || ''}
                   onChange={(e) => setCollectedDraft({ ...collectedDraft, locality: e.target.value })}
-                  placeholder="Enter Locality / Street / Landmark"
+                  placeholder={language === 'mr' ? 'परिसर, रस्ता किंवा खूण टाका' : language === 'hi' ? 'मोहल्ला, सड़क या पहचान लिखें' : 'Enter Locality / Street / Landmark'}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-900 text-xs outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
               <div>
-                <span className="text-slate-500 font-bold block">Priority / निकड:</span>
+                <span className="text-slate-500 font-bold block">{language === 'mr' ? 'प्राधान्य:' : language === 'hi' ? 'प्राथमिकता:' : 'Priority:'}</span>
                 <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900">
                   {collectedDraft.priority || 'MEDIUM'}
                 </span>
               </div>
               <div className="sm:col-span-2">
-                <span className="text-slate-500 font-bold block">Summary Description (English) / तपशील:</span>
+                <span className="text-slate-500 font-bold block">{language === 'mr' ? 'सारांश तपशील:' : language === 'hi' ? 'सारांश विवरण:' : 'Summary Description (English):'}</span>
                 <p className="font-medium text-slate-800 bg-slate-50 p-2 rounded-lg border border-slate-200">
                   {collectedDraft.description || collectedDraft.original_text}
                 </p>
               </div>
               {collectedDraft.original_text && collectedDraft.original_text !== collectedDraft.description && (
                 <div className="sm:col-span-2">
-                  <span className="text-slate-500 font-bold block">Original Statement / मूळ तक्रार:</span>
+                  <span className="text-slate-500 font-bold block">{language === 'mr' ? 'मूळ तक्रार:' : language === 'hi' ? 'मूल शिकायत:' : 'Original Statement:'}</span>
                   <p className="italic text-slate-700 bg-slate-50 p-2 rounded-lg border border-slate-200">
                     "{collectedDraft.original_text}"
                   </p>
                 </div>
               )}
               <div className="sm:col-span-2 flex items-center justify-between text-slate-600 pt-1">
-                <span>Citizen: <strong>{activeCitizen?.name || 'Registered Citizen'}</strong></span>
-                <span>Contact: <strong>{activeCitizen?.phone || 'On file'}</strong></span>
+                <span>{language === 'mr' ? 'नागरिक:' : language === 'hi' ? 'नागरिक:' : 'Citizen:'} <strong>{activeCitizen?.name || (language === 'mr' ? 'नोंदणीकृत नागरिक' : language === 'hi' ? 'पंजीकृत नागरिक' : 'Registered Citizen')}</strong></span>
+                <span>{language === 'mr' ? 'संपर्क:' : language === 'hi' ? 'संपर्क:' : 'Contact:'} <strong>{activeCitizen?.phone || (language === 'mr' ? 'नोंदलेले' : language === 'hi' ? 'दर्ज' : 'On file')}</strong></span>
               </div>
             </div>
 
@@ -1231,8 +1231,8 @@ export default function CitizenChatbot({
                   className="mt-0.5 rounded text-blue-700"
                 />
                 <span>
-                  <strong className="text-slate-900 block">File Anonymously</strong>
-                  <span className="text-[10px] text-slate-600">Hide name, phone, photo &amp; exact location</span>
+                  <strong className="text-slate-900 block">{language === 'mr' ? 'ओळख लपवून नोंदवा' : language === 'hi' ? 'गुमनाम रूप से दर्ज करें' : 'File Anonymously'}</strong>
+                  <span className="text-[10px] text-slate-600">{language === 'mr' ? 'नाव, फोन, फोटो व अचूक ठिकाण लपवा' : language === 'hi' ? 'नाम, फ़ोन, फ़ोटो व सटीक स्थान छिपाएँ' : 'Hide name, phone, photo & exact location'}</span>
                 </span>
               </label>
 
@@ -1244,8 +1244,8 @@ export default function CitizenChatbot({
                   className="mt-0.5 rounded text-blue-700"
                 />
                 <span>
-                  <strong className="text-slate-900 block">SMS / WhatsApp Opt-In</strong>
-                  <span className="text-[10px] text-slate-600">Receive status &amp; SLA alerts on phone</span>
+                  <strong className="text-slate-900 block">{language === 'mr' ? 'SMS / WhatsApp सूचना' : language === 'hi' ? 'SMS / WhatsApp सूचना' : 'SMS / WhatsApp Opt-In'}</strong>
+                  <span className="text-[10px] text-slate-600">{language === 'mr' ? 'फोनवर स्थिती व मुदत अपडेट मिळवा' : language === 'hi' ? 'फ़ोन पर स्थिति व समय-सीमा अलर्ट पाएँ' : 'Receive status & SLA alerts on phone'}</span>
                 </span>
               </label>
             </div>
@@ -1322,10 +1322,14 @@ export default function CitizenChatbot({
                   type="button"
                   disabled={fileAnonymously}
                   onClick={() => fileInputRef.current?.click()}
-                  className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-slate-300 rounded-xl hover:bg-slate-50 font-semibold text-xs text-slate-800 cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-slate-300 rounded-sm hover:bg-slate-50 font-semibold text-xs text-slate-800 cursor-pointer disabled:opacity-50"
                 >
                   <Camera size={15} />
-                  <span>{photoPreview ? 'Change Attachment' : 'Attach Photo / PDF (<6MB)'}</span>
+                  <span>
+                    {photoPreview
+                      ? (language === 'mr' ? 'फाईल बदला' : language === 'hi' ? 'फ़ाइल बदलें' : 'Change Attachment')
+                      : (language === 'mr' ? 'फोटो / PDF जोडा (<6MB)' : language === 'hi' ? 'फ़ोटो / PDF जोड़ें (<6MB)' : 'Attach Photo / PDF (<6MB)')}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1334,23 +1338,29 @@ export default function CitizenChatbot({
                   className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-[#DCE3E3] bg-[#F2F6F6] hover:bg-[#e5eded] rounded-sm font-bold text-xs text-[#073B3E] cursor-pointer disabled:opacity-50"
                 >
                   {gpsLoading ? <RefreshCw size={14} className="animate-spin" /> : <Navigation size={14} />}
-                  <span>{gpsCoords ? 'Update GPS' : 'Tag Live GPS'}</span>
+                  <span>
+                    {gpsCoords
+                      ? (language === 'mr' ? 'GPS बदला' : language === 'hi' ? 'GPS अपडेट करें' : 'Update GPS')
+                      : (language === 'mr' ? 'थेट GPS जोडा' : language === 'hi' ? 'लाइव GPS जोड़ें' : 'Tag Live GPS')}
+                  </span>
                 </button>
                 {photoPreview && (
-                  <span className="inline-flex items-center gap-1.5 text-xs text-emerald-800 font-bold bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-emerald-800 font-bold bg-emerald-50 px-2.5 py-1 rounded-sm border border-emerald-200">
                     {photoPreview.startsWith('data:application/pdf') ? (
                       <FileText size={14} className="text-emerald-700" />
                     ) : (
                       <img src={photoPreview} alt="Attached evidence" className="w-6 h-6 rounded object-cover border border-emerald-300" />
                     )}
-                    {photoPreview.startsWith('data:application/pdf') ? 'PDF attached' : 'Photo attached'}
+                    {photoPreview.startsWith('data:application/pdf')
+                      ? (language === 'mr' ? 'PDF जोडले' : language === 'hi' ? 'PDF संलग्न' : 'PDF attached')
+                      : (language === 'mr' ? 'फोटो जोडला' : language === 'hi' ? 'फ़ोटो संलग्न' : 'Photo attached')}
                     <button type="button" onClick={() => { photoHintReqRef.current += 1; setPhotoPreview(null); setPhotoCategoryHint(null); }} aria-label="Remove attachment" className="min-w-[36px] min-h-[36px] flex items-center justify-center text-rose-700 hover:text-rose-900 cursor-pointer">
                       <Trash2 size={14} />
                     </button>
                   </span>
                 )}
                 {gpsCoords && (
-                  <span className="inline-flex items-center gap-1.5 text-xs text-blue-900 font-bold bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-blue-900 font-bold bg-blue-50 px-2.5 py-1 rounded-sm border border-blue-200">
                     <span>📍 {gpsCoords.lat.toFixed(4)}, {gpsCoords.lng.toFixed(4)}</span>
                     <button
                       type="button"
@@ -1358,11 +1368,11 @@ export default function CitizenChatbot({
                         setGpsCoords(null);
                         setGpsAddress('');
                       }}
-                      className="min-h-[36px] inline-flex items-center gap-1 px-2 py-1 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer"
-                      title="Remove location"
+                      className="min-h-[36px] inline-flex items-center gap-1 px-2 py-1 bg-rose-700 hover:bg-rose-800 text-white rounded-sm text-xs font-bold cursor-pointer"
+                      title={language === 'mr' ? 'लोकेशन काढा' : language === 'hi' ? 'स्थान हटाएँ' : 'Remove location'}
                     >
                       <Trash2 size={12} />
-                      <span>Remove</span>
+                      <span>{language === 'mr' ? 'काढा' : language === 'hi' ? 'हटाएँ' : 'Remove'}</span>
                     </button>
                   </span>
                 )}

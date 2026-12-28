@@ -22,6 +22,7 @@ const LANDING_COPY = {
   en: {
     skip: 'Skip to main content',
     portalName: 'Nanded District Grievance Portal',
+    demoNotice: 'Hackathon prototype (demo) - not an official government website',
     aboutPortal: 'About this portal',
     departments: 'Departments',
     search: 'Search',
@@ -126,7 +127,7 @@ const LANDING_COPY = {
     footerHelpline: 'Helpline: 1800-000-0000 (placeholder - demonstration only)',
     footerHours: 'Hours: Mon–Fri, 09:45 AM – 06:15 PM',
     footerSendMsg: 'Send a message',
-    footerDisclaimer: 'SamadhanAI — Nanded District Grievance Portal (demonstration system, not an official government site).',
+    footerDisclaimer: 'Hackathon prototype (demo) - not an official government website. SamadhanAI — Nanded District Grievance Portal.',
     footerAcc: 'Accessibility',
     footerPrivacy: 'Privacy',
     footerTerms: 'Terms',
@@ -135,6 +136,7 @@ const LANDING_COPY = {
   mr: {
     skip: 'मुख्य सामग्रीकडे जा',
     portalName: 'नांदेड जिल्हा तक्रार निवारण पोर्टल',
+    demoNotice: 'हॅकाथॉन प्रोटोटाइप (डेमो) - ही अधिकृत शासकीय वेबसाइट नाही',
     aboutPortal: 'या पोर्टलबद्दल',
     departments: 'विभाग',
     search: 'शोधा',
@@ -239,7 +241,7 @@ const LANDING_COPY = {
     footerHelpline: 'हेल्पलाइन: 1800-000-0000 (नमुना क्रमांक — केवळ प्रात्यक्षिकासाठी)',
     footerHours: 'वेळ: सोमवार–शुक्रवार, सकाळी ०९:४५ – सायं. ०६:१५',
     footerSendMsg: 'संदेश पाठवा',
-    footerDisclaimer: 'समाधानAI — नांदेड जिल्हा तक्रार निवारण पोर्टल (नमुना प्रणाली, अधिकृत शासकीय संकेतस्थळ नाही).',
+    footerDisclaimer: 'हॅकाथॉन प्रोटोटाइप (डेमो) - ही अधिकृत शासकीय वेबसाइट नाही. समाधानAI — नांदेड जिल्हा तक्रार निवारण पोर्टल.',
     footerAcc: 'सुलभता',
     footerPrivacy: 'गोपनीयता',
     footerTerms: 'अटी',
@@ -248,6 +250,7 @@ const LANDING_COPY = {
   hi: {
     skip: 'मुख्य सामग्री पर जाएं',
     portalName: 'नांदेड़ जिला शिकायत निवारण पोर्टल',
+    demoNotice: 'हैकाथॉन प्रोटोटाइप (डेमो) - यह आधिकारिक सरकारी वेबसाइट नहीं है',
     aboutPortal: 'इस पोर्टल के बारे में',
     departments: 'विभाग',
     search: 'खोजें',
@@ -352,7 +355,7 @@ const LANDING_COPY = {
     footerHelpline: 'हेल्पलाइन: 1800-000-0000 (केवल डेमो उदाहरण)',
     footerHours: 'समय: सोम–शुक्र, सुबह 09:45 – शाम 06:15',
     footerSendMsg: 'संदेश भेजें',
-    footerDisclaimer: 'समाधानAI — नांदेड़ जिला शिकायत निवारण पोर्टल (डेमो प्रणाली, आधिकारिक सरकारी वेबसाइट नहीं)।',
+    footerDisclaimer: 'हैकाथॉन प्रोटोटाइप (डेमो) - यह आधिकारिक सरकारी वेबसाइट नहीं है। समाधानAI — नांदेड़ जिला शिकायत निवारण पोर्टल।',
     footerAcc: 'सुगम्यता',
     footerPrivacy: 'गोपनीयता',
     footerTerms: 'शर्तें',
@@ -435,7 +438,7 @@ export default function LandingPageUx4g({
               {c.skip}
             </a>
             <span className="truncate opacity-95 font-medium">
-              {c.portalName}
+              {c.portalName} · <strong className="text-[#E8C15A] font-semibold">{c.demoNotice}</strong>
             </span>
             <button
               type="button"
@@ -582,39 +585,46 @@ export default function LandingPageUx4g({
       <main id="main-content" className="flex-1 w-full">
         {page === 'home' && (
           <>
-            {/* Uncropped Split Hero Banner featuring /brand/nmc-building.jpg */}
-            <section className="w-full bg-[#073B3E] border-b-4 border-[#E8C15A]">
-              <div className="max-w-[1280px] mx-auto px-4 sm:px-8 py-8 md:py-10 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-                {/* Left: Full NMC Building Photo (uncropped, no overlapping card over signage) */}
-                <div className="md:col-span-6 space-y-2">
-                  <div className="rounded-sm overflow-hidden border-2 border-[#E8C15A]/80 shadow-lg bg-[#05333A]">
-                    <img
-                      src="/brand/nmc-building.jpg"
-                      alt={c.heroImgAlt}
-                      className="w-full h-auto block object-contain"
-                    />
-                  </div>
-                  <p className="text-xs font-semibold text-[#E8C15A] tracking-wide text-center md:text-left">
-                    {c.heroCaption}
-                  </p>
-                </div>
+            {/* Restored Split Overlapping Hero Banner: large photo left, white welcome card overlapping right tree edge, teal/green panel right. Never covers "नांदेड वाघाळा शहर महानगरपालिका" on desktop or phone. */}
+            <section className="relative w-full overflow-hidden bg-[#0A3A40] lg:min-h-[450px] lg:flex lg:items-center border-b-4 border-[#E8C15A]">
+              {/* Desktop: Large full-bleed building image on left (0%..67%) with right rotunda kept left of the overlapping card */}
+              <div className="hidden lg:block absolute inset-y-0 left-0 w-[67%]">
+                <img
+                  src="/brand/nmc-building.jpg"
+                  alt={c.heroImgAlt}
+                  className="w-full h-full object-cover object-[78%_48%]"
+                />
+              </div>
 
-                {/* Right: Officer-style Welcome Card */}
-                <div className="md:col-span-6 bg-white text-[#1A1A1A] p-7 sm:p-10 rounded-sm shadow-lg border border-[#DCE3E3] border-l-4 border-l-[#F4C542]">
+              {/* Desktop: Deep teal/green panel on the right */}
+              <div className="hidden lg:block absolute inset-y-0 right-0 w-[33%] bg-[#073B3E]" />
+
+              {/* Mobile & Tablet (<lg): Full-width uncropped building photo above; card slightly overlaps bottom wall edge only so building signage stays 100% clear */}
+              <div className="lg:hidden w-full bg-[#05333A]">
+                <img
+                  src="/brand/nmc-building.jpg"
+                  alt={c.heroImgAlt}
+                  className="w-full h-auto block object-cover"
+                />
+              </div>
+
+              {/* Overlapping White Welcome Card */}
+              <div className="relative z-10 w-full max-w-[1360px] mx-auto px-4 sm:px-8 -mt-4 pb-8 lg:mt-0 lg:py-12 flex justify-end">
+                <div className="w-full lg:w-[37%] bg-white text-[#1A1A1A] p-6 sm:p-8 lg:p-10 rounded-sm shadow-xl border border-[#DCE3E3] border-l-4 border-l-[#F4C542]">
                   <h1
-                    className="text-3xl sm:text-4xl lg:text-5xl font-bold leading-tight text-[#073B3E]"
+                    className="text-3xl sm:text-4xl font-bold leading-tight text-[#073B3E]"
                     style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
                   >
                     {c.heroTitle}
                   </h1>
-                  <p className="mt-4 text-base sm:text-lg leading-relaxed text-[#4A5B5E]">
+                  <p className="mt-3 text-base leading-relaxed text-[#4A5B5E]">
                     {c.heroSub}
                   </p>
-                  <div className="mt-7 flex flex-wrap items-center gap-4">
+                  <div className="mt-6 flex flex-wrap items-center gap-3">
                     <button
                       type="button"
                       onClick={() => onLodgeComplaint('')}
-                      className="group inline-flex items-center gap-2.5 px-6 py-3 rounded-sm bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] font-bold text-xs uppercase tracking-[0.12em] cursor-pointer transition min-h-[48px] shadow-sm"
+                      className="group inline-flex items-center gap-2.5 px-5 py-3 rounded-sm bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] font-bold text-xs uppercase tracking-[0.12em] cursor-pointer transition min-h-[48px] shadow-sm"
                     >
                       <span>{c.lodgeCta}</span>
                       <ArrowRight size={16} className="transition-transform duration-150 group-hover:translate-x-1" aria-hidden="true" />

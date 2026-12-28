@@ -2,15 +2,20 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { WifiOff, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 
 const LANG_STORAGE_KEY = 'samadhan_ui_lang';
-const LANG_CHOSEN_KEY = 'samadhan_ui_lang_chosen';
+const LANG_DAILY_KEY = 'samadhan_ui_lang_popup_date';
 const THEME_STORAGE_KEY = 'samadhan_ui_theme';
 const FONT_SCALE_STORAGE_KEY = 'samadhan_font_scale';
+
+function getTodayDateKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 const UI_STRINGS = {
   en: {
     brandTitle: 'SamadhanAI · Nanded',
     brandSub: 'Civic Grievance Portal (Demo)',
-    demoStrip: 'Demo - not an official government service',
+    demoStrip: 'Hackathon prototype (demo) - not an official government website',
     signOut: 'Sign Out',
     offlineBanner: 'You are offline. Reconnect to submit complaints or load fresh updates.',
     sessionExpired: 'Your session expired or was revoked. Please sign in again.',
@@ -175,7 +180,7 @@ const UI_STRINGS = {
   mr: {
     brandTitle: 'समाधान AI · नांदेड',
     brandSub: 'नागरी तक्रार पोर्टल (डेमो)',
-    demoStrip: 'डेमो - ही अधिकृत सरकारी सेवा नाही',
+    demoStrip: 'हॅकाथॉन प्रोटोटाइप (डेमो) - ही अधिकृत शासकीय वेबसाइट नाही',
     signOut: 'बाहेर पडा',
     offlineBanner: 'आपण ऑफलाइन आहात. तक्रार नोंदवण्यासाठी किंवा ताजी माहिती पाहण्यासाठी इंटरनेट जोडा.',
     sessionExpired: 'आपले सत्र संपले आहे. कृपया पुन्हा लॉग इन करा.',
@@ -340,7 +345,7 @@ const UI_STRINGS = {
   hi: {
     brandTitle: 'समाधान AI · नांदेड़',
     brandSub: 'नागरिक शिकायत पोर्टल (डेमो)',
-    demoStrip: 'डेमो - यह आधिकारिक सरकारी सेवा नहीं है',
+    demoStrip: 'हैकाथॉन प्रोटोटाइप (डेमो) - यह आधिकारिक सरकारी वेबसाइट नहीं है',
     signOut: 'लॉग आउट',
     offlineBanner: 'आप ऑफ़लाइन हैं। शिकायत दर्ज करने या ताज़ा स्थिति देखने के लिए इंटरनेट से जुड़ें।',
     sessionExpired: 'आपका सत्र समाप्त हो गया है। कृपया पुनः साइन इन करें।',
@@ -532,13 +537,7 @@ export function UiProvider({ children, onSessionExpired }) {
     return 'md';
   });
 
-  const [showLangPrompt, setShowLangPrompt] = useState(() => {
-    try {
-      return !localStorage.getItem(LANG_CHOSEN_KEY);
-    } catch {
-      return false;
-    }
-  });
+  const [showLangPrompt, setShowLangPrompt] = useState(false);
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
   const [sessionNotice, setSessionNotice] = useState('');
   const [helpOpen, setHelpOpen] = useState(false);
@@ -555,8 +554,26 @@ export function UiProvider({ children, onSessionExpired }) {
     setLangState(valid);
     try {
       localStorage.setItem(LANG_STORAGE_KEY, valid);
-      localStorage.setItem(LANG_CHOSEN_KEY, '1');
+      localStorage.setItem(LANG_DAILY_KEY, getTodayDateKey());
     } catch {}
+    setShowLangPrompt(false);
+  }, []);
+
+  const triggerDailyHomeLangPrompt = useCallback(() => {
+    try {
+      if (localStorage.getItem(LANG_DAILY_KEY) !== getTodayDateKey()) {
+        setShowLangPrompt(true);
+      }
+    } catch {
+      setShowLangPrompt(true);
+    }
+  }, []);
+
+  const triggerCitizenLoginLangPrompt = useCallback(() => {
+    setShowLangPrompt(true);
+  }, []);
+
+  const hideLangPrompt = useCallback(() => {
     setShowLangPrompt(false);
   }, []);
 
@@ -698,6 +715,9 @@ export function UiProvider({ children, onSessionExpired }) {
       value={{
         lang,
         setLang,
+        triggerDailyHomeLangPrompt,
+        triggerCitizenLoginLangPrompt,
+        hideLangPrompt,
         theme,
         setTheme,
         toggleTheme,
@@ -882,10 +902,10 @@ export function UiProvider({ children, onSessionExpired }) {
                 SamadhanAI
               </div>
               <h2 id="lang-picker-title" className="text-base font-bold text-[#202B2C]">
-                Choose your language / भाषा निवडा / भाषा चुनें
+                भाषा निवडा / भाषा चुनें / Choose your language
               </h2>
               <p className="text-xs text-[#556466]">
-                You can change this anytime from the top bar.
+                तुम्ही ही भाषा नंतर वरच्या पट्टीतून बदलू शकता · आप इसे कभी भी ऊपर से बदल सकते हैं · You can change this anytime from the top bar.
               </p>
             </div>
             <div className="grid grid-cols-1 gap-2.5">
@@ -898,14 +918,18 @@ export function UiProvider({ children, onSessionExpired }) {
                   key={code}
                   type="button"
                   onClick={() => setLang(code)}
-                  className="min-h-[48px] px-4 py-2.5 rounded-sm border-2 border-[#05333A] bg-white hover:bg-[#05333A] hover:text-white text-[#05333A] font-bold text-base cursor-pointer transition-colors"
+                  className={`min-h-[48px] px-4 py-2.5 rounded-sm border-2 font-bold text-base cursor-pointer transition-colors ${
+                    lang === code
+                      ? 'bg-[#E8C15A] border-[#073B3E] text-[#073B3E]'
+                      : 'border-[#073B3E] bg-white hover:bg-[#073B3E] hover:text-white text-[#073B3E]'
+                  }`}
                 >
                   {label}
                 </button>
               ))}
             </div>
-            <p className="text-[11px] text-[#556466]">
-              Prototype, not an official government website.
+            <p className="text-[11px] font-medium text-[#556466]">
+              {t('demoStrip')}
             </p>
           </div>
         </div>

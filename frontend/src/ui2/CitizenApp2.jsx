@@ -1839,7 +1839,7 @@ export default function CitizenApp2({
                 type="text"
                 value={trackQuery}
                 onChange={(e) => setTrackQuery(e.target.value)}
-                placeholder="e.g. GRV-LIVE-0006"
+                placeholder={lang === 'mr' ? 'उदा. GRV-LIVE-0006' : lang === 'hi' ? 'जैसे: GRV-LIVE-0006' : 'e.g. GRV-LIVE-0006'}
                 className="w-full min-h-[44px] px-3.5 py-2 border border-[#CBD5D7] rounded-sm bg-white font-mono text-sm focus:outline-none focus:border-[#05333A] focus:ring-1 focus:ring-[#05333A] transition-colors"
               />
             </div>

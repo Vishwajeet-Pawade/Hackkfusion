@@ -5,7 +5,7 @@ import { HELPLINE_CONTACT } from '../data/helpFaq';
 
 const FOOTER_I18N = {
   en: {
-    subtitle: 'Demonstration system - not an official government portal. Nanded District Public Grievance Prototype.',
+    subtitle: 'Hackathon prototype (demo) - not an official government website. Nanded District Public Grievance Prototype.',
     helplineLbl: 'Helpline:',
     browsers: 'Supported browsers: Chrome, Edge, Firefox, Safari (desktop & mobile). Use browser Print (Ctrl+P) for A4 copy.',
     version: 'Last updated: 27 Dec 2026 | Version 2.0 (Demo)',
@@ -19,7 +19,7 @@ const FOOTER_I18N = {
     },
   },
   mr: {
-    subtitle: 'नमुना प्रणाली - अधिकृत शासकीय पोर्टल नाही. नांदेड जिल्हा सार्वजनिक तक्रार निवारण प्रोटोटाइप.',
+    subtitle: 'हॅकाथॉन प्रोटोटाइप (डेमो) - ही अधिकृत शासकीय वेबसाइट नाही. नांदेड जिल्हा सार्वजनिक तक्रार निवारण प्रोटोटाइप.',
     helplineLbl: 'हेल्पलाइन:',
     browsers: 'समर्थित ब्राउझर: Chrome, Edge, Firefox, Safari. A4 प्रतीसाठी प्रिंट (Ctrl+P) वापरा.',
     version: 'अद्ययावत: २७ डिसेंबर २०२६ | आवृत्ती २.० (डेमो)',
@@ -33,7 +33,7 @@ const FOOTER_I18N = {
     },
   },
   hi: {
-    subtitle: 'डेमो प्रणाली - आधिकारिक सरकारी पोर्टल नहीं। नांदेड़ जिला जनशिकायत निवारण प्रोटोटाइप।',
+    subtitle: 'हैकाथॉन प्रोटोटाइप (डेमो) - यह आधिकारिक सरकारी वेबसाइट नहीं है। नांदेड़ जिला जनशिकायत निवारण प्रोटोटाइप।',
     helplineLbl: 'हेल्पलाइन:',
     browsers: 'समर्थित ब्राउज़र: Chrome, Edge, Firefox, Safari। A4 प्रति के लिए प्रिंट (Ctrl+P) उपयोग करें।',
     version: 'अद्यतन: 27 दिसंबर 2026 | संस्करण 2.0 (डेमो)',

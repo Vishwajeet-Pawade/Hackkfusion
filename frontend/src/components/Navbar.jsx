@@ -31,8 +31,8 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
             >
               {lang === 'mr' ? 'मुख्य मजकुराकडे जा' : lang === 'hi' ? 'मुख्य सामग्री पर जाएं' : 'Skip to main content'}
             </a>
-            <span className="hidden md:inline text-white/40">|</span>
-            <span className="hidden md:inline text-white/90">
+            <span className="text-white/40">|</span>
+            <span className="text-[#E8C15A] font-semibold">
               {t('demoStrip')}
             </span>
           </div>
