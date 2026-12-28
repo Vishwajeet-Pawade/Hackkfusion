@@ -11,6 +11,7 @@ import ComplaintReceiptModal from './ComplaintReceiptModal';
 import ComplaintTimeline from './ComplaintTimeline';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 import { captureVoiceSelection, spliceVoiceSegment, setCaretPosition } from '../utils/voiceInsert';
+import { startAudioFallbackRecorder } from '../utils/audioRecorder';
 
 export default function CitizenChatbot({ 
   currentUser,
@@ -233,6 +234,7 @@ export default function CitizenChatbot({
   // Voice recording & Voice response (TTS)
   const [isRecording, setIsRecording] = useState(false);
   const [voiceError, setVoiceError] = useState('');
+  const audioFallbackRef = useRef(null);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const recognitionRef = useRef(null);
@@ -440,11 +442,33 @@ export default function CitizenChatbot({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [messages, loading]);
 
-  // Voice recognition setup (cursor/selection-aware live speech-to-text; never stores audio)
-  const toggleVoiceRecording = () => {
+  // Voice recognition setup (cursor/selection-aware live speech-to-text; MediaRecorder fallback for WebView)
+  const toggleVoiceRecording = async () => {
+    if (isRecording && audioFallbackRef.current) {
+      audioFallbackRef.current.stop();
+      audioFallbackRef.current = null;
+      return;
+    }
+
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      setVoiceError('Speech recognition is not supported in this browser. Please use Chrome or Edge.');
+      setVoiceError('');
+      voiceRangeRef.current = captureVoiceSelection(chatInputRef.current, inputText);
+      const handle = await startAudioFallbackRecorder({
+        language,
+        onStart: () => setIsRecording(true),
+        onStop: () => setIsRecording(false),
+        onTranscript: (transcript) => {
+          const spliced = spliceVoiceSegment(voiceRangeRef.current, transcript);
+          setInputText(spliced.text);
+          setCaretPosition(chatInputRef.current, spliced.cursorPos);
+        },
+        onError: (msg) => {
+          setIsRecording(false);
+          setVoiceError(msg);
+        },
+      });
+      audioFallbackRef.current = handle;
       return;
     }
 
