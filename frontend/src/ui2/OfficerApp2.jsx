@@ -1323,7 +1323,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
             </button>
           )}
           <button type="button" onClick={backToQueue} className="flex flex-col items-center gap-2 cursor-pointer">
-            <img src="/brand/emblem-mh.jpg" alt="SAMADHANAI" width={64} height={64} className="w-16 h-16 rounded-sm object-cover flex-shrink-0" />
+            <img src="/brand/nmc-logo.png" alt="Nanded Waghala City Municipal Corporation logo" width={64} height={64} className="w-16 h-16 rounded-sm object-contain bg-white p-1 flex-shrink-0" />
             {showLabels && (
               <div>
                 <div className="text-lg font-bold tracking-[0.06em] uppercase text-white leading-tight" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
@@ -1372,7 +1372,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
 
         <div className="relative overflow-hidden border-t border-white/15 p-3">
           <img
-            src="/brand/sidebar-building.jpg"
+            src="/brand/nmc-building.jpg"
             alt=""
             aria-hidden="true"
             className="absolute inset-0 w-full h-full object-cover object-center blur-[2px] opacity-35 scale-105 pointer-events-none select-none"
@@ -1955,7 +1955,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
               {/* Dashboard Header (Option 4) */}
               <div className="relative z-20 flex flex-wrap items-center justify-between gap-3 py-0.5 px-1">
                 <div className="hidden sm:block pointer-events-none select-none absolute inset-0 overflow-hidden" aria-hidden="true">
-                  <img src="/brand/sidebar-building.jpg" alt="" className="absolute right-8 -bottom-2 h-28 w-64 object-cover rounded-sm opacity-[0.09]" />
+                  <img src="/brand/nmc-building.jpg" alt="" className="absolute right-8 -bottom-2 h-28 w-64 object-cover rounded-sm opacity-[0.09]" />
                 </div>
                 <div className="relative z-10 flex items-center gap-3 min-w-0">
                   <span className="w-1.5 h-11 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />

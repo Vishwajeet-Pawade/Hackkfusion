@@ -103,7 +103,7 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
       {/* 2. Institutional Header Band */}
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <img src="/brand/emblem-mh.jpg" alt="SamadhanAI emblem" width={40} height={40} className="w-10 h-10 rounded-sm object-cover border border-slate-200 flex-shrink-0" />
+          <img src="/brand/nmc-logo.png" alt="Nanded Waghala City Municipal Corporation logo" width={40} height={40} className="w-10 h-10 rounded-sm object-contain bg-white p-0.5 border border-[#DCE3E3] flex-shrink-0" />
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
               <span
@@ -149,7 +149,7 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
               <button
                 type="button"
                 onClick={onLogout}
-                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#17513A] hover:bg-[#0F3D2B] text-white text-sm font-bold cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-sm bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] text-sm font-bold cursor-pointer"
               >
                 <LogOut className="w-4 h-4" aria-hidden="true" />
                 <span>{t('signOut')}</span>
@@ -160,7 +160,7 @@ export default function Navbar({ currentUser, liveCount = 0, onLogout, onNavigat
               <button
                 type="button"
                 onClick={onNavigateLogin}
-                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#17513A] hover:bg-[#0F3D2B] text-white text-sm font-bold cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-sm bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] text-sm font-bold cursor-pointer"
               >
                 <LogIn className="w-4 h-4" aria-hidden="true" />
                 <span>{t('signIn')}</span>

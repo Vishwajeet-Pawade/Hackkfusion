@@ -47,6 +47,22 @@ const SUMMARY_COPY = {
     yes: 'Yes',
     no: 'No',
     unavailable: '—',
+    maskedNote: 'Protected citizen grievances remain strictly masked in developer views.',
+    retryTelemetry: 'Retry Telemetry',
+    loadingTelemetry: 'Loading telemetry...',
+    catDepts: 'Categories / Depts',
+    historyRows: 'History Rows',
+    liveReminders: 'Live Tickets / Reminders',
+    usersSessions: 'Users / Active Sessions',
+    noLiveTickets: 'No live tickets in database.',
+    colId: 'ID',
+    colCitizen: 'Citizen (Masked if Sensitive)',
+    colStatus: 'Status',
+    colStars: 'Stars',
+    colSlaDue: 'SLA Due',
+    protectedTag: 'PROTECTED',
+    auditLogsTitle: 'System & Agent Audit Logs',
+    entriesUnit: (n) => `${n} entries`,
   },
   mr: {
     atAGlance: 'तक्रारींचा गोषवारा',
@@ -79,6 +95,22 @@ const SUMMARY_COPY = {
     yes: 'होय',
     no: 'नाही',
     unavailable: '—',
+    maskedNote: 'संवेदनशील नागरिक तक्रारी डेव्हलपर दृश्यात पूर्णपणे गोपनीय ठेवल्या जातात.',
+    retryTelemetry: 'पुन्हा प्रयत्न करा',
+    loadingTelemetry: 'सिस्टम माहिती लोड होत आहे...',
+    catDepts: 'प्रवर्ग / विभाग',
+    historyRows: 'ऐतिहासिक नोंदी',
+    liveReminders: 'थेट तक्रारी / स्मरणपत्रे',
+    usersSessions: 'वापरकर्ते / सक्रिय सत्रे',
+    noLiveTickets: 'डेटाबेसमध्ये थेट तक्रारी नाहीत.',
+    colId: 'क्रमांक',
+    colCitizen: 'नागरिक (संवेदनशील असल्यास गोपनीय)',
+    colStatus: 'स्थिती',
+    colStars: 'तारे',
+    colSlaDue: 'SLA मुदत',
+    protectedTag: 'गोपनीय',
+    auditLogsTitle: 'सिस्टम आणि एजंट ऑडिट नोंदवही',
+    entriesUnit: (n) => `${n} नोंदी`,
   },
   hi: {
     atAGlance: 'शिकायतों का संक्षिप्त विवरण',
@@ -111,6 +143,22 @@ const SUMMARY_COPY = {
     yes: 'हाँ',
     no: 'नहीं',
     unavailable: '—',
+    maskedNote: 'संवेदनशील नागरिक शिकायतें डेवलपर दृश्य में पूरी तरह गोपनीय रखी जाती हैं।',
+    retryTelemetry: 'पुनः प्रयास करें',
+    loadingTelemetry: 'टेलीमेट्री लोड हो रही है...',
+    catDepts: 'श्रेणियां / विभाग',
+    historyRows: 'ऐतिहासिक पंक्तियां',
+    liveReminders: 'लाइव शिकायतें / रिमाइंडर',
+    usersSessions: 'उपयोगकर्ता / सक्रिय सत्र',
+    noLiveTickets: 'डेटाबेस में कोई लाइव शिकायत नहीं है।',
+    colId: 'ID',
+    colCitizen: 'नागरिक (संवेदनशील होने पर गोपनीय)',
+    colStatus: 'स्थिति',
+    colStars: 'स्टार',
+    colSlaDue: 'SLA अंतिम तिथि',
+    protectedTag: 'गोपनीय',
+    auditLogsTitle: 'सिस्टम व एजेंट ऑडिट लॉग',
+    entriesUnit: (n) => `${n} प्रविष्टियाँ`,
   },
 };
 
@@ -238,7 +286,7 @@ export default function DeveloperConsole() {
             {t('devConsoleTitle')}
           </h1>
           <p className="text-xs text-white/80 mt-1">
-            Protected citizen grievances remain strictly masked in developer views.
+            {c.maskedNote}
           </p>
         </div>
         <button
@@ -257,39 +305,39 @@ export default function DeveloperConsole() {
       )}
 
       {loadError ? (
-        <div className="bg-rose-50 border border-rose-200 rounded-xl p-6 text-center space-y-3 text-xs text-rose-900">
+        <div className="bg-rose-50 border border-rose-200 rounded-sm p-6 text-center space-y-3 text-xs text-rose-900">
           <p className="font-bold text-sm">{loadError}</p>
           <button
             type="button"
             onClick={loadData}
-            className="min-h-[44px] px-4 py-2 bg-rose-700 hover:bg-rose-800 text-white font-bold rounded-lg cursor-pointer"
+            className="min-h-[44px] px-4 py-2 bg-[#073B3E] hover:bg-[#052a2c] text-white font-bold rounded-sm cursor-pointer"
           >
-            Retry Telemetry
+            {c.retryTelemetry}
           </button>
         </div>
       ) : loading ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-xs text-slate-500">
-          <RefreshCw size={16} className="animate-spin inline mr-2 text-blue-700" /> Loading telemetry...
+        <div className="bg-white rounded-sm border border-[#DCE3E3] p-10 text-center text-xs text-[#556466]">
+          <RefreshCw size={16} className="animate-spin inline mr-2 text-[#073B3E]" /> {c.loadingTelemetry}
         </div>
       ) : health && (
         <section className="space-y-4">
-          <div className="bg-slate-50 border border-slate-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="bg-white border border-[#DCE3E3] border-l-4 border-l-[#F4C542] rounded-sm p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div className="min-w-0">
-              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Activity size={16} className="text-emerald-700 shrink-0" />
+              <h2 className="text-sm font-bold text-[#073B3E] flex items-center gap-2">
+                <Activity size={16} className="text-[#073B3E] shrink-0" />
                 <span>{c.diagHeading}</span>
               </h2>
-              <p className="text-xs text-slate-700 mt-0.5">{c.diagSub}</p>
+              <p className="text-xs text-[#4A5B5E] mt-0.5">{c.diagSub}</p>
             </div>
-            <div className="text-xs text-slate-700 font-mono shrink-0">
+            <div className="text-xs text-[#4A5B5E] font-mono shrink-0">
               {c.lastChecked}: <strong>{health.timestamp ? String(health.timestamp).replace('T', ' ').slice(0, 19) : c.unavailable}</strong>
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-2 text-xs shadow-xs min-w-0">
-              <div className="font-bold text-slate-900 flex items-center gap-2 border-b border-slate-200 pb-2">
-                <Activity size={15} className="text-emerald-700" /> {t('runtimeStatus')}
+            <div className="bg-white rounded-sm border border-[#DCE3E3] p-4 space-y-2 text-xs min-w-0">
+              <div className="font-bold text-[#073B3E] flex items-center gap-2 border-b border-[#DCE3E3] pb-2">
+                <Activity size={15} className="text-[#073B3E]" /> {t('runtimeStatus')}
               </div>
               <div className="flex justify-between gap-2"><span>{c.apiStatus}:</span><strong className="text-emerald-800 uppercase">{health.status || c.unavailable}</strong></div>
               <div className="flex justify-between gap-2"><span>{c.geminiFlag}:</span><strong>{health.flags?.gemini_api_configured ? c.yes : c.no}</strong></div>
@@ -299,21 +347,21 @@ export default function DeveloperConsole() {
               <div className="flex justify-between gap-2"><span>{c.ragCollection}:</span><strong className="font-mono text-right break-all">{health.rag?.collection_name || c.unavailable}</strong></div>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-2 text-xs shadow-xs min-w-0">
-              <div className="font-bold text-slate-900 flex items-center gap-2 border-b border-slate-200 pb-2">
-                <Database size={15} className="text-blue-700" /> {t('sqliteVectorCounts')}
+            <div className="bg-white rounded-sm border border-[#DCE3E3] p-4 space-y-2 text-xs min-w-0">
+              <div className="font-bold text-[#073B3E] flex items-center gap-2 border-b border-[#DCE3E3] pb-2">
+                <Database size={15} className="text-[#073B3E]" /> {t('sqliteVectorCounts')}
               </div>
-              <div className="flex justify-between gap-2"><span>Categories / Depts:</span><strong className="tabular-nums">{health.counts?.categories ?? c.unavailable} / {health.counts?.departments ?? c.unavailable}</strong></div>
-              <div className="flex justify-between gap-2"><span>History Rows:</span><strong className="tabular-nums">{health.counts?.grievance_history ?? c.unavailable}</strong></div>
+              <div className="flex justify-between gap-2"><span>{c.catDepts}:</span><strong className="tabular-nums">{health.counts?.categories ?? c.unavailable} / {health.counts?.departments ?? c.unavailable}</strong></div>
+              <div className="flex justify-between gap-2"><span>{c.historyRows}:</span><strong className="tabular-nums">{health.counts?.grievance_history ?? c.unavailable}</strong></div>
               <div className="flex justify-between gap-2"><span>{c.ragVectors}:</span><strong className="tabular-nums">{health.rag?.indexed_vectors ?? c.unavailable}</strong></div>
-              <div className="flex justify-between gap-2"><span>Live Tickets / Reminders:</span><strong className="tabular-nums">{health.counts?.live_grievances ?? c.unavailable} / {health.counts?.reminders ?? c.unavailable}</strong></div>
+              <div className="flex justify-between gap-2"><span>{c.liveReminders}:</span><strong className="tabular-nums">{health.counts?.live_grievances ?? c.unavailable} / {health.counts?.reminders ?? c.unavailable}</strong></div>
               <div className="flex justify-between gap-2"><span>{c.auditLogsCount}:</span><strong className="tabular-nums">{health.counts?.audit_logs ?? c.unavailable}</strong></div>
-              <div className="flex justify-between gap-2"><span>Users / Active Sessions:</span><strong className="tabular-nums">{health.counts?.users ?? c.unavailable} / {health.counts?.active_sessions ?? c.unavailable}</strong></div>
+              <div className="flex justify-between gap-2"><span>{c.usersSessions}:</span><strong className="tabular-nums">{health.counts?.users ?? c.unavailable} / {health.counts?.active_sessions ?? c.unavailable}</strong></div>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-3 text-xs shadow-xs min-w-0">
-              <div className="font-bold text-slate-900 flex items-center gap-2 border-b border-slate-200 pb-2">
-                <Shield size={15} className="text-amber-700" /> {t('demoTools')}
+            <div className="bg-white rounded-sm border border-[#DCE3E3] p-4 space-y-3 text-xs min-w-0">
+              <div className="font-bold text-[#073B3E] flex items-center gap-2 border-b border-[#DCE3E3] pb-2">
+                <Shield size={15} className="text-[#8A5A00]" /> {t('demoTools')}
               </div>
               <div className="flex flex-col sm:flex-row gap-2 min-w-0">
                 <input
@@ -322,12 +370,12 @@ export default function DeveloperConsole() {
                   value={expireId}
                   onChange={(e) => setExpireId(e.target.value)}
                   placeholder="GRV-LIVE-0001"
-                  className="min-w-0 flex-1 min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg text-xs uppercase"
+                  className="min-w-0 flex-1 min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm text-xs uppercase"
                 />
                 <button
                   type="button"
                   onClick={handleExpireSla}
-                  className="min-h-[44px] px-3.5 py-2 bg-amber-700 hover:bg-amber-800 text-white font-bold rounded-lg flex items-center justify-center gap-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-900 cursor-pointer flex-shrink-0"
+                  className="min-h-[44px] px-3.5 py-2 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] font-bold rounded-sm flex items-center justify-center gap-1 cursor-pointer flex-shrink-0"
                 >
                   <Clock size={12} /> {t('expireSla')}
                 </button>
@@ -335,7 +383,7 @@ export default function DeveloperConsole() {
               <button
                 type="button"
                 onClick={handleResetDb}
-                className="w-full min-h-[44px] py-2 bg-rose-700 hover:bg-rose-800 text-white font-bold rounded-lg flex items-center justify-center gap-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-900 cursor-pointer"
+                className="w-full min-h-[44px] py-2 bg-rose-700 hover:bg-rose-800 text-white font-bold rounded-sm flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Trash2 size={13} /> {t('resetLiveDb')}
               </button>
@@ -385,54 +433,54 @@ export default function DeveloperConsole() {
       )}
 
       {/* Protected-Masked Live Tickets View */}
-      <div ref={ticketsSectionRef} className="bg-white rounded-xl border border-slate-300 p-4 space-y-3 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
-          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-            <Lock size={14} className="text-amber-700" /> {t('liveTicketsMasked')}
+      <div ref={ticketsSectionRef} className="bg-white rounded-sm border border-[#DCE3E3] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE3E3] pb-2">
+          <h3 className="text-xs font-bold text-[#073B3E] uppercase tracking-wider flex items-center gap-1.5">
+            <Lock size={14} className="text-[#8A5A00]" /> {t('liveTicketsMasked')}
           </h3>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {filterKind !== 'all' && (
               <>
-                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-semibold border border-slate-300">
+                <span className="px-2 py-0.5 rounded-sm bg-[#F2F6F6] text-[#073B3E] font-semibold border border-[#DCE3E3]">
                   {c.showing} {c[filterKind]}
                 </span>
                 <button
                   type="button"
                   onClick={() => setFilterKind('all')}
-                  className="min-h-[32px] px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-900 font-semibold hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 cursor-pointer"
+                  className="min-h-[32px] px-2.5 py-1 rounded-sm border border-[#DCE3E3] bg-white text-[#073B3E] font-semibold hover:bg-[#F4F7F7] cursor-pointer"
                 >
                   {c.showAll}
                 </button>
               </>
             )}
-            <span className="text-slate-600 tabular-nums">{c.ticketCount(filteredTickets.length)}</span>
+            <span className="text-[#556466] tabular-nums">{c.ticketCount(filteredTickets.length)}</span>
           </div>
         </div>
 
         {tickets.length === 0 ? (
-          <div className="py-8 text-center text-xs text-slate-500">No live tickets in database.</div>
+          <div className="py-8 text-center text-xs text-[#556466]">{c.noLiveTickets}</div>
         ) : filteredTickets.length === 0 ? (
-          <div className="py-8 text-center text-xs text-slate-600">{c.noMatch}</div>
+          <div className="py-8 text-center text-xs text-[#556466]">{c.noMatch}</div>
         ) : (
           <>
             <div className="hidden md:block overflow-x-auto max-h-64 overflow-y-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-[#F2F6F6] text-[#073B3E] border-b border-[#DCE3E3] uppercase text-[11px] font-bold">
                   <tr>
-                    <th className="px-3 py-2">ID</th>
-                    <th className="px-3 py-2">Citizen (Masked if Sensitive)</th>
-                    <th className="px-3 py-2">Status</th>
-                    <th className="px-3 py-2">Stars</th>
-                    <th className="px-3 py-2">SLA Due</th>
+                    <th className="px-3 py-2">{c.colId}</th>
+                    <th className="px-3 py-2">{c.colCitizen}</th>
+                    <th className="px-3 py-2">{c.colStatus}</th>
+                    <th className="px-3 py-2">{c.colStars}</th>
+                    <th className="px-3 py-2">{c.colSlaDue}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200">
+                <tbody className="divide-y divide-[#E6ECEC]">
                   {filteredTickets.map((t) => (
                     <tr key={t.grievance_id}>
-                      <td className="px-3 py-2 font-mono font-bold">{t.grievance_id}</td>
+                      <td className="px-3 py-2 font-mono font-bold text-[#073B3E]">{t.grievance_id}</td>
                       <td className="px-3 py-2">
                         <span className="font-semibold">{t.citizen_name}</span>
-                        {t.sensitive && <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">PROTECTED</span>}
+                        {t.sensitive && <span className="ml-2 px-1.5 py-0.5 rounded-sm bg-amber-100 text-amber-900 text-[10px] font-bold">{c.protectedTag}</span>}
                       </td>
                       <td className="px-3 py-2">
                         <StatusBadge ticket={t} />
@@ -446,18 +494,18 @@ export default function DeveloperConsole() {
               </table>
             </div>
 
-            <div className="md:hidden divide-y divide-slate-200 max-h-72 overflow-y-auto">
+            <div className="md:hidden divide-y divide-[#E6ECEC] max-h-72 overflow-y-auto">
               {filteredTickets.map((t) => (
                 <div key={t.grievance_id} className="py-3 space-y-1 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-bold text-slate-900">{t.grievance_id}</span>
-                    {t.sensitive && <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">PROTECTED</span>}
+                    <span className="font-mono font-bold text-[#073B3E]">{t.grievance_id}</span>
+                    {t.sensitive && <span className="px-1.5 py-0.5 rounded-sm bg-amber-100 text-amber-900 text-[10px] font-bold">{c.protectedTag}</span>}
                   </div>
-                  <div className="font-semibold text-slate-800">{t.citizen_name}</div>
-                  <div className="text-slate-600 flex flex-wrap items-center gap-2 text-[11px]">
+                  <div className="font-semibold text-[#1A1A1A]">{t.citizen_name}</div>
+                  <div className="text-[#556466] flex flex-wrap items-center gap-2 text-[11px]">
                     <StatusBadge ticket={t} />
-                    <span>Stars: {t.stars || 1}/5</span>
-                    <span>Due: {t.sla_due_date || 'N/A'}</span>
+                    <span>{c.colStars}: {t.stars || 1}/5</span>
+                    <span>{c.colSlaDue}: {t.sla_due_date || 'N/A'}</span>
                   </div>
                 </div>
               ))}
@@ -467,12 +515,12 @@ export default function DeveloperConsole() {
       </div>
 
       {/* System Audit Logs */}
-      <div className="bg-white rounded-xl border border-slate-300 p-4 space-y-3 shadow-xs">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-            <FileText size={14} className="text-blue-700" /> System & Agent Audit Logs
+      <div className="bg-white rounded-sm border border-[#DCE3E3] p-4 space-y-3">
+        <div className="flex items-center justify-between border-b border-[#DCE3E3] pb-2">
+          <h3 className="text-xs font-bold text-[#073B3E] uppercase tracking-wider flex items-center gap-1.5">
+            <FileText size={14} className="text-[#073B3E]" /> {c.auditLogsTitle}
           </h3>
-          <span className="text-xs text-slate-500">{logs.length} entries</span>
+          <span className="text-xs text-[#556466]">{c.entriesUnit(logs.length)}</span>
         </div>
         <div className="space-y-2 max-h-80 overflow-y-auto">
           {logs.map((l) => (

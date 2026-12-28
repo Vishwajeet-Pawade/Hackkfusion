@@ -73,8 +73,8 @@ export default function Greeting({
   name = '',
   subtitlePrefix = '',
   className = '',
-  headingClassName = 'text-sm font-semibold text-[var(--ux4g-text-neutral-primary)]',
-  metaClassName = 'text-xs text-[var(--ux4g-text-neutral-secondary)]',
+  headingClassName = 'text-sm font-semibold text-[#073B3E]',
+  metaClassName = 'text-xs text-[#556466]',
 }) {
   const { greeting, dateText } = useGreeting();
   const metaLine = subtitlePrefix ? `${subtitlePrefix} - ${dateText}` : dateText;

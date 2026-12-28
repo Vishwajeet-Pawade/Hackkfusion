@@ -1020,16 +1020,16 @@ export default function CitizenApp2({
       const latest = recent[0];
       return (
         <div>
-          {/* 1. Hero band */}
-          <section className="bg-[var(--ux4g-color-primary-50)]">
+          {/* 1. Officer-matched Hero band */}
+          <section className="bg-white border-b border-[#DCE3E3]">
             <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 sm:py-10 flex flex-col md:flex-row items-center justify-between gap-8">
-              <div className="max-w-xl space-y-3">
+              <div className="max-w-xl space-y-3 border-l-4 border-[#F4C542] pl-4">
                 <Greeting
                   name={firstName}
-                  headingClassName="text-2xl sm:text-3xl font-bold text-[var(--ux4g-color-primary-800)]"
-                  metaClassName="text-xs text-[var(--ux4g-text-neutral-secondary)] mt-0.5"
+                  headingClassName="text-2xl sm:text-3xl font-bold text-[#073B3E]"
+                  metaClassName="text-xs text-[#556466] mt-0.5"
                 />
-                <p className="text-base text-[var(--ux4g-text-neutral-primary)]">
+                <p className="text-base text-[#1A1A1A]">
                   {h.subtitle}
                 </p>
                 <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -1037,7 +1037,7 @@ export default function CitizenApp2({
                     <button
                       type="button"
                       onClick={() => openLodgeWithCategory('')}
-                      className="min-h-[52px] px-7 py-3 rounded-sm bg-[#05333A] hover:bg-[#0A3A40] text-white font-bold text-base cursor-pointer transition-colors duration-150 shadow-sm"
+                      className="min-h-[52px] px-7 py-3 rounded-sm bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] font-bold text-base cursor-pointer transition-colors duration-150 shadow-sm"
                     >
                       {h.lodgeBtn}
                     </button>
@@ -1045,10 +1045,10 @@ export default function CitizenApp2({
                   <button
                     type="button"
                     onClick={() => setNav('track')}
-                    className={`min-h-[44px] px-5 py-2.5 rounded-sm font-semibold text-sm cursor-pointer transition-colors duration-150 ${
+                    className={`min-h-[44px] px-5 py-2.5 rounded-sm font-bold text-sm cursor-pointer transition-colors duration-150 ${
                       isGuest
-                        ? 'bg-[#05333A] hover:bg-[#0A3A40] text-white'
-                        : 'bg-white border border-[#05333A] text-[#05333A] hover:bg-[#F4F7F7]'
+                        ? 'bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E]'
+                        : 'bg-white border border-[#073B3E] text-[#073B3E] hover:bg-[#073B3E] hover:text-white'
                     }`}
                   >
                     {h.trackBtn}
@@ -1057,9 +1057,9 @@ export default function CitizenApp2({
               </div>
               <div className="hidden md:block flex-shrink-0">
                 <img
-                  src="/hero-maharashtra.jpg"
-                  alt="Maharashtra heritage civic building in Nanded District portal"
-                  className="w-[340px] h-[200px] object-cover rounded-sm border border-[#D6DFDF] shadow-sm"
+                  src="/brand/nmc-building.jpg"
+                  alt="Nanded Waghala City Municipal Corporation building"
+                  className="w-[340px] h-[200px] object-contain bg-[#073B3E] rounded-sm border-2 border-[#E8C15A]/70 shadow-sm"
                 />
               </div>
             </div>
@@ -1067,21 +1067,21 @@ export default function CitizenApp2({
 
           <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-10">
             {notice && (
-              <div role="status" className="p-3.5 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-color-primary-600)] text-[var(--ux4g-text-neutral-primary)] text-sm font-semibold rounded-[4px]">
+              <div role="status" className="p-3.5 bg-[#F0F7F4] border border-[#B7D7C8] border-l-4 border-l-[#13805C] text-[#14533D] text-sm font-semibold rounded-sm">
                 {notice}
               </div>
             )}
 
             {/* 2. Conditional "Action needed" band (confirm fix OR officer info reply) */}
             {actionNeededItem && (
-              <section className="bg-[var(--ux4g-bg-warning-soft,#fffbeb)] border border-[var(--ux4g-border-color-neutral-subtle)] border-l-4 border-l-[var(--ux4g-text-warning-default,#92400e)] rounded-[4px] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <section className="bg-[#FFFBEB] border border-[#DCE3E3] border-l-4 border-l-[#E8C15A] rounded-sm px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1 min-w-0">
-                  <p className="text-sm font-semibold text-[var(--ux4g-text-neutral-primary)]">
+                  <p className="text-sm font-semibold text-[#1A1A1A]">
                     {actionNeededItem.type === 'confirm'
                       ? `${h.confirmPrompt} ${actionNeededItem.ticket.grievance_id}`
                       : `${h.replyPrompt} ${actionNeededItem.ticket.grievance_id}`}
                   </p>
-                  <p className="text-xs text-[var(--ux4g-text-neutral-secondary)] truncate max-w-xl">
+                  <p className="text-xs text-[#556466] truncate max-w-xl">
                     {actionNeededItem.ticket.ai_summary || actionNeededItem.ticket.english_translation || actionNeededItem.ticket.complaint_text}
                   </p>
                 </div>
@@ -1091,14 +1091,14 @@ export default function CitizenApp2({
                       <button
                         type="button"
                         onClick={() => openTrackFor(actionNeededItem.ticket.grievance_id)}
-                        className="min-h-[44px] px-4 py-2 rounded-[4px] bg-white border border-[#05333A] text-[#05333A] hover:bg-[#F4F7F7] text-sm font-semibold cursor-pointer"
+                        className="min-h-[44px] px-4 py-2 rounded-sm bg-white border border-[#073B3E] text-[#073B3E] hover:bg-[#F4F7F7] text-sm font-semibold cursor-pointer"
                       >
                         {h.viewDetails}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleConfirmFix(actionNeededItem.ticket, true)}
-                        className="min-h-[44px] px-4 py-2 rounded-[4px] bg-[var(--ux4g-text-success-default,#166534)] text-white text-sm font-semibold cursor-pointer"
+                        className="min-h-[44px] px-4 py-2 rounded-sm bg-[#166534] text-white text-sm font-semibold cursor-pointer"
                       >
                         {h.yesFixed}
                       </button>
@@ -1108,7 +1108,7 @@ export default function CitizenApp2({
                           setShowDisputeBox(true);
                           openTrackFor(actionNeededItem.ticket.grievance_id);
                         }}
-                        className="min-h-[44px] px-4 py-2 rounded-[4px] bg-white border border-[var(--ux4g-text-error-default,#991b1b)] text-[var(--ux4g-text-error-default,#991b1b)] text-sm font-semibold cursor-pointer"
+                        className="min-h-[44px] px-4 py-2 rounded-sm bg-white border border-[#991b1b] text-[#991b1b] text-sm font-semibold cursor-pointer"
                       >
                         {h.noNotFixed}
                       </button>
@@ -1117,7 +1117,7 @@ export default function CitizenApp2({
                     <button
                       type="button"
                       onClick={() => openTrackFor(actionNeededItem.ticket.grievance_id)}
-                      className="min-h-[44px] px-4 py-2 rounded-sm bg-[#05333A] text-white text-sm font-bold cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 rounded-sm bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] text-sm font-bold cursor-pointer"
                     >
                       {h.reply}
                     </button>
@@ -1155,9 +1155,12 @@ export default function CitizenApp2({
 
             {/* 3. Category Tiles */}
             <section>
-              <h2 className="text-xl font-bold text-[var(--ux4g-color-primary-800)] mb-4" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
-                {h.whatReport}
-              </h2>
+              <div className="flex items-center gap-3 mb-4">
+                <span className="w-1.5 h-7 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+                <h2 className="text-xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+                  {h.whatReport}
+                </h2>
+              </div>
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 {tiles.map((tile) => {
                   const Icon = TILE_ICONS[tile.id] || MoreHorizontal;
@@ -1166,13 +1169,13 @@ export default function CitizenApp2({
                       key={tile.id}
                       type="button"
                       onClick={() => openLodgeWithCategory(tile.id)}
-                      className="min-h-[120px] p-4 bg-white border border-[var(--ux4g-border-color-neutral-subtle)] hover:border-[var(--ux4g-color-primary-600)] focus-visible:border-[var(--ux4g-color-primary-600)] rounded-[6px] text-left flex flex-col gap-2 cursor-pointer transition-colors duration-150"
+                      className="group min-h-[120px] p-4 bg-white border border-[#DCE3E3] hover:border-[#E8C15A] focus-visible:border-[#E8C15A] rounded-sm text-left flex flex-col gap-2 cursor-pointer transition-colors duration-150"
                     >
-                      <span className="w-10 h-10 rounded-full bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] flex items-center justify-center text-[var(--ux4g-color-primary-600)]">
+                      <span className="w-10 h-10 rounded-sm bg-[#F2F6F6] border border-[#DCE3E3] flex items-center justify-center text-[#073B3E] group-hover:bg-[#E8C15A] group-hover:text-[#073B3E] transition-colors">
                         <Icon className="w-5 h-5" aria-hidden="true" />
                       </span>
-                      <span className="text-base font-bold text-[var(--ux4g-text-neutral-primary)]">{tile.label}</span>
-                      <span className="text-xs text-[var(--ux4g-text-neutral-secondary)] leading-snug">{tile.desc}</span>
+                      <span className="text-base font-bold text-[#073B3E]">{tile.label}</span>
+                      <span className="text-xs text-[#556466] leading-snug">{tile.desc}</span>
                     </button>
                   );
                 })}
@@ -1183,14 +1186,17 @@ export default function CitizenApp2({
             {!isGuest && (
               <section>
                 <div className="flex items-center justify-between gap-2 mb-3">
-                  <h2 className="text-xl font-bold text-[var(--ux4g-color-primary-800)]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
-                    {h.recentTitle}
-                  </h2>
+                  <div className="flex items-center gap-3">
+                    <span className="w-1.5 h-7 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+                    <h2 className="text-xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+                      {h.recentTitle}
+                    </h2>
+                  </div>
                   {tickets.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setNav('mine')}
-                      className="text-sm font-semibold text-[var(--ux4g-color-primary-600)] hover:underline cursor-pointer"
+                      className="text-sm font-bold text-[#073B3E] hover:underline cursor-pointer"
                     >
                       {h.viewAll} ({tickets.length})
                     </button>
@@ -1198,16 +1204,16 @@ export default function CitizenApp2({
                 </div>
 
                 {loading ? (
-                  <div className="h-24 bg-[var(--ux4g-color-primary-50)] rounded-[4px] animate-pulse" />
+                  <div className="h-24 bg-[#F2F6F6] rounded-sm animate-pulse" />
                 ) : recent.length === 0 ? (
-                  <p className="text-sm text-[var(--ux4g-text-neutral-secondary)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] p-4">
+                  <p className="text-sm text-[#556466] bg-white border border-[#DCE3E3] rounded-sm p-4">
                     {h.noTickets}
                   </p>
                 ) : (
                   <>
-                    <div className="hidden md:block overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white">
+                    <div className="hidden md:block overflow-x-auto border border-[#DCE3E3] rounded-sm bg-white">
                       <table className="w-full text-left border-collapse text-sm">
-                        <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-color-primary-800)]">
+                        <thead className="bg-[#F2F6F6] border-b border-[#DCE3E3] text-[#073B3E] text-xs uppercase tracking-wider">
                           <tr>
                             <th className="py-3 px-4 font-bold">{h.colNum}</th>
                             <th className="py-3 px-4 font-bold">{h.colSubj}</th>
@@ -1217,10 +1223,10 @@ export default function CitizenApp2({
                             <th className="py-3 px-4 font-bold text-right">{h.colAction}</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+                        <tbody className="divide-y divide-[#E6ECEC]">
                           {recent.map((item) => (
-                            <tr key={item.grievance_id} className="hover:bg-[var(--ux4g-color-primary-50)]/50">
-                              <td className="py-3 px-4 font-mono font-bold text-[var(--ux4g-color-primary-600)]">{item.grievance_id}</td>
+                            <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
+                              <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
                               <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
                               <td className="py-3 px-4">{item.department_id || h.pending}</td>
                               <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>{getDeadlinePhrase(item, lang)}</td>
@@ -1229,7 +1235,7 @@ export default function CitizenApp2({
                                 <button
                                   type="button"
                                   onClick={() => openTrackFor(item.grievance_id)}
-                                  className="px-3.5 py-1.5 rounded-sm bg-[#05333A] hover:bg-[#0A3A40] text-white text-xs font-bold cursor-pointer transition"
+                                  className="px-3.5 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
                                 >
                                   {h.view}
                                 </button>
@@ -1241,8 +1247,8 @@ export default function CitizenApp2({
                     </div>
 
                     {latest && (
-                      <div className="mt-4 p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] space-y-3">
-                        <div className="text-sm font-semibold text-[var(--ux4g-color-primary-800)]">
+                      <div className="mt-4 p-4 bg-white border border-[#DCE3E3] rounded-sm space-y-3">
+                        <div className="text-sm font-semibold text-[#073B3E]">
                           {h.latestProgress} <span className="font-mono">{latest.grievance_id}</span>
                         </div>
                         <ProgressSteps activeIndex={getProgressStepIndex(latest)} />
@@ -1251,20 +1257,20 @@ export default function CitizenApp2({
 
                     <div className="md:hidden space-y-3">
                       {recent.map((item) => (
-                        <div key={item.grievance_id} className="p-4 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] space-y-2 bg-white">
+                        <div key={item.grievance_id} className="p-4 border border-[#DCE3E3] rounded-sm space-y-2 bg-white">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-sm font-bold text-[var(--ux4g-color-primary-600)]">{item.grievance_id}</span>
+                            <span className="font-mono text-sm font-bold text-[#073B3E]">{item.grievance_id}</span>
                             <span className={`text-xs ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</span>
                           </div>
-                          <p className="text-sm text-[var(--ux4g-text-neutral-primary)] line-clamp-2">{item.ai_summary || item.complaint_text}</p>
-                          <div className="text-xs text-[var(--ux4g-text-neutral-secondary)]">
+                          <p className="text-sm text-[#1A1A1A] line-clamp-2">{item.ai_summary || item.complaint_text}</p>
+                          <div className="text-xs text-[#556466]">
                             {h.expectedBy} <span className={getDeadlineColorClass(item)}>{getDeadlinePhrase(item, lang)}</span>
                           </div>
                           <ProgressSteps activeIndex={getProgressStepIndex(item)} />
                           <button
                             type="button"
                             onClick={() => openTrackFor(item.grievance_id)}
-                            className="min-h-[40px] px-4 py-1.5 rounded-sm bg-[#05333A] hover:bg-[#0A3A40] text-white text-xs font-bold cursor-pointer transition"
+                            className="min-h-[40px] px-4 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
                           >
                             {h.view}
                           </button>
@@ -1277,37 +1283,40 @@ export default function CitizenApp2({
             )}
 
             {/* 5. How it works + Help/Helpline strip */}
-            <section className="border-t border-[var(--ux4g-border-color-neutral-subtle)] pt-8 space-y-6">
-              <h2 className="text-xl font-bold text-[var(--ux4g-color-primary-800)]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
-                {h.howWorksTitle}
-              </h2>
+            <section className="border-t border-[#DCE3E3] pt-8 space-y-6">
+              <div className="flex items-center gap-3">
+                <span className="w-1.5 h-7 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+                <h2 className="text-xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+                  {h.howWorksTitle}
+                </h2>
+              </div>
               <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
                 {h.steps.map(([title, desc], idx) => (
-                  <li key={idx} className="border-l-2 border-[var(--ux4g-color-primary-600)] pl-3 space-y-1">
-                    <div className="text-xs font-bold text-[var(--ux4g-text-warning-default,#92400e)]">{h.stepWord} {idx + 1}</div>
-                    <div className="font-bold text-[var(--ux4g-text-neutral-primary)]">{title}</div>
-                    <p className="text-[var(--ux4g-text-neutral-secondary)]">{desc}</p>
+                  <li key={idx} className="bg-white border border-[#DCE3E3] border-l-4 border-l-[#073B3E] p-4 rounded-sm space-y-1">
+                    <div className="inline-block px-2 py-0.5 rounded-sm bg-[#E8C15A] text-[#073B3E] text-xs font-bold">{h.stepWord} {idx + 1}</div>
+                    <div className="font-bold text-[#073B3E]">{title}</div>
+                    <p className="text-[#556466]">{desc}</p>
                   </li>
                 ))}
               </ol>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-[var(--ux4g-border-color-neutral-subtle)]">
-                <div className="p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] flex items-center justify-between gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-[#DCE3E3]">
+                <div className="p-4 bg-white border border-[#DCE3E3] rounded-sm flex items-center justify-between gap-3">
                   <div>
-                    <div className="font-bold text-[var(--ux4g-color-primary-800)]">{h.needHelpTitle}</div>
-                    <p className="text-xs text-[var(--ux4g-text-neutral-secondary)]">{h.needHelpSub}</p>
+                    <div className="font-bold text-[#073B3E]">{h.needHelpTitle}</div>
+                    <p className="text-xs text-[#556466]">{h.needHelpSub}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setNav('help')}
-                    className="min-h-[44px] px-4 py-2 bg-white border border-[var(--ux4g-color-primary-600)] text-[var(--ux4g-color-primary-600)] rounded-[4px] text-sm font-semibold cursor-pointer"
+                    className="min-h-[44px] px-4 py-2 bg-[#073B3E] hover:bg-[#052a2c] text-white rounded-sm text-sm font-bold cursor-pointer"
                   >
                     {h.helpFaqBtn}
                   </button>
                 </div>
-                <div className="p-4 bg-[var(--ux4g-bg-warning-soft,#fffbeb)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
-                  <div className="font-bold text-[var(--ux4g-text-neutral-primary)]">{h.helplineTitle}</div>
-                  <p className="text-xs text-[var(--ux4g-text-neutral-secondary)] mt-0.5">{h.helplineSub}</p>
+                <div className="p-4 bg-[#FFFBEB] border border-[#E8C15A] rounded-sm">
+                  <div className="font-bold text-[#073B3E]">{h.helplineTitle}</div>
+                  <p className="text-xs text-[#556466] mt-0.5">{h.helplineSub}</p>
                 </div>
               </div>
             </section>
@@ -1319,16 +1328,19 @@ export default function CitizenApp2({
     if (nav === 'lodge') {
       return (
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ux4g-border-color-neutral-subtle)] pb-4">
-            <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
-              {h.lodgeTitle}
-            </h1>
-            <div className="inline-flex border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] overflow-hidden" role="group" aria-label="Filing mode">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCE3E3] pb-4">
+            <div className="flex items-center gap-3">
+              <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+              <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+                {h.lodgeTitle}
+              </h1>
+            </div>
+            <div className="inline-flex border border-[#DCE3E3] rounded-sm overflow-hidden" role="group" aria-label="Filing mode">
               <button
                 type="button"
                 onClick={() => setLodgeMode('chat')}
-                className={`min-h-[44px] px-4 py-2 text-sm font-semibold cursor-pointer ${
-                  lodgeMode === 'chat' ? 'bg-[#05333A] text-white' : 'bg-white text-[var(--ux4g-text-neutral-primary)] hover:bg-[var(--ux4g-color-primary-50)]'
+                className={`min-h-[44px] px-4 py-2 text-sm font-bold cursor-pointer ${
+                  lodgeMode === 'chat' ? 'bg-[#E8C15A] text-[#073B3E]' : 'bg-white text-[#073B3E] hover:bg-[#F4F7F7]'
                 }`}
               >
                 {h.speakChat}
@@ -1336,8 +1348,8 @@ export default function CitizenApp2({
               <button
                 type="button"
                 onClick={() => setLodgeMode('form')}
-                className={`min-h-[44px] px-4 py-2 text-sm font-semibold cursor-pointer border-l border-[var(--ux4g-border-color-neutral-subtle)] ${
-                  lodgeMode === 'form' ? 'bg-[#05333A] text-white' : 'bg-white text-[var(--ux4g-text-neutral-primary)] hover:bg-[var(--ux4g-color-primary-50)]'
+                className={`min-h-[44px] px-4 py-2 text-sm font-bold cursor-pointer border-l border-[#DCE3E3] ${
+                  lodgeMode === 'form' ? 'bg-[#E8C15A] text-[#073B3E]' : 'bg-white text-[#073B3E] hover:bg-[#F4F7F7]'
                 }`}
               >
                 {h.fillForm}
@@ -1600,14 +1612,14 @@ export default function CitizenApp2({
                     <button
                       type="button"
                       onClick={() => setLodgeMode('chat')}
-                      className="min-h-[44px] px-4 py-2 border border-slate-300 bg-white hover:bg-[#F4F7F7] text-[#05333A] font-semibold text-sm rounded-sm cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 bg-[#073B3E] hover:bg-[#052a2c] text-white font-bold text-sm rounded-sm cursor-pointer"
                     >
                       {h.useVoiceChatInstead}
                     </button>
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="min-h-[44px] px-6 py-2.5 bg-[#05333A] hover:bg-[#0A3A40] disabled:opacity-60 text-white font-bold text-sm rounded-sm cursor-pointer"
+                      className="min-h-[44px] px-6 py-2.5 bg-[#E8C15A] hover:bg-[#dfb547] disabled:opacity-60 text-[#073B3E] font-bold text-sm rounded-sm cursor-pointer"
                     >
                       {submitting ? h.preparing : h.continueReview}
                     </button>
@@ -1711,7 +1723,7 @@ export default function CitizenApp2({
                     <button
                       type="button"
                       onClick={() => setStep(1)}
-                      className="min-h-[44px] px-5 py-2 border border-[#05333A] text-[#05333A] bg-white rounded-[4px] text-sm font-semibold cursor-pointer"
+                      className="min-h-[44px] px-5 py-2 border border-[#DCE3E3] text-[#073B3E] bg-white hover:bg-[#F4F7F7] rounded-sm text-sm font-semibold cursor-pointer"
                     >
                       {h.back}
                     </button>
@@ -1719,7 +1731,7 @@ export default function CitizenApp2({
                       type="button"
                       disabled={submitting}
                       onClick={handleSubmitFinal}
-                      className="min-h-[44px] px-6 py-2 bg-[#05333A] hover:bg-[#0A3A40] disabled:opacity-60 text-white font-bold text-sm rounded-[4px] cursor-pointer"
+                      className="min-h-[44px] px-6 py-2 bg-[#E8C15A] hover:bg-[#dfb547] disabled:opacity-60 text-[#073B3E] font-bold text-sm rounded-sm cursor-pointer"
                     >
                       {submitting ? h.submitting : h.submitBtn}
                     </button>
@@ -1799,14 +1811,17 @@ export default function CitizenApp2({
     if (nav === 'track') {
       return (
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6 transition-all duration-200">
-          <div className="space-y-1">
-            <h1
-              className="text-2xl sm:text-3xl font-bold text-[#05333A]"
-              style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
-            >
-              {h.trackTitle}
-            </h1>
-            <p className="text-sm text-[#4A5B5E]">{h.trackSub}</p>
+          <div className="flex items-center gap-3">
+            <span className="w-1.5 h-9 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <h1
+                className="text-2xl sm:text-3xl font-bold text-[#073B3E]"
+                style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+              >
+                {h.trackTitle}
+              </h1>
+              <p className="text-sm text-[#4A5B5E]">{h.trackSub}</p>
+            </div>
           </div>
           {notice && (
             <div role="status" className="p-3.5 bg-[#F0F7F4] border border-[#B7D7C8] border-l-4 border-l-[#13805C] text-[#14533D] text-sm font-semibold rounded-sm transition-opacity duration-200">
@@ -1843,7 +1858,7 @@ export default function CitizenApp2({
             )}
             <button
               type="submit"
-              className="min-h-[44px] px-7 py-2 bg-[#05333A] hover:bg-[#0A3A40] text-white font-semibold text-sm rounded-sm cursor-pointer transition-colors duration-150 shadow-sm"
+              className="min-h-[44px] px-7 py-2 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] font-bold text-sm rounded-sm cursor-pointer transition-colors duration-150 shadow-sm"
             >
               {h.searchBtn}
             </button>
@@ -2059,33 +2074,33 @@ export default function CitizenApp2({
 
               {/* Citizen Confirm / Reopen (Officer Resolution Confirmation Loop) */}
               {!isGuest && isAwaitingConfirmation(trackedTicket) && (
-                <div className="p-4 bg-[var(--ux4g-bg-warning-soft,#fffbeb)] border border-[var(--ux4g-border-color-neutral-subtle)] border-l-4 border-l-[var(--ux4g-text-warning-default,#92400e)] rounded-sm space-y-3">
-                  <p className="text-sm font-bold text-[var(--ux4g-text-neutral-primary)]">{h.confirmFixQ}</p>
+                <div className="p-4 bg-[#FFFBEB] border border-[#DCE3E3] border-l-4 border-l-[#E8C15A] rounded-sm space-y-3">
+                  <p className="text-sm font-bold text-[#1A1A1A]">{h.confirmFixQ}</p>
                   <div className="flex flex-wrap gap-3">
                     <button
                       type="button"
                       onClick={() => handleConfirmFix(trackedTicket, true)}
-                      className="min-h-[44px] px-4 py-2 bg-[var(--ux4g-text-success-default,#166534)] text-white text-sm font-semibold rounded-sm cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 bg-[#166534] text-white text-sm font-semibold rounded-sm cursor-pointer"
                     >
                       {h.yesFixed}
                     </button>
                     <button
                       type="button"
                       onClick={() => setShowDisputeBox(true)}
-                      className="min-h-[44px] px-4 py-2 bg-white border border-[var(--ux4g-text-error-default,#991b1b)] text-[var(--ux4g-text-error-default,#991b1b)] text-sm font-semibold rounded-sm cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 bg-white border border-[#991b1b] text-[#991b1b] text-sm font-semibold rounded-sm cursor-pointer"
                     >
                       {h.noNotFixed}
                     </button>
                   </div>
                   {showDisputeBox && (
                     <div className="space-y-2 pt-2">
-                      <label htmlFor="u2-dispute" className="block text-xs font-bold">{h.disputeLabel}</label>
+                      <label htmlFor="u2-dispute" className="block text-xs font-bold text-[#1A1A1A]">{h.disputeLabel}</label>
                       <textarea
                         id="u2-dispute"
                         rows={2}
                         value={disputeReason}
                         onChange={(e) => setDisputeReason(e.target.value)}
-                        className="w-full p-2 border border-slate-300 rounded-sm bg-white text-sm"
+                        className="w-full p-2 border border-[#DCE3E3] rounded-sm bg-white text-sm"
                       />
                       <button
                         type="button"
@@ -2100,11 +2115,11 @@ export default function CitizenApp2({
               )}
 
               <div>
-                <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)] mb-2" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+                <h2 className="text-lg font-bold text-[#073B3E] mb-2" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
                   {h.timelineTitle}
                 </h2>
                 {trackedTimeline.length === 0 ? (
-                  <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{h.noUpdates}</p>
+                  <p className="text-sm text-[#556466]">{h.noUpdates}</p>
                 ) : (
                   <div className="overflow-x-auto border border-[#D6DFDF] rounded-sm bg-white">
                     <table className="w-full text-sm text-left">
@@ -2137,15 +2152,18 @@ export default function CitizenApp2({
     if (nav === 'mine') {
       return (
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
-            {h.mineTitle}
-          </h1>
+          <div className="flex items-center gap-3">
+            <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+            <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+              {h.mineTitle}
+            </h1>
+          </div>
           {tickets.length === 0 ? (
-            <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{h.mineEmpty}</p>
+            <p className="text-sm text-[#556466] bg-white border border-[#DCE3E3] rounded-sm p-4">{h.mineEmpty}</p>
           ) : (
-            <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white">
+            <div className="overflow-x-auto border border-[#DCE3E3] rounded-sm bg-white">
               <table className="w-full text-left border-collapse text-sm">
-                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)] text-[var(--ux4g-color-primary-800)]">
+                <thead className="bg-[#F2F6F6] border-b border-[#DCE3E3] text-[#073B3E] text-xs uppercase tracking-wider">
                   <tr>
                     <th className="py-3 px-4 font-bold">{h.colNum}</th>
                     <th className="py-3 px-4 font-bold">{h.colSubj}</th>
@@ -2155,10 +2173,10 @@ export default function CitizenApp2({
                     <th className="py-3 px-4 font-bold text-right">{h.colAction}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+                <tbody className="divide-y divide-[#E6ECEC]">
                   {tickets.map((item) => (
-                    <tr key={item.grievance_id} className="hover:bg-[var(--ux4g-color-primary-50)]/50">
-                      <td className="py-3 px-4 font-mono font-bold text-[var(--ux4g-color-primary-600)]">{item.grievance_id}</td>
+                    <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
+                      <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
                       <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
                       <td className="py-3 px-4">{item.department_id || h.pending}</td>
                       <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>{getDeadlinePhrase(item, lang)}</td>
@@ -2167,7 +2185,7 @@ export default function CitizenApp2({
                         <button
                           type="button"
                           onClick={() => openTrackFor(item.grievance_id)}
-                          className="px-3.5 py-1.5 rounded-sm bg-[#05333A] hover:bg-[#0A3A40] text-white text-xs font-bold cursor-pointer transition"
+                          className="px-3.5 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
                         >
                           {h.view}
                         </button>
@@ -2185,9 +2203,12 @@ export default function CitizenApp2({
     if (nav === 'community') {
       return (
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)] mb-4" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
-            {h.commTitle}
-          </h1>
+          <div className="flex items-center gap-3 mb-4">
+            <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+            <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+              {h.commTitle}
+            </h1>
+          </div>
           <CommunityFeed currentUser={currentUser} />
         </div>
       );
@@ -2195,14 +2216,17 @@ export default function CitizenApp2({
 
     return (
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-        <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
-          {h.helpTitle}
-        </h1>
-        <div className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)] border-t border-b border-[var(--ux4g-border-color-neutral-subtle)] bg-white px-4">
+        <div className="flex items-center gap-3">
+          <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+          <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
+            {h.helpTitle}
+          </h1>
+        </div>
+        <div className="divide-y divide-[#DCE3E3] border border-[#DCE3E3] rounded-sm bg-white px-4">
           {h.faqs.map(([q, a]) => (
             <details key={q} className="py-3">
-              <summary className="text-base font-semibold cursor-pointer min-h-[44px] flex items-center">{q}</summary>
-              <p className="text-sm text-[var(--ux4g-text-neutral-secondary)] mt-1 pl-3 border-l-2 border-[var(--ux4g-border-color-neutral-subtle)]">{a}</p>
+              <summary className="text-base font-semibold cursor-pointer min-h-[44px] flex items-center text-[#073B3E]">{q}</summary>
+              <p className="text-sm text-[#4A5B5E] mt-1 pl-3 border-l-2 border-[#E8C15A]">{a}</p>
             </details>
           ))}
         </div>

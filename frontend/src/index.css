@@ -407,6 +407,8 @@ html.dark .bg-\[\#F4C542\],
 html.dark .bg-\[\#F4C542\] *,
 html.dark .bg-\[\#D4A03C\],
 html.dark .bg-\[\#D4A03C\] *,
+html.dark .bg-amber-400,
+html.dark .bg-amber-400 *,
 html.dark .no-print button[aria-pressed="true"],
 html.dark .no-print button[aria-pressed="true"] * {
   color: #073B3E !important;
@@ -417,8 +419,12 @@ html.dark .no-print button[aria-pressed="true"] {
 }
 /* Primary solid CTA buttons keep crisp white text */
 html.dark .bg-blue-900,
+html.dark .bg-blue-800,
 html.dark .bg-indigo-700,
 html.dark .bg-emerald-700,
+html.dark .bg-rose-700,
+html.dark .bg-amber-700,
+html.dark .bg-slate-900,
 html.dark .bg-\[\#13805C\],
 html.dark .bg-\[\#166534\],
 html.dark .bg-\[\#17513A\],

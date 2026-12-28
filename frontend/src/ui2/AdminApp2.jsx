@@ -40,6 +40,9 @@ const ADMIN_NAV = [
 const COPY = {
   en: {
     adminHome: 'Admin Home',
+    adminSubtitle: 'Nanded District Administration',
+    backBtn: '← Back',
+    viewBtn: 'View',
     atAGlance: 'Complaints at a glance',
     categoryCol: 'Category',
     totalComplaints: 'Total complaints',
@@ -127,6 +130,9 @@ const COPY = {
   },
   mr: {
     adminHome: 'प्रशासक मुख्यपृष्ठ',
+    adminSubtitle: 'नांदेड जिल्हा प्रशासन',
+    backBtn: '← मागे',
+    viewBtn: 'पहा',
     atAGlance: 'तक्रारींचा गोषवारा',
     categoryCol: 'प्रवर्ग',
     totalComplaints: 'एकूण तक्रारी',
@@ -214,6 +220,9 @@ const COPY = {
   },
   hi: {
     adminHome: 'प्रशासक होम',
+    adminSubtitle: 'नांदेड़ जिला प्रशासन',
+    backBtn: '← पीछे',
+    viewBtn: 'देखें',
     atAGlance: 'शिकायतों का संक्षिप्त विवरण',
     categoryCol: 'श्रेणी',
     totalComplaints: 'कुल शिकायतें',
@@ -600,7 +609,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
           <div className="flex items-center gap-3">
             <span className="w-1.5 h-9 rounded-sm bg-[#E8C15A] flex-shrink-0" aria-hidden="true" />
             <div>
-              <div className="text-xs font-medium text-[#556466]">Nanded District Administration</div>
+              <div className="text-xs font-medium text-[#556466]">{c.adminSubtitle}</div>
               <h1
                 className="text-2xl font-bold text-[#073B3E] leading-tight"
                 style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
@@ -688,19 +697,21 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
             </div>
           </section>
 
-          <section className="space-y-2">
-            <h2 className="text-lg font-bold text-[var(--ux4g-color-primary-800)]">{c.ageWiseTitle}</h2>
-            <div className="max-w-md overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+          <section className="bg-white rounded-sm border border-[#DCE3E3] overflow-hidden max-w-md">
+            <div className="px-4 py-3 border-b border-[#E6ECEC]">
+              <h2 className="text-sm font-bold text-[#073B3E]">{c.ageWiseTitle}</h2>
+            </div>
+            <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">
-                <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
+                <thead className="bg-[#F2F6F6] text-[#073B3E] text-xs uppercase tracking-wider border-b border-[#DCE3E3]">
                   <tr>
                     <th className="py-2.5 px-4 font-bold">{c.ageCol}</th>
                     <th className="py-2.5 px-4 font-bold text-right">{c.countCol}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+                <tbody className="divide-y divide-[#EDF1F1]">
                   {ageRows.map(([bucket, count]) => (
-                    <tr key={bucket}>
+                    <tr key={bucket} className="hover:bg-[#F8FAFA]">
                       <td className="py-2.5 px-4">{bucket}</td>
                       <td className="py-2.5 px-4 text-right tabular-nums font-bold">{count}</td>
                     </tr>
@@ -769,7 +780,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
                 onClick={() => setNav('home')}
                 className="h-9 px-3 rounded-sm border border-[#CBD5D7] bg-white hover:bg-[#F4F7F7] text-[#073B3E] text-xs font-semibold cursor-pointer transition-colors"
               >
-                ← Back
+                {c.backBtn}
               </button>
               <h1
                 className="text-2xl font-bold text-[#073B3E]"
@@ -838,7 +849,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
                           onClick={() => openDetail(t)}
                           className="h-8 px-3 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-semibold cursor-pointer transition-colors"
                         >
-                          View
+                          {c.viewBtn}
                         </button>
                       </td>
                     </tr>
@@ -853,44 +864,47 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
 
     if (nav === 'officers') {
       return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.officersTitle}</h1>
-          {notice && <p role="status" className="p-3 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-text-success-default)] text-sm font-semibold rounded-[4px]">{notice}</p>}
-          {error && <p role="alert" className="p-3 bg-[var(--ux4g-bg-warning-soft)] border border-[var(--ux4g-text-error-default)] text-sm font-semibold text-[var(--ux4g-text-error-default)] rounded-[4px]">{error}</p>}
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-6 space-y-6">
+          <div className="flex items-center gap-3">
+            <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+            <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{c.officersTitle}</h1>
+          </div>
+          {notice && <p role="status" className="p-3 bg-[#F0F7F4] border border-[#B7D7C8] text-[#14533D] text-sm font-semibold rounded-sm">{notice}</p>}
+          {error && <p role="alert" className="p-3 bg-[#FEF2F2] border border-[#E8B4B4] text-sm font-semibold text-[#991B1B] rounded-sm">{error}</p>}
 
-          <form onSubmit={handleCreateOfficer} className="p-4 bg-[var(--ux4g-color-primary-50)] border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+          <form onSubmit={handleCreateOfficer} className="p-4 bg-white border border-[#DCE3E3] rounded-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
             <div>
-              <label htmlFor="adm2-name" className="block text-xs font-bold mb-1">{c.fullNameReq}</label>
-              <input id="adm2-name" required value={offName} onChange={(e) => setOffName(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
+              <label htmlFor="adm2-name" className="block text-xs font-bold text-[#073B3E] mb-1">{c.fullNameReq}</label>
+              <input id="adm2-name" required value={offName} onChange={(e) => setOffName(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm" />
             </div>
             <div>
-              <label htmlFor="adm2-dept" className="block text-xs font-bold mb-1">{c.deptReq}</label>
-              <select id="adm2-dept" value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm">
+              <label htmlFor="adm2-dept" className="block text-xs font-bold text-[#073B3E] mb-1">{c.deptReq}</label>
+              <select id="adm2-dept" value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm">
                 {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
               </select>
             </div>
             <div>
-              <label htmlFor="adm2-user" className="block text-xs font-bold mb-1">{c.usernameLbl}</label>
-              <input id="adm2-user" value={offUser} onChange={(e) => setOffUser(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
+              <label htmlFor="adm2-user" className="block text-xs font-bold text-[#073B3E] mb-1">{c.usernameLbl}</label>
+              <input id="adm2-user" value={offUser} onChange={(e) => setOffUser(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm" />
             </div>
             <div>
-              <label htmlFor="adm2-phone" className="block text-xs font-bold mb-1">{c.phoneLbl}</label>
-              <input id="adm2-phone" value={offPhone} onChange={(e) => setOffPhone(e.target.value)} placeholder={c.phonePh} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
+              <label htmlFor="adm2-phone" className="block text-xs font-bold text-[#073B3E] mb-1">{c.phoneLbl}</label>
+              <input id="adm2-phone" value={offPhone} onChange={(e) => setOffPhone(e.target.value)} placeholder={c.phonePh} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm" />
             </div>
             <div>
-              <label htmlFor="adm2-pw" className="block text-xs font-bold mb-1">{c.tempPwReq}</label>
-              <input id="adm2-pw" type="password" required minLength={6} value={offPw} onChange={(e) => setOffPw(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm" />
+              <label htmlFor="adm2-pw" className="block text-xs font-bold text-[#073B3E] mb-1">{c.tempPwReq}</label>
+              <input id="adm2-pw" type="password" required minLength={6} value={offPw} onChange={(e) => setOffPw(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm" />
             </div>
             <div className="sm:col-span-2 lg:col-span-5 flex justify-end">
-              <button type="submit" className="min-h-[44px] px-5 py-2 bg-[var(--ux4g-color-primary-600)] text-white text-sm font-semibold rounded-[4px] cursor-pointer">
+              <button type="submit" className="min-h-[44px] px-5 py-2 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] text-sm font-bold rounded-sm cursor-pointer">
                 {c.addOfficerBtn}
               </button>
             </div>
           </form>
 
-          <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+          <div className="overflow-x-auto bg-white border border-[#DCE3E3] rounded-sm">
             <table className="w-full text-sm text-left">
-              <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
+              <thead className="bg-[#F2F6F6] text-[#073B3E] border-b border-[#DCE3E3]">
                 <tr>
                   <th className="py-2.5 px-4 font-bold">{c.nameCol}</th>
                   <th className="py-2.5 px-4 font-bold">{c.usernameLbl}</th>
@@ -900,7 +914,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
                   <th className="py-2.5 px-4 font-bold text-right">{c.actionCol}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+              <tbody className="divide-y divide-[#E6ECEC]">
                 {officers.map((o) => (
                   <tr key={o.user_id}>
                     <td className="py-2.5 px-4 font-semibold">{o.name}</td>
@@ -920,7 +934,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
                             username: o.username || '',
                           });
                         }}
-                        className="text-[var(--ux4g-color-primary-600)] font-semibold underline cursor-pointer"
+                        className="text-[#073B3E] font-bold underline cursor-pointer"
                       >
                         {c.editBtn}
                       </button>
@@ -944,7 +958,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
                           await toggleOfficerStatus(o.user_id, !o.is_active);
                           await loadAll();
                         }}
-                        className="text-[var(--ux4g-color-primary-600)] font-semibold underline cursor-pointer"
+                        className="text-[#073B3E] font-bold underline cursor-pointer"
                       >
                         {o.is_active ? c.disableBtn : c.enableBtn}
                       </button>
@@ -960,8 +974,11 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
 
     if (nav === 'departments') {
       return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.deptsPerfTitle}</h1>
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+            <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{c.deptsPerfTitle}</h1>
+          </div>
           <PerformanceTracker />
         </div>
       );
@@ -969,8 +986,11 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
 
     if (nav === 'actions') {
       return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.actionCenterTitle}</h1>
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+            <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{c.actionCenterTitle}</h1>
+          </div>
           <ActionCenter />
         </div>
       );
@@ -978,8 +998,11 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
 
     if (nav === 'backtest') {
       return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.backtestTitle}</h1>
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+            <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{c.backtestTitle}</h1>
+          </div>
           <SLABacktestProof />
         </div>
       );
@@ -987,9 +1010,12 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
 
     if (nav === 'reports') {
       return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-          <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.reportsTitle}</h1>
-          <p className="text-sm text-[var(--ux4g-text-neutral-secondary)]">{c.reportsDesc}</p>
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+            <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{c.reportsTitle}</h1>
+          </div>
+          <p className="text-sm text-[#4A5B5E]">{c.reportsDesc}</p>
           <button
             type="button"
             disabled={downloadingPdf}
@@ -1003,7 +1029,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
                 setDownloadingPdf(false);
               }
             }}
-            className="min-h-[44px] px-5 py-2.5 bg-[var(--ux4g-color-primary-600)] text-white text-sm font-semibold rounded-[4px] cursor-pointer disabled:opacity-60"
+            className="min-h-[44px] px-5 py-2.5 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] text-sm font-bold rounded-sm cursor-pointer disabled:opacity-60"
           >
             {downloadingPdf ? c.downloadingPdf : c.downloadWeeklyPdf}
           </button>
@@ -1012,20 +1038,23 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
     }
 
     return (
-      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-4">
-        <h1 className="text-2xl font-bold text-[var(--ux4g-color-primary-800)]">{c.auditTitle}</h1>
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-6 space-y-4">
+        <div className="flex items-center gap-3">
+          <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
+          <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{c.auditTitle}</h1>
+        </div>
         <div className="flex flex-wrap items-center gap-3">
           <input
             type="text"
             value={auditSearch}
             onChange={(e) => setAuditSearch(e.target.value)}
             placeholder={c.auditSearchPh}
-            className="flex-1 min-w-[220px] min-h-[42px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
+            className="flex-1 min-w-[220px] min-h-[42px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm"
           />
           <select
             value={auditActor}
             onChange={(e) => setAuditActor(e.target.value)}
-            className="min-h-[42px] px-3 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] bg-white text-sm"
+            className="min-h-[42px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm"
           >
             <option value="ALL">{c.allActors}</option>
             <option value="OFFICER">{c.officersActor}</option>
@@ -1038,7 +1067,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
               grievance_id: auditSearch.trim() || undefined,
               actor: auditActor !== 'ALL' ? auditActor : undefined,
             }).catch((e) => notify({ type: 'error', message: e.message }))}
-            className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer bg-white hover:bg-slate-50"
+            className="min-h-[42px] px-4 py-2 border border-[#DCE3E3] rounded-sm text-xs font-bold cursor-pointer bg-white hover:bg-[#F4F7F7] text-[#073B3E]"
           >
             {c.exportCsv}
           </button>
@@ -1048,21 +1077,21 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
               grievance_id: auditSearch.trim() || undefined,
               actor: auditActor !== 'ALL' ? auditActor : undefined,
             }).catch((e) => notify({ type: 'error', message: e.message }))}
-            className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer bg-white hover:bg-slate-50"
+            className="min-h-[42px] px-4 py-2 border border-[#DCE3E3] rounded-sm text-xs font-bold cursor-pointer bg-white hover:bg-[#F4F7F7] text-[#073B3E]"
           >
             {c.exportPdf}
           </button>
           <button
             type="button"
             onClick={loadAll}
-            className="min-h-[42px] px-4 py-2 border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px] text-xs font-bold cursor-pointer"
+            className="min-h-[42px] px-4 py-2 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] rounded-sm text-xs font-bold cursor-pointer"
           >
             {c.refresh}
           </button>
         </div>
-        <div className="overflow-x-auto border border-[var(--ux4g-border-color-neutral-subtle)] rounded-[4px]">
+        <div className="overflow-x-auto bg-white border border-[#DCE3E3] rounded-sm">
           <table className="w-full text-sm text-left">
-            <thead className="bg-[var(--ux4g-color-primary-50)] border-b border-[var(--ux4g-border-color-neutral-subtle)]">
+            <thead className="bg-[#F2F6F6] text-[#073B3E] border-b border-[#DCE3E3]">
               <tr>
                 <th className="py-2.5 px-4 font-bold">{c.dateCol}</th>
                 <th className="py-2.5 px-4 font-bold">{c.actorCol}</th>
@@ -1070,7 +1099,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
                 <th className="py-2.5 px-4 font-bold">{c.detailsCol}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[var(--ux4g-border-color-neutral-subtle)]">
+            <tbody className="divide-y divide-[#E6ECEC]">
               {filteredAuditLogs.slice(0, 100).map((log) => (
                 <tr key={log.log_id}>
                   <td className="py-2.5 px-4 font-mono text-xs whitespace-nowrap">{log.timestamp}</td>
@@ -1102,7 +1131,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
       {editingOfficer && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form onSubmit={handleSaveOfficerEdit} className="bg-white rounded-[4px] max-w-md w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm">
-            <h3 className="font-bold text-base text-[var(--ux4g-color-primary-800)]">{c.editOfficerTitle} ({editingOfficer.username})</h3>
+            <h3 className="font-bold text-base text-[#073B3E]">{c.editOfficerTitle} ({editingOfficer.username})</h3>
             <div>
               <label className="block font-bold text-xs mb-1">{c.fullNameReq}</label>
               <input required value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
@@ -1122,8 +1151,8 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
               <input value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} placeholder={c.phonePh} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditingOfficer(null)} className="min-h-[40px] px-4 py-1.5 border border-slate-300 rounded-[4px] font-semibold cursor-pointer">{c.cancel}</button>
-              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[var(--ux4g-color-primary-600)] text-white rounded-[4px] font-semibold cursor-pointer">{c.saveChanges}</button>
+              <button type="button" onClick={() => setEditingOfficer(null)} className="min-h-[40px] px-4 py-1.5 border border-[#DCE3E3] bg-white text-[#073B3E] rounded-sm font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] rounded-sm font-bold cursor-pointer">{c.saveChanges}</button>
             </div>
           </form>
         </div>
@@ -1132,15 +1161,15 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
       {resetPwOfficer && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form onSubmit={handleResetPasswordSubmit} className="bg-white rounded-[4px] max-w-sm w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm">
-            <h3 className="font-bold text-base text-[var(--ux4g-color-primary-800)]">{c.resetPwTitle}</h3>
+            <h3 className="font-bold text-base text-[#073B3E]">{c.resetPwTitle}</h3>
             <p className="text-xs text-slate-600">{resetPwOfficer.name} (@{resetPwOfficer.username})</p>
             <div>
               <label className="block font-bold text-xs mb-1">{c.newPwLabel}</label>
               <input type="password" required minLength={6} autoComplete="new-password" value={newPasswordInput} onChange={(e) => setNewPasswordInput(e.target.value)} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setResetPwOfficer(null)} className="min-h-[40px] px-4 py-1.5 border border-slate-300 rounded-[4px] font-semibold cursor-pointer">{c.cancel}</button>
-              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-amber-700 text-white rounded-[4px] font-semibold cursor-pointer">{c.resetPwBtn}</button>
+              <button type="button" onClick={() => setResetPwOfficer(null)} className="min-h-[40px] px-4 py-1.5 border border-[#DCE3E3] bg-white text-[#073B3E] rounded-sm font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] rounded-sm font-bold cursor-pointer">{c.resetPwBtn}</button>
             </div>
           </form>
         </div>
@@ -1149,7 +1178,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
       {resolveModal && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form onSubmit={handleResolveSubmit} className="bg-white rounded-[4px] max-w-md w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm">
-            <h3 className="font-bold text-base text-[var(--ux4g-color-primary-800)]">{c.resolveModalTitle} · {resolveModal.grievance_id}</h3>
+            <h3 className="font-bold text-base text-[#073B3E]">{c.resolveModalTitle} · {resolveModal.grievance_id}</h3>
             <div>
               <label className="block font-bold text-xs mb-1">{c.resolutionNotesLbl}</label>
               <textarea required rows={3} value={resolutionText} onChange={(e) => setResolutionText(e.target.value)} className="w-full p-2.5 border border-slate-300 rounded-[4px]" />
@@ -1176,8 +1205,8 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
               </div>
             )}
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setResolveModal(null)} className="min-h-[40px] px-4 py-1.5 border border-slate-300 rounded-[4px] font-semibold cursor-pointer">{c.cancel}</button>
-              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[var(--ux4g-color-primary-600)] text-white rounded-[4px] font-semibold cursor-pointer">{c.confirmResolveBtn}</button>
+              <button type="button" onClick={() => setResolveModal(null)} className="min-h-[40px] px-4 py-1.5 border border-[#DCE3E3] bg-white text-[#073B3E] rounded-sm font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] rounded-sm font-bold cursor-pointer">{c.confirmResolveBtn}</button>
             </div>
           </form>
         </div>
@@ -1186,7 +1215,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
       {reassignModal && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form onSubmit={handleReassignSubmit} className="bg-white rounded-[4px] max-w-sm w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm">
-            <h3 className="font-bold text-base text-[var(--ux4g-color-primary-800)]">{c.reassignModalTitle} · {reassignModal.grievance_id}</h3>
+            <h3 className="font-bold text-base text-[#073B3E]">{c.reassignModalTitle} · {reassignModal.grievance_id}</h3>
             <select required value={targetDept} onChange={(e) => setTargetDept(e.target.value)} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px] bg-white">
               <option value="">{c.selectDept}</option>
               {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
@@ -1196,8 +1225,8 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
               <textarea required rows={2} value={reassignNotes} onChange={(e) => setReassignNotes(e.target.value)} className="w-full p-2 border border-slate-300 rounded-[4px]" />
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setReassignModal(null)} className="min-h-[40px] px-4 py-1.5 border border-slate-300 rounded-[4px] font-semibold cursor-pointer">{c.cancel}</button>
-              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[var(--ux4g-color-primary-600)] text-white rounded-[4px] font-semibold cursor-pointer">{c.confirmReassignBtn}</button>
+              <button type="button" onClick={() => setReassignModal(null)} className="min-h-[40px] px-4 py-1.5 border border-[#DCE3E3] bg-white text-[#073B3E] rounded-sm font-semibold cursor-pointer">{c.cancel}</button>
+              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] rounded-sm font-bold cursor-pointer">{c.confirmReassignBtn}</button>
             </div>
           </form>
         </div>

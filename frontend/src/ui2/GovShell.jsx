@@ -183,7 +183,7 @@ export default function GovShell({
       <header className="bg-white border-b border-slate-200">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <img src="/brand/emblem-mh.jpg" alt="SamadhanAI emblem" width={40} height={40} className="w-10 h-10 rounded-sm object-cover border border-slate-200 flex-shrink-0" />
+            <img src="/brand/nmc-logo.png" alt="Nanded Waghala City Municipal Corporation logo" width={40} height={40} className="w-10 h-10 rounded-sm object-contain bg-white p-0.5 border border-slate-200 flex-shrink-0" />
             <div className="min-w-0">
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
                 <span
@@ -209,7 +209,7 @@ export default function GovShell({
                 <button
                   type="button"
                   onClick={onOpenProfile}
-                  className="min-h-[40px] px-3.5 py-1.5 rounded-sm border border-slate-300 text-[#05333A] hover:bg-[#F4F7F7] text-sm font-semibold cursor-pointer"
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-sm border border-[#DCE3E3] bg-[#F4F7F7] text-[#073B3E] hover:bg-[#e7eeee] text-sm font-semibold cursor-pointer"
                 >
                   {s.myProfile}
                 </button>
@@ -218,7 +218,7 @@ export default function GovShell({
                 <button
                   type="button"
                   onClick={onLogout}
-                  className="min-h-[40px] px-4 py-1.5 rounded-sm border border-[#05333A] text-[#05333A] hover:bg-[#05333A] hover:text-white text-sm font-semibold cursor-pointer transition-colors duration-150"
+                  className="min-h-[40px] px-4 py-1.5 rounded-sm bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] text-sm font-bold cursor-pointer transition-colors duration-150"
                 >
                   {s.signOut}
                 </button>
@@ -261,7 +261,7 @@ export default function GovShell({
                           onClick={() => setOpenDropdown(isOpen ? null : item.id)}
                           className={`min-h-[48px] px-4 py-2 text-sm font-semibold cursor-pointer transition-colors duration-150 border-b-[3px] ${
                             active
-                              ? 'border-white text-white bg-white/15'
+                              ? 'border-[#E8C15A] text-[#E8C15A] bg-white/10'
                               : 'border-transparent text-white/90 hover:text-white hover:bg-white/10'
                           }`}
                         >
@@ -306,7 +306,7 @@ export default function GovShell({
                         }}
                         className={`min-h-[48px] px-4 py-2 text-sm font-semibold cursor-pointer transition-colors duration-150 border-b-[3px] ${
                           active
-                            ? 'border-[var(--ux4g-color-primary-600)] text-white bg-[var(--ux4g-color-primary-600)]/40'
+                            ? 'border-[#E8C15A] text-[#E8C15A] bg-white/10'
                             : 'border-transparent text-white/90 hover:text-white hover:bg-white/10'
                         }`}
                       >
@@ -335,7 +335,7 @@ export default function GovShell({
                               }}
                               className={`w-full text-left min-h-[44px] pl-6 pr-3 py-2 text-sm font-semibold cursor-pointer border-l-[3px] ${
                                 activeNav === child.id
-                                  ? 'border-[var(--ux4g-color-primary-600)] bg-white/10 text-white'
+                                  ? 'border-[#E8C15A] bg-white/10 text-[#E8C15A]'
                                   : 'border-transparent text-white/90 hover:bg-white/10'
                               }`}
                             >
@@ -357,7 +357,7 @@ export default function GovShell({
                           }}
                           className={`w-full text-left min-h-[44px] px-3 py-2 text-sm font-semibold cursor-pointer border-l-[3px] ${
                             active
-                              ? 'border-[var(--ux4g-color-primary-600)] bg-white/10 text-white'
+                              ? 'border-[#E8C15A] bg-white/10 text-[#E8C15A]'
                               : 'border-transparent text-white/90 hover:bg-white/10'
                           }`}
                         >

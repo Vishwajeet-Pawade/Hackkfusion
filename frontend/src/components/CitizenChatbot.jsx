@@ -767,10 +767,10 @@ export default function CitizenChatbot({
               className="font-bold text-sm sm:text-base text-white leading-snug"
               style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
             >
-              AI Voice &amp; Chat Assistant
+              {language === 'mr' ? 'AI आवाज व चॅट सहाय्यक' : language === 'hi' ? 'AI आवाज़ व चैट सहायक' : 'AI Voice & Chat Assistant'}
             </h3>
             <p className="text-xs text-white/80 leading-snug">
-              Nanded District · Marathi, Hindi &amp; English
+              {language === 'mr' ? 'नांदेड जिल्हा · मराठी, हिंदी आणि इंग्रजी' : language === 'hi' ? 'नांदेड़ जिला · मराठी, हिंदी और अंग्रेज़ी' : 'Nanded District · Marathi, Hindi & English'}
             </p>
           </div>
         </div>
@@ -788,7 +788,7 @@ export default function CitizenChatbot({
                 type="button"
                 onClick={() => handleLanguageChange(code)}
                 className={`min-h-[40px] min-w-[40px] px-2.5 rounded-sm text-xs font-bold transition cursor-pointer ${
-                  language === code ? 'bg-white text-[#05333A]' : 'text-white/85 hover:text-white'
+                  language === code ? 'bg-[#E8C15A] text-[#073B3E]' : 'text-white/85 hover:text-white'
                 }`}
               >
                 {lbl}
@@ -800,11 +800,11 @@ export default function CitizenChatbot({
             <button
               type="button"
               onClick={stopBotSpeech}
-              title="Stop speaking"
-              className="min-h-[40px] flex items-center gap-1.5 px-3 rounded-sm bg-amber-400 text-[#1A1A1A] text-xs font-bold animate-pulse cursor-pointer"
+              title={language === 'mr' ? 'बोलणे थांबवा' : language === 'hi' ? 'बोलना रोकें' : 'Stop speaking'}
+              className="min-h-[40px] flex items-center gap-1.5 px-3 rounded-sm bg-[#E8C15A] text-[#073B3E] text-xs font-bold animate-pulse cursor-pointer"
             >
               <Volume2 size={15} />
-              <span>Stop</span>
+              <span>{language === 'mr' ? 'थांबवा' : language === 'hi' ? 'रोकें' : 'Stop'}</span>
             </button>
           )}
           <button
@@ -822,7 +822,11 @@ export default function CitizenChatbot({
             }`}
           >
             {voiceEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-            <span className="hidden sm:inline">{voiceEnabled ? 'Voice On' : 'Muted'}</span>
+            <span className="hidden sm:inline">
+              {voiceEnabled
+                ? (language === 'mr' ? 'आवाज सुरू' : language === 'hi' ? 'आवाज़ चालू' : 'Voice On')
+                : (language === 'mr' ? 'मूक' : language === 'hi' ? 'म्यूट' : 'Muted')}
+            </span>
           </button>
 
           <button
@@ -958,7 +962,7 @@ export default function CitizenChatbot({
                     {mgmtEditGps && <span className="text-[11px] font-mono text-blue-900">📍 {Number(mgmtEditGps.lat).toFixed(4)}, {Number(mgmtEditGps.lng).toFixed(4)}</span>}
                   </div>
                 )}
-                <button type="submit" disabled={mgmtSaving} className="px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-lg font-bold text-xs cursor-pointer">
+                <button type="submit" disabled={mgmtSaving} className="px-4 py-2 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] rounded-sm font-bold text-xs cursor-pointer">
                   {mgmtSaving ? 'Saving...' : activeManaged.status === 'Flagged - Spam Review' ? 'Resubmit Flagged Complaint' : 'Save Updates & Notify Officer'}
                 </button>
               </form>
@@ -994,7 +998,7 @@ export default function CitizenChatbot({
             >
               {/* Avatar */}
               <div className={`w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 text-xs shadow-xs ${
-                isUser ? 'bg-slate-800 text-white' : 'bg-blue-900 text-white'
+                isUser ? 'bg-[#073B3E] text-white' : 'bg-[#E8C15A] text-[#073B3E]'
               }`}>
                 {isUser ? <User size={14} /> : <Bot size={14} />}
               </div>
@@ -1327,7 +1331,7 @@ export default function CitizenChatbot({
                   type="button"
                   disabled={gpsLoading || fileAnonymously}
                   onClick={handleCaptureGPS}
-                  className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-blue-300 bg-blue-50 hover:bg-blue-100 rounded-xl font-semibold text-xs text-blue-900 cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-[#DCE3E3] bg-[#F2F6F6] hover:bg-[#e5eded] rounded-sm font-bold text-xs text-[#073B3E] cursor-pointer disabled:opacity-50"
                 >
                   {gpsLoading ? <RefreshCw size={14} className="animate-spin" /> : <Navigation size={14} />}
                   <span>{gpsCoords ? 'Update GPS' : 'Tag Live GPS'}</span>
@@ -1416,18 +1420,18 @@ export default function CitizenChatbot({
                 <button
                   type="button"
                   onClick={() => setShowConfirmationCard(false)}
-                  className="min-h-[44px] px-3.5 py-2 border border-slate-300 text-slate-800 rounded-xl font-bold text-xs hover:bg-slate-50 cursor-pointer"
+                  className="min-h-[44px] px-3.5 py-2 border border-[#DCE3E3] bg-white text-[#073B3E] rounded-sm font-bold text-xs hover:bg-[#F4F7F7] cursor-pointer"
                 >
-                  Edit in Chat
+                  {language === 'mr' ? 'चॅटमध्ये बदला' : language === 'hi' ? 'चैट में संपादित करें' : 'Edit in Chat'}
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmSubmission}
                   disabled={loading}
-                  className="min-h-[44px] px-4 py-2 bg-blue-900 hover:bg-blue-800 text-white rounded-xl font-bold text-xs sm:text-sm transition shadow-sm cursor-pointer flex items-center gap-1.5 disabled:bg-slate-400"
+                  className="min-h-[44px] px-4 py-2 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] rounded-sm font-bold text-xs sm:text-sm transition shadow-sm cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {loading ? <RefreshCw size={15} className="animate-spin" /> : <Check size={16} />}
-                  <span>Confirm &amp; Register</span>
+                  <span>{language === 'mr' ? 'पुष्टी करा व नोंदवा' : language === 'hi' ? 'पुष्टि करें व दर्ज करें' : 'Confirm & Register'}</span>
                 </button>
               </div>
               </div>
@@ -1441,15 +1445,15 @@ export default function CitizenChatbot({
       {/* Quick Prompts Suggestions */}
       {messages.length <= 2 && (
         <div className="px-3 sm:px-4 py-2.5 bg-slate-100/80 border-t border-slate-200 flex flex-wrap gap-2">
-          <span className="text-xs font-bold text-slate-700 uppercase self-center">
-            Examples:
+          <span className="text-xs font-bold text-[#073B3E] uppercase self-center">
+            {language === 'mr' ? 'उदाहरणे:' : language === 'hi' ? 'उदाहरण:' : 'Examples:'}
           </span>
           {quickPrompts[language]?.map((prompt, idx) => (
             <button
               key={idx}
               type="button"
               onClick={() => handleSendMessage(prompt)}
-              className="min-h-[44px] text-xs px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:border-blue-600 text-slate-800 hover:text-blue-900 transition font-semibold cursor-pointer text-left"
+              className="min-h-[44px] text-xs px-3 py-1.5 rounded-sm bg-white border border-[#DCE3E3] hover:border-[#E8C15A] text-[#073B3E] transition font-semibold cursor-pointer text-left"
             >
               {prompt.length > 42 ? prompt.slice(0, 42) + '...' : prompt}
             </button>
@@ -1520,23 +1524,30 @@ export default function CitizenChatbot({
           <button
             type="submit"
             disabled={!inputText.trim() || loading}
-            aria-label="Send message"
-            className="min-w-[44px] min-h-[44px] p-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-xl transition disabled:bg-slate-300 disabled:cursor-not-allowed cursor-pointer flex-shrink-0 flex items-center justify-center"
+            aria-label={language === 'mr' ? 'संदेश पाठवा' : language === 'hi' ? 'संदेश भेजें' : 'Send message'}
+            className="min-w-[44px] min-h-[44px] px-3.5 py-2.5 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] font-bold text-xs rounded-sm transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex-shrink-0 inline-flex items-center justify-center gap-1.5"
           >
-            <Send size={18} />
+            <Send size={16} />
+            <span>{language === 'mr' ? 'पाठवा' : language === 'hi' ? 'भेजें' : 'Send'}</span>
           </button>
         </form>
 
         {/* Bottom micro-info */}
-        <div className="flex items-center justify-between text-[10px] text-slate-500 px-1">
-          <span>Supported: <strong>मराठी</strong> · <strong>हिंदी</strong> · <strong>English</strong> · Hinglish/Colloquial</span>
+        <div className="flex items-center justify-between text-[10px] text-[#556466] px-1">
+          <span>
+            {language === 'mr'
+              ? <>समर्थित भाषा: <strong>मराठी</strong> · <strong>हिंदी</strong> · <strong>English</strong></>
+              : language === 'hi'
+                ? <>समर्थित भाषाएं: <strong>मराठी</strong> · <strong>हिंदी</strong> · <strong>English</strong></>
+                : <>Supported: <strong>मराठी</strong> · <strong>हिंदी</strong> · <strong>English</strong> · Hinglish/Colloquial</>}
+          </span>
           {readyForConfirmation && !showConfirmationCard && !submittedTicket && (
             <button
               type="button"
               onClick={() => setShowConfirmationCard(true)}
-              className="text-blue-900 font-bold hover:underline cursor-pointer"
+              className="text-[#073B3E] font-bold hover:underline cursor-pointer"
             >
-              Review Draft Summary →
+              {language === 'mr' ? 'मसुदा सारांश पहा →' : language === 'hi' ? 'ड्राफ़्ट सारांश देखें →' : 'Review Draft Summary →'}
             </button>
           )}
         </div>
