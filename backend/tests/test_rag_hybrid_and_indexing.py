@@ -36,7 +36,7 @@ def test_resolved_ticket_auto_indexed_masked_and_sensitive_never_indexed(db_sess
         r_prop = client.patch(
             f"/api/grievances/{gid}/status",
             headers=officer_headers,
-            json={"status": "Resolved", "resolution_text": "Filled pothole."},
+            json={"status": "Proposed Resolved", "resolution_text": "Filled pothole."},
         )
         assert r_prop.status_code == 200, r_prop.text
         assert fake_collection.upsert.call_count == 0

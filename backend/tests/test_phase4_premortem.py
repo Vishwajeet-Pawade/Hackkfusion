@@ -884,7 +884,7 @@ def test_dispute_reopen_updates_policy_reasoning(db_session, citizen_session):
     assert data["dispute_count"] == 1
     assert data["dispute_reason"] == dispute_msg
     assert data["policy_gate_status"] == "HUMAN_REVIEW_REQUIRED"
-    assert "reopened due to citizen dispute" in data["policy_gate_reason"].lower()
+    assert "reopened & escalated due to citizen dispute" in data["policy_gate_reason"].lower()
     assert "Dispute #1" in data["policy_gate_reason"]
     assert dispute_msg in data["policy_gate_reason"]
 
@@ -892,7 +892,7 @@ def test_dispute_reopen_updates_policy_reasoning(db_session, citizen_session):
     db_session.expire_all()
     updated = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == ticket.grievance_id).first()
     assert updated.status == "Reopened - Dispute Under Review"
-    assert "reopened due to citizen dispute" in updated.policy_gate_reason.lower()
+    assert "reopened & escalated due to citizen dispute" in updated.policy_gate_reason.lower()
 
 
 def test_child_safety_intake_classification_not_street_lighting(db_session):

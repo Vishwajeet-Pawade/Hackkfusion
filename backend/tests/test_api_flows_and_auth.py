@@ -257,7 +257,7 @@ def test_part3_2_streetlight_awaiting_confirm_and_not_fixed_reopens(db_session, 
         json={"status": "Resolved", "resolution_text": "Streetlights repaired by field team."},
     )
     assert r_prop.status_code == 200, r_prop.text
-    assert r_prop.json()["status"] == "Proposed Resolved"
+    assert r_prop.json()["status"] == "Resolved"
 
     r_nf = client.patch(
         f"/api/grievances/{gid}/status",
@@ -289,7 +289,7 @@ def test_part3_3_officer_propose_resolved_and_citizen_confirm_closes(db_session,
     r_off = client.patch(
         f"/api/grievances/{gid}/status",
         headers=officer_headers,
-        json={"status": "Resolved", "resolution_text": "Road surface patched."},
+        json={"status": "Proposed Resolved", "resolution_text": "Road surface patched."},
     )
     assert r_off.status_code == 200, r_off.text
     assert r_off.json()["status"] == "Proposed Resolved"

@@ -1420,17 +1420,6 @@ def create_grievance_internal(
         else:
             raise HTTPException(status_code=503, detail="Database busy allocating grievance ID. Please retry.")
 
-        if routed_officer:
-            AuditLogger.log(
-                db=db,
-                actor="AI_SYSTEM",
-                grievance_id=new_id,
-                tool_action="AUTO_ROUTE_OFFICER",
-                policy_rule=routing_rule,
-                reasoning=routing_reason,
-                confidence=1.0,
-            )
-
         AuditLogger.log(
             db=db,
             actor="AI_SYSTEM",
@@ -2817,7 +2806,7 @@ def update_status(
                 stage_name=stage,
                 description=status_desc,
                 remarks=ticket.resolution_text or payload.citizen_feedback or action_agent.localize_message("Official departmental progress updated.", eff_lang),
-                updated_by="Duty Officer",
+                updated_by=current_user.name,
                 updated_by_role=actor,
                 department_id=ticket.department_id,
                 timestamp=now_str,
