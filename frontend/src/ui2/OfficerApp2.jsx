@@ -162,7 +162,7 @@ const COPY = {
     noInfoReq: 'No information requests sent for this ticket.',
     takeAction: 'Take Action',
     actionLbl: 'Action',
-    actResolve: 'Mark as fixed (Proposed Resolved)',
+    actResolve: 'Mark as fixed',
     actProgress: 'Mark In progress',
     actNote: 'Add update note',
     actInfo: 'Request more information from citizen',
@@ -1121,8 +1121,8 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
         });
         if (afterFixPhoto && !isProtected) {
           await addTimelineMilestone(gid, {
-            new_status: 'Proposed Resolved',
-            stage_name: 'After-Fix Photo (Proposed Resolved)',
+            new_status: 'Resolved',
+            stage_name: 'After-Fix Photo (Resolved)',
             description: actionNote.trim(),
             supporting_photo_url: afterFixPhoto,
             updated_by: currentUser?.name || 'Duty Officer',

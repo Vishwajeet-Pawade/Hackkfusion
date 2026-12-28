@@ -60,7 +60,7 @@ export default function CitizenChatbot({
   const [gpsCoords, setGpsCoords] = useState(null);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsAddress, setGpsAddress] = useState('');
-  const [fileAnonymously, setFileAnonymously] = useState(false);
+  const [fileAnonymously, setFileAnonymously] = useState(true);
   const [smsWhatsappOptIn, setSmsWhatsappOptIn] = useState(true);
   const [draftError, setDraftError] = useState('');
   const fileInputRef = useRef(null);
@@ -747,7 +747,7 @@ export default function CitizenChatbot({
     setPhotoCategoryHint(null);
     setGpsCoords(null);
     setGpsAddress('');
-    setFileAnonymously(false);
+    setFileAnonymously(true);
     setSmsWhatsappOptIn(true);
     setDraftError('');
     initChatWelcome();

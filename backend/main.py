@@ -35,7 +35,7 @@ from schemas import (
     AssignRequest, StatusUpdateRequest, ConfirmGroupRequest, SpamResubmitRequest,
     WorkOrderRequest, AuditLogOut, IntakeRequest, IntakeResponse,
     CitizenSignupRequest, LoginRequest, CitizenOTPRequest, CitizenOTPVerifyRequest,
-    AuthUserOut, AuthSessionOut, ChangePasswordRequest,
+    AuthUserOut, AuthSessionOut, ChangePasswordRequest, UpdateProfileRequest,
     OfficerCreateRequest, OfficerUpdateRequest, OfficerResetPasswordRequest,
     OfficerStatusToggleRequest, OfficerAccountOut,
     VoiceCleanupRequest, VoiceCleanupResponse,
@@ -58,6 +58,7 @@ from access import (
     verify_guest_ticket_access,
     format_guest_tracking_view,
 )
+from routing import select_officer_for_ticket
 from rate_limit import rate_limit_ip, rate_limit_user_and_ip
 from ingestion import ingest_csv_data
 from agents import (
@@ -75,6 +76,7 @@ from access import (
     verify_guest_ticket_access,
     format_guest_tracking_view,
 )
+from routing import select_officer_for_ticket
 from agents.tracer import get_tracer
 from agents.gemini_config import get_gemini_model
 from llm_gateway import get_llm_gateway, FALLBACK_MODEL_TAG
@@ -262,6 +264,9 @@ def ensure_schema_migrations():
                 ("sms_whatsapp_opt_in", "BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT TRUE"),
                 ("status_note", "TEXT", "TEXT"),
                 ("last_no_officer_alert_at", "VARCHAR", "VARCHAR"),
+                ("assigned_officer_id", "VARCHAR", "VARCHAR"),
+                ("assigned_officer_name", "VARCHAR", "VARCHAR"),
+                ("reassignment_count", "INTEGER DEFAULT 0", "INTEGER DEFAULT 0"),
             ],
         )
         _add_missing_columns(
@@ -281,7 +286,10 @@ def ensure_schema_migrations():
         )
         _add_missing_columns(
             "users",
-            [("must_change_password", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}")],
+            [
+                ("must_change_password", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
+                ("last_assigned_at", "VARCHAR", "VARCHAR"),
+            ],
         )
     except Exception as e:
         print(f"[Migration] Note: {e}")
@@ -1412,6 +1420,17 @@ def create_grievance_internal(
         else:
             raise HTTPException(status_code=503, detail="Database busy allocating grievance ID. Please retry.")
 
+        if routed_officer:
+            AuditLogger.log(
+                db=db,
+                actor="AI_SYSTEM",
+                grievance_id=new_id,
+                tool_action="AUTO_ROUTE_OFFICER",
+                policy_rule=routing_rule,
+                reasoning=routing_reason,
+                confidence=1.0,
+            )
+
         AuditLogger.log(
             db=db,
             actor="AI_SYSTEM",
@@ -2046,6 +2065,15 @@ def create_grievance_internal(
             sms_whatsapp_opt_in=bool(getattr(payload, "sms_whatsapp_opt_in", True)),
         )
 
+        routed_officer, routing_rule, routing_reason = (None, "AUTO_CLOSED", "")
+        if not ai_auto_closed:
+            routed_officer, routing_rule, routing_reason = select_officer_for_ticket(
+                db, dept_id, incident_group_id=auto_group_id
+            )
+            if routed_officer:
+                live_ticket.assigned_officer_id = routed_officer.user_id
+                live_ticket.assigned_officer_name = routed_officer.name
+
         for _ins_attempt in range(3):
             try:
                 live_ticket.grievance_id = new_id
@@ -2059,6 +2087,17 @@ def create_grievance_internal(
                 new_id = allocate_next_grievance_id()
         else:
             raise HTTPException(status_code=503, detail="Database busy allocating grievance ID. Please retry.")
+
+        if routed_officer:
+            AuditLogger.log(
+                db=db,
+                actor="AI_SYSTEM",
+                grievance_id=new_id,
+                tool_action="AUTO_ROUTE_OFFICER",
+                policy_rule=routing_rule,
+                reasoning=routing_reason,
+                confidence=1.0,
+            )
 
         # Step 7: Audit Logs (Every agent step logged honestly: rule-based steps get engine tags; LLM only when Gemini succeeded)
         from llm_gateway import FALLBACK_MODEL_TAG
@@ -2319,23 +2358,44 @@ def assign_grievance(
             raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
 
     old_dept = ticket.department_id
+    old_officer_id = getattr(ticket, "assigned_officer_id", None)
+    old_officer_name = getattr(ticket, "assigned_officer_name", None)
     prev_st = ticket.status
     if payload.department_id:
         ticket.department_id = payload.department_id
     ticket.status = "Assigned"
+    ticket.reassignment_count = int(getattr(ticket, "reassignment_count", 0) or 0) + 1
+
+    routing_rule = "MANUAL_ASSIGNEE"
+    routing_reason = ""
     if payload.assignee and payload.assignee.strip():
         ticket.resolution_actor = f"OFFICER_ASSIGNED:{payload.assignee.strip()}"
+        ticket.assigned_officer_name = payload.assignee.strip()
+        if ticket.department_id != old_dept:
+            ticket.assigned_officer_id = None
+        routing_reason = f"Explicit assignee set to {payload.assignee.strip()}."
         if ticket.status_note and "No officer is currently assigned" in ticket.status_note:
             ticket.status_note = None
     else:
-        has_active_off = (
-            db.query(User)
-            .filter(User.role == "officer", User.department_id == ticket.department_id, User.is_active == True)  # noqa: E712
-            .count()
-            > 0
+        exclude_uid = (
+            current_user.user_id
+            if current_user.role == "officer" and ticket.department_id == old_dept
+            else None
         )
-        if has_active_off and ticket.status_note and "No officer is currently assigned" in ticket.status_note:
-            ticket.status_note = None
+        routed_off, routing_rule, routing_reason = select_officer_for_ticket(
+            db,
+            ticket.department_id,
+            incident_group_id=ticket.incident_group_id,
+            exclude_officer_id=exclude_uid,
+        )
+        if routed_off:
+            ticket.assigned_officer_id = routed_off.user_id
+            ticket.assigned_officer_name = routed_off.name
+            if ticket.status_note and "No officer is currently assigned" in ticket.status_note:
+                ticket.status_note = None
+        else:
+            ticket.assigned_officer_id = None
+            ticket.assigned_officer_name = None
 
     # Fix 3: Recalculate SLA risk under the newly assigned department
     is_sensitive = bool(ticket.sensitive or ticket.identity_hiding)
@@ -2383,11 +2443,15 @@ def assign_grievance(
             grievance_id=grievance_id,
             previous_status=prev_st,
             new_status="Assigned",
-            stage_name="Department Reassigned",
-            description=f"Reassigned from Department {old_dept} to {ticket.department_id}.",
+            stage_name="Department Reassigned" if old_dept != ticket.department_id else "Officer Reassigned",
+            description=(
+                f"Reassigned from {old_dept} ({old_officer_name or 'Unassigned'}) "
+                f"to {ticket.department_id} ({ticket.assigned_officer_name or 'Department Queue'}) "
+                f"[Transfer #{ticket.reassignment_count}]."
+            ),
             remarks=payload.officer_notes or "Reassigned by duty officer during administrative review.",
             updated_by=current_user.name,
-            updated_by_role="OFFICER",
+            updated_by_role=current_user.role.upper(),
             department_id=ticket.department_id,
             timestamp=now_str,
             is_public=True
@@ -2397,13 +2461,20 @@ def assign_grievance(
     except Exception as e:
         print(f"[Main] Reassign timeline notice: {e}")
 
+    is_officer_transfer = current_user.role == "officer"
     AuditLogger.log(
         db=db,
-        actor="HUMAN_OFFICER",
+        actor="HUMAN_OFFICER" if is_officer_transfer else current_user.role.upper(),
         grievance_id=grievance_id,
-        tool_action="REASSIGN_DEPARTMENT",
-        policy_rule="OFFICER_MANUAL_DISPATCH",
-        reasoning=f"Reassigned from {old_dept} to {ticket.department_id} by {current_user.name}. SLA Tier: {ticket.sla_alert_tier}. Note: {payload.officer_notes or 'None'}.",
+        tool_action="OFFICER_REASSIGNED_CASE" if is_officer_transfer else "REASSIGN_DEPARTMENT",
+        policy_rule="OFFICER_WORKLOAD_TRANSFER_AUDIT" if is_officer_transfer else routing_rule,
+        reasoning=(
+            f"{current_user.role.title()} {current_user.name} ({current_user.username}) reassigned case "
+            f"(transfer #{ticket.reassignment_count}) from {old_dept}/{old_officer_name or 'Unassigned'} "
+            f"to {ticket.department_id}/{ticket.assigned_officer_name or 'Unassigned'}. "
+            f"Routing: {routing_rule} ({routing_reason}). SLA Tier: {ticket.sla_alert_tier}. "
+            f"Note: {payload.officer_notes or 'None'}."
+        ),
         confidence=1.0
     )
 
@@ -2464,13 +2535,17 @@ def update_status(
     prev_st = ticket.status
 
     if payload.status.lower() in ["reopened", "disputed", "not fixed", "not_fixed"] or payload.dispute_reason:
-        # Reopen on citizen dispute / Not fixed (+1 star and a new SLA)
+        # Reopen & escalate on citizen dispute / Not fixed (+1 star, escalated priority, new SLA)
         ticket.status = "Reopened - Dispute Under Review"
         ticket.dispute_count += 1
         ticket.dispute_reason = payload.dispute_reason or "Citizen reported issue not fixed."
+        if (ticket.priority or "").upper() in ("LOW", "MEDIUM", ""):
+            ticket.priority = "HIGH"
+        elif (ticket.priority or "").upper() == "HIGH":
+            ticket.priority = "CRITICAL"
         ticket.policy_gate_status = "HUMAN_REVIEW_REQUIRED"
         ticket.policy_gate_reason = (
-            f"Ticket reopened due to citizen dispute (Dispute #{ticket.dispute_count}): "
+            f"Ticket reopened & escalated due to citizen dispute (Dispute #{ticket.dispute_count}): "
             f"'{ticket.dispute_reason}'. Requires mandatory human officer re-evaluation."
         )
         ticket.resolution_date = None
@@ -2547,9 +2622,85 @@ def update_status(
         rag_agent.index_resolved_ticket(ticket, db=db)
         return ticket
 
-    # Officer close goes to "Proposed Resolved" awaiting citizen confirmation (72h auto-close)
+    # Officer direct resolution ("Resolved") vs explicit "Proposed Resolved"
     eff_lang = (getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en").strip().lower()
-    if payload.status.lower() in ["resolved", "proposed resolved"]:
+    if payload.status.lower() == "resolved":
+        status_changed = (prev_st or "").strip().lower() != "resolved"
+        from agents.action_agent import ActionAgent
+        action_agent = ActionAgent()
+        raw_res_text = payload.resolution_text or "Resolved by department duty officer."
+        localized_res_text = action_agent.localize_message(raw_res_text, eff_lang)
+        ticket.status = "Resolved"
+        ticket.resolution_date = now_str
+        ticket.awaiting_confirmation_since = None
+        ticket.resolution_text = localized_res_text
+        ticket.resolution_actor = actor
+        if payload.citizen_feedback:
+            ticket.citizen_feedback = payload.citizen_feedback
+
+        open_reqs = (
+            db.query(InfoRequest)
+            .filter(InfoRequest.grievance_id == grievance_id, InfoRequest.status == "OPEN")
+            .all()
+        )
+        for req in open_reqs:
+            req.status = "RESOLVED"
+            req.answered_at = now_str
+
+        db.commit()
+        db.refresh(ticket)
+
+        if status_changed:
+            try:
+                action_agent.ensure_tables()
+                dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()
+                action_agent.send_status_notifications(
+                    db=db,
+                    ticket=ticket,
+                    dept_obj=dept_obj,
+                    assignee=current_user.name,
+                    event_type="RESOLVED",
+                    language=eff_lang,
+                )
+            except Exception as notif_err:
+                print(f"[Main] Resolution notification note: {notif_err}")
+
+            try:
+                desc_text = action_agent.localize_message(
+                    "Officer marked grievance as Resolved.",
+                    eff_lang,
+                )
+                ev = ComplaintStatusHistory(
+                    grievance_id=grievance_id,
+                    previous_status=prev_st,
+                    new_status="Resolved",
+                    stage_name="Resolved by Department",
+                    description=desc_text,
+                    remarks=ticket.resolution_text,
+                    updated_by=current_user.name,
+                    updated_by_role="OFFICER",
+                    department_id=ticket.department_id,
+                    timestamp=now_str,
+                    is_public=True
+                )
+                db.add(ev)
+                db.commit()
+            except Exception as e:
+                print(f"[Main] Resolution timeline notice: {e}")
+
+            AuditLogger.log(
+                db=db,
+                actor=actor,
+                grievance_id=grievance_id,
+                tool_action="OFFICER_RESOLVED",
+                policy_rule="OFFICER_DIRECT_RESOLUTION",
+                reasoning=f"Officer marked as Resolved. Resolution: {ticket.resolution_text}.",
+                confidence=1.0
+            )
+        rag_agent.index_resolved_ticket(ticket, db=db)
+        return ticket
+
+    if payload.status.lower() == "proposed resolved":
         status_changed = (prev_st or "").strip().lower() != "proposed resolved"
         from agents.action_agent import ActionAgent
         action_agent = ActionAgent()
@@ -4646,6 +4797,76 @@ def change_own_password(
     )
 
 
+@app.patch("/api/auth/profile", response_model=AuthUserOut)
+def update_own_profile(
+    payload: UpdateProfileRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(get_current_user),
+):
+    """Allows signed-in database users (including citizens) to update their name and phone."""
+    if current_user.user_id in ("ENV-ADMIN", "ENV-DEV", "MCP-SERVICE") or current_user.role == "guest":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Profile changes are only supported for registered accounts.",
+        )
+
+    user_row = db.query(User).filter(User.user_id == current_user.user_id).first()
+    if not user_row or not user_row.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled or unavailable.")
+
+    if payload.name is not None:
+        clean_name = payload.name.strip()
+        if len(clean_name) < 2:
+            raise HTTPException(status_code=400, detail="Full name must be at least 2 characters.")
+        user_row.name = clean_name
+
+    if payload.phone is not None:
+        raw_phone = payload.phone.strip()
+        if len(re.sub(r"\D", "", raw_phone)) < 8:
+            raise HTTPException(status_code=400, detail="Valid phone number (at least 8 digits) is required.")
+        phone_norm = normalize_contact(raw_phone)
+        candidates = contact_lookup_candidates(raw_phone)
+        conflict = db.query(User).filter(
+            User.user_id != user_row.user_id,
+            (User.phone.in_(candidates)) | (User.username.in_(candidates))
+        ).first()
+        if conflict:
+            raise HTTPException(status_code=409, detail="Another account is already using this phone number.")
+        if user_row.role == "citizen" and (user_row.username == user_row.phone or not user_row.username):
+            user_row.username = phone_norm
+        user_row.phone = phone_norm
+
+    db.query(AuthSession).filter(
+        AuthSession.user_id == user_row.user_id,
+        AuthSession.revoked == False,
+    ).update({
+        AuthSession.display_name: user_row.name,
+        AuthSession.username: user_row.username,
+    })
+
+    db.commit()
+    db.refresh(user_row)
+
+    AuditLogger.log(
+        db=db,
+        actor=user_row.role.upper(),
+        grievance_id=None,
+        tool_action="AUTH_PROFILE_UPDATED",
+        policy_rule="USER_SELF_SERVICE_PROFILE_UPDATE",
+        reasoning=f"User {user_row.user_id} updated profile details.",
+        confidence=None,
+    )
+    return AuthUserOut(
+        user_id=user_row.user_id,
+        role=user_row.role,
+        name=user_row.name,
+        username=user_row.username,
+        phone=user_row.phone,
+        department_id=user_row.department_id,
+        must_change_password=bool(user_row.must_change_password),
+    )
+
+
 @app.get("/api/admin/officers", response_model=List[OfficerAccountOut])
 def list_officers(
     db: Session = Depends(get_db),
@@ -4663,17 +4884,47 @@ def create_officer(
     """Admin/Supervisor creation of Officer accounts."""
     name = (payload.name or "").strip()
     dept_id = (payload.department_id or "").strip()
+    custom_dept_name = (payload.department_name or "").strip()
     temp_pw = payload.temporary_password or ""
 
     if len(name) < 2:
         raise HTTPException(status_code=400, detail="Officer name is required.")
     if len(temp_pw) < 6:
         raise HTTPException(status_code=400, detail="Temporary password must be at least 6 characters.")
-    if not dept_id:
-        raise HTTPException(status_code=400, detail="Department is required for officer accounts.")
-    dept = db.query(Department).filter(Department.department_id == dept_id).first()
-    if not dept:
-        raise HTTPException(status_code=404, detail=f"Department {dept_id} not found.")
+
+    if (not dept_id or dept_id == "__CUSTOM__") and custom_dept_name:
+        existing_dept = (
+            db.query(Department)
+            .filter(Department.department_name.ilike(custom_dept_name))
+            .first()
+        )
+        if existing_dept:
+            dept = existing_dept
+            dept_id = existing_dept.department_id
+        else:
+            existing_ids = [
+                int(m.group(1))
+                for d in db.query(Department.department_id).all()
+                for m in [re.match(r"^D(\d+)$", d[0] or "")]
+                if m
+            ]
+            next_num = max(existing_ids, default=20) + 1
+            dept_id = f"D{next_num:03d}"
+            dept = Department(
+                department_id=dept_id,
+                department_name=custom_dept_name,
+                service_scope=f"Custom department created by admin: {custom_dept_name}",
+                jurisdiction_type="District",
+                is_real_contact=False,
+            )
+            db.add(dept)
+            db.flush()
+    else:
+        if not dept_id or dept_id == "__CUSTOM__":
+            raise HTTPException(status_code=400, detail="Department is required for officer accounts.")
+        dept = db.query(Department).filter(Department.department_id == dept_id).first()
+        if not dept:
+            raise HTTPException(status_code=404, detail=f"Department {dept_id} not found.")
 
     raw_uname = (payload.username or "").strip().lower()
     if not raw_uname:

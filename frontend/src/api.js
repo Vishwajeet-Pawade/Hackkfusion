@@ -163,6 +163,15 @@ export async function changeOwnPassword({ current_password, new_password }) {
   return parseJsonOrThrow(res, 'Failed to change password');
 }
 
+export async function updateOwnProfile({ name, phone }) {
+  const res = await fetch(`${API_BASE}/auth/profile`, {
+    method: 'PATCH',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ name, phone }),
+  });
+  return parseJsonOrThrow(res, 'Failed to update profile');
+}
+
 export async function trackGuestGrievance(grievanceId, phoneLast4) {
   const query = new URLSearchParams({
     grievance_id: (grievanceId || '').trim(),

@@ -229,6 +229,11 @@ function AppShell() {
         return (
           <LandingPageUx4g
             categories={categories}
+            onSignIn={() => {
+              setPendingCategory('');
+              navigate('/', { replace: true });
+              setShowAuth(true);
+            }}
             onLodgeComplaint={(cat = '') => {
               setPendingCategory(typeof cat === 'string' ? cat : '');
               navigate('/', { replace: true });
@@ -284,6 +289,7 @@ function AppShell() {
             liveTickets={liveTickets}
             initialCategory={pendingCategory}
             onTicketSubmitted={handleTicketSubmitted}
+            onUserUpdated={(updatedUser) => setCurrentUser(updatedUser)}
             onLogout={handleLogout}
           />
         );

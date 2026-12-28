@@ -137,6 +137,9 @@ class LiveGrievance(Base):
     sms_whatsapp_opt_in = Column(Boolean, nullable=False, default=True)
     status_note = Column(Text, nullable=True)
     last_no_officer_alert_at = Column(String, nullable=True)
+    assigned_officer_id = Column(String, nullable=True, index=True)
+    assigned_officer_name = Column(String, nullable=True)
+    reassignment_count = Column(Integer, nullable=False, default=0)
 
 class Reminder(Base):
     __tablename__ = "reminders"
@@ -175,6 +178,7 @@ class User(Base):
     password_hash = Column(String, nullable=False)
     is_active = Column(Boolean, nullable=False, default=True)
     must_change_password = Column(Boolean, nullable=False, default=False)
+    last_assigned_at = Column(String, nullable=True)
     created_by = Column(String, nullable=True)
     created_at = Column(String, nullable=False)
 

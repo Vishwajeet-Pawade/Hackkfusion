@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import {
   Route, Droplets, Zap, Lightbulb, Trash2, HeartPulse, GraduationCap,
-  MoreHorizontal, ArrowRight, Send, X, MessageSquare, Globe, Search,
+  MoreHorizontal, ArrowRight, X, Globe, Search,
   ChevronDown, Phone, Clock, Mail, Sun, Moon
 } from 'lucide-react';
 import { useUi } from '../context/UiContext';
@@ -365,6 +365,7 @@ const LANDING_COPY = {
 
 export default function LandingPageUx4g({
   categories = [],
+  onSignIn,
   onLodgeComplaint,
   onTrackComplaint,
   onOfficerLogin,
@@ -378,8 +379,6 @@ export default function LandingPageUx4g({
   const [typePage, setTypePage] = useState(1);
   const [showAboutBar, setShowAboutBar] = useState(false);
   const [activeInfo, setActiveInfo] = useState(null);
-  const [chatOpen, setChatOpen] = useState(false);
-  const [chatPrompt, setChatPrompt] = useState('');
 
   // Contact form
   const [contactName, setContactName] = useState('');
@@ -573,7 +572,7 @@ export default function LandingPageUx4g({
             </button>
             <button
               type="button"
-              onClick={onOfficerLogin}
+              onClick={onSignIn || onTrackComplaint}
               className="px-4 py-2 rounded-sm bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] text-xs font-bold uppercase tracking-wider cursor-pointer transition shadow-sm"
             >
               {c.signIn}
@@ -980,58 +979,6 @@ export default function LandingPageUx4g({
           </section>
         )}
       </main>
-
-      {/* Floating Bottom-Right Chatbot Widget */}
-      <div className="fixed bottom-4 right-4 z-40 no-print">
-        {chatOpen ? (
-          <div className="w-[calc(100vw-2rem)] sm:w-[320px] bg-white border border-[#DCE3E3] rounded-sm overflow-hidden shadow-xl">
-            <div className="px-4 py-2.5 flex items-center justify-between bg-[#073B3E] text-white border-b-2 border-[#E8C15A]">
-              <span className="text-xs font-bold text-white">{c.chatbotTitle}</span>
-              <button
-                type="button"
-                aria-label={c.closeChat}
-                onClick={() => setChatOpen(false)}
-                className="cursor-pointer text-white hover:text-[#E8C15A] p-1"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="p-4 space-y-3 bg-white">
-              <p className="text-xs text-[#4A5B5E] leading-relaxed">
-                {c.chatbotDesc}
-              </p>
-              <form
-                onSubmit={(e) => { e.preventDefault(); onLodgeComplaint(''); }}
-                className="flex flex-col gap-2"
-              >
-                <input
-                  type="text"
-                  value={chatPrompt}
-                  onChange={(e) => setChatPrompt(e.target.value)}
-                  placeholder={c.chatbotPlaceholder}
-                  className="w-full min-h-[40px] border border-[#DCE3E3] rounded-sm px-2.5 py-2 text-xs bg-[#F4F7F7] outline-none"
-                />
-                <button
-                  type="submit"
-                  className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-sm bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] font-bold text-xs cursor-pointer"
-                >
-                  <Send size={13} aria-hidden="true" />
-                  <span>{c.chatSendLabel}</span>
-                </button>
-              </form>
-            </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setChatOpen(true)}
-            className="flex items-center gap-2 px-4 py-3 rounded-sm text-xs font-bold shadow-lg cursor-pointer bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] border-2 border-[#073B3E]"
-          >
-            <MessageSquare size={15} aria-hidden="true" />
-            <span>{c.chatbotTitle}</span>
-          </button>
-        )}
-      </div>
 
       {/* Footer */}
       <footer className="w-full py-10 px-4 sm:px-8 mt-auto bg-[#05333A] text-white border-t-4 border-[#E8C15A]">

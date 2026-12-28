@@ -220,9 +220,10 @@ const COPY = {
     submitAns: 'Submit Answer',
     cantProvide: "I can't provide this",
     ansPh: 'Enter your answer details...',
-    confirmFixQ: 'Has this issue been fixed?',
+    confirmFixQ: 'Issue not solved? Reopen & escalate this case',
     disputeLabel: 'Reason why it is not fixed',
-    reopenBtn: 'Reopen complaint',
+    reopenBtn: 'Reopen & Escalate Case',
+    reopenTriggerBtn: 'Not solved? Reopen & Escalate',
     timelineTitle: 'Timeline',
     noUpdates: 'No updates recorded yet.',
     colDate: 'Date',
@@ -362,9 +363,10 @@ const COPY = {
     submitAns: 'उत्तर पाठवा',
     cantProvide: 'मी ही माहिती देऊ शकत नाही',
     ansPh: 'आपले उत्तर लिहा...',
-    confirmFixQ: 'ही समस्या सुटली आहे का?',
+    confirmFixQ: 'समस्या अजूनही सुटली नाही का? तक्रार पुन्हा उघडा व वरच्या स्तरावर पाठवा',
     disputeLabel: 'समस्या का सुटली नाही याचे कारण',
-    reopenBtn: 'तक्रार पुन्हा उघडा',
+    reopenBtn: 'तक्रार पुन्हा उघडा आणि एस्केलेट करा',
+    reopenTriggerBtn: 'सुटली नाही? पुन्हा उघडा व एस्केलेट करा',
     timelineTitle: 'प्रगती इतिहास',
     noUpdates: 'अद्याप कोणतेही अपडेट नाहीत.',
     colDate: 'दिनांक',
@@ -504,9 +506,10 @@ const COPY = {
     submitAns: 'जवाब भेजें',
     cantProvide: 'मैं यह जानकारी नहीं दे सकता',
     ansPh: 'अपना उत्तर लिखें...',
-    confirmFixQ: 'क्या यह समस्या ठीक हो गई है?',
+    confirmFixQ: 'समस्या अभी भी हल नहीं हुई? शिकायत पुनः खोलें और आगे बढ़ाएं',
     disputeLabel: 'ठीक न होने का कारण',
-    reopenBtn: 'शिकायत पुनः खोलें',
+    reopenBtn: 'शिकायत पुनः खोलें और एस्केलेट करें',
+    reopenTriggerBtn: 'हल नहीं हुई? पुनः खोलें और एस्केलेट करें',
     timelineTitle: 'समयरेखा',
     noUpdates: 'अभी कोई अपडेट दर्ज नहीं है।',
     colDate: 'दिनांक',
@@ -535,6 +538,7 @@ export default function CitizenApp2({
   liveTickets = [],
   initialCategory = '',
   onTicketSubmitted,
+  onUserUpdated,
   onLogout,
 }) {
   const { lang } = useUi();
@@ -560,7 +564,7 @@ export default function CitizenApp2({
   const [locality, setLocality] = useState('');
   const [citizenNameInput, setCitizenNameInput] = useState(currentUser?.name || '');
   const [citizenPhoneInput, setCitizenPhoneInput] = useState(currentUser?.phone || '');
-  const [fileAnonymously, setFileAnonymously] = useState(false);
+  const [fileAnonymously, setFileAnonymously] = useState(true);
   const [smsWhatsappOptIn, setSmsWhatsappOptIn] = useState(true);
   const [voiceConfirmEnabled, setVoiceConfirmEnabled] = useState(true);
   const [voiceVolume, setVoiceVolume] = useState(100);
@@ -652,8 +656,6 @@ export default function CitizenApp2({
   }, [isGuest]);
 
   const actionNeededItem = useMemo(() => {
-    const confirmTicket = tickets.find((t) => isAwaitingConfirmation(t));
-    if (confirmTicket) return { type: 'confirm', ticket: confirmTicket };
     const infoTicket = tickets.find((t) => infoMap[t.grievance_id]?.length > 0);
     if (infoTicket) return { type: 'reply', ticket: infoTicket };
     return null;
@@ -912,7 +914,7 @@ export default function CitizenApp2({
         broad_location_locality: draft.locality?.trim() || 'District Area',
         citizen_name: fileAnonymously ? 'Anonymous' : (citizenNameInput.trim() || currentUser?.name || 'Citizen'),
         citizen_contact: fileAnonymously ? '' : (citizenPhoneInput.trim() || currentUser?.phone || ''),
-        file_anonymously: fileAnonymously,
+        identity_hiding: fileAnonymously,
         sms_whatsapp_opt_in: smsWhatsappOptIn,
         photo_url: hideMedia ? null : photoPreview,
         gps_latitude: hideMedia || !gpsCoords ? null : gpsCoords.lat,
@@ -2072,28 +2074,21 @@ export default function CitizenApp2({
                 </div>
               )}
 
-              {/* Citizen Confirm / Reopen (Officer Resolution Confirmation Loop) */}
-              {!isGuest && isAwaitingConfirmation(trackedTicket) && (
-                <div className="p-4 bg-[#FFFBEB] border border-[#DCE3E3] border-l-4 border-l-[#E8C15A] rounded-sm space-y-3">
+              {/* Reopen & Escalate Resolved Case (if citizen feels issue is not solved) */}
+              {!isGuest && ['Resolved', 'Closed', 'Proposed Resolved', 'Resolved - awaiting citizen confirmation'].includes(trackedTicket.status) && (
+                <div className="p-4 bg-[#FFFBEB] border border-[#DCE3E3] border-l-4 border-l-[#991b1b] rounded-sm space-y-3">
                   <p className="text-sm font-bold text-[#1A1A1A]">{h.confirmFixQ}</p>
-                  <div className="flex flex-wrap gap-3">
-                    <button
-                      type="button"
-                      onClick={() => handleConfirmFix(trackedTicket, true)}
-                      className="min-h-[44px] px-4 py-2 bg-[#166534] text-white text-sm font-semibold rounded-sm cursor-pointer"
-                    >
-                      {h.yesFixed}
-                    </button>
+                  {!showDisputeBox && (
                     <button
                       type="button"
                       onClick={() => setShowDisputeBox(true)}
-                      className="min-h-[44px] px-4 py-2 bg-white border border-[#991b1b] text-[#991b1b] text-sm font-semibold rounded-sm cursor-pointer"
+                      className="min-h-[44px] px-4 py-2 bg-white border border-[#991b1b] text-[#991b1b] hover:bg-rose-50 text-sm font-semibold rounded-sm cursor-pointer"
                     >
-                      {h.noNotFixed}
+                      {h.reopenTriggerBtn}
                     </button>
-                  </div>
+                  )}
                   {showDisputeBox && (
-                    <div className="space-y-2 pt-2">
+                    <div className="space-y-2 pt-1">
                       <label htmlFor="u2-dispute" className="block text-xs font-bold text-[#1A1A1A]">{h.disputeLabel}</label>
                       <textarea
                         id="u2-dispute"
@@ -2102,13 +2097,22 @@ export default function CitizenApp2({
                         onChange={(e) => setDisputeReason(e.target.value)}
                         className="w-full p-2 border border-[#DCE3E3] rounded-sm bg-white text-sm"
                       />
-                      <button
-                        type="button"
-                        onClick={() => handleConfirmFix(trackedTicket, false)}
-                        className="min-h-[44px] px-4 py-2 bg-[#991b1b] text-white text-sm font-semibold rounded-sm cursor-pointer"
-                      >
-                        {h.reopenBtn}
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmFix(trackedTicket, false)}
+                          className="min-h-[44px] px-4 py-2 bg-[#991b1b] text-white text-sm font-semibold rounded-sm cursor-pointer"
+                        >
+                          {h.reopenBtn}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setShowDisputeBox(false); setDisputeReason(''); }}
+                          className="min-h-[44px] px-4 py-2 bg-white border border-slate-300 text-slate-700 text-sm font-semibold rounded-sm cursor-pointer"
+                        >
+                          {h.cancelEdit}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2247,7 +2251,12 @@ export default function CitizenApp2({
       onLogout={onLogout}
     >
       {renderContent()}
-      <CitizenAccountModal isOpen={showProfile} onClose={() => setShowProfile(false)} currentUser={currentUser} />
+      <CitizenAccountModal
+        isOpen={showProfile}
+        onClose={() => setShowProfile(false)}
+        currentUser={currentUser}
+        onUserUpdated={onUserUpdated}
+      />
       <ComplaintReceiptModal grievanceId={showReceiptFor} isOpen={Boolean(showReceiptFor)} onClose={() => setShowReceiptFor(null)} />
     </GovShell>
   );

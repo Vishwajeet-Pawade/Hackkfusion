@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { WifiOff, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 
 const LANG_STORAGE_KEY = 'samadhan_ui_lang';
+const LANG_CHOSEN_KEY = 'samadhan_ui_lang_chosen';
 const LANG_DAILY_KEY = 'samadhan_ui_lang_popup_date';
 const THEME_STORAGE_KEY = 'samadhan_ui_theme';
 const FONT_SCALE_STORAGE_KEY = 'samadhan_font_scale';
@@ -554,6 +555,7 @@ export function UiProvider({ children, onSessionExpired }) {
     setLangState(valid);
     try {
       localStorage.setItem(LANG_STORAGE_KEY, valid);
+      localStorage.setItem(LANG_CHOSEN_KEY, 'true');
       localStorage.setItem(LANG_DAILY_KEY, getTodayDateKey());
     } catch {}
     setShowLangPrompt(false);
@@ -561,7 +563,10 @@ export function UiProvider({ children, onSessionExpired }) {
 
   const triggerDailyHomeLangPrompt = useCallback(() => {
     try {
-      if (localStorage.getItem(LANG_DAILY_KEY) !== getTodayDateKey()) {
+      const alreadyChosen =
+        localStorage.getItem(LANG_CHOSEN_KEY) === 'true' ||
+        Boolean(localStorage.getItem(LANG_DAILY_KEY));
+      if (!alreadyChosen) {
         setShowLangPrompt(true);
       }
     } catch {
@@ -570,7 +575,16 @@ export function UiProvider({ children, onSessionExpired }) {
   }, []);
 
   const triggerCitizenLoginLangPrompt = useCallback(() => {
-    setShowLangPrompt(true);
+    try {
+      const alreadyChosen =
+        localStorage.getItem(LANG_CHOSEN_KEY) === 'true' ||
+        Boolean(localStorage.getItem(LANG_DAILY_KEY));
+      if (!alreadyChosen) {
+        setShowLangPrompt(true);
+      }
+    } catch {
+      setShowLangPrompt(true);
+    }
   }, []);
 
   const hideLangPrompt = useCallback(() => {

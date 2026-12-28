@@ -111,6 +111,9 @@ class GrievanceOut(BaseModel):
     dispute_count: int = 0
     dispute_reason: Optional[str] = None
     vote_count: int = 0
+    assigned_officer_id: Optional[str] = None
+    assigned_officer_name: Optional[str] = None
+    reassignment_count: int = 0
 
     # Repeat stars, confirmation loop & original text
     citizen_user_id: Optional[str] = None
@@ -346,10 +349,16 @@ class ChangePasswordRequest(BaseModel):
     new_password: str
 
 
+class UpdateProfileRequest(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+
+
 class OfficerCreateRequest(BaseModel):
     name: str
     department_id: str
     temporary_password: str
+    department_name: Optional[str] = None
     username: Optional[str] = None
     phone: Optional[str] = None
     force_password_change: bool = False

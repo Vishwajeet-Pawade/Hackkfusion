@@ -340,6 +340,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
   // Create officer form
   const [offName, setOffName] = useState('');
   const [offDept, setOffDept] = useState(departments[0]?.department_id || 'D001');
+  const [customDeptName, setCustomDeptName] = useState('');
   const [offUser, setOffUser] = useState('');
   const [offPhone, setOffPhone] = useState('');
   const [offPw, setOffPw] = useState('');
@@ -497,12 +498,14 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
       await createOfficerAccount({
         name: offName.trim(),
         department_id: offDept,
+        department_name: offDept === '__CUSTOM__' ? customDeptName.trim() : undefined,
         username: offUser.trim() || undefined,
         phone: offPhone.trim() || undefined,
         temporary_password: offPw,
         force_password_change: true,
       });
-      setOffName(''); setOffUser(''); setOffPhone(''); setOffPw('');
+      setOffName(''); setOffUser(''); setOffPhone(''); setOffPw(''); setCustomDeptName('');
+      if (offDept === '__CUSTOM__') setOffDept(departments[0]?.department_id || 'D001');
       setNotice(c.officerCreated);
       await loadAll();
     } catch (err) {
@@ -881,7 +884,20 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
               <label htmlFor="adm2-dept" className="block text-xs font-bold text-[#073B3E] mb-1">{c.deptReq}</label>
               <select id="adm2-dept" value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm">
                 {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                <option value="__CUSTOM__">
+                  {lang === 'mr' ? '+ नवीन विभाग प्रविष्ट करा...' : lang === 'hi' ? '+ नया विभाग दर्ज करें...' : '+ Enter new department...'}
+                </option>
               </select>
+              {offDept === '__CUSTOM__' && (
+                <input
+                  type="text"
+                  required
+                  value={customDeptName}
+                  onChange={(e) => setCustomDeptName(e.target.value)}
+                  placeholder={lang === 'mr' ? 'विभागाचे नाव टाका' : lang === 'hi' ? 'विभाग का नाम दर्ज करें' : 'Enter department name'}
+                  className="mt-2 w-full min-h-[40px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm"
+                />
+              )}
             </div>
             <div>
               <label htmlFor="adm2-user" className="block text-xs font-bold text-[#073B3E] mb-1">{c.usernameLbl}</label>
