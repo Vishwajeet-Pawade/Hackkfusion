@@ -3,7 +3,7 @@ import {
   Inbox, Copy, MapPin, FileBarChart2, Bell, Download, RefreshCw,
   ArrowLeft, Search, CheckCircle2, Clock, ShieldAlert, Users,
   Menu, X, ChevronLeft, ChevronRight, Star, Calendar, Eye, Filter,
-  LayoutGrid, Table2, User, LogOut, Sun, ChevronDown, MoreVertical, AlertCircle
+  LayoutGrid, Table2, User, LogOut, Sun, Moon, Trophy, ChevronDown, MoreVertical, AlertCircle
 } from 'lucide-react';
 import { useUi } from '../context/UiContext';
 import ProgressSteps from './ProgressSteps';
@@ -57,7 +57,8 @@ const COPY = {
     portalTitle: 'Nanded District Grievance Portal',
     officerPortal: 'Officer Portal',
     supervisorPortal: 'District Supervisor Portal',
-    contrast: 'Contrast',
+    lightMode: 'Light',
+    darkMode: 'Dark',
     myProfile: 'My Profile',
     accountSettings: 'Account Settings',
     signOut: 'Sign out',
@@ -69,12 +70,15 @@ const COPY = {
     navGroups: 'Duplicate Groups',
     navOfficers: 'Officers',
     navMap: 'Map',
+    navPerformance: 'Performance',
     navReports: 'Reports',
+    navAlerts: 'Alerts',
     secQueue: 'Complaints Management',
     secQueueSup: 'District Supervisor Overview',
     secGroups: 'Duplicate Groups',
     secOfficers: 'Department Officers',
     secMap: 'District Map',
+    secPerformance: 'Department Performance',
     secAlerts: 'Alerts & Notifications',
     secReports: 'Reports',
     all: 'All',
@@ -271,7 +275,8 @@ const COPY = {
     portalTitle: 'नांदेड जिल्हा तक्रार निवारण पोर्टल',
     officerPortal: 'अधिकारी पोर्टल',
     supervisorPortal: 'जिल्हा पर्यवेक्षक पोर्टल',
-    contrast: 'कॉन्ट्रास्ट',
+    lightMode: 'प्रकाश',
+    darkMode: 'गडद',
     myProfile: 'माझी प्रोफाइल',
     accountSettings: 'खाते सेटिंग्ज',
     signOut: 'लॉग आउट',
@@ -283,12 +288,15 @@ const COPY = {
     navGroups: 'दुबार गट',
     navOfficers: 'अधिकारी',
     navMap: 'नकाशा',
+    navPerformance: 'कामगिरी',
     navReports: 'अहवाल',
+    navAlerts: 'सूचना',
     secQueue: 'तक्रारींचे व्यवस्थापन',
     secQueueSup: 'जिल्हा पर्यवेक्षक आढावा',
     secGroups: 'दुबार तक्रारींचे गट',
     secOfficers: 'विभाग अधिकारी व्यवस्थापन',
     secMap: 'जिल्हा नकाशा',
+    secPerformance: 'विभागवार कामगिरी',
     secAlerts: 'सूचना व अलर्ट',
     secReports: 'अहवाल',
     all: 'सर्व',
@@ -485,7 +493,8 @@ const COPY = {
     portalTitle: 'नांदेड़ जिला शिकायत निवारण पोर्टल',
     officerPortal: 'अधिकारी पोर्टल',
     supervisorPortal: 'जिला पर्यवेक्षक पोर्टल',
-    contrast: 'कॉन्ट्रास्ट',
+    lightMode: 'लाइट',
+    darkMode: 'डार्क',
     myProfile: 'मेरी प्रोफाइल',
     accountSettings: 'खाता सेटिंग्स',
     signOut: 'साइन आउट',
@@ -497,12 +506,15 @@ const COPY = {
     navGroups: 'डुप्लिकेट समूह',
     navOfficers: 'अधिकारी',
     navMap: 'मानचित्र',
+    navPerformance: 'प्रदर्शन',
     navReports: 'रिपोर्ट',
+    navAlerts: 'अलर्ट',
     secQueue: 'शिकायत प्रबंधन',
     secQueueSup: 'जिला पर्यवेक्षक समीक्षा',
     secGroups: 'डुप्लिकेट समूह',
     secOfficers: 'विभाग अधिकारी प्रबंधन',
     secMap: 'जिला मानचित्र',
+    secPerformance: 'विभाग प्रदर्शन',
     secAlerts: 'अलर्ट और सूचनाएं',
     secReports: 'रिपोर्ट',
     all: 'सभी',
@@ -698,7 +710,7 @@ const COPY = {
 };
 
 export default function OfficerApp2({ currentUser, departments = [], onLogout }) {
-  const { lang, setLang, fontScale, setFontScale, highContrast, toggleHighContrast, notify, confirmAction } = useUi();
+  const { lang, setLang, fontScale, setFontScale, theme, toggleTheme, notify, confirmAction } = useUi();
   const c = COPY[lang] || COPY.en;
   const isAdmin = currentUser?.role === 'admin';
   const isSupervisor = currentUser?.role === 'supervisor';
@@ -1259,16 +1271,30 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     return 'bg-[#E6F4EF] text-[#13805C] border-[#B7DEC9]';
   };
 
+  const filteredAlerts = useMemo(() => {
+    const reopenGids = new Set(reopenAlerts.map((t) => t.grievance_id));
+    const seen = new Set();
+    return alerts.filter((n) => {
+      if (n.action === 'CITIZEN_DISPUTE_REOPEN' && reopenGids.has(n.grievance_id)) return false;
+      const key = `${n.grievance_id || ''}|${n.action || n.kind || ''}|${n.status || ''}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [alerts, reopenAlerts]);
+
   const navItems = useMemo(() => {
     const base = [
       { id: 'queue', label: c.navQueue, icon: Inbox, count: tickets.length },
       ...(!isSupervisor ? [{ id: 'groups', label: c.navGroups, icon: Copy, count: clusters.length }] : []),
       ...(isSupervisor ? [{ id: 'officers', label: c.navOfficers, icon: Users, count: officersList.length }] : []),
       { id: 'map', label: c.navMap, icon: MapPin },
+      { id: 'performance', label: c.navPerformance, icon: Trophy },
       { id: 'reports', label: c.navReports, icon: FileBarChart2 },
+      { id: 'alerts', label: c.navAlerts, icon: Bell, count: reopenAlerts.length + filteredAlerts.length },
     ];
     return base;
-  }, [c, tickets.length, clusters.length, officersList.length, isSupervisor]);
+  }, [c, tickets.length, clusters.length, officersList.length, isSupervisor, reopenAlerts.length, filteredAlerts.length]);
 
   const statCards = [
     { id: 'all', label: c.all, count: counts.all },
@@ -1279,7 +1305,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     { id: 'resolved', label: c.resolved, count: counts.resolved },
   ];
 
-  const totalNotifCount = reopenAlerts.length + alerts.length;
+  const totalNotifCount = reopenAlerts.length + filteredAlerts.length;
 
   const renderSidebarContent = (isMobile = false) => {
     const showLabels = !collapsed || isMobile;
@@ -1458,14 +1484,15 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
               </div>
               <button
                 type="button"
-                aria-pressed={highContrast}
-                onClick={toggleHighContrast}
-                className={`hidden md:inline-flex min-h-[26px] px-2.5 items-center gap-1 rounded-sm border text-[11px] font-bold cursor-pointer ${
-                  highContrast ? 'bg-white text-[#05333A] border-white' : 'border-white/25 text-white hover:bg-white/10'
+                aria-pressed={theme === 'dark'}
+                aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                onClick={toggleTheme}
+                className={`inline-flex min-h-[26px] px-2.5 items-center gap-1 rounded-sm border text-[11px] font-bold cursor-pointer ${
+                  theme === 'dark' ? 'bg-[#E8C15A] text-[#05333A] border-[#E8C15A]' : 'border-white/25 text-white hover:bg-white/10'
                 }`}
               >
-                <Sun className="w-3 h-3" />
-                <span>{c.contrast}</span>
+                {theme === 'dark' ? <Sun className="w-3 h-3" aria-hidden="true" /> : <Moon className="w-3 h-3" aria-hidden="true" />}
+                <span>{theme === 'dark' ? c.lightMode : c.darkMode}</span>
               </button>
             </div>
           </div>
@@ -1928,7 +1955,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
               {/* Dashboard Header (Option 4) */}
               <div className="relative z-20 flex flex-wrap items-center justify-between gap-3 py-0.5 px-1">
                 <div className="hidden sm:block pointer-events-none select-none absolute inset-0 overflow-hidden" aria-hidden="true">
-                  <img src="/brand/building-watermark.svg" alt="" className="absolute right-24 -bottom-4 h-28 w-auto opacity-[0.07]" />
+                  <img src="/brand/sidebar-building.jpg" alt="" className="absolute right-8 -bottom-2 h-28 w-64 object-cover rounded-sm opacity-[0.09]" />
                 </div>
                 <div className="relative z-10 flex items-center gap-3 min-w-0">
                   <span className="w-1.5 h-11 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
@@ -1943,9 +1970,11 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                             ? c.secOfficers
                             : section === 'map'
                               ? c.secMap
-                              : section === 'alerts'
-                                ? c.secAlerts
-                                : c.secReports}
+                              : section === 'performance'
+                                ? c.secPerformance
+                                : section === 'alerts'
+                                  ? c.secAlerts
+                                  : c.secReports}
                     </h1>
                   </div>
                 </div>
@@ -2001,7 +2030,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                   <div className="text-[11px] text-[#556466] truncate">{c.reopenedBanner(t.dispute_count || 1)}</div>
                                 </button>
                               ))}
-                              {alerts.slice(0, 4).map((n) => (
+                              {filteredAlerts.slice(0, 4).map((n) => (
                                 <button key={`notif-${n.id}`} type="button" onClick={() => { setNotifOpen(false); openComplaint(n.grievance_id); }} className="w-full text-left px-3 py-2.5 hover:bg-[#F4F6F6] cursor-pointer">
                                   <div className="text-xs font-bold text-[#073B3E] font-mono">{n.grievance_id || n.title}</div>
                                   <div className="text-[11px] text-[#556466] truncate">{n.message}</div>
@@ -2504,6 +2533,10 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                 </div>
               )}
 
+              {section === 'performance' && (
+                <PerformanceTracker showBottlenecks={!isSupervisor} />
+              )}
+
               {section === 'reports' && (
                 <div className="space-y-4">
                   <div className="flex flex-wrap gap-1.5 border-b border-[#DCE3E3] pb-2" role="tablist">
@@ -2712,7 +2745,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                           </div>
                         </div>
                       ))}
-                      {alerts.map((n) => (
+                      {filteredAlerts.map((n) => (
                         <div key={`n-${n.id}`} className="p-4 bg-white border border-[#DCE3E3] border-l-4 border-l-[#073B3E] rounded flex flex-wrap items-center justify-between gap-3">
                           <div className="space-y-1">
                             <div className="font-bold text-sm text-[#073B3E]">{n.title}</div>

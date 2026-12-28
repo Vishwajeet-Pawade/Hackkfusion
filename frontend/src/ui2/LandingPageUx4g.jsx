@@ -2,10 +2,9 @@ import React, { useState, useMemo } from 'react';
 import {
   Route, Droplets, Zap, Lightbulb, Trash2, HeartPulse, GraduationCap,
   MoreHorizontal, ArrowRight, Send, X, MessageSquare, Globe, Search,
-  ChevronDown, Phone, Clock, Mail
+  ChevronDown, Phone, Clock, Mail, Sun, Moon
 } from 'lucide-react';
 import { useUi } from '../context/UiContext';
-import TownIllustration from './TownIllustration';
 import InfoPagesModal from '../components/InfoPagesModal';
 
 const POPULAR_TILES = [
@@ -66,6 +65,11 @@ const LANDING_COPY = {
     lodgeCta: 'Lodge a Complaint',
     trackCta: 'Track a Complaint',
     quickServices: 'Quick Services',
+    lightMode: 'Light',
+    darkMode: 'Dark',
+    chatbotTitle: 'SamadhanAI Chatbot',
+    chatbotDesc: 'Welcome. I can help you file a civic complaint in Marathi, Hindi, or English, or track your existing complaint.',
+    chatbotPlaceholder: 'How can I help you?',
     aboutText: 'Official-style civic grievance intake portal for Nanded District supporting Marathi, Hindi, and English with tracking, routing, and privacy masking.',
   },
   mr: {
@@ -83,6 +87,11 @@ const LANDING_COPY = {
     lodgeCta: 'तक्रार नोंदवा',
     trackCta: 'तक्रार ट्रॅक करा',
     quickServices: 'त्वरित सेवा',
+    lightMode: 'प्रकाश',
+    darkMode: 'गडद',
+    chatbotTitle: 'समाधानAI चॅटबॉट',
+    chatbotDesc: 'स्वागत आहे. मराठी, हिंदी किंवा इंग्रजीत नागरी तक्रार नोंदवण्यासाठी किंवा तक्रार ट्रॅक करण्यासाठी मी मदत करू शकतो.',
+    chatbotPlaceholder: 'मी तुम्हाला कशी मदत करू शकतो?',
     aboutText: 'नांदेड जिल्ह्यासाठी मराठी, हिंदी आणि इंग्रजीमध्ये तक्रार नोंदणी, ट्रॅकिंग आणि गोपनीयता संरक्षणासह नागरी तक्रार पोर्टल.',
   },
   hi: {
@@ -100,6 +109,11 @@ const LANDING_COPY = {
     lodgeCta: 'शिकायत दर्ज करें',
     trackCta: 'शिकायत ट्रैक करें',
     quickServices: 'त्वरित सेवाएं',
+    lightMode: 'लाइट',
+    darkMode: 'डार्क',
+    chatbotTitle: 'समाधानAI चैटबॉट',
+    chatbotDesc: 'स्वागत है। मैं मराठी, हिंदी या अंग्रेज़ी में नागरिक शिकायत दर्ज करने या ट्रैक करने में आपकी मदद कर सकता हूँ।',
+    chatbotPlaceholder: 'मैं आपकी क्या मदद कर सकता हूँ?',
     aboutText: 'नांदेड़ जिले के लिए मराठी, हिंदी और अंग्रेजी में शिकायत दर्ज करने, ट्रैकिंग और गोपनीयता सुरक्षा वाला नागरिक पोर्टल।',
   },
 };
@@ -110,7 +124,7 @@ export default function LandingPageUx4g({
   onTrackComplaint,
   onOfficerLogin,
 }) {
-  const { lang, setLang, fontScale, setFontScale, highContrast, toggleHighContrast } = useUi();
+  const { lang, setLang, theme, toggleTheme } = useUi();
   const c = LANDING_COPY[lang] || LANDING_COPY.en;
   const [page, setPage] = useState('home'); // 'home' | 'types' | 'type-detail' | 'contact' | 'sitemap'
   const [selectedType, setSelectedType] = useState(null);
@@ -230,6 +244,21 @@ export default function LandingPageUx4g({
               <Search size={13} aria-hidden="true" />
               <span>{c.search}</span>
             </button>
+
+            <button
+              type="button"
+              aria-pressed={theme === 'dark'}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              onClick={toggleTheme}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-sm border text-xs font-bold cursor-pointer ${
+                theme === 'dark'
+                  ? 'bg-[#E8C15A] text-[#05333A] border-[#E8C15A]'
+                  : 'border-white/30 text-white hover:bg-white/10'
+              }`}
+            >
+              {theme === 'dark' ? <Sun size={13} aria-hidden="true" /> : <Moon size={13} aria-hidden="true" />}
+              <span>{theme === 'dark' ? c.lightMode : c.darkMode}</span>
+            </button>
           </div>
         </div>
 
@@ -240,7 +269,7 @@ export default function LandingPageUx4g({
         )}
       </div>
 
-      {/* Header with Centered Simple Wordmark */}
+      {/* Header with Centered Emblem & Wordmark */}
       <header className="w-full bg-white border-b border-slate-200">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-8 py-4 flex flex-col md:flex-row items-center justify-between gap-4">
           <nav aria-label="Left navigation" className="flex items-center gap-8 text-sm font-semibold text-[#1A1A1A]">
@@ -260,19 +289,22 @@ export default function LandingPageUx4g({
             </button>
           </nav>
 
-          {/* Centered wordmark */}
+          {/* Centered supplied emblem + wordmark */}
           <button
             type="button"
             onClick={() => setPage('home')}
-            className="flex flex-col items-center cursor-pointer"
+            className="flex items-center gap-2.5 cursor-pointer"
           >
-            <span
-              className="text-2xl font-bold tracking-[0.12em] uppercase text-[#05333A]"
-              style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
-            >
-              SamadhanAI
-            </span>
-            <span className="text-[11px] uppercase tracking-widest text-slate-500">{c.district}</span>
+            <img src="/brand/emblem-mh.jpg" alt="SamadhanAI emblem" width={40} height={40} className="w-10 h-10 rounded-sm object-cover border border-slate-200 flex-shrink-0" />
+            <div className="flex flex-col items-start">
+              <span
+                className="text-2xl font-bold tracking-[0.12em] uppercase text-[#05333A]"
+                style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+              >
+                SamadhanAI
+              </span>
+              <span className="text-[11px] uppercase tracking-widest text-slate-500">{c.district}</span>
+            </div>
           </button>
 
           <nav aria-label="Right navigation" className="flex flex-wrap items-center justify-center gap-6 text-sm font-semibold text-[#1A1A1A]">
@@ -618,7 +650,7 @@ export default function LandingPageUx4g({
             <button
               type="button"
               onClick={() => onLodgeComplaint(selectedType.category)}
-              className="ux4g-btn-primary ux4g-btn-lg px-6 py-3 rounded font-bold cursor-pointer min-h-[48px]"
+              className="px-6 py-3 rounded bg-[#05333A] hover:bg-[#0A3A40] text-white font-bold cursor-pointer min-h-[48px]"
             >
               Lodge this complaint
             </button>
@@ -655,7 +687,7 @@ export default function LandingPageUx4g({
                 <label htmlFor="c-msg" className="block text-sm font-bold mb-1">Message *</label>
                 <textarea id="c-msg" required rows={4} value={contactMsg} onChange={(e) => setContactMsg(e.target.value)} className="w-full p-3 border rounded" style={{ borderColor: 'var(--ux4g-border-color-neutral-subtle)' }} />
               </div>
-              <button type="submit" className="ux4g-btn-primary ux4g-btn-md px-5 py-2.5 rounded font-bold cursor-pointer min-h-[44px]">
+              <button type="submit" className="px-5 py-2.5 rounded bg-[#05333A] hover:bg-[#0A3A40] text-white font-bold cursor-pointer min-h-[44px]">
                 Send message
               </button>
             </form>
@@ -695,18 +727,15 @@ export default function LandingPageUx4g({
             className="w-[calc(100vw-2rem)] sm:w-[310px] border rounded-sm overflow-hidden shadow-lg"
             style={{ backgroundColor: 'var(--ux4g-bg-neutral-primary)', borderColor: 'var(--ux4g-border-color-neutral-subtle)' }}
           >
-            <div
-              className="px-4 py-2.5 flex items-center justify-between"
-              style={{ backgroundColor: 'var(--ux4g-color-primary-900)', color: 'var(--ux4g-text-neutral-inverse)' }}
-            >
-              <span className="text-xs font-bold">SamadhanAI Chatbot</span>
-              <button type="button" aria-label="Close chatbot" onClick={() => setChatOpen(false)} className="cursor-pointer" style={{ color: 'var(--ux4g-text-neutral-inverse)' }}>
+            <div className="px-4 py-2.5 flex items-center justify-between bg-[#05333A] text-white border-b border-white/15">
+              <span className="text-xs font-bold text-white">{c.chatbotTitle}</span>
+              <button type="button" aria-label="Close chatbot" onClick={() => setChatOpen(false)} className="cursor-pointer text-white hover:text-[#E8C15A]">
                 <X size={16} />
               </button>
             </div>
             <div className="p-4 space-y-3">
-              <p className="text-xs opacity-80 leading-relaxed">
-                Welcome. I can help you file a civic complaint in Marathi, Hindi, or English, or track your existing complaint.
+              <p className="text-xs opacity-90 leading-relaxed">
+                {c.chatbotDesc}
               </p>
               <form
                 onSubmit={(e) => { e.preventDefault(); onLodgeComplaint(''); }}
@@ -717,10 +746,10 @@ export default function LandingPageUx4g({
                   type="text"
                   value={chatPrompt}
                   onChange={(e) => setChatPrompt(e.target.value)}
-                  placeholder="How can I help you?"
+                  placeholder={c.chatbotPlaceholder}
                   className="flex-1 bg-transparent text-xs outline-none"
                 />
-                <button type="submit" aria-label="Send message" className="cursor-pointer">
+                <button type="submit" aria-label="Send message" className="cursor-pointer text-[#05333A] dark:text-[#E8C15A]">
                   <Send size={14} />
                 </button>
               </form>
@@ -730,11 +759,10 @@ export default function LandingPageUx4g({
           <button
             type="button"
             onClick={() => setChatOpen(true)}
-            className="flex items-center gap-2 px-4 py-3 rounded-sm text-xs font-bold shadow-md cursor-pointer"
-            style={{ backgroundColor: 'var(--ux4g-color-primary-900)', color: 'var(--ux4g-text-neutral-inverse)' }}
+            className="flex items-center gap-2 px-4 py-3 rounded-sm text-xs font-bold shadow-md cursor-pointer bg-[#05333A] hover:bg-[#0A3A40] text-white border border-white/25"
           >
             <MessageSquare size={15} aria-hidden="true" />
-            <span>SamadhanAI Chatbot</span>
+            <span>{c.chatbotTitle}</span>
           </button>
         )}
       </div>
@@ -753,8 +781,7 @@ export default function LandingPageUx4g({
             <button
               type="button"
               onClick={() => setPage('contact')}
-              className="inline-flex items-center gap-1.5 text-xs font-bold underline cursor-pointer"
-              style={{ color: 'var(--ux4g-text-neutral-inverse)' }}
+              className="inline-flex items-center gap-1.5 text-xs font-bold underline cursor-pointer text-white hover:text-[#E8C15A]"
             >
               <Mail size={13} aria-hidden="true" /> Send a message
             </button>

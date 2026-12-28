@@ -176,9 +176,7 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
       {/* Header */}
       <div className="bg-[#05333A] p-6 text-white border-b border-[#0A3A40]">
         <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-sm bg-[#0A3A40] border border-white/20 flex items-center justify-center text-white flex-shrink-0">
-            <Landmark className="w-6 h-6" />
-          </div>
+          <img src="/brand/emblem-mh.jpg" alt="SamadhanAI emblem" width={44} height={44} className="w-11 h-11 rounded-sm object-cover border border-white/25 flex-shrink-0" />
           <div>
             <h1
               className="text-xl font-bold tracking-wide"

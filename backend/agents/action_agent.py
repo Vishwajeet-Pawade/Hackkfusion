@@ -369,6 +369,26 @@ class ActionAgent:
         ).strip().lower()
 
         # 1. WhatsApp to Citizen (respects PII hiding, SMS/WhatsApp opt-in, & citizen's language)
+        def _is_duplicate_notification(ch: str, role: str, subj: Optional[str], body: str) -> bool:
+            if event_type == "SLA_ESCALATION":
+                return False
+            latest = (
+                db.query(ActionNotificationLog)
+                .filter(
+                    ActionNotificationLog.grievance_id == ticket.grievance_id,
+                    ActionNotificationLog.channel == ch.upper(),
+                    ActionNotificationLog.recipient_role == role,
+                )
+                .order_by(ActionNotificationLog.notification_id.desc())
+                .first()
+            )
+            if not latest:
+                return False
+            return (
+                (latest.subject or "").strip() == (subj or "").strip()
+                and (latest.message_body or "").strip() == (body or "").strip()
+            )
+
         if getattr(ticket, "sms_whatsapp_opt_in", True):
             wa_body = self._format_whatsapp_message(ticket, event_type, assignee, language=eff_lang, allow_llm=allow_llm)
             wa_subject = (
@@ -376,18 +396,19 @@ class ActionAgent:
                 else f"शिकायत {ticket.grievance_id} स्थिति अपडेट" if eff_lang == "hi"
                 else f"Grievance {ticket.grievance_id} Update"
             )
-            wa_row = self._queue_notification_log(
-                db,
-                grievance_id=ticket.grievance_id,
-                channel="WHATSAPP",
-                recipient_role="CITIZEN",
-                recipient_address=self._safe_recipient_contact(ticket),
-                language=eff_lang,
-                subject=wa_subject,
-                message_body=wa_body,
-                now_str=now_str,
-            )
-            created.append(wa_row)
+            if not _is_duplicate_notification("WHATSAPP", "CITIZEN", wa_subject, wa_body):
+                wa_row = self._queue_notification_log(
+                    db,
+                    grievance_id=ticket.grievance_id,
+                    channel="WHATSAPP",
+                    recipient_role="CITIZEN",
+                    recipient_address=self._safe_recipient_contact(ticket),
+                    language=eff_lang,
+                    subject=wa_subject,
+                    message_body=wa_body,
+                    now_str=now_str,
+                )
+                created.append(wa_row)
 
         # 2. Email Notification (localized to citizen's detected language with fallback to English)
         is_protected = bool(ticket.sensitive or ticket.identity_hiding)
@@ -438,33 +459,36 @@ class ActionAgent:
             email_subject = email_subject_en
             email_body = email_body_en
 
-        email_row = self._queue_notification_log(
-            db,
-            grievance_id=ticket.grievance_id,
-            channel="EMAIL",
-            recipient_role="SUPERVISOR" if event_type == "SLA_ESCALATION" else "DEPARTMENT_OFFICER",
-            recipient_address=dept_email,
-            language=eff_lang,
-            subject=email_subject,
-            message_body=email_body,
-            now_str=now_str,
-        )
-        created.append(email_row)
+        email_role = "SUPERVISOR" if event_type == "SLA_ESCALATION" else "DEPARTMENT_OFFICER"
+        if not _is_duplicate_notification("EMAIL", email_role, email_subject, email_body):
+            email_row = self._queue_notification_log(
+                db,
+                grievance_id=ticket.grievance_id,
+                channel="EMAIL",
+                recipient_role=email_role,
+                recipient_address=dept_email,
+                language=eff_lang,
+                subject=email_subject,
+                message_body=email_body,
+                now_str=now_str,
+            )
+            created.append(email_row)
 
-        db.commit()
-        for row in created:
-            db.refresh(row)
+        if created:
+            db.commit()
+            for row in created:
+                db.refresh(row)
 
-        AuditLogger.log(
-            db=db,
-            actor="AI_SYSTEM",
-            grievance_id=ticket.grievance_id,
-            tool_action="TOOL_SEND_NOTIFICATIONS",
-            policy_rule="MULTICHANNEL_STATUS_UPDATE",
-            reasoning=f"Queued WhatsApp ({eff_lang}) and Email ({eff_lang}) to {dept_email} for {event_type}.",
-            confidence=None,
-            model="action-agent-v1",
-        )
+            AuditLogger.log(
+                db=db,
+                actor="AI_SYSTEM",
+                grievance_id=ticket.grievance_id,
+                tool_action="TOOL_SEND_NOTIFICATIONS",
+                policy_rule="MULTICHANNEL_STATUS_UPDATE",
+                reasoning=f"Queued WhatsApp ({eff_lang}) and Email ({eff_lang}) to {dept_email} for {event_type}.",
+                confidence=None,
+                model="action-agent-v1",
+            )
         return created
 
     def send_info_request_notifications(

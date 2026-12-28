@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { Sun, Moon } from 'lucide-react';
 import { useUi } from '../context/UiContext';
 import Footer from '../components/Footer';
 
@@ -6,7 +7,8 @@ const SHELL_COPY = {
   en: {
     portalName: 'Nanded District Grievance Portal',
     subtitle: 'Public Grievance Portal — Nanded District',
-    contrast: 'Contrast',
+    lightMode: 'Light',
+    darkMode: 'Dark',
     myProfile: 'My Profile',
     signOut: 'Sign out',
     menu: 'Menu',
@@ -16,7 +18,8 @@ const SHELL_COPY = {
   mr: {
     portalName: 'नांदेड जिल्हा तक्रार निवारण पोर्टल',
     subtitle: 'सार्वजनिक तक्रार निवारण पोर्टल — नांदेड जिल्हा',
-    contrast: 'कॉन्ट्रास्ट',
+    lightMode: 'प्रकाश',
+    darkMode: 'गडद',
     myProfile: 'माझी प्रोफाइल',
     signOut: 'लॉग आउट',
     menu: 'मेनू',
@@ -26,7 +29,8 @@ const SHELL_COPY = {
   hi: {
     portalName: 'नांदेड़ जिला शिकायत निवारण पोर्टल',
     subtitle: 'सार्वजनिक शिकायत निवारण पोर्टल — नांदेड़ जिला',
-    contrast: 'कॉन्ट्रास्ट',
+    lightMode: 'लाइट',
+    darkMode: 'डार्क',
     myProfile: 'मेरी प्रोफाइल',
     signOut: 'साइन आउट',
     menu: 'मेनू',
@@ -91,7 +95,7 @@ export default function GovShell({
   onOpenProfile,
   children,
 }) {
-  const { lang, setLang, fontScale, setFontScale, highContrast, toggleHighContrast } = useUi();
+  const { lang, setLang, fontScale, setFontScale, theme, toggleTheme } = useUi();
   const s = SHELL_COPY[lang] || SHELL_COPY.en;
   const trNav = (label) => (NAV_LABELS[lang] && NAV_LABELS[lang][label]) || label;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -159,15 +163,17 @@ export default function GovShell({
             </div>
             <button
               type="button"
-              aria-pressed={highContrast}
-              onClick={toggleHighContrast}
-              className={`min-h-[30px] px-2.5 rounded-sm border text-xs font-bold cursor-pointer ${
-                highContrast
-                  ? 'bg-white text-[#05333A] border-white'
+              aria-pressed={theme === 'dark'}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              onClick={toggleTheme}
+              className={`min-h-[30px] inline-flex items-center gap-1.5 px-2.5 rounded-sm border text-xs font-bold cursor-pointer ${
+                theme === 'dark'
+                  ? 'bg-[#E8C15A] text-[#05333A] border-[#E8C15A]'
                   : 'border-white/25 text-white hover:bg-white/10'
               }`}
             >
-              {s.contrast}
+              {theme === 'dark' ? <Sun size={13} aria-hidden="true" /> : <Moon size={13} aria-hidden="true" />}
+              <span>{theme === 'dark' ? s.lightMode : s.darkMode}</span>
             </button>
           </div>
         </div>
@@ -176,17 +182,20 @@ export default function GovShell({
       {/* Institutional header */}
       <header className="bg-white border-b border-slate-200">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-              <span
-                className="text-2xl font-bold text-[#05333A] tracking-[0.08em] uppercase"
-                style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
-              >
-                SamadhanAI
-              </span>
-              <span className="text-sm sm:text-base font-medium text-slate-700">
-                {s.subtitle}
-              </span>
+          <div className="flex items-center gap-3 min-w-0">
+            <img src="/brand/emblem-mh.jpg" alt="SamadhanAI emblem" width={40} height={40} className="w-10 h-10 rounded-sm object-cover border border-slate-200 flex-shrink-0" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                <span
+                  className="text-2xl font-bold text-[#05333A] tracking-[0.08em] uppercase"
+                  style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+                >
+                  SamadhanAI
+                </span>
+                <span className="text-sm sm:text-base font-medium text-slate-700">
+                  {s.subtitle}
+                </span>
+              </div>
             </div>
           </div>
 

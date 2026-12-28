@@ -588,3 +588,61 @@ def test_officer_detail_held_normal_and_cross_dept_403(db_session, citizen_sessi
     adm_headers = {"Authorization": f"Bearer {adm_tok}"}
     assert client.get(f"/api/grievances/{held_id}", headers=adm_headers).status_code == 200
     assert client.get(f"/api/grievances/{norm_id}", headers=adm_headers).status_code == 200
+
+
+def test_no_duplicate_same_status_notifications(db_session, citizen_session, officer_headers):
+    from action_models import ActionNotificationLog
+    from models import ComplaintStatusHistory
+
+    client = TestClient(main.app)
+    r = client.post(
+        "/api/grievances",
+        headers=citizen_session["headers"],
+        json={
+            "complaint_text": "Main road near Station Road has large potholes needing repair.",
+            "category_id": "C001",
+            "broad_location_taluka": "Nanded",
+            "broad_location_locality": "Station Road",
+        },
+    )
+    assert r.status_code == 201, r.text
+    gid = r.json()["grievance_id"]
+
+    # First transition to In Progress -> emits notification + history
+    r1 = client.patch(
+        f"/api/grievances/{gid}/status",
+        headers=officer_headers,
+        json={"status": "In Progress", "resolution_text": "Team scheduled."},
+    )
+    assert r1.status_code == 200, r1.text
+    notif_cnt_1 = db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == gid).count()
+    hist_cnt_1 = db_session.query(ComplaintStatusHistory).filter(ComplaintStatusHistory.grievance_id == gid).count()
+
+    # Second update to the exact SAME status ("In Progress") -> zero duplicate notifications or history rows
+    r2 = client.patch(
+        f"/api/grievances/{gid}/status",
+        headers=officer_headers,
+        json={"status": "In Progress", "resolution_text": "Team scheduled."},
+    )
+    assert r2.status_code == 200, r2.text
+    notif_cnt_2 = db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == gid).count()
+    hist_cnt_2 = db_session.query(ComplaintStatusHistory).filter(ComplaintStatusHistory.grievance_id == gid).count()
+    assert notif_cnt_2 == notif_cnt_1
+    assert hist_cnt_2 == hist_cnt_1
+
+    # Same for Proposed Resolved repeated twice
+    r3 = client.patch(
+        f"/api/grievances/{gid}/status",
+        headers=officer_headers,
+        json={"status": "Resolved", "resolution_text": "Repaired pothole."},
+    )
+    assert r3.status_code == 200, r3.text
+    notif_cnt_3 = db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == gid).count()
+    r4 = client.patch(
+        f"/api/grievances/{gid}/status",
+        headers=officer_headers,
+        json={"status": "Resolved", "resolution_text": "Repaired pothole."},
+    )
+    assert r4.status_code == 200, r4.text
+    notif_cnt_4 = db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == gid).count()
+    assert notif_cnt_4 == notif_cnt_3

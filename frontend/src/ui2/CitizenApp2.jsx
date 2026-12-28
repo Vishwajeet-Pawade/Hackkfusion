@@ -7,7 +7,6 @@ import {
 import { useUi } from '../context/UiContext';
 import GovShell from './GovShell';
 import Greeting from './Greeting';
-import TownIllustration from './TownIllustration';
 import ProgressSteps from './ProgressSteps';
 import CommunityFeed from '../components/CommunityFeed';
 import CitizenChatbot from '../components/CitizenChatbot';
@@ -1057,7 +1056,11 @@ export default function CitizenApp2({
                 </div>
               </div>
               <div className="hidden md:block flex-shrink-0">
-                <TownIllustration />
+                <img
+                  src="/hero-maharashtra.jpg"
+                  alt="Maharashtra heritage civic building in Nanded District portal"
+                  className="w-[340px] h-[200px] object-cover rounded-sm border border-[#D6DFDF] shadow-sm"
+                />
               </div>
             </div>
           </section>

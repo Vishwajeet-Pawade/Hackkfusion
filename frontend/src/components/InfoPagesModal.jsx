@@ -61,7 +61,7 @@ const INFO_PAGES_I18N = {
       sections: [
         {
           heading: 'Standards & Controls',
-          body: 'Includes top utility bar controls: Skip to main content, text size (A-, A, A+), High-Contrast mode, keyboard focus outlines, semantic landmarks, and minimum 44px touch targets.',
+          body: 'Includes top utility bar controls: Skip to main content, text size (A-, A, A+), Light/Dark theme, keyboard focus outlines, semantic landmarks, and minimum 44px touch targets.',
         },
         {
           heading: 'Languages & Offline Fonts',
@@ -91,7 +91,7 @@ const INFO_PAGES_I18N = {
         },
         {
           heading: 'Local Preferences',
-          body: 'Selected language, font scale, and contrast mode are stored in localStorage only.',
+          body: 'Selected language, font scale, and Light/Dark theme are stored in localStorage only.',
         },
       ],
     },

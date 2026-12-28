@@ -36,7 +36,7 @@ export default function LandingPage({ categories = [], onLodgeComplaint, onTrack
   const notices = [
     {
       date: '26 Dec 2026',
-      text: 'Demonstration portal updated with accessibility controls: text size (A-, A, A+), High-Contrast mode, and Light/Dark theme.',
+      text: 'Demonstration portal updated with accessibility controls: text size (A-, A, A+) and Light/Dark theme.',
     },
     {
       date: '25 Dec 2026',

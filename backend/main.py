@@ -2550,6 +2550,7 @@ def update_status(
     # Officer close goes to "Proposed Resolved" awaiting citizen confirmation (72h auto-close)
     eff_lang = (getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en").strip().lower()
     if payload.status.lower() in ["resolved", "proposed resolved"]:
+        status_changed = (prev_st or "").strip().lower() != "proposed resolved"
         from agents.action_agent import ActionAgent
         action_agent = ActionAgent()
         raw_res_text = payload.resolution_text or "Proposed resolved by department duty officer."
@@ -2575,55 +2576,57 @@ def update_status(
         db.commit()
         db.refresh(ticket)
 
-        try:
-            action_agent.ensure_tables()
-            dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()
-            action_agent.send_status_notifications(
+        if status_changed:
+            try:
+                action_agent.ensure_tables()
+                dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()
+                action_agent.send_status_notifications(
+                    db=db,
+                    ticket=ticket,
+                    dept_obj=dept_obj,
+                    assignee=current_user.name,
+                    event_type="PROPOSED_RESOLVED",
+                    language=eff_lang,
+                )
+            except Exception as notif_err:
+                print(f"[Main] Resolution notification note: {notif_err}")
+
+            try:
+                desc_text = action_agent.localize_message(
+                    "Officer marked grievance as Proposed Resolved awaiting citizen confirmation (72h auto-close).",
+                    eff_lang,
+                )
+                ev = ComplaintStatusHistory(
+                    grievance_id=grievance_id,
+                    previous_status=prev_st,
+                    new_status="Proposed Resolved",
+                    stage_name="Proposed Resolution Submitted",
+                    description=desc_text,
+                    remarks=ticket.resolution_text,
+                    updated_by=current_user.name,
+                    updated_by_role="OFFICER",
+                    department_id=ticket.department_id,
+                    timestamp=now_str,
+                    is_public=True
+                )
+                db.add(ev)
+                db.commit()
+            except Exception as e:
+                print(f"[Main] Proposed resolution timeline notice: {e}")
+
+            AuditLogger.log(
                 db=db,
-                ticket=ticket,
-                dept_obj=dept_obj,
-                assignee=current_user.name,
-                event_type="PROPOSED_RESOLVED",
-                language=eff_lang,
-            )
-        except Exception as notif_err:
-            print(f"[Main] Resolution notification note: {notif_err}")
-
-        try:
-            desc_text = action_agent.localize_message(
-                "Officer marked grievance as Proposed Resolved awaiting citizen confirmation (72h auto-close).",
-                eff_lang,
-            )
-            ev = ComplaintStatusHistory(
+                actor=actor,
                 grievance_id=grievance_id,
-                previous_status=prev_st,
-                new_status="Proposed Resolved",
-                stage_name="Proposed Resolution Submitted",
-                description=desc_text,
-                remarks=ticket.resolution_text,
-                updated_by=current_user.name,
-                updated_by_role="OFFICER",
-                department_id=ticket.department_id,
-                timestamp=now_str,
-                is_public=True
+                tool_action="OFFICER_PROPOSED_RESOLUTION",
+                policy_rule="OFFICER_CLOSE_AWAITING_CITIZEN_CONFIRM",
+                reasoning=f"Officer marked as Proposed Resolved (awaiting citizen confirmation / 72h auto-close). Resolution: {ticket.resolution_text}.",
+                confidence=1.0
             )
-            db.add(ev)
-            db.commit()
-        except Exception as e:
-            print(f"[Main] Proposed resolution timeline notice: {e}")
-
-        AuditLogger.log(
-            db=db,
-            actor=actor,
-            grievance_id=grievance_id,
-            tool_action="OFFICER_PROPOSED_RESOLUTION",
-            policy_rule="OFFICER_CLOSE_AWAITING_CITIZEN_CONFIRM",
-            reasoning=f"Officer marked as Proposed Resolved (awaiting citizen confirmation / 72h auto-close). Resolution: {ticket.resolution_text}.",
-            confidence=1.0
-        )
         return ticket
 
     # Other status update
+    status_changed = (prev_st or "").strip().lower() != (payload.status or "").strip().lower()
     from agents.action_agent import ActionAgent
     action_agent = ActionAgent()
     ticket.status = payload.status
@@ -2635,53 +2638,54 @@ def update_status(
     db.commit()
     db.refresh(ticket)
 
-    try:
-        action_agent.ensure_tables()
-        dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()
-        action_agent.send_status_notifications(
+    if status_changed:
+        try:
+            action_agent.ensure_tables()
+            dept_obj = db.query(Department).filter(Department.department_id == ticket.department_id).first()
+            action_agent.send_status_notifications(
+                db=db,
+                ticket=ticket,
+                dept_obj=dept_obj,
+                assignee=current_user.name,
+                event_type="STATUS_UPDATE",
+                language=eff_lang,
+            )
+        except Exception as notif_err:
+            print(f"[Main] Status notification note: {notif_err}")
+
+        try:
+            stage = "Case Resolved" if payload.status.lower() == "resolved" else "Investigation & Status Progress"
+            status_desc = action_agent.localize_message(
+                f"Status transitioned from {prev_st} to {payload.status}.",
+                eff_lang,
+            )
+            ev = ComplaintStatusHistory(
+                grievance_id=grievance_id,
+                previous_status=prev_st,
+                new_status=payload.status,
+                stage_name=stage,
+                description=status_desc,
+                remarks=ticket.resolution_text or payload.citizen_feedback or action_agent.localize_message("Official departmental progress updated.", eff_lang),
+                updated_by="Duty Officer",
+                updated_by_role=actor,
+                department_id=ticket.department_id,
+                timestamp=now_str,
+                is_public=True
+            )
+            db.add(ev)
+            db.commit()
+        except Exception as e:
+            print(f"[Main] Status timeline notice: {e}")
+
+        AuditLogger.log(
             db=db,
-            ticket=ticket,
-            dept_obj=dept_obj,
-            assignee=current_user.name,
-            event_type="STATUS_UPDATE",
-            language=eff_lang,
-        )
-    except Exception as notif_err:
-        print(f"[Main] Status notification note: {notif_err}")
-
-    try:
-        stage = "Case Resolved" if payload.status.lower() == "resolved" else "Investigation & Status Progress"
-        status_desc = action_agent.localize_message(
-            f"Status transitioned from {prev_st} to {payload.status}.",
-            eff_lang,
-        )
-        ev = ComplaintStatusHistory(
+            actor=actor,
             grievance_id=grievance_id,
-            previous_status=prev_st,
-            new_status=payload.status,
-            stage_name=stage,
-            description=status_desc,
-            remarks=ticket.resolution_text or payload.citizen_feedback or action_agent.localize_message("Official departmental progress updated.", eff_lang),
-            updated_by="Duty Officer",
-            updated_by_role=actor,
-            department_id=ticket.department_id,
-            timestamp=now_str,
-            is_public=True
+            tool_action="STATUS_UPDATE",
+            policy_rule="OFFICER_STATUS_WORKFLOW",
+            reasoning=f"Status set to {payload.status}. Resolution: {ticket.resolution_text or 'In progress'}.",
+            confidence=1.0
         )
-        db.add(ev)
-        db.commit()
-    except Exception as e:
-        print(f"[Main] Status timeline notice: {e}")
-
-    AuditLogger.log(
-        db=db,
-        actor=actor,
-        grievance_id=grievance_id,
-        tool_action="STATUS_UPDATE",
-        policy_rule="OFFICER_STATUS_WORKFLOW",
-        reasoning=f"Status set to {payload.status}. Resolution: {ticket.resolution_text or 'In progress'}.",
-        confidence=1.0
-    )
     if ticket.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
         rag_agent.index_resolved_ticket(ticket, db=db)
 
@@ -3143,8 +3147,15 @@ def get_role_notifications(
             .limit(20)
             .all()
         )
+        seen_cit_status = set()
         for h in hist_rows:
             t = by_gid.get(h.grievance_id)
+            if (h.previous_status or "").strip().lower() == (h.new_status or "").strip().lower():
+                continue
+            dedup_key = (h.grievance_id, (h.new_status or "").strip().lower(), (h.description or "").strip())
+            if dedup_key in seen_cit_status:
+                continue
+            seen_cit_status.add(dedup_key)
             notifications.append({
                 "id": f"hist-{h.id}",
                 "kind": "STATUS_UPDATE",
@@ -3169,8 +3180,13 @@ def get_role_notifications(
             .limit(20)
             .all()
         )
+        seen_inapp = set()
         for n in cit_notifs:
             t = by_gid.get(n.grievance_id)
+            inapp_key = (n.grievance_id, (n.subject or "").strip(), (n.message_body or "").strip())
+            if inapp_key in seen_inapp:
+                continue
+            seen_inapp.add(inapp_key)
             notifications.append({
                 "id": f"notif-{n.notification_id}",
                 "kind": "CITIZEN_NOTICE",

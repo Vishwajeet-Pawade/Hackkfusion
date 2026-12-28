@@ -5,7 +5,6 @@ const LANG_STORAGE_KEY = 'samadhan_ui_lang';
 const LANG_CHOSEN_KEY = 'samadhan_ui_lang_chosen';
 const THEME_STORAGE_KEY = 'samadhan_ui_theme';
 const FONT_SCALE_STORAGE_KEY = 'samadhan_font_scale';
-const HIGH_CONTRAST_STORAGE_KEY = 'samadhan_high_contrast';
 
 const UI_STRINGS = {
   en: {
@@ -520,6 +519,7 @@ export function UiProvider({ children, onSessionExpired }) {
     try {
       const saved = localStorage.getItem(THEME_STORAGE_KEY);
       if (saved === 'dark' || saved === 'light') return saved;
+      if (localStorage.getItem('samadhan_high_contrast') === 'true') return 'dark';
     } catch {}
     return 'light';
   });
@@ -530,13 +530,6 @@ export function UiProvider({ children, onSessionExpired }) {
       if (saved === 'sm' || saved === 'md' || saved === 'lg') return saved;
     } catch {}
     return 'md';
-  });
-
-  const [highContrast, setHighContrastState] = useState(() => {
-    try {
-      return localStorage.getItem(HIGH_CONTRAST_STORAGE_KEY) === 'true';
-    } catch {}
-    return false;
   });
 
   const [showLangPrompt, setShowLangPrompt] = useState(() => {
@@ -599,19 +592,10 @@ export function UiProvider({ children, onSessionExpired }) {
     } catch {}
   }, []);
 
-  const toggleHighContrast = useCallback(() => {
-    setHighContrastState((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(HIGH_CONTRAST_STORAGE_KEY, String(next));
-      } catch {}
-      return next;
-    });
-  }, []);
-
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.classList.toggle('dark', theme === 'dark');
+      document.documentElement.classList.remove('high-contrast');
       document.documentElement.setAttribute('data-theme', theme);
     }
   }, [theme]);
@@ -621,12 +605,6 @@ export function UiProvider({ children, onSessionExpired }) {
       document.documentElement.setAttribute('data-font-scale', fontScale);
     }
   }, [fontScale]);
-
-  useEffect(() => {
-    if (typeof document !== 'undefined') {
-      document.documentElement.classList.toggle('high-contrast', highContrast);
-    }
-  }, [highContrast]);
 
   const t = useCallback(
     (key) => UI_STRINGS[lang]?.[key] || UI_STRINGS.en[key] || key,
@@ -725,8 +703,8 @@ export function UiProvider({ children, onSessionExpired }) {
         toggleTheme,
         fontScale,
         setFontScale,
-        highContrast,
-        toggleHighContrast,
+        highContrast: theme === 'dark',
+        toggleHighContrast: toggleTheme,
         t,
         isOffline,
         sessionNotice,
