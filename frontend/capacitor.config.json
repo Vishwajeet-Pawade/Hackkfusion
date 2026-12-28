@@ -1,6 +1,6 @@
 {
   "appId": "com.samadhanai.demo",
-  "appName": "SamadhanAI Demo",
+  "appName": "SamadhanAI",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
