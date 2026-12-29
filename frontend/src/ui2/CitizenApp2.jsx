@@ -1268,7 +1268,7 @@ export default function CitizenApp2({
                           {recent.map((item) => (
                             <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
                               <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
-                              <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
+                              <td className="py-3 px-4 max-w-xs truncate">{item.original_text || item.complaint_text || item.ai_summary}</td>
                               <td className="py-3 px-4">{item.department_id || h.pending}</td>
                               <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>{getDeadlinePhrase(item, lang)}</td>
                               <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</td>
@@ -1303,7 +1303,7 @@ export default function CitizenApp2({
                             <span className="font-mono text-sm font-bold text-[#073B3E]">{item.grievance_id}</span>
                             <span className={`text-xs ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</span>
                           </div>
-                          <p className="text-sm text-[#1A1A1A] line-clamp-2">{item.ai_summary || item.complaint_text}</p>
+                          <p className="text-sm text-[#1A1A1A] line-clamp-2">{item.original_text || item.complaint_text || item.ai_summary}</p>
                           <div className="text-xs text-[#556466]">
                             {h.expectedBy} <span className={getDeadlineColorClass(item)}>{getDeadlinePhrase(item, lang)}</span>
                           </div>
@@ -2220,7 +2220,7 @@ export default function CitizenApp2({
                   {tickets.map((item) => (
                     <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
                       <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
-                      <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
+                      <td className="py-3 px-4 max-w-xs truncate">{item.original_text || item.complaint_text || item.ai_summary}</td>
                       <td className="py-3 px-4">{item.department_id || h.pending}</td>
                       <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>{getDeadlinePhrase(item, lang)}</td>
                       <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</td>
