@@ -599,7 +599,6 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
         username: offUser.trim() || undefined,
         phone: offPhone.trim() || undefined,
         temporary_password: offPw,
-        role: offRole,
         force_password_change: true,
       });
       setOffName(''); setOffRole('officer'); setOffUser(''); setOffPhone(''); setOffPw(''); setCustomDeptName('');
