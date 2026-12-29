@@ -1501,7 +1501,7 @@ export default function CitizenApp2({
                             return (
                               <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
                                 <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
-                                <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
+                                <td className="py-3 px-4 max-w-xs truncate">{item.original_text || item.complaint_text || item.ai_summary}</td>
                                 <td className="py-3 px-4">{getDepartmentName(item, deptList, h.pending)}</td>
                                 <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>
                                   <div>{getDeadlinePhrase(item, lang)}</div>
@@ -2697,7 +2697,7 @@ export default function CitizenApp2({
                     return (
                       <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
                         <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
-                        <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
+                        <td className="py-3 px-4 max-w-xs truncate">{item.original_text || item.complaint_text || item.ai_summary}</td>
                         <td className="py-3 px-4">{getDepartmentName(item, deptList, h.pending)}</td>
                         <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>
                           <div>{getDeadlinePhrase(item, lang)}</div>

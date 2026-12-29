@@ -1,6 +1,7 @@
-import React from 'react';
-import { Landmark, ShieldCheck, Building2, CheckCircle2, FileCheck2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { Landmark, ShieldCheck, Building2, CheckCircle2, FileCheck2, KeyRound, Eye, EyeOff, AlertTriangle } from 'lucide-react';
 import { EnterpriseModal, MetaField } from './officer/OfficerUi';
+import { changeOwnPassword } from '../api';
 import { useUi } from '../context/UiContext';
 
 const COPY = {
@@ -88,9 +89,49 @@ const COPY = {
 };
 
 export default function OfficerAccountModal({ isOpen, onClose, currentUser }) {
-  const { lang } = useUi();
+  const { lang, notify } = useUi();
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [showCur, setShowCur] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [pwSubmitting, setPwSubmitting] = useState(false);
+  const [pwError, setPwError] = useState('');
+  const [pwSuccess, setPwSuccess] = useState('');
   if (!isOpen || !currentUser) return null;
   const c = COPY[lang] || COPY.en;
+
+  const handlePasswordSubmit = async (e) => {
+    e.preventDefault();
+    setPwError('');
+    setPwSuccess('');
+    if (newPw.length < 6) {
+      setPwError('New password must be at least 6 characters long.');
+      return;
+    }
+    if (newPw !== confirmPw) {
+      setPwError('New password and confirmation do not match.');
+      return;
+    }
+    if (newPw === curPw) {
+      setPwError('Please choose a different password from your current password.');
+      return;
+    }
+    setPwSubmitting(true);
+    try {
+      await changeOwnPassword({ current_password: curPw, new_password: newPw });
+      setCurPw('');
+      setNewPw('');
+      setConfirmPw('');
+      setPwSuccess('Password updated successfully. Your new password is now active.');
+      if (notify) notify({ type: 'success', message: 'Password updated successfully.' });
+    } catch (err) {
+      setPwError(err?.message || 'Unable to update password. Please check your current password.');
+    } finally {
+      setPwSubmitting(false);
+    }
+  };
 
   return (
     <EnterpriseModal
@@ -165,6 +206,106 @@ export default function OfficerAccountModal({ isOpen, onClose, currentUser }) {
           <p className="leading-relaxed">
             Nanded, Mukhed, Degloor, Biloli, Kandhar, Bhokar, Loha, Hadgaon, Kinwat, Mudkhed, Ardhapur, Himayatnagar, Dharmabad, Umri, Naigaon, Mahur.
           </p>
+        </div>
+
+        <div className="p-4 rounded-md bg-white border border-slate-200 space-y-3">
+          <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+            <KeyRound className="w-3.5 h-3.5 text-[#05333A]" />
+            <span>Change Password</span>
+          </h4>
+          {pwError && (
+            <div role="alert" className="p-2.5 rounded-md bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold flex items-start gap-2">
+              <AlertTriangle size={14} className="text-rose-700 flex-shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{pwError}</span>
+            </div>
+          )}
+          {pwSuccess && (
+            <div role="status" className="p-2.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-start gap-2">
+              <CheckCircle2 size={14} className="text-emerald-700 flex-shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{pwSuccess}</span>
+            </div>
+          )}
+          <form onSubmit={handlePasswordSubmit} className="space-y-2.5 text-xs">
+            <div>
+              <label htmlFor="off-cur-pw" className="block font-bold text-slate-700 mb-1">Current Password</label>
+              <div className="relative">
+                <input
+                  id="off-cur-pw"
+                  type={showCur ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={curPw}
+                  onChange={(e) => setCurPw(e.target.value)}
+                  className="w-full min-h-[40px] px-3 pr-10 py-1.5 rounded-md border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-civic-700"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCur((v) => !v)}
+                  aria-label={showCur ? 'Hide password' : 'Show password'}
+                  className="absolute right-0 top-0 h-[40px] w-[40px] flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  {showCur ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label htmlFor="off-new-pw" className="block font-bold text-slate-700 mb-1">New Password (min 6 chars)</label>
+                <div className="relative">
+                  <input
+                    id="off-new-pw"
+                    type={showNew ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                    className="w-full min-h-[40px] px-3 pr-10 py-1.5 rounded-md border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-civic-700"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNew((v) => !v)}
+                    aria-label={showNew ? 'Hide password' : 'Show password'}
+                    className="absolute right-0 top-0 h-[40px] w-[40px] flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    {showNew ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label htmlFor="off-confirm-pw" className="block font-bold text-slate-700 mb-1">Confirm New Password</label>
+                <div className="relative">
+                  <input
+                    id="off-confirm-pw"
+                    type={showConfirm ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={confirmPw}
+                    onChange={(e) => setConfirmPw(e.target.value)}
+                    className="w-full min-h-[40px] px-3 pr-10 py-1.5 rounded-md border border-slate-300 text-xs outline-none focus:ring-2 focus:ring-civic-700"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirm((v) => !v)}
+                    aria-label={showConfirm ? 'Hide password' : 'Show password'}
+                    className="absolute right-0 top-0 h-[40px] w-[40px] flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    {showConfirm ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="pt-1 flex justify-end">
+              <button
+                type="submit"
+                disabled={pwSubmitting}
+                className="min-h-[40px] px-4 py-1.5 bg-[#05333A] hover:bg-[#0A3A40] disabled:bg-slate-300 text-white rounded-sm text-xs font-semibold transition cursor-pointer"
+              >
+                {pwSubmitting ? 'Updating...' : 'Update Password'}
+              </button>
+            </div>
+          </form>
         </div>
 
         <div className="flex items-center justify-between p-3 rounded-md bg-emerald-50 border border-emerald-200 text-xs">

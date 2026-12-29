@@ -5497,6 +5497,7 @@ def create_officer(
         raise HTTPException(status_code=400, detail="Role must be 'officer' or 'field_worker'.")
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     uid = f"USR-{'FW' if raw_role == 'field_worker' else 'OFF'}-{uuid.uuid4().hex[:8].upper()}"
     officer_row = User(
         user_id=uid,

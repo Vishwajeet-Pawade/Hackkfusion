@@ -10,6 +10,7 @@ import CitizenApp2 from './ui2/CitizenApp2';
 import OfficerApp2 from './ui2/OfficerApp2';
 import AdminApp2 from './ui2/AdminApp2';
 import FieldWorkerView from './components/FieldWorkerView';
+import FieldWorkerApp2 from './ui2/FieldWorkerApp2';
 import Footer from './components/Footer';
 import HelpFaqModal from './components/HelpFaqModal';
 import ForcePasswordChangeModal from './components/ForcePasswordChangeModal';
@@ -186,7 +187,6 @@ function AppShell() {
     window.addEventListener('samadhan:android-back', onAndroidBack);
     return () => window.removeEventListener('samadhan:android-back', onAndroidBack);
   }, [helpOpen, closeHelp, currentUser, showAuth]);
-
   // 30-minute idle/background session expiry: expire on first interaction after 30m idle
   useEffect(() => {
     if (!currentUser) return;
@@ -444,9 +444,10 @@ function AppShell() {
     }
     if (currentUser.role === 'field_worker') {
       return (
-        <FieldWorkerView
+        <FieldWorkerApp2
           currentUser={currentUser}
           departments={departments}
+          onLogout={handleLogout}
           onUserUpdated={(updatedUser) => setCurrentUser(updatedUser)}
         />
       );

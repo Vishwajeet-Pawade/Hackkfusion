@@ -731,6 +731,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const isEscalationReviewer = isSupervisor || isSenior;
   const rolePrefix = isAdmin ? 'admin' : 'officer';
   const seenKey = `samadhan_seen_reopens_${currentUser?.user_id || 'anon'}`;
+  const seenAlertsKey = `samadhan_seen_alerts_${currentUser?.user_id || 'anon'}`;
 
   // Navigation: queue | groups | officers | map | reports | alerts
   const [section, setSection] = useState('queue');
@@ -758,6 +759,48 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const [tickets, setTickets] = useState([]);
   const [deptList, setDeptList] = useState(Array.isArray(departments) ? departments : []);
   const [deptTasks, setDeptTasks] = useState([]);
+  const [fieldWorkers, setFieldWorkers] = useState([]);
+  const [selectedFw, setSelectedFw] = useState('');
+  const [fwInstruction, setFwInstruction] = useState('');
+
+  useEffect(() => {
+    const deptId = currentUser?.department_id;
+    if (!deptId || deptId === 'ALL') return;
+    fetch(`/api/departments/${encodeURIComponent(deptId)}/field-workers`, {
+      headers: { Authorization: `Bearer ${localStorage.getItem('grievance_auth_token') || ''}` },
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        const list = Array.isArray(d?.field_workers) ? d.field_workers : [];
+        setFieldWorkers(list);
+        if (list.length > 0 && !selectedFw) setSelectedFw(list[0].user_id);
+      })
+      .catch(() => {});
+  }, [currentUser?.department_id]);
+
+  const handleAssignFieldWorker = async () => {
+    if (!selectedFw || !activeTicket?.grievance_id) return;
+    try {
+      const res = await fetch(`/api/grievances/${encodeURIComponent(activeTicket.grievance_id)}/field-worker-photo-request`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('grievance_auth_token') || ''}`,
+        },
+        body: JSON.stringify({
+          field_worker_id: selectedFw,
+          dept_id: currentUser?.department_id || activeTicket.department_id,
+          requested_by_officer_id: currentUser?.user_id || '',
+          instruction: fwInstruction.trim() || 'Please visit the site and upload a live after-fix photo.',
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to send photo request.');
+      setFwInstruction('');
+      setNotice('Photo request sent to Field Worker.');
+    } catch (err) {
+      setNotice(err?.message || 'Unable to assign Field Worker.');
+    }
+  };
 
   useEffect(() => {
     const deptId = currentUser?.department_id;
@@ -789,7 +832,6 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const [auditLogs, setAuditLogs] = useState([]);
   const [alerts, setAlerts] = useState([]);
   const [officersList, setOfficersList] = useState([]);
-  const [fieldWorkers, setFieldWorkers] = useState([]);
   const [dispatchWorkerId, setDispatchWorkerId] = useState('');
   const [showAddWorker, setShowAddWorker] = useState(false);
   const [fwForm, setFwForm] = useState({ name: '', username: '', phone: '', temporary_password: '' });
@@ -812,6 +854,10 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   // Seen reopen tracker (per officer user_id)
   const [seenMap, setSeenMap] = useState(() => {
     try { return JSON.parse(window.localStorage.getItem(seenKey) || '{}') || {}; } catch { return {}; }
+  });
+  // Seen general alerts tracker (per officer user_id)
+  const [seenAlertsMap, setSeenAlertsMap] = useState(() => {
+    try { return JSON.parse(window.localStorage.getItem(seenAlertsKey) || '{}') || {}; } catch { return {}; }
   });
 
   // Modals & Detail Deep State
@@ -888,11 +934,39 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     try { window.localStorage.setItem(seenKey, JSON.stringify(next)); } catch {}
   };
 
+  const getAlertKey = (n) => `${n?.grievance_id || ''}|${n?.action || n?.kind || ''}|${n?.status || ''}`;
+
+  const saveSeenAlerts = (next) => {
+    setSeenAlertsMap(next);
+    try { window.localStorage.setItem(seenAlertsKey, JSON.stringify(next)); } catch {}
+  };
+
+  const markAlertSeen = (n) => {
+    const key = getAlertKey(n);
+    if (!key) return;
+    saveSeenAlerts({ ...seenAlertsMap, [key]: true });
+  };
+
+  const markAllAlertsSeen = () => {
+    const nextReopens = { ...seenMap };
+    reopenAlerts.forEach((t) => { nextReopens[t.grievance_id] = t.dispute_count || 1; });
+    saveSeen(nextReopens);
+    const nextAlerts = { ...seenAlertsMap };
+    filteredAlerts.forEach((n) => { nextAlerts[getAlertKey(n)] = true; });
+    saveSeenAlerts(nextAlerts);
+  };
+
   const openComplaint = (id) => {
     if (!id) return;
     const t = tickets.find((x) => x.grievance_id === id);
     if (t && getTicketState(t) === 'reopened') {
       saveSeen({ ...seenMap, [id]: t.dispute_count || 1 });
+    }
+    const matchingAlerts = alerts.filter((n) => n.grievance_id === id);
+    if (matchingAlerts.length > 0) {
+      const nextAlerts = { ...seenAlertsMap };
+      matchingAlerts.forEach((n) => { nextAlerts[getAlertKey(n)] = true; });
+      saveSeenAlerts(nextAlerts);
     }
     setDetailTab('overview');
     setActionType('resolve');
@@ -1379,12 +1453,13 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     const seen = new Set();
     return alerts.filter((n) => {
       if (n.action === 'CITIZEN_DISPUTE_REOPEN' && reopenGids.has(n.grievance_id)) return false;
-      const key = `${n.grievance_id || ''}|${n.action || n.kind || ''}|${n.status || ''}`;
+      const key = getAlertKey(n);
+      if (seenAlertsMap[key]) return false;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
-  }, [alerts, reopenAlerts]);
+  }, [alerts, reopenAlerts, seenAlertsMap]);
 
   const navItems = useMemo(() => {
     const base = [
@@ -1903,6 +1978,34 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                             {/* Full Action Form */}
                             <form onSubmit={handleTakeAction} className="p-4 border border-[#D6DFDF] rounded bg-[#F4F7F7] space-y-3">
                               <h2 className="text-sm font-bold text-[#073B3E]">{c.takeAction}</h2>
+                    {/* Field Worker Photo Assignment */}
+                    <div className="p-3 rounded border border-[#DCE3E3] bg-[#F8FAFA] space-y-2 text-xs">
+                      <div className="font-bold text-[#073B3E]">Assign Field Worker (Photo Proof)</div>
+                      {fieldWorkers.length === 0 ? (
+                        <div className="text-[#556466]">No field workers found for this department yet.</div>
+                      ) : (
+                        <>
+                          <select value={selectedFw} onChange={(e) => setSelectedFw(e.target.value)} className="w-full h-9 px-2.5 border border-[#CBD5D7] rounded bg-white">
+                            {fieldWorkers.map((fw) => (
+                              <option key={fw.user_id} value={fw.user_id}>{fw.name} (@{fw.username})</option>
+                            ))}
+                          </select>
+                          <input
+                            value={fwInstruction}
+                            onChange={(e) => setFwInstruction(e.target.value)}
+                            placeholder="Instruction for field worker (e.g. Upload repaired pipe photo)"
+                            className="w-full h-9 px-2.5 border border-[#CBD5D7] rounded bg-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAssignFieldWorker}
+                            className="h-9 px-3 rounded bg-[#073B3E] hover:bg-[#0A4D51] text-white font-semibold cursor-pointer"
+                          >
+                            Send Photo Request
+                          </button>
+                        </>
+                      )}
+                    </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                   <label htmlFor="off2-action" className="block text-xs font-bold text-[#202B2C] mb-1">{c.actionLbl}</label>
@@ -2518,7 +2621,9 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                   </td>
                                   <td className="py-3.5 px-4 max-w-sm">
                                     <p className="text-[13px] text-[#202B2C] font-medium line-clamp-1">
-                                      {item.english_translation || item.ai_summary || item.complaint_text}
+                                      {((item.sensitive || item.identity_hiding) && String(item.ai_summary || '').startsWith('Confidential '))
+                                        ? (item.original_text || item.complaint_text || item.ai_summary)
+                                        : (item.english_translation || item.ai_summary || item.complaint_text)}
                                     </p>
                                   </td>
                                   {isEscalationReviewer && <td className="py-3.5 px-4 text-xs whitespace-nowrap">{getDepartmentName(item, deptList, '—')}</td>}
@@ -2597,7 +2702,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                               </a>
                               <div className="flex items-center gap-2">{renderPriorityBadge(item.priority)}{renderStatusBadge(item)}</div>
                             </div>
-                            <p className="text-[13px] font-medium text-[#202B2C] leading-snug line-clamp-2">{item.english_translation || item.ai_summary || item.complaint_text}</p>
+                            <p className="text-[13px] font-medium text-[#202B2C] leading-snug line-clamp-2">{((item.sensitive || item.identity_hiding) && String(item.ai_summary || '').startsWith('Confidential ')) ? (item.original_text || item.complaint_text || item.ai_summary) : (item.english_translation || item.ai_summary || item.complaint_text)}</p>
                             <div className="flex items-center justify-between text-xs text-[#556466] pt-2 border-t border-[#EDF1F1]">
                               <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-[#D32F2F]" /> {isProt ? c.hidden : (item.broad_location_taluka || 'Nanded')}</span>
                               <button type="button" onClick={(e) => { e.stopPropagation(); openComplaint(item.grievance_id); }} className="h-7 px-3 rounded-full bg-[#F4C542] text-[#073B3E] text-xs font-bold inline-flex items-center gap-1 cursor-pointer">
@@ -3029,6 +3134,15 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                     <p className="p-4 bg-white border border-[#DCE3E3] rounded text-sm text-[#556466]">{c.noAlerts}</p>
                   ) : (
                     <>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={markAllAlertsSeen}
+                          className="h-9 px-3 rounded border border-[#D6DFDF] bg-white hover:bg-slate-50 text-xs font-semibold text-[#073B3E] cursor-pointer"
+                        >
+                          {c.markSeen} (All)
+                        </button>
+                      </div>
                       {reopenAlerts.map((t) => (
                         <div key={`r-${t.grievance_id}`} className="p-4 bg-white border border-[#DCE3E3] border-l-4 border-l-[#D32F2F] rounded flex flex-wrap items-center justify-between gap-3">
                           <div className="space-y-1">
@@ -3047,9 +3161,12 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                             <div className="font-bold text-sm text-[#073B3E]">{n.title}</div>
                             <div className="text-xs text-[#556466]">{n.message}</div>
                           </div>
-                          {n.grievance_id && (
-                            <button type="button" onClick={() => openComplaint(n.grievance_id)} className="h-9 px-3 rounded bg-[#073B3E] text-white text-xs font-bold cursor-pointer">{n.grievance_id}</button>
-                          )}
+                          <div className="flex gap-2">
+                            {n.grievance_id && (
+                              <button type="button" onClick={() => openComplaint(n.grievance_id)} className="h-9 px-3 rounded bg-[#073B3E] text-white text-xs font-bold cursor-pointer">{n.grievance_id}</button>
+                            )}
+                            <button type="button" onClick={() => markAlertSeen(n)} className="h-9 px-3 rounded border border-[#D6DFDF] bg-white text-xs font-semibold cursor-pointer">{c.markSeen}</button>
+                          </div>
                         </div>
                       ))}
                     </>

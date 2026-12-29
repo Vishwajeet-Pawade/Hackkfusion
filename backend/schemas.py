@@ -412,6 +412,7 @@ class OfficerCreateRequest(BaseModel):
     username: Optional[str] = None
     phone: Optional[str] = None
     force_password_change: bool = False
+    role: Optional[str] = "officer"
 
 
 class DispatchWorkerRequest(BaseModel):
