@@ -840,7 +840,7 @@ def get_grievance_by_id(
 def get_grievance_evidence(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "senior", "admin", "developer"))
 ):
     """
     Read-only evidence inspection endpoint.
@@ -3653,56 +3653,63 @@ def get_role_notifications(
         unread_count = sum(1 for item in notifications if item.get("is_unread"))
         return {"unread_count": unread_count, "notifications": notifications[:40]}
 
-    # Officer / Admin notifications: recent citizen answers, edits, and reopen/resubmit actions
-    ticket_query = db.query(LiveGrievance)
-    if current_user.role == "officer":
-        if not current_user.department_id:
-            return {"unread_count": 0, "notifications": []}
-        ticket_query = ticket_query.filter(LiveGrievance.department_id == current_user.department_id)
-    dept_tickets = ticket_query.all()
+    # Officer / Supervisor / Senior / Admin notifications: recent citizen updates and escalation alerts
+    dept_tickets = filter_tickets_for_user(db.query(LiveGrievance), current_user).all()
     by_gid = {t.grievance_id: t for t in dept_tickets}
     gids = list(by_gid.keys())
-    if not gids:
+    if current_user.role == "officer" and not gids:
         return {"unread_count": 0, "notifications": []}
 
-    logs = (
-        db.query(AuditLog)
-        .filter(
-            AuditLog.grievance_id.in_(gids),
-            AuditLog.tool_action.in_(_CITIZEN_UPDATE_ACTIONS),
-        )
-        .order_by(AuditLog.log_id.desc())
-        .limit(40)
-        .all()
-    )
     items = []
-    for log in logs:
-        t = by_gid.get(log.grievance_id)
-        items.append({
-            "id": f"audit-{log.log_id}",
-            "kind": "CITIZEN_UPDATE",
-            "action": log.tool_action,
-            "grievance_id": log.grievance_id,
-            "category": t.category if t else None,
-            "status": t.status if t else None,
-            "department_id": t.department_id if t else None,
-            "title": (
-                "Citizen edited complaint report"
-                if log.tool_action == "CITIZEN_REPORT_EDITED"
-                else "Citizen responded to information request"
-                if log.tool_action in ("INFO_REQUEST_ANSWERED", "INFO_REQUEST_DECLINED")
-                else "Citizen updated grievance"
-            ),
-            "message": log.reasoning,
-            "timestamp": log.timestamp,
-            "is_unread": True,
-        })
+    if gids:
+        logs = (
+            db.query(AuditLog)
+            .filter(
+                AuditLog.grievance_id.in_(gids),
+                AuditLog.tool_action.in_(_CITIZEN_UPDATE_ACTIONS),
+            )
+            .order_by(AuditLog.log_id.desc())
+            .limit(40)
+            .all()
+        )
+        for log in logs:
+            t = by_gid.get(log.grievance_id)
+            items.append({
+                "id": f"audit-{log.log_id}",
+                "kind": "CITIZEN_UPDATE",
+                "action": log.tool_action,
+                "grievance_id": log.grievance_id,
+                "category": t.category if t else None,
+                "status": t.status if t else None,
+                "department_id": t.department_id if t else None,
+                "title": (
+                    "Citizen edited complaint report"
+                    if log.tool_action == "CITIZEN_REPORT_EDITED"
+                    else "Citizen responded to information request"
+                    if log.tool_action in ("INFO_REQUEST_ANSWERED", "INFO_REQUEST_DECLINED")
+                    else "Citizen updated grievance"
+                ),
+                "message": log.reasoning,
+                "timestamp": log.timestamp,
+                "is_unread": True,
+            })
+    escalated_alert_gids = set()
     if current_user.role in ("admin", "supervisor", "senior"):
+        role_targets = (
+            ["SUPERVISOR"] if current_user.role == "supervisor"
+            else ["SENIOR"] if current_user.role == "senior"
+            else ["SUPERVISOR", "SENIOR", "ADMIN"]
+        )
         sup_q = db.query(ActionNotificationLog).filter(
-            ActionNotificationLog.recipient_role.in_(["SUPERVISOR", "SENIOR", "ADMIN"]),
+            ActionNotificationLog.recipient_role.in_(role_targets),
             ActionNotificationLog.channel == "IN_APP",
         )
-        if current_user.username:
+        if current_user.role != "admin" and current_user.username:
+            sup_q = sup_q.filter(
+                (ActionNotificationLog.recipient_address == current_user.username)
+                | (ActionNotificationLog.recipient_address == current_user.user_id)
+            )
+        elif current_user.username:
             sup_q = sup_q.filter(
                 (ActionNotificationLog.recipient_address == current_user.username)
                 | (ActionNotificationLog.recipient_address == current_user.user_id)
@@ -3710,21 +3717,27 @@ def get_role_notifications(
             )
         for sn in sup_q.order_by(ActionNotificationLog.notification_id.desc()).limit(40).all():
             t = by_gid.get(sn.grievance_id)
+            if not t:
+                t = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == sn.grievance_id).first()
+            subj = sn.subject or "Supervisor Escalation Alert"
+            is_ladder = "ESCALATION]" in subj
+            if is_ladder and sn.grievance_id:
+                escalated_alert_gids.add(sn.grievance_id)
             items.append({
                 "id": f"sup-notif-{sn.notification_id}",
-                "kind": "SUPERVISOR_ALERT",
-                "action": "NO_OFFICER_SUPERVISOR_ALERT",
+                "kind": "ESCALATION_ALERT" if is_ladder else "SUPERVISOR_ALERT",
+                "action": "ESCALATION_LEVEL_ADVANCED" if is_ladder else "NO_OFFICER_SUPERVISOR_ALERT",
                 "grievance_id": sn.grievance_id,
                 "category": t.category if t else None,
                 "status": t.status if t else None,
                 "department_id": t.department_id if t else None,
-                "title": sn.subject or "Supervisor Escalation Alert",
+                "title": subj,
                 "message": sn.message_body,
                 "timestamp": sn.created_at,
                 "is_unread": True,
             })
 
-    # Also surface recent new complaints in the officer's department
+    # Also surface recent owned complaints in queue
     recent_tickets = sorted(
         dept_tickets,
         key=lambda t: str(t.submission_date or ""),
@@ -3733,16 +3746,23 @@ def get_role_notifications(
     for rt in recent_tickets:
         if rt.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
             continue
+        if rt.grievance_id in escalated_alert_gids:
+            continue
         is_prot = bool(rt.sensitive or rt.identity_hiding)
+        is_elevated = current_user.role in ("supervisor", "senior")
         items.append({
             "id": f"new-{rt.grievance_id}",
-            "kind": "NEW_COMPLAINT",
-            "action": "GRIEVANCE_CREATED",
+            "kind": "ESCALATION_ALERT" if is_elevated else "NEW_COMPLAINT",
+            "action": "ESCALATION_LEVEL_ADVANCED" if is_elevated else "GRIEVANCE_CREATED",
             "grievance_id": rt.grievance_id,
             "category": rt.category,
             "status": rt.status,
             "department_id": rt.department_id,
-            "title": f"New {rt.priority or 'MEDIUM'} complaint: {rt.category or rt.grievance_id}",
+            "title": (
+                f"Escalated case ({rt.escalation_level or current_user.role.upper()}): {rt.category or rt.grievance_id}"
+                if is_elevated
+                else f"New {rt.priority or 'MEDIUM'} complaint: {rt.category or rt.grievance_id}"
+            ),
             "message": (
                 f"Confidential grievance queued in {rt.department_id} ({rt.broad_location_taluka or 'Nanded'})."
                 if is_prot
@@ -3925,7 +3945,7 @@ def create_officer_info_request(
     grievance_id: str,
     payload: InfoRequestCreate,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin")),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "senior", "admin")),
 ):
     """Officer (own department) or Admin requests more information from the citizen on the same ticket."""
     ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
@@ -4316,7 +4336,7 @@ def dispatch_work_order(
 def get_sla_risk_by_id(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "senior", "developer"))
 ):
     """
     Returns real-time predictive SLA delay risk, dynamic alert tier (Green/Yellow/Orange/Red),
@@ -4445,7 +4465,7 @@ def get_sla_risk_by_id(
 def get_or_generate_premortem(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "senior", "developer"))
 ):
     """
     Phase 4: Pre-Mortem Explanation Generation Endpoint
@@ -4620,7 +4640,7 @@ def get_audit_logs(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "senior", "developer"))
 ):
     """Returns chronological audit trail (dept-scoped for officers; protected references redacted for developer)."""
     query = db.query(AuditLog)
@@ -5552,7 +5572,7 @@ def health_check():
 def download_weekly_pdf_report(
     district: str = "Nanded District",
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "senior"))
 ):
     """Feature E: Generates weekly AI PDF report (dept-scoped for officers, all-dept for admin/supervisor)."""
     from report_generator import generate_weekly_pdf_report

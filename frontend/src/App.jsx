@@ -189,7 +189,7 @@ function AppShell() {
   useEffect(() => {
     if (loadingInitial) return;
     if (currentUser) {
-      if (['officer', 'supervisor', 'admin', 'developer', 'field_worker'].includes(currentUser.role)) {
+      if (['officer', 'supervisor', 'senior', 'admin', 'developer', 'field_worker'].includes(currentUser.role)) {
         hideLangPrompt();
       }
       return;
@@ -344,7 +344,7 @@ function AppShell() {
         />
       );
     }
-    if (currentUser.role === 'officer' || currentUser.role === 'supervisor') {
+    if (currentUser.role === 'officer' || currentUser.role === 'supervisor' || currentUser.role === 'senior') {
       if (!useOldUi) {
         return (
           <OfficerApp2
@@ -394,7 +394,7 @@ function AppShell() {
   const isOfficerSession =
     !loadingInitial &&
     !currentUser?.must_change_password &&
-    (currentUser?.role === 'officer' || currentUser?.role === 'supervisor');
+    (currentUser?.role === 'officer' || currentUser?.role === 'supervisor' || currentUser?.role === 'senior');
   const usesOwnShell =
     !loadingInitial &&
     !currentUser?.must_change_password &&

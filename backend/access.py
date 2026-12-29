@@ -121,13 +121,41 @@ def ensure_department_access(
 
 def filter_tickets_for_user(query: Query, user: AuthPrincipal) -> Query:
     """Scope a LiveGrievance SQLAlchemy query to what the principal is allowed to see."""
-    if user.role in SUPERVISOR_ROLES or user.role in ("senior", "developer", "mcp_service"):
+    if user.role in ("admin", "developer", "mcp_service"):
         return query
+
+    if user.role == "supervisor":
+        return query.filter(
+            or_(
+                LiveGrievance.escalation_level == "SUPERVISOR",
+                LiveGrievance.escalation_owner_role == "SUPERVISOR",
+                LiveGrievance.escalation_owner_id == user.user_id,
+            )
+        )
+
+    if user.role == "senior":
+        return query.filter(
+            or_(
+                LiveGrievance.escalation_level == "SENIOR",
+                LiveGrievance.escalation_owner_role == "SENIOR",
+                LiveGrievance.escalation_owner_id == user.user_id,
+            )
+        )
 
     if user.role in DEPARTMENT_SCOPED_ROLES:
         if not user.department_id:
             return query.filter(False)
-        return query.filter(LiveGrievance.department_id == user.department_id)
+        base = LiveGrievance.department_id == user.department_id
+        if user.role == "officer":
+            return query.filter(
+                base,
+                or_(
+                    LiveGrievance.escalation_level.is_(None),
+                    LiveGrievance.escalation_level == "",
+                    LiveGrievance.escalation_level == "OFFICER",
+                ),
+            )
+        return query.filter(base)
 
     if user.role == "citizen":
         conditions = [LiveGrievance.citizen_user_id == user.user_id]

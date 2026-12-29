@@ -254,3 +254,130 @@ def test_missed_sla_from_officer_level_starts_default_24h_timer_and_preserves_hi
     assert tk.sla_due_date == "2026-12-22 08:00:00"
     assert tk.escalation_level == "SUPERVISOR"
     assert tk.level_due_at == "2026-12-23 10:00:00"
+
+
+def test_e7_supervisor_and_senior_logins_queue_ownership_notifications_and_status_update(
+    db_session, citizen_session
+):
+    client = TestClient(main.app)
+    cit_hdrs = citizen_session["headers"]
+    admin_hdrs = _role_headers(db_session, "admin")
+    pw = "DemoEscalationPass#1"
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    suffix = uuid.uuid4().hex[:4]
+
+    # Create active D001 officer, supervisor, and senior officer logins and sign in via /api/auth/login
+    accounts = [
+        (f"USR-TEST-OFF-{suffix}", "officer", f"test_off_{suffix}", "D001", "Test D001 Officer"),
+        (f"USR-TEST-SUP-{suffix}", "supervisor", f"demo_supervisor_{suffix}", None, "District Grievance Supervisor"),
+        (f"USR-TEST-SEN-{suffix}", "senior", f"demo_senior_{suffix}", None, "Senior District Officer"),
+    ]
+    for uid, role, uname, dept, disp_name in accounts:
+        db_session.add(
+            User(
+                user_id=uid,
+                role=role,
+                name=disp_name,
+                username=uname,
+                department_id=dept,
+                password_hash=hash_password(pw),
+                is_active=True,
+                created_by="PYTEST",
+                created_at=now_str,
+            )
+        )
+    db_session.commit()
+
+    def _login_hdrs(uname: str):
+        r_login = client.post("/api/auth/login", json={"identifier": uname, "password": pw, "login_type": "other"})
+        assert r_login.status_code == 200, r_login.text
+        return {"Authorization": f"Bearer {r_login.json()['token']}"}
+
+    off_hdrs = _login_hdrs(accounts[0][2])
+    sup_hdrs = _login_hdrs(accounts[1][2])
+    sen_hdrs = _login_hdrs(accounts[2][2])
+
+    # File D001 ticket -> starts at OFFICER level
+    r_create = client.post(
+        "/api/grievances",
+        headers=cit_hdrs,
+        json={
+            "complaint_text": "Deep crater on Vazirabad main road causing traffic jam.",
+            "category_id": "C001",
+            "broad_location_taluka": "Nanded",
+            "broad_location_locality": "Vazirabad",
+        },
+    )
+    assert r_create.status_code == 201, r_create.text
+    gid = r_create.json()["grievance_id"]
+
+    # Queue ownership at OFFICER level: officer sees it; supervisor and senior do NOT
+    assert any(t["grievance_id"] == gid for t in client.get("/api/grievances", headers=off_hdrs).json())
+    assert not any(t["grievance_id"] == gid for t in client.get("/api/grievances", headers=sup_hdrs).json())
+    assert not any(t["grievance_id"] == gid for t in client.get("/api/grievances", headers=sen_hdrs).json())
+
+    # Citizen disputes -> escalates OFFICER -> SUPERVISOR
+    r_disp = client.patch(
+        f"/api/grievances/{gid}/status",
+        headers=cit_hdrs,
+        json={"status": "Disputed", "actor": "CITIZEN", "dispute_reason": "Road still not repaired"},
+    )
+    assert r_disp.status_code == 200, r_disp.text
+    sup_due_str = r_disp.json()["level_due_at"]
+
+    # Supervisor sees case in queue & notification inbox; officer and senior do NOT see it in queue
+    assert not any(t["grievance_id"] == gid for t in client.get("/api/grievances", headers=off_hdrs).json())
+    assert any(t["grievance_id"] == gid for t in client.get("/api/grievances", headers=sup_hdrs).json())
+    assert not any(t["grievance_id"] == gid for t in client.get("/api/grievances", headers=sen_hdrs).json())
+
+    sup_notifs = client.get("/api/notifications", headers=sup_hdrs)
+    assert sup_notifs.status_code == 200
+    assert any(n["grievance_id"] == gid and n["kind"] == "ESCALATION_ALERT" for n in sup_notifs.json()["notifications"])
+
+    # Supervisor can update ticket status from reused officer screen API
+    r_sup_upd = client.patch(
+        f"/api/grievances/{gid}/status",
+        headers=sup_hdrs,
+        json={"status": "In Progress", "actor": "HUMAN_OFFICER", "resolution_text": "Supervisor inspecting site."},
+    )
+    assert r_sup_upd.status_code == 200, r_sup_upd.text
+    assert r_sup_upd.json()["status"] == "In Progress"
+
+    # Miss supervisor deadline -> escalates SUPERVISOR -> SENIOR
+    sup_due_dt = datetime.strptime(sup_due_str, "%Y-%m-%d %H:%M:%S")
+    r_sched = client.post(
+        "/api/sla/run-scheduler",
+        headers=admin_hdrs,
+        json={"as_of": (sup_due_dt + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S")},
+    )
+    assert r_sched.status_code == 200
+    assert any(tr["grievance_id"] == gid and tr["to_level"] == "SENIOR" for tr in r_sched.json()["ladder_transitions"])
+
+    # Senior sees case in queue & notifications; officer and supervisor no longer see it in queue
+    assert not any(t["grievance_id"] == gid for t in client.get("/api/grievances", headers=off_hdrs).json())
+    assert not any(t["grievance_id"] == gid for t in client.get("/api/grievances", headers=sup_hdrs).json())
+    assert any(t["grievance_id"] == gid for t in client.get("/api/grievances", headers=sen_hdrs).json())
+
+    sen_notifs = client.get("/api/notifications", headers=sen_hdrs)
+    assert sen_notifs.status_code == 200
+    assert any(n["grievance_id"] == gid and n["kind"] == "ESCALATION_ALERT" for n in sen_notifs.json()["notifications"])
+
+    # Senior officer can inspect reused officer screen endpoints and resolve the ticket
+    assert client.get(f"/api/grievances/{gid}", headers=sen_hdrs).status_code == 200
+    assert client.get(f"/api/grievances/{gid}/evidence", headers=sen_hdrs).status_code == 200
+    assert client.get(f"/api/sla/risk/{gid}", headers=sen_hdrs).status_code == 200
+    assert client.get("/api/audit-logs?limit=10", headers=sen_hdrs).status_code == 200
+
+    r_sen_res = client.patch(
+        f"/api/grievances/{gid}/status",
+        headers=sen_hdrs,
+        json={"status": "Resolved", "actor": "HUMAN_OFFICER", "resolution_text": "Resolved by Senior District Officer."},
+    )
+    assert r_sen_res.status_code == 200, r_sen_res.text
+    assert r_sen_res.json()["status"] == "Resolved"
+
+    # seed_demo script includes demo_supervisor and demo_senior
+    import inspect
+    import seed_demo as seed_mod
+    src = inspect.getsource(seed_mod.seed_demo)
+    assert "demo_supervisor" in src and "demo_senior" in src

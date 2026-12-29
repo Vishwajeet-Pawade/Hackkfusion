@@ -58,7 +58,7 @@ def execute_actions(
     grievance_id: str,
     body: ExecuteActionRequest = ExecuteActionRequest(),
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor")),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "senior")),
 ):
     """Triggers autonomous assignment, webhook dispatch, and WhatsApp/Email alerts for a ticket."""
     ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()

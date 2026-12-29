@@ -51,7 +51,7 @@ const LOGIN_COPY = {
     resendOtp: 'Resend OTP',
     pwLbl: 'Password',
     pwPh: 'Enter password',
-    officerHint: 'For officer, supervisor, and field worker accounts. Provisioned by District Administration.',
+    officerHint: 'For officer, supervisor, senior officer, and field worker accounts. Provisioned by District Administration.',
     otherHint: 'For admin and developer accounts. Enter your username and password to continue.',
   },
   mr: {
@@ -98,7 +98,7 @@ const LOGIN_COPY = {
     resendOtp: 'पुन्हा OTP पाठवा',
     pwLbl: 'पासवर्ड',
     pwPh: 'पासवर्ड टाका',
-    officerHint: 'अधिकारी, पर्यवेक्षक आणि फिल्ड वर्कर खात्यांसाठी. जिल्हा प्रशासनामार्फत तयार केलेली खाती.',
+    officerHint: 'अधिकारी, पर्यवेक्षक, वरिष्ठ अधिकारी आणि फिल्ड वर्कर खात्यांसाठी. जिल्हा प्रशासनामार्फत तयार केलेली खाती.',
     otherHint: 'प्रशासक आणि डेव्हलपर खात्यांसाठी. पुढे जाण्यासाठी आपले युझरनेम आणि पासवर्ड टाका.',
   },
   hi: {
@@ -145,7 +145,7 @@ const LOGIN_COPY = {
     resendOtp: 'OTP पुनः भेजें',
     pwLbl: 'पासवर्ड',
     pwPh: 'पासवर्ड दर्ज करें',
-    officerHint: 'अधिकारी, पर्यवेक्षक और फ़ील्ड वर्कर खातों के लिए। जिला प्रशासन द्वारा आवंटित।',
+    officerHint: 'अधिकारी, पर्यवेक्षक, वरिष्ठ अधिकारी और फ़ील्ड वर्कर खातों के लिए। जिला प्रशासन द्वारा आवंटित।',
     otherHint: 'प्रशासक और डेवलपर खातों के लिए। आगे बढ़ने के लिए यूज़रनेम और पासवर्ड दर्ज करें।',
   },
 };

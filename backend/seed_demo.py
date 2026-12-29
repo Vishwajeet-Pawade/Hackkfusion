@@ -218,6 +218,33 @@ def seed_demo(db_path: Optional[str] = None) -> dict:
                 else:
                     print("[seed_demo] Created supervisor 'demo_supervisor' (using DEMO_OFFICER_PASSWORD).")
 
+            # Seed demo senior officer account (E7 SENIOR escalation owner)
+            sen_uname = normalize_contact("demo_senior")
+            existing_sen = db.query(User).filter(User.username == sen_uname).first()
+            if existing_sen is not None:
+                summary["accounts"].append(("senior", "demo_senior", "ALL", "existing"))
+            else:
+                from auth import hash_password
+                from datetime import datetime
+                sen_user = User(
+                    user_id="USR-DEMO-SENIOR",
+                    role="senior",
+                    name="Senior District Officer",
+                    username=sen_uname,
+                    department_id=None,
+                    password_hash=hash_password(officer_pw),
+                    is_active=True,
+                    created_by="SEED_DEMO",
+                    created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                )
+                db.add(sen_user)
+                db.commit()
+                summary["accounts"].append(("senior", "demo_senior", "ALL", "created"))
+                if officer_pw_random:
+                    print(f"[seed_demo] Created senior officer 'demo_senior' with one-time password: {officer_pw}")
+                else:
+                    print("[seed_demo] Created senior officer 'demo_senior' (using DEMO_OFFICER_PASSWORD).")
+
             # 1. Routine Marathi pothole auto-routed (Nanded, Vazirabad)
             c1_marker = "वजिराबाद, नांदेड येथील मुख्य रस्त्यावर"
             c1_id = _ensure_complaint_absent(db, c1_marker)
