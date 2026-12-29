@@ -271,19 +271,24 @@ def test_phase5_3_reassignment_autoclose_and_scheduler_notifications(db_session,
     after_notifs = db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == gid).count()
     assert after_notifs >= before_notifs + 2
 
-    # 2. 72h auto-close expired Proposed Resolved ticket -> verify notifications logged
+    # 2. E5: 72h silence never auto-closes Proposed Resolved ticket; sends reminder/review audit instead
     expired_time = (datetime.now() - timedelta(hours=75)).strftime("%Y-%m-%d %H:%M:%S")
     t_obj = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == gid).first()
     t_obj.status = "Proposed Resolved"
     t_obj.awaiting_confirmation_since = expired_time
     db_session.commit()
 
-    before_ac = db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == gid).count()
     main._auto_close_expired_confirmations(db_session)
     db_session.refresh(t_obj)
-    assert t_obj.status == "Resolved"
-    after_ac = db_session.query(ActionNotificationLog).filter(ActionNotificationLog.grievance_id == gid).count()
-    assert after_ac >= before_ac + 2
+    assert t_obj.status == "Proposed Resolved"
+    assert t_obj.awaiting_confirmation_since is not None
+    from models import AuditLog
+    silence_log = (
+        db_session.query(AuditLog)
+        .filter(AuditLog.grievance_id == gid, AuditLog.tool_action == "CITIZEN_SILENCE_REMINDER")
+        .first()
+    )
+    assert silence_log is not None
 
     # 3. 15-min SLA scheduler routes escalation through ActionAgent -> ActionWebhookLog + ActionNotificationLog
     sla_gid = "GRV-SCHED-P53"

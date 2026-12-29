@@ -168,7 +168,7 @@ def test_supervisor_cannot_manage_or_reset_admin_accounts(db_session):
     assert listed.status_code == 200
     assert all(u["user_id"] != admin_uid and u["role"] == "officer" for u in listed.json())
 
-    # Attempting to pass role="admin" on create cannot create an admin
+    # Attempting to pass role="admin" on create is rejected (400) and never creates an admin
     uname2 = f"off_only_{uuid.uuid4().hex[:6]}"
     r_new = client.post(
         "/api/admin/officers",
@@ -181,8 +181,8 @@ def test_supervisor_cannot_manage_or_reset_admin_accounts(db_session):
             "role": "admin",
         },
     )
-    assert r_new.status_code == 201
-    assert r_new.json()["role"] == "officer"
+    assert r_new.status_code == 400
+    assert db_session.query(User).filter(User.username == uname2).first() is None
 
     # Supervisor blocked (403) from editing, toggling, or resetting DB admin or ENV-ADMIN
     for target_id in (admin_uid, "ENV-ADMIN", "ENV-DEV"):

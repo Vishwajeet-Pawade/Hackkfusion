@@ -430,8 +430,8 @@ def test_field_type_validation_evidence_mode_and_affected_sites_narrowing(
     assert r_fail.status_code == 400
     assert "before_after" in r_fail.text
 
-    # Passing supporting_photo_url satisfies paired before/after requirement
-    r_ok = client.patch(
+    # Passing EXIF-less supporting_photo_url triggers E4 UNCERTAIN hold (409) instead of silently accepting
+    r_uncertain = client.patch(
         f"/api/grievances/{gid}/status",
         headers=d001_hdrs,
         json={
@@ -440,7 +440,8 @@ def test_field_type_validation_evidence_mode_and_affected_sites_narrowing(
             "supporting_photo_url": png_1x1,
         },
     )
-    assert r_ok.status_code == 200, r_ok.text
+    assert r_uncertain.status_code == 409, r_uncertain.text
+    assert "UNCERTAIN" in r_uncertain.text
 
     # Activate V4 -> narrows affected_sites to 1..100, so existing open ticket with 250 becomes invalid on re-evaluation
     open_c2 = client.post(

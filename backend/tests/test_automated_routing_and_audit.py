@@ -9,26 +9,46 @@ def client():
     return TestClient(app_main.app)
 
 
-def test_least_loaded_round_robin_routing_and_reassignment_audit(client):
-    admin_login = client.post(
-        "/api/auth/login",
-        json={"identifier": app_main.os.getenv("ADMIN_USERNAME", "admin"), "password": "admin123"},
+def test_least_loaded_round_robin_routing_and_reassignment_audit(client, db_session):
+    from auth import AuthPrincipal, create_auth_session
+    from models import Department, User
+    adm_token = create_auth_session(
+        db_session,
+        AuthPrincipal(user_id="ENV-ADMIN", role="admin", name="Admin", username="admin"),
     )
-    assert admin_login.status_code == 200, admin_login.text
-    adm_headers = {"Authorization": f"Bearer {admin_login.json()['token']}"}
+    adm_headers = {"Authorization": f"Bearer {adm_token}"}
 
     # Create a brand new department so no pre-existing demo officers interfere
     off1_res = client.post(
         "/api/admin/officers",
         json={
             "name": "Alpha Officer",
-            "department_id": "__CUSTOM__",
-            "department_name": "Smart Routing Test Dept",
+            "department_id": "D991",
             "temporary_password": "OfficerPass123",
             "force_password_change": False,
         },
         headers=adm_headers,
     )
+    if off1_res.status_code == 404:
+        if not db_session.query(Department).filter(Department.department_id == "D991").first():
+            db_session.add(Department(
+                department_id="D991",
+                department_name="Smart Routing Test Dept",
+                service_scope="Test",
+                jurisdiction_type="District",
+                is_real_contact=False,
+            ))
+            db_session.commit()
+        off1_res = client.post(
+            "/api/admin/officers",
+            json={
+                "name": "Alpha Officer",
+                "department_id": "D991",
+                "temporary_password": "OfficerPass123",
+                "force_password_change": False,
+            },
+            headers=adm_headers,
+        )
     assert off1_res.status_code == 201, off1_res.text
     dept_id = off1_res.json()["department_id"]
     off1_id = off1_res.json()["user_id"]

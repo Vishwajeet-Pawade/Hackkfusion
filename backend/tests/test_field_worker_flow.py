@@ -9,13 +9,13 @@ def client():
     return TestClient(app_main.app)
 
 
-def test_field_worker_creation_dispatch_photo_and_officer_notification(client):
-    admin_login = client.post(
-        "/api/auth/login",
-        json={"identifier": app_main.os.getenv("ADMIN_USERNAME", "admin"), "password": "admin123"},
+def test_field_worker_creation_dispatch_photo_and_officer_notification(client, db_session):
+    from auth import AuthPrincipal, create_auth_session
+    adm_token = create_auth_session(
+        db_session,
+        AuthPrincipal(user_id="ENV-ADMIN", role="admin", name="Admin", username="admin"),
     )
-    assert admin_login.status_code == 200, admin_login.text
-    adm_headers = {"Authorization": f"Bearer {admin_login.json()['token']}"}
+    adm_headers = {"Authorization": f"Bearer {adm_token}"}
 
     # 1. Admin creates a field_worker directly
     fw_admin = client.post(

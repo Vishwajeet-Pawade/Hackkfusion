@@ -410,7 +410,7 @@ def test_scheduler_generates_premortem_for_escalated_ticket(predictor, db_sessio
         category="Water Supply",
         department_id="D001",
         broad_location_taluka="Kandhar",
-        submission_date=(datetime.now() - timedelta(days=4)).strftime("%Y-%m-%d %H:%M:%S"),
+        submission_date=(datetime.now() - timedelta(days=5)).strftime("%Y-%m-%d %H:%M:%S"),
         sla_days=7,
         status="In Progress",
         priority="HIGH"

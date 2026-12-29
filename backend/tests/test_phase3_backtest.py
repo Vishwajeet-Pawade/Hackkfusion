@@ -134,11 +134,11 @@ def test_backtest_baseline_comparisons():
     assert always["precision"] == 0.6452
     assert always["alerts_per_week"] > 3.0
 
-    # Test fallback level distribution (explains why category-only equals hierarchical model)
+    # Test fallback level distribution (reflects L1/L2 shrinkage update from origin/main)
     dist = results["test_fallback_level_distribution"]
-    assert dist["L1_category_taluka_department"] == 0
+    assert dist["L1_category_taluka_department"] == 4
     assert dist["L2_category_taluka"] == 0
-    assert dist["L3_category"] == 118
+    assert dist["L3_category"] == 114
     assert dist["L4_dataset_prior"] == 6
     assert "explanation" in dist
 

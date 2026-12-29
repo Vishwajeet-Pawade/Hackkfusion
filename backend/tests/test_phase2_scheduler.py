@@ -862,11 +862,12 @@ def test_sweep_updates_sla_fields_clears_premortem_and_autoclose_skips_sensitive
     assert g.sla_premortem_breach_count is None
     assert g.sla_premortem_days_elapsed is None
 
+    # E5: Silence never counts as agreement — expired awaiting-confirmation tickets are NEVER auto-closed
     n = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-SWEEP-AC-NORM").first()
     s = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-SWEEP-AC-SENS").first()
     i = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == "TEST-SWEEP-AC-IDH").first()
-    assert n.status == "Resolved"
-    assert n.awaiting_confirmation_since is None
+    assert n.status == "Proposed Resolved"
+    assert n.awaiting_confirmation_since is not None
     assert s.status == "Proposed Resolved"
     assert s.awaiting_confirmation_since is not None
     assert i.status == "Resolved - awaiting citizen confirmation"

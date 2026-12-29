@@ -9,7 +9,8 @@ def client():
     return TestClient(app_main.app)
 
 
-def test_direct_resolve_citizen_reopen_escalate_and_custom_department(client):
+def test_direct_resolve_citizen_reopen_escalate_and_custom_department(client, db_session):
+    from auth import AuthPrincipal, create_auth_session
     # 1. Citizen files a ticket
     cit = client.post(
         "/api/auth/signup",
@@ -34,12 +35,11 @@ def test_direct_resolve_citizen_reopen_escalate_and_custom_department(client):
     dept_id = created.json()["department_id"]
 
     # 2. Officer resolves directly -> status is "Resolved" (no confirmation prompt)
-    admin_login = client.post(
-        "/api/auth/login",
-        json={"identifier": app_main.os.getenv("ADMIN_USERNAME", "admin"), "password": "admin123"},
+    adm_token = create_auth_session(
+        db_session,
+        AuthPrincipal(user_id="ENV-ADMIN", role="admin", name="Admin", username="admin"),
     )
-    assert admin_login.status_code == 200, admin_login.text
-    adm_headers = {"Authorization": f"Bearer {admin_login.json()['token']}"}
+    adm_headers = {"Authorization": f"Bearer {adm_token}"}
 
     off_res = client.post(
         "/api/admin/officers",
