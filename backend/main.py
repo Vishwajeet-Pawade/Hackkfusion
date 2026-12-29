@@ -827,6 +827,15 @@ def create_grievance(
                 gid,
                 {"grievance_id": gid},
             )
+    # E2: Detect & audit prompt injection without blocking the genuine complaint or granting permissions
+    try:
+        from injection_guard import detect_prompt_injection, log_injection_attempt
+        gid = getattr(created, "grievance_id", None) or (created.get("grievance_id") if isinstance(created, dict) else None)
+        inj = detect_prompt_injection(f"{payload.complaint_text or ''} {payload.original_text or ''}")
+        if gid and inj.get("detected"):
+            log_injection_attempt(db, gid, inj, source="INTAKE")
+    except Exception:
+        pass
     return created
 
 
