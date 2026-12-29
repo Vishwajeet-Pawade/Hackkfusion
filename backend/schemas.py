@@ -156,6 +156,12 @@ class GrievanceOut(BaseModel):
     evidence_mode: Optional[str] = None
     escalation_hours: Optional[str] = "24|12"
     local_rule_applied: bool = False
+    escalation_level: Optional[str] = "OFFICER"
+    escalation_owner_role: Optional[str] = None
+    escalation_owner_id: Optional[str] = None
+    escalation_owner_name: Optional[str] = None
+    level_due_at: Optional[str] = None
+    human_intervention_flagged: bool = False
 
     class Config:
         from_attributes = True
@@ -244,6 +250,10 @@ class StatusUpdateRequest(BaseModel):
     dispute_reason: Optional[str] = None
     citizen_feedback: Optional[str] = None
     supporting_photo_url: Optional[str] = None
+
+
+class SchedulerRunRequest(BaseModel):
+    as_of: Optional[str] = None
 
 class ConfirmGroupRequest(BaseModel):
     incident_group_id: Optional[str] = None

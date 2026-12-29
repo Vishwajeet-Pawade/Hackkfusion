@@ -313,7 +313,7 @@ def get_current_user(
         dept_id = user_row.department_id
         display_name = user_row.name
         must_change_password = bool(getattr(user_row, "must_change_password", False))
-    elif sess.role == "supervisor":
+    elif sess.role in ("supervisor", "senior"):
         user_row = db.query(User).filter(User.user_id == sess.user_id).first()
         if user_row:
             if not user_row.is_active:

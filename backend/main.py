@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from contextlib import asynccontextmanager, ExitStack
 from typing import List, Optional, Dict, Any
 
-from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request, BackgroundTasks, status, Response
+from fastapi import FastAPI, Body, Depends, HTTPException, Header, Query, Request, BackgroundTasks, status, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -30,16 +30,18 @@ from models import (
     CitizenOTP
 )
 import policy_models  # noqa: F401
+import escalation_models  # noqa: F401
 from policy_engine import (
     build_snapshot_from_db,
     evaluate_case_under_policy,
     sync_case_field_answers_and_followups,
     validate_resolution_evidence,
 )
+from escalation_engine import advance_escalation_level, parse_as_of_datetime
 from action_models import ActionWebhookLog, ActionNotificationLog
 from schemas import (
     CategoryBase, DepartmentBase, GrievanceCreate, GrievanceOut,
-    AssignRequest, StatusUpdateRequest, ConfirmGroupRequest, SpamResubmitRequest,
+    AssignRequest, StatusUpdateRequest, SchedulerRunRequest, ConfirmGroupRequest, SpamResubmitRequest,
     WorkOrderRequest, AuditLogOut, IntakeRequest, IntakeResponse,
     CitizenSignupRequest, LoginRequest, CitizenOTPRequest, CitizenOTPVerifyRequest,
     AuthUserOut, AuthSessionOut, ChangePasswordRequest, UpdateProfileRequest,
@@ -281,6 +283,12 @@ def ensure_schema_migrations():
                 ("evidence_mode", "VARCHAR", "VARCHAR"),
                 ("escalation_hours", "VARCHAR DEFAULT '24|12'", "VARCHAR DEFAULT '24|12'"),
                 ("local_rule_applied", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
+                ("escalation_level", "VARCHAR DEFAULT 'OFFICER'", "VARCHAR DEFAULT 'OFFICER'"),
+                ("escalation_owner_role", "VARCHAR", "VARCHAR"),
+                ("escalation_owner_id", "VARCHAR", "VARCHAR"),
+                ("escalation_owner_name", "VARCHAR", "VARCHAR"),
+                ("level_due_at", "VARCHAR", "VARCHAR"),
+                ("human_intervention_flagged", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
             ],
         )
         _add_missing_columns(
@@ -559,7 +567,7 @@ def get_live_grievances(
     limit: Optional[int] = Query(None, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "senior", "developer"))
 ):
     """Retrieves live grievances scoped strictly by role with pagination (read-only; citizen sees all own tickets; developer/protected masked)."""
     query = filter_tickets_for_user(db.query(LiveGrievance), current_user)
@@ -695,7 +703,7 @@ def track_grievance_by_id(
 def get_grievance_by_id(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "supervisor", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "supervisor", "senior", "admin", "developer"))
 ):
     """Retrieves a single live grievance by ID (scoped by role)."""
     _auto_close_expired_confirmations(db)
@@ -819,7 +827,7 @@ def get_grievance_evidence(
 def upvote_grievance(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "senior"))
 ):
     """Feature D: Citizens upvote non-sensitive public complaints they also face."""
     record = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
@@ -2566,7 +2574,7 @@ def update_status(
     grievance_id: str,
     payload: StatusUpdateRequest,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "senior"))
 ):
     """
     Updates status with strict role and ownership enforcement.
@@ -2611,14 +2619,21 @@ def update_status(
 
         ticket.repeat_count = (ticket.repeat_count or 0) + 1
         ticket.stars = min(5, (ticket.stars or 1) + 1)
-        new_sla = sla_predictor.calculate_sla(now_str, ticket.sla_days or 7)
-        ticket.sla_due_date = new_sla["sla_due_date"]
+        # Preserve original submission_date and sla_due_date; start a new level timer via Escalation Ladder
         ticket.sla_breach_risk = False
 
         if ticket.stars == 3:
             ticket.priority = _bump_priority_one_level(ticket.priority)
         if ticket.stars >= 5:
             ticket.sla_breach_risk = True
+
+        advance_escalation_level(
+            db,
+            ticket,
+            trigger_type="DISPUTE",
+            trigger_key=f"DISPUTE_{ticket.dispute_count}",
+            reason=f"Citizen dispute #{ticket.dispute_count}: {ticket.dispute_reason}",
+        )
 
         db.commit()
         db.refresh(ticket)
@@ -3322,7 +3337,7 @@ def citizen_edit_grievance(
 @app.get("/api/notifications")
 def get_role_notifications(
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor")),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "senior")),
 ):
     """Returns role-scoped in-app notifications: officer info requests/updates for citizens, citizen updates/edits for officers."""
     if current_user.role == "citizen":
@@ -3477,9 +3492,9 @@ def get_role_notifications(
             "timestamp": log.timestamp,
             "is_unread": True,
         })
-    if current_user.role in ("admin", "supervisor"):
+    if current_user.role in ("admin", "supervisor", "senior"):
         sup_q = db.query(ActionNotificationLog).filter(
-            ActionNotificationLog.recipient_role == "SUPERVISOR",
+            ActionNotificationLog.recipient_role.in_(["SUPERVISOR", "SENIOR", "ADMIN"]),
             ActionNotificationLog.channel == "IN_APP",
         )
         if current_user.username:
@@ -3678,7 +3693,7 @@ def confirm_incident_group(
 def list_info_requests(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor")),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "senior")),
 ):
     """Lists information requests for a grievance (scoped strictly to ticket owner, assigned dept officer, or admin)."""
     ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
@@ -4340,19 +4355,34 @@ def get_or_generate_premortem(
 
 @app.post("/api/sla/run-scheduler")
 def run_sla_scheduler(
+    payload: Optional[SchedulerRunRequest] = Body(default=None),
+    as_of: Optional[str] = Query(default=None),
     current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
     """
-    Manual SLA sweep trigger sharing the database lease lock with backend/sla_worker.py.
-    Processes ONLY live open grievances in live_grievances.
-    De-duplicates alerts (only fires when tier gets worse).
+    Manual SLA & Escalation Ladder sweep trigger sharing the database lease lock with backend/sla_worker.py.
+    Supports admin-only simulated clock (`as_of`) for deterministic E7 testing and demos.
     """
+    raw_as_of = (payload.as_of if payload else None) or as_of
+    as_of_dt: Optional[datetime] = None
+    if raw_as_of and str(raw_as_of).strip():
+        if current_user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Simulated clock (as_of) is restricted to admin users.",
+            )
+        try:
+            as_of_dt = parse_as_of_datetime(raw_as_of)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
     from sla_worker import run_sla_sweep_with_lock
     return run_sla_sweep_with_lock(
         session_factory=SessionLocal,
         predictor=sla_predictor,
         webhook_dispatcher=dispatch_sla_escalation_via_action_agent,
         auto_close_fn=_auto_close_expired_confirmations,
+        as_of=as_of_dt,
     )
 
 @app.get("/api/sla/backtest")
@@ -5384,6 +5414,11 @@ print("[Startup] Complaint Timeline & Receipt router registered.")
 from policy_router import router as policy_router
 app.include_router(policy_router)
 print("[Startup] Live Policy Versioning router registered.")
+
+# E7: Escalation Ladder Router
+from escalation_router import router as escalation_router
+app.include_router(escalation_router)
+print("[Startup] Escalation Ladder router registered.")
 
 # Mount static frontend build if present
 from pathlib import Path

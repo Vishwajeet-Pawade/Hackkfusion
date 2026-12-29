@@ -51,6 +51,11 @@ def run_worker_once() -> None:
             webhook_dispatcher=main.dispatch_sla_escalation_via_action_agent,
         )
         try:
+            from escalation_engine import evaluate_escalation_ladder
+            evaluate_escalation_ladder(db)
+        except Exception as exc:
+            print(f"[Worker] Escalation ladder note: {exc}")
+        try:
             from agents.action_agent import ActionAgent
             ActionAgent().realert_unassigned_department_tickets(db)
         except Exception as exc:

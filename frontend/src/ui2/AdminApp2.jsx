@@ -13,7 +13,7 @@ import {
   fetchPerformanceLeaderboard, createOfficerAccount, updateOfficerAccount,
   toggleOfficerStatus, resetOfficerPassword, downloadAllDepartmentsWeeklyReport,
   downloadAuditLogExport, assignGrievance, updateGrievanceStatus, confirmIncidentGroup,
-  releaseFlaggedGrievance, addTimelineMilestone
+  releaseFlaggedGrievance, addTimelineMilestone, runSlaScheduler
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
@@ -129,6 +129,12 @@ const COPY = {
     errLoad: 'Unable to load admin data.',
     errCreateOfficer: 'Unable to create officer.',
     errGeneric: 'Operation failed.',
+    simClockTitle: 'SLA & Escalation Simulated Clock (Admin Only)',
+    simClockSub: 'Run escalation checks against a simulated date/time without modifying server time.',
+    simClockLbl: 'Simulated Date/Time (as_of)',
+    simRunBtn: 'Run Scheduler Sweep',
+    simRunning: 'Running sweep...',
+    simDone: (n, t) => `Sweep completed (${t}): ${n} escalation ladder transition(s).`,
   },
   mr: {
     adminHome: 'प्रशासक मुख्यपृष्ठ',
@@ -219,6 +225,12 @@ const COPY = {
     errLoad: 'प्रशासन माहिती लोड करता आली नाही.',
     errCreateOfficer: 'अधिकारी खाते तयार करता आले नाही.',
     errGeneric: 'कार्य पूर्ण होऊ शकले नाही.',
+    simClockTitle: 'SLA आणि एस्केलेशन सिम्युलेटेड घड्याळ (फक्त प्रशासक)',
+    simClockSub: 'सिस्टमची वेळ न बदलता दिलेल्या तारीख/वेळेनुसार एस्केलेशन तपासा.',
+    simClockLbl: 'सिम्युलेटेड तारीख/वेळ (as_of)',
+    simRunBtn: 'शेड्यूलर चालवा',
+    simRunning: 'तपासणी सुरू आहे...',
+    simDone: (n, t) => `तपासणी पूर्ण (${t}): ${n} एस्केलेशन टप्पे पुढे गेले.`,
   },
   hi: {
     adminHome: 'प्रशासक होम',
@@ -309,6 +321,12 @@ const COPY = {
     errLoad: 'प्रशासन डेटा लोड नहीं हो सका।',
     errCreateOfficer: 'अधिकारी खाता नहीं बनाया जा सका।',
     errGeneric: 'कार्य पूरा नहीं हो सका।',
+    simClockTitle: 'SLA और एस्केलेशन सिम्युलेटेड घड़ी (केवल प्रशासक)',
+    simClockSub: 'सिस्टम समय बदले बिना किसी भी दिनांक/समय पर एस्केलेशन जांच चलाएं।',
+    simClockLbl: 'सिम्युलेटेड दिनांक/समय (as_of)',
+    simRunBtn: 'शेड्यूलर चलाएं',
+    simRunning: 'जांच चल रही है...',
+    simDone: (n, t) => `जांच पूर्ण (${t}): ${n} एस्केलेशन स्तर आगे बढ़े।`,
   },
 };
 
@@ -357,6 +375,10 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
   const [auditSearch, setAuditSearch] = useState('');
   const [auditActor, setAuditActor] = useState('ALL');
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+
+  // E7 Admin Simulated Clock
+  const [simAsOf, setSimAsOf] = useState('');
+  const [simBusy, setSimBusy] = useState(false);
 
   const loadAll = async () => {
     setError('');
@@ -661,6 +683,45 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
 
           <section className="space-y-3">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[#556466]">{c.urgentTitle}</h2>
+            <div className="bg-white border border-[#DCE3E3] rounded-sm p-4 flex flex-wrap items-end justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-[#073B3E]">{c.simClockTitle}</div>
+                <p className="text-xs text-[#556466]">{c.simClockSub}</p>
+              </div>
+              <div className="flex flex-wrap items-end gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-[#073B3E] mb-1">{c.simClockLbl}</label>
+                  <input
+                    type="text"
+                    placeholder="2026-12-30T18:00:00"
+                    value={simAsOf}
+                    onChange={(e) => setSimAsOf(e.target.value)}
+                    className="min-h-[40px] px-3 py-1.5 border border-[#CBD5D7] rounded-sm text-xs font-mono bg-white"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={simBusy}
+                  onClick={async () => {
+                    setSimBusy(true);
+                    setError('');
+                    setNotice('');
+                    try {
+                      const res = await runSlaScheduler(simAsOf.trim() || null);
+                      setNotice(c.simDone(res?.ladder_escalations_count ?? 0, res?.as_of || res?.timestamp || 'now'));
+                      await loadAll();
+                    } catch (err) {
+                      setError(err?.message || c.errGeneric);
+                    } finally {
+                      setSimBusy(false);
+                    }
+                  }}
+                  className="min-h-[40px] px-4 py-2 bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold rounded-sm cursor-pointer disabled:opacity-60"
+                >
+                  {simBusy ? c.simRunning : c.simRunBtn}
+                </button>
+              </div>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <button
                 type="button"

@@ -154,6 +154,14 @@ class LiveGrievance(Base):
     escalation_hours = Column(String, nullable=True, default="24|12")
     local_rule_applied = Column(Boolean, nullable=False, default=False)
 
+    # E7 Escalation Ladder State (never overwrites submission_date or sla_due_date)
+    escalation_level = Column(String, nullable=True, default="OFFICER")
+    escalation_owner_role = Column(String, nullable=True)
+    escalation_owner_id = Column(String, nullable=True)
+    escalation_owner_name = Column(String, nullable=True)
+    level_due_at = Column(String, nullable=True)
+    human_intervention_flagged = Column(Boolean, nullable=False, default=False)
+
 class Reminder(Base):
     __tablename__ = "reminders"
 

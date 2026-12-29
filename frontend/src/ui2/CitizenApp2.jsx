@@ -12,6 +12,7 @@ import CommunityFeed from '../components/CommunityFeed';
 import CitizenChatbot from '../components/CitizenChatbot';
 import CitizenAccountModal from '../components/CitizenAccountModal';
 import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
+import EscalationTimelineCard from '../components/EscalationTimelineCard';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchComplaintTimeline, fetchInfoRequests,
   respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, submitGrievance,
@@ -2078,6 +2079,13 @@ export default function CitizenApp2({
                   </tbody>
                 </table>
               </div>
+
+              {!isGuest && (
+                <EscalationTimelineCard
+                  grievanceId={trackedTicket.grievance_id}
+                  refreshKey={`${trackedTicket.dispute_count || 0}|${trackedTicket.escalation_level || ''}|${trackedTicket.level_due_at || ''}`}
+                />
+              )}
 
               {(trackedTicket.incident_group_id || trackedTicket.suggested_incident_id) && (
                 <div className="p-3 bg-[#F4F7F7] border border-[#D6DFDF] rounded-sm text-xs font-semibold text-[#05333A] flex items-center gap-2">

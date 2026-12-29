@@ -761,3 +761,22 @@ export async function fetchPolicyWorkOrders(grievanceId = '') {
   return parseJsonOrThrow(res, 'Failed to load work orders');
 }
 
+// ── E7 Escalation Ladder & Admin Simulated Clock APIs ─────────────────────────
+export async function fetchGrievanceEscalation(grievanceId) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/escalation`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to load escalation history');
+}
+
+export async function runSlaScheduler(asOf = null) {
+  const body = asOf && String(asOf).trim() ? { as_of: String(asOf).trim() } : {};
+  const res = await fetch(`${API_BASE}/sla/run-scheduler`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(body),
+  });
+  return parseJsonOrThrow(res, 'Failed to run SLA scheduler');
+}
+
+

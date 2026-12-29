@@ -58,7 +58,7 @@ def ensure_ticket_access(
             detail=f"Role '{user.role}' has read-only access.",
         )
 
-    if user.role in SUPERVISOR_ROLES or user.role == "mcp_service":
+    if user.role in SUPERVISOR_ROLES or user.role in ("senior", "mcp_service"):
         return
 
     if user.role == "developer":
@@ -99,7 +99,7 @@ def ensure_department_access(
             detail=f"Role '{user.role}' has read-only access.",
         )
 
-    if user.role in SUPERVISOR_ROLES or user.role == "mcp_service":
+    if user.role in SUPERVISOR_ROLES or user.role in ("senior", "mcp_service"):
         return
 
     if user.role == "developer":
@@ -121,7 +121,7 @@ def ensure_department_access(
 
 def filter_tickets_for_user(query: Query, user: AuthPrincipal) -> Query:
     """Scope a LiveGrievance SQLAlchemy query to what the principal is allowed to see."""
-    if user.role in SUPERVISOR_ROLES or user.role == "developer" or user.role == "mcp_service":
+    if user.role in SUPERVISOR_ROLES or user.role in ("senior", "developer", "mcp_service"):
         return query
 
     if user.role in DEPARTMENT_SCOPED_ROLES:
