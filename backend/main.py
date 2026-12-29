@@ -135,84 +135,11 @@ def _notify_supervisor_five_stars(db: Session, ticket: LiveGrievance) -> None:
 
 
 def _auto_close_expired_confirmations(db: Session) -> None:
-    pending = (
-        db.query(LiveGrievance)
-        .filter(
-            LiveGrievance.status.in_(["Resolved - awaiting citizen confirmation", "Proposed Resolved"]),
-            LiveGrievance.awaiting_confirmation_since.isnot(None),
-            LiveGrievance.sensitive.isnot(True),
-            LiveGrievance.identity_hiding.isnot(True),
-        )
-        .all()
-    )
-    now = datetime.now()
-    now_str = now.strftime("%Y-%m-%d %H:%M:%S")
-    closed_tickets: List[LiveGrievance] = []
-    for t in pending:
-        if bool(t.sensitive or t.identity_hiding):
-            continue
-        awaiting_dt = _parse_dt(t.awaiting_confirmation_since)
-        if awaiting_dt and (now - awaiting_dt).total_seconds() >= 72 * 3600:
-            prev_status = t.status
-            t.status = "Resolved"
-            t.resolution_date = now_str
-            t.awaiting_confirmation_since = None
-            if not t.citizen_feedback or t.citizen_feedback == "Not yet provided":
-                t.citizen_feedback = "Auto-closed after 72h with no citizen objection"
-            closed_tickets.append(t)
-            try:
-                db.add(ComplaintStatusHistory(
-                    grievance_id=t.grievance_id,
-                    previous_status=prev_status,
-                    new_status="Resolved",
-                    stage_name="Auto-Closed (72h Window)",
-                    description="Ticket automatically closed after 72 hours awaiting citizen confirmation with no dispute.",
-                    remarks=t.citizen_feedback,
-                    updated_by="AI Governance Engine",
-                    updated_by_role="AI_SYSTEM",
-                    department_id=t.department_id,
-                    timestamp=now_str,
-                    is_public=True,
-                ))
-            except Exception as hist_err:
-                print(f"[AutoClose] Timeline notice for {t.grievance_id}: {hist_err}")
-            AuditLogger.log(
-                db=db,
-                actor="AI_SYSTEM",
-                grievance_id=t.grievance_id,
-                tool_action="AUTO_CLOSE_72H_TIMEOUT",
-                policy_rule="CITIZEN_CONFIRMATION_72H_EXPIRY",
-                reasoning="Ticket automatically closed after 72 hours awaiting citizen confirmation with no dispute.",
-                confidence=None,
-                model="sla-72h-auto-close-v1",
-            )
-    if closed_tickets:
-        db.commit()
-        try:
-            from agents.action_agent import ActionAgent
-            act_agent = ActionAgent()
-            act_agent.ensure_tables()
-            for t in closed_tickets:
-                db.refresh(t)
-                rag_agent.index_resolved_ticket(t, db=db)
-                dept_obj = db.query(Department).filter(Department.department_id == t.department_id).first()
-                cat_obj = db.query(Category).filter(Category.category_id == t.category_id).first()
-                assignee_name = (
-                    (cat_obj.default_assignee if cat_obj and cat_obj.default_assignee else None)
-                    or (f"{dept_obj.department_name} - Duty Officer" if dept_obj else "Department Duty Officer")
-                )
-                eff_lang = (getattr(t, "detected_language", None) or getattr(t, "original_language", None) or "en").strip().lower()
-                act_agent.send_status_notifications(
-                    db=db,
-                    ticket=t,
-                    dept_obj=dept_obj,
-                    assignee=assignee_name,
-                    event_type="AUTO_CLOSED_72H",
-                    language=eff_lang,
-                    allow_llm=False,
-                )
-        except Exception as notif_err:
-            print(f"[AutoClose] Notification note: {notif_err}")
+    """E5: 72-hour auto-close REMOVED. Silence is never confirmation.
+    Instead, sends deduplicated reminders (24h) and flags urgent silent cases (72h) for human review.
+    """
+    from silence_service import process_silent_confirmations
+    process_silent_confirmations(db)
 
 def ensure_schema_migrations():
     """Safely adds additive columns/tables across SQLite and PostgreSQL if not already present."""
@@ -870,16 +797,37 @@ def cleanup_voice_transcript(
 def create_grievance(
     payload: GrievanceCreate,
     background_tasks: BackgroundTasks,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles("citizen"))
 ):
-    """Full Agent Pipeline Execution (authenticated citizen)."""
-    return create_grievance_internal(
+    """Full Agent Pipeline Execution (authenticated citizen). Supports Idempotency-Key."""
+    from silence_service import get_idempotent_submission, save_idempotent_submission
+    idem_key = (request.headers.get("Idempotency-Key") or "").strip()
+    if idem_key:
+        cached = get_idempotent_submission(db, idem_key, getattr(current_user, "user_id", None))
+        if cached and cached.get("grievance_id"):
+            existing_row = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == cached["grievance_id"]).first()
+            if existing_row:
+                return existing_row
+            return cached
+    created = create_grievance_internal(
         payload=payload,
         db=db,
         current_user=current_user,
         data_origin="LIVE_PORTAL"
     )
+    if idem_key and created is not None:
+        gid = getattr(created, "grievance_id", None) or (created.get("grievance_id") if isinstance(created, dict) else None)
+        if gid:
+            save_idempotent_submission(
+                db,
+                idem_key,
+                getattr(current_user, "user_id", None),
+                gid,
+                {"grievance_id": gid},
+            )
+    return created
 
 
 def allocate_next_grievance_id() -> str:

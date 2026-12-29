@@ -269,10 +269,12 @@ export async function cleanupVoiceTranscript(transcript, language = 'mr') {
   return parseJsonOrThrow(res, 'Voice cleanup failed');
 }
 
-export async function submitGrievance(payload) {
+export async function submitGrievance(payload, idempotencyKey = '') {
+  const headers = { 'Content-Type': 'application/json' };
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
   const res = await fetch(`${API_BASE}/grievances`, {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    headers: authHeaders(headers),
     body: JSON.stringify(payload),
   });
   return parseJsonOrThrow(res, 'Grievance submission failed');
