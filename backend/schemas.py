@@ -231,6 +231,7 @@ class StatusUpdateRequest(BaseModel):
     resolution_text: Optional[str] = None
     dispute_reason: Optional[str] = None
     citizen_feedback: Optional[str] = None
+    after_fix_photo_url: Optional[str] = None
 
 class ConfirmGroupRequest(BaseModel):
     incident_group_id: Optional[str] = None
@@ -365,6 +366,7 @@ class OfficerCreateRequest(BaseModel):
     username: Optional[str] = None
     phone: Optional[str] = None
     force_password_change: bool = False
+    role: Optional[str] = "officer"
 
 
 class DispatchWorkerRequest(BaseModel):

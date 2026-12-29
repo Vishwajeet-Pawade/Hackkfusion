@@ -537,6 +537,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
         username: offUser.trim() || undefined,
         phone: offPhone.trim() || undefined,
         temporary_password: offPw,
+        role: offRole,
         force_password_change: true,
       });
       setOffName(''); setOffRole('officer'); setOffUser(''); setOffPhone(''); setOffPw(''); setCustomDeptName('');
@@ -911,6 +912,15 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
           {error && <p role="alert" className="p-3 bg-[#FEF2F2] border border-[#E8B4B4] text-sm font-semibold text-[#991B1B] rounded-sm">{error}</p>}
 
           <form onSubmit={handleCreateOfficer} className="p-4 bg-white border border-[#DCE3E3] rounded-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+            <div>
+              <label htmlFor="adm2-role" className="block text-xs font-bold text-[#073B3E] mb-1">
+                {lang === 'mr' ? 'भूमिका *' : lang === 'hi' ? 'भूमिका *' : 'Role *'}
+              </label>
+              <select id="adm2-role" value={offRole} onChange={(e) => setOffRole(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm">
+                <option value="officer">{lang === 'mr' ? 'अधिकारी (Officer)' : lang === 'hi' ? 'अधिकारी (Officer)' : 'Officer'}</option>
+                <option value="field_worker">{lang === 'mr' ? 'फील्ड वर्कर (Field Worker)' : lang === 'hi' ? 'फ़ील्ड वर्कर (Field Worker)' : 'Field Worker'}</option>
+              </select>
+            </div>
             <div>
               <label htmlFor="adm2-name" className="block text-xs font-bold text-[#073B3E] mb-1">{c.fullNameReq}</label>
               <input id="adm2-name" required value={offName} onChange={(e) => setOffName(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm" />

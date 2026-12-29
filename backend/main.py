@@ -135,84 +135,11 @@ def _notify_supervisor_five_stars(db: Session, ticket: LiveGrievance) -> None:
 
 
 def _auto_close_expired_confirmations(db: Session) -> None:
-    pending = (
-        db.query(LiveGrievance)
-        .filter(
-            LiveGrievance.status.in_(["Resolved - awaiting citizen confirmation", "Proposed Resolved"]),
-            LiveGrievance.awaiting_confirmation_since.isnot(None),
-            LiveGrievance.sensitive.isnot(True),
-            LiveGrievance.identity_hiding.isnot(True),
-        )
-        .all()
-    )
-    now = datetime.now()
-    now_str = now.strftime("%Y-%m-%d %H:%M:%S")
-    closed_tickets: List[LiveGrievance] = []
-    for t in pending:
-        if bool(t.sensitive or t.identity_hiding):
-            continue
-        awaiting_dt = _parse_dt(t.awaiting_confirmation_since)
-        if awaiting_dt and (now - awaiting_dt).total_seconds() >= 72 * 3600:
-            prev_status = t.status
-            t.status = "Resolved"
-            t.resolution_date = now_str
-            t.awaiting_confirmation_since = None
-            if not t.citizen_feedback or t.citizen_feedback == "Not yet provided":
-                t.citizen_feedback = "Auto-closed after 72h with no citizen objection"
-            closed_tickets.append(t)
-            try:
-                db.add(ComplaintStatusHistory(
-                    grievance_id=t.grievance_id,
-                    previous_status=prev_status,
-                    new_status="Resolved",
-                    stage_name="Auto-Closed (72h Window)",
-                    description="Ticket automatically closed after 72 hours awaiting citizen confirmation with no dispute.",
-                    remarks=t.citizen_feedback,
-                    updated_by="AI Governance Engine",
-                    updated_by_role="AI_SYSTEM",
-                    department_id=t.department_id,
-                    timestamp=now_str,
-                    is_public=True,
-                ))
-            except Exception as hist_err:
-                print(f"[AutoClose] Timeline notice for {t.grievance_id}: {hist_err}")
-            AuditLogger.log(
-                db=db,
-                actor="AI_SYSTEM",
-                grievance_id=t.grievance_id,
-                tool_action="AUTO_CLOSE_72H_TIMEOUT",
-                policy_rule="CITIZEN_CONFIRMATION_72H_EXPIRY",
-                reasoning="Ticket automatically closed after 72 hours awaiting citizen confirmation with no dispute.",
-                confidence=None,
-                model="sla-72h-auto-close-v1",
-            )
-    if closed_tickets:
-        db.commit()
-        try:
-            from agents.action_agent import ActionAgent
-            act_agent = ActionAgent()
-            act_agent.ensure_tables()
-            for t in closed_tickets:
-                db.refresh(t)
-                rag_agent.index_resolved_ticket(t, db=db)
-                dept_obj = db.query(Department).filter(Department.department_id == t.department_id).first()
-                cat_obj = db.query(Category).filter(Category.category_id == t.category_id).first()
-                assignee_name = (
-                    (cat_obj.default_assignee if cat_obj and cat_obj.default_assignee else None)
-                    or (f"{dept_obj.department_name} - Duty Officer" if dept_obj else "Department Duty Officer")
-                )
-                eff_lang = (getattr(t, "detected_language", None) or getattr(t, "original_language", None) or "en").strip().lower()
-                act_agent.send_status_notifications(
-                    db=db,
-                    ticket=t,
-                    dept_obj=dept_obj,
-                    assignee=assignee_name,
-                    event_type="AUTO_CLOSED_72H",
-                    language=eff_lang,
-                    allow_llm=False,
-                )
-        except Exception as notif_err:
-            print(f"[AutoClose] Notification note: {notif_err}")
+    """E5: 72-hour auto-close REMOVED. Silence is never confirmation.
+    Instead, sends deduplicated reminders (24h) and flags urgent silent cases (72h) for human review.
+    """
+    from silence_service import process_silent_confirmations
+    process_silent_confirmations(db)
 
 def ensure_schema_migrations():
     """Safely adds additive columns/tables across SQLite and PostgreSQL if not already present."""
@@ -872,16 +799,55 @@ def cleanup_voice_transcript(
 def create_grievance(
     payload: GrievanceCreate,
     background_tasks: BackgroundTasks,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles("citizen"))
 ):
-    """Full Agent Pipeline Execution (authenticated citizen)."""
-    return create_grievance_internal(
+    """Full Agent Pipeline Execution (authenticated citizen). Supports Idempotency-Key."""
+    from silence_service import get_idempotent_submission, save_idempotent_submission
+    idem_key = (request.headers.get("Idempotency-Key") or "").strip()
+    if idem_key:
+        cached = get_idempotent_submission(db, idem_key, getattr(current_user, "user_id", None))
+        if cached and cached.get("grievance_id"):
+            existing_row = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == cached["grievance_id"]).first()
+            if existing_row:
+                return existing_row
+            return cached
+    created = create_grievance_internal(
         payload=payload,
         db=db,
         current_user=current_user,
         data_origin="LIVE_PORTAL"
     )
+    if idem_key and created is not None:
+        gid = getattr(created, "grievance_id", None) or (created.get("grievance_id") if isinstance(created, dict) else None)
+        if gid:
+            save_idempotent_submission(
+                db,
+                idem_key,
+                getattr(current_user, "user_id", None),
+                gid,
+                {"grievance_id": gid},
+            )
+    # E2: Detect & audit prompt injection without blocking the genuine complaint or granting permissions
+    try:
+        from injection_guard import detect_prompt_injection, log_injection_attempt
+        gid = getattr(created, "grievance_id", None) or (created.get("grievance_id") if isinstance(created, dict) else None)
+        inj = detect_prompt_injection(f"{payload.complaint_text or ''} {payload.original_text or ''}")
+        if gid and inj.get("detected"):
+            log_injection_attempt(db, gid, inj, source="INTAKE")
+    except Exception:
+        pass
+    # E3: Auto-create linked tasks when a complaint spans dependent departments (e.g. pipe + road)
+    try:
+        from linked_tasks import auto_create_linked_tasks
+        gid = getattr(created, "grievance_id", None) or (created.get("grievance_id") if isinstance(created, dict) else None)
+        pdept = getattr(created, "department_id", None) or "D002"
+        if gid:
+            auto_create_linked_tasks(db, gid, f"{payload.complaint_text or ''} {payload.original_text or ''}", primary_dept=pdept)
+    except Exception:
+        pass
+    return created
 
 
 def allocate_next_grievance_id() -> str:
@@ -2525,6 +2491,56 @@ def update_status(
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     prev_st = ticket.status
 
+    # E3: Enforce linked-task close gate before allowing Resolved/Closed
+    if (payload.status or "").strip().lower() in {"resolved", "closed", "fixed", "confirmed", "confirm", "proposed resolved", "resolved - awaiting citizen confirmation"}:
+        from linked_tasks import can_close_grievance
+        ok_close, blocking_ids = can_close_grievance(db, grievance_id)
+        if not ok_close:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot close {grievance_id}: required linked task(s) {blocking_ids} are not DONE yet.",
+            )
+
+    # E4: Require & verify after-fix photo proof for physical civic complaints before resolving
+    is_resolving = (payload.status or "").strip().lower() in {"resolved", "closed", "fixed", "confirmed", "confirm", "proposed resolved", "resolved - awaiting citizen confirmation"}
+    if actor == "HUMAN_OFFICER" and is_resolving:
+        from photo_evidence import requires_photo_proof, verify_and_record_photo
+        needs_photo = requires_photo_proof(ticket)
+        photo_data = getattr(payload, "after_fix_photo_url", None)
+        if needs_photo and not photo_data:
+            raise HTTPException(
+                status_code=400,
+                detail="After-fix photo proof is required before marking this complaint as resolved.",
+            )
+        if photo_data:
+            pe_res = verify_and_record_photo(
+                db,
+                grievance_id=grievance_id,
+                image_b64=photo_data,
+                role="after",
+                expected_lat=getattr(ticket, "gps_latitude", None),
+                expected_lon=getattr(ticket, "gps_longitude", None),
+                submitted_at=getattr(ticket, "submission_date", None),
+            )
+            if pe_res.get("verdict") == "SUSPICIOUS":
+                from photo_evidence import record_officer_photo_warning
+                w = record_officer_photo_warning(db, getattr(current_user, "user_id", "unknown"), grievance_id, "SUSPICIOUS", pe_res.get("reasons", []))
+                ticket.policy_gate_status = "HUMAN_REVIEW_REQUIRED"
+                db.commit()
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Photo proof rejected (SUSPICIOUS): {'; '.join(pe_res.get('reasons', []))}. {w['warning_message']}",
+                )
+            if needs_photo and pe_res.get("verdict") == "UNCERTAIN":
+                from photo_evidence import record_officer_photo_warning
+                w = record_officer_photo_warning(db, getattr(current_user, "user_id", "unknown"), grievance_id, "UNCERTAIN", pe_res.get("reasons", []))
+                ticket.policy_gate_status = "HUMAN_REVIEW_REQUIRED"
+                db.commit()
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Photo metadata missing (UNCERTAIN). Held for human review. {w['warning_message']}",
+                )
+
     if payload.status.lower() in ["reopened", "disputed", "not fixed", "not_fixed"] or payload.dispute_reason:
         # Reopen & escalate on citizen dispute / Not fixed (+1 star, escalated priority, new SLA)
         ticket.status = "Reopened - Dispute Under Review"
@@ -2697,9 +2713,9 @@ def update_status(
         action_agent = ActionAgent()
         raw_res_text = payload.resolution_text or "Proposed resolved by department duty officer."
         localized_res_text = action_agent.localize_message(raw_res_text, eff_lang)
-        ticket.status = "Proposed Resolved"
-        ticket.resolution_date = None
-        ticket.awaiting_confirmation_since = now_str
+        ticket.status = "Resolved"
+        ticket.resolution_date = now_str
+        ticket.awaiting_confirmation_since = None
         ticket.resolution_text = localized_res_text
         ticket.resolution_actor = actor
         if payload.citizen_feedback:
@@ -5131,6 +5147,7 @@ def create_officer(
         raise HTTPException(status_code=400, detail="Role must be 'officer' or 'field_worker'.")
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     uid = f"USR-{'FW' if raw_role == 'field_worker' else 'OFF'}-{uuid.uuid4().hex[:8].upper()}"
     officer_row = User(
         user_id=uid,
@@ -5487,6 +5504,27 @@ print("[Startup] AI Citizen Chatbot router registered.")
 # Complaint Lifecycle Timeline & Receipt Router
 from timeline_routes import router as timeline_router
 app.include_router(timeline_router)
+
+try:
+    from linked_tasks_router import router as linked_tasks_router
+    app.include_router(linked_tasks_router)
+    print("[Startup] Linked Tasks (E3) router registered.")
+except Exception as _lt_err:
+    print(f"[Startup] Linked Tasks router skipped: {_lt_err}")
+
+try:
+    from photo_evidence_router import router as photo_evidence_router
+    app.include_router(photo_evidence_router)
+    print("[Startup] Photo Evidence (E4) router registered.")
+except Exception as _pe_err:
+    print(f"[Startup] Photo Evidence router skipped: {_pe_err}")
+
+try:
+    from hotspots_router import router as hotspots_router
+    app.include_router(hotspots_router)
+    print("[Startup] Recurring Hotspots (E6) router registered.")
+except Exception as _hs_err:
+    print(f"[Startup] Recurring Hotspots router skipped: {_hs_err}")
 print("[Startup] Complaint Timeline & Receipt router registered.")
 
 # Mount static frontend build if present
