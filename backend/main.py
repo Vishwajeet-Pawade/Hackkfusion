@@ -836,6 +836,15 @@ def create_grievance(
             log_injection_attempt(db, gid, inj, source="INTAKE")
     except Exception:
         pass
+    # E3: Auto-create linked tasks when a complaint spans dependent departments (e.g. pipe + road)
+    try:
+        from linked_tasks import auto_create_linked_tasks
+        gid = getattr(created, "grievance_id", None) or (created.get("grievance_id") if isinstance(created, dict) else None)
+        pdept = getattr(created, "department_id", None) or "D002"
+        if gid:
+            auto_create_linked_tasks(db, gid, f"{payload.complaint_text or ''} {payload.original_text or ''}", primary_dept=pdept)
+    except Exception:
+        pass
     return created
 
 
@@ -2480,6 +2489,56 @@ def update_status(
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     prev_st = ticket.status
 
+    # E3: Enforce linked-task close gate before allowing Resolved/Closed
+    if (payload.status or "").strip().lower() in {"resolved", "closed", "fixed", "confirmed", "confirm", "proposed resolved", "resolved - awaiting citizen confirmation"}:
+        from linked_tasks import can_close_grievance
+        ok_close, blocking_ids = can_close_grievance(db, grievance_id)
+        if not ok_close:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot close {grievance_id}: required linked task(s) {blocking_ids} are not DONE yet.",
+            )
+
+    # E4: Require & verify after-fix photo proof for physical civic complaints before resolving
+    is_resolving = (payload.status or "").strip().lower() in {"resolved", "closed", "fixed", "confirmed", "confirm", "proposed resolved", "resolved - awaiting citizen confirmation"}
+    if actor == "HUMAN_OFFICER" and is_resolving:
+        from photo_evidence import requires_photo_proof, verify_and_record_photo
+        needs_photo = requires_photo_proof(ticket)
+        photo_data = getattr(payload, "after_fix_photo_url", None)
+        if needs_photo and not photo_data:
+            raise HTTPException(
+                status_code=400,
+                detail="After-fix photo proof is required before marking this complaint as resolved.",
+            )
+        if photo_data:
+            pe_res = verify_and_record_photo(
+                db,
+                grievance_id=grievance_id,
+                image_b64=photo_data,
+                role="after",
+                expected_lat=getattr(ticket, "gps_latitude", None),
+                expected_lon=getattr(ticket, "gps_longitude", None),
+                submitted_at=getattr(ticket, "submission_date", None),
+            )
+            if pe_res.get("verdict") == "SUSPICIOUS":
+                from photo_evidence import record_officer_photo_warning
+                w = record_officer_photo_warning(db, getattr(current_user, "user_id", "unknown"), grievance_id, "SUSPICIOUS", pe_res.get("reasons", []))
+                ticket.policy_gate_status = "HUMAN_REVIEW_REQUIRED"
+                db.commit()
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Photo proof rejected (SUSPICIOUS): {'; '.join(pe_res.get('reasons', []))}. {w['warning_message']}",
+                )
+            if needs_photo and pe_res.get("verdict") == "UNCERTAIN":
+                from photo_evidence import record_officer_photo_warning
+                w = record_officer_photo_warning(db, getattr(current_user, "user_id", "unknown"), grievance_id, "UNCERTAIN", pe_res.get("reasons", []))
+                ticket.policy_gate_status = "HUMAN_REVIEW_REQUIRED"
+                db.commit()
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Photo metadata missing (UNCERTAIN). Held for human review. {w['warning_message']}",
+                )
+
     if payload.status.lower() in ["reopened", "disputed", "not fixed", "not_fixed"] or payload.dispute_reason:
         # Reopen & escalate on citizen dispute / Not fixed (+1 star, escalated priority, new SLA)
         ticket.status = "Reopened - Dispute Under Review"
@@ -2652,9 +2711,9 @@ def update_status(
         action_agent = ActionAgent()
         raw_res_text = payload.resolution_text or "Proposed resolved by department duty officer."
         localized_res_text = action_agent.localize_message(raw_res_text, eff_lang)
-        ticket.status = "Proposed Resolved"
-        ticket.resolution_date = None
-        ticket.awaiting_confirmation_since = now_str
+        ticket.status = "Resolved"
+        ticket.resolution_date = now_str
+        ticket.awaiting_confirmation_since = None
         ticket.resolution_text = localized_res_text
         ticket.resolution_actor = actor
         if payload.citizen_feedback:
@@ -5246,6 +5305,27 @@ print("[Startup] AI Citizen Chatbot router registered.")
 # Complaint Lifecycle Timeline & Receipt Router
 from timeline_routes import router as timeline_router
 app.include_router(timeline_router)
+
+try:
+    from linked_tasks_router import router as linked_tasks_router
+    app.include_router(linked_tasks_router)
+    print("[Startup] Linked Tasks (E3) router registered.")
+except Exception as _lt_err:
+    print(f"[Startup] Linked Tasks router skipped: {_lt_err}")
+
+try:
+    from photo_evidence_router import router as photo_evidence_router
+    app.include_router(photo_evidence_router)
+    print("[Startup] Photo Evidence (E4) router registered.")
+except Exception as _pe_err:
+    print(f"[Startup] Photo Evidence router skipped: {_pe_err}")
+
+try:
+    from hotspots_router import router as hotspots_router
+    app.include_router(hotspots_router)
+    print("[Startup] Recurring Hotspots (E6) router registered.")
+except Exception as _hs_err:
+    print(f"[Startup] Recurring Hotspots router skipped: {_hs_err}")
 print("[Startup] Complaint Timeline & Receipt router registered.")
 
 # Mount static frontend build if present

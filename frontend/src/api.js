@@ -680,3 +680,37 @@ export async function editCitizenGrievance(id, payload) {
   });
   return parseJsonOrThrow(res, 'Failed to update grievance report');
 }
+
+
+// ── E3: Linked Tasks APIs ─────────────────────────────────────────────────────
+export async function fetchGrievanceTasks(grievanceId) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/tasks`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch linked tasks');
+}
+
+export async function fetchDepartmentTasks(deptId) {
+  const res = await fetch(`${API_BASE}/tasks/department/${encodeURIComponent(deptId)}`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch department tasks');
+}
+
+export async function updateLinkedTaskStatus(taskId, status) {
+  const res = await fetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/status`, {
+    method: 'PATCH',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ status }),
+  });
+  return parseJsonOrThrow(res, 'Failed to update task status');
+}
+
+export async function transferLinkedTask(taskId, payload) {
+  const res = await fetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/transfer`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to transfer task');
+}
