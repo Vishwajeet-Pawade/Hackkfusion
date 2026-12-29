@@ -420,6 +420,7 @@ def run_mode(mode: str, scenarios: List[Dict[str, Any]]) -> Dict[str, Any]:
     results: List[Dict[str, Any]] = []
 
     cat_ok = cat_total = 0
+    rag_hits = 0
     lang_ok = lang_total = 0
     spam_tp = spam_fp = spam_tn = spam_fn = 0
     dup_tp = dup_fp = dup_tn = dup_fn = 0
@@ -464,6 +465,12 @@ def run_mode(mode: str, scenarios: List[Dict[str, Any]]) -> Dict[str, Any]:
                     cat_ok += 1
                 if pred_lang == sc["expected_lang"]:
                     lang_ok += 1
+                try:
+                    rc_ids = json.loads(body.get("retrieved_case_ids") or "[]")
+                    if isinstance(rc_ids, list) and len(rc_ids) > 0:
+                        rag_hits += 1
+                except Exception:
+                    pass
                 if "gemini" in str(body.get("ai_summary") or "").lower():
                     pass
                 # Check ID & non-500 & non-spam & matching department/category
@@ -796,6 +803,8 @@ def run_mode(mode: str, scenarios: List[Dict[str, Any]]) -> Dict[str, Any]:
                 "duplicate_precision": round(dup_prec * 100, 2),
                 "duplicate_recall": round(dup_rec * 100, 2),
                 "duplicate_cm": {"tp": dup_tp, "fp": dup_fp, "tn": dup_tn, "fn": dup_fn},
+                "rag_retrieval_coverage": round((rag_hits / cat_total * 100), 2) if cat_total else 0.0,
+                "rag_counts": f"{rag_hits}/{cat_total}",
                 "llm_gateway_health": gw.get_health_status(),
             },
             "failed_scenarios": [r for r in results if not r["passed"]],

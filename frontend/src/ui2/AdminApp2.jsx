@@ -1075,6 +1075,30 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
           <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
           <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{c.auditTitle}</h1>
         </div>
+        {(() => {
+          const transferLogs = auditLogs.filter((l) => l.tool_action === 'OFFICER_REASSIGNED_CASE');
+          const bouncedTickets = tickets.filter((t) => Number(t.reassignment_count || 0) > 0);
+          if (transferLogs.length === 0 && bouncedTickets.length === 0) return null;
+          return (
+            <div className="p-4 bg-[#FFFBEB] border border-[#DCE3E3] border-l-4 border-l-[#D97706] rounded-sm space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-[#073B3E]">
+                  {lang === 'mr' ? 'अधिकारी हस्तांतरण व कामकाज तपासणी' : lang === 'hi' ? 'अधिकारी ट्रांसफर व कार्यभार ऑडिट' : 'Officer Reassignment / Transfer Audit'}
+                </h2>
+                <span className="text-xs font-bold text-[#92400E]">
+                  {transferLogs.length} officer transfers · {bouncedTickets.length} transferred tickets
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                {bouncedTickets.slice(0, 8).map((tk) => (
+                  <span key={tk.grievance_id} className="px-2 py-1 bg-white border border-[#DCE3E3] rounded-sm font-mono">
+                    {tk.grievance_id}: <strong>{tk.reassignment_count}x</strong> ({tk.assigned_officer_name || tk.department_id})
+                  </span>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
         <div className="flex flex-wrap items-center gap-3">
           <input
             type="text"

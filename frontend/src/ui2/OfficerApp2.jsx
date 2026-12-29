@@ -148,7 +148,8 @@ const COPY = {
     citizenLbl: 'Citizen',
     contactLbl: 'Contact',
     priorityLbl: 'Priority & Repeat Stars',
-    aiConfLbl: 'AI Confidence',
+    aiConfLbl: 'Category Match',
+    evidenceCompLbl: 'Evidence Completeness',
     policyReasonLbl: 'Policy Gate Reason',
     groupLbl: 'Incident Group',
     englishLbl: 'Complaint Text (English)',
@@ -366,7 +367,8 @@ const COPY = {
     citizenLbl: 'नागरिक',
     contactLbl: 'संपर्क',
     priorityLbl: 'प्राधान्य व तारे',
-    aiConfLbl: 'AI विश्वासार्हता',
+    aiConfLbl: 'प्रवर्ग जुळणी',
+    evidenceCompLbl: 'पुरावा पूर्णता',
     policyReasonLbl: 'धोरण तपासणी कारण',
     groupLbl: 'घटना गट',
     englishLbl: 'तक्रार मजकूर (इंग्रजी)',
@@ -584,7 +586,8 @@ const COPY = {
     citizenLbl: 'नागरिक',
     contactLbl: 'संपर्क',
     priorityLbl: 'प्राथमिकता और तारे',
-    aiConfLbl: 'AI विश्वास स्कोर',
+    aiConfLbl: 'श्रेणी मिलान',
+    evidenceCompLbl: 'साक्ष्य पूर्णता',
     policyReasonLbl: 'नीति कारण',
     groupLbl: 'समान घटना समूह',
     englishLbl: 'शिकायत पाठ (अंग्रेज़ी)',
@@ -1726,6 +1729,19 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                               <div><dt className="text-[#556466]">{lang === 'mr' ? 'प्रवर्ग' : lang === 'hi' ? 'श्रेणी' : 'Category'}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.category || '—'}</dd></div>
                               <div><dt className="text-[#556466]">{c.colLoc}</dt><dd className="font-bold text-[#202B2C] mt-0.5 inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-[#D32F2F]" /> {isProtected ? c.hidden : ([activeTicket.broad_location_locality, activeTicket.broad_location_taluka, activeTicket.district].filter(Boolean).join(', ') || 'Nanded')}</dd></div>
                               <div><dt className="text-[#556466]">{c.aiConfLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.ai_confidence != null ? `${Math.round(Number(activeTicket.ai_confidence) * 100)}%` : '—'}</dd></div>
+                              <div>
+                                <dt className="text-[#556466]">{c.evidenceCompLbl || 'Evidence Completeness'}</dt>
+                                <dd className="font-bold text-[#202B2C] mt-0.5">
+                                  {(() => {
+                                    const hasText = String(activeTicket.complaint_text || '').trim().length >= 15;
+                                    const hasLoc = Boolean(activeTicket.broad_location_taluka);
+                                    const hasPhoto = Boolean(activeTicket.photo_url);
+                                    const hasGps = activeTicket.gps_latitude != null && activeTicket.gps_longitude != null;
+                                    const pts = [hasText, hasLoc, hasPhoto, hasGps].filter(Boolean).length;
+                                    return `${Math.round((pts / 4) * 100)}% (${pts}/4) · Text ${hasText ? '✓' : '—'} · Loc ${hasLoc ? '✓' : '—'} · Photo ${hasPhoto ? '✓' : '—'} · GPS ${hasGps ? '✓' : '—'}`;
+                                  })()}
+                                </dd>
+                              </div>
                               {(activeTicket.policy_gate_reason || activeTicket.policy_gate_status) && (
                                 <div className="sm:col-span-2"><dt className="text-[#556466]">{c.policyReasonLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.policy_gate_reason || activeTicket.policy_gate_status}</dd></div>
                               )}

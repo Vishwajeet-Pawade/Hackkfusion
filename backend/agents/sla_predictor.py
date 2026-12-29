@@ -376,16 +376,17 @@ class SLAPredictor:
         if cat and cat in self.l3_lookup and self.l3_lookup[cat]["sample_size"] >= min_sample_size:
             parent_cat_risk = self.l3_lookup[cat]["breach_rate"]
 
-        # Level 1: Category + Taluka + Department
+        # Level 1: Category + Taluka + Department (allow n >= 3 with Bayesian shrinkage)
         if cat and tal and dept:
             key1 = (cat, tal, dept)
-            if key1 in self.l1_lookup and self.l1_lookup[key1]["sample_size"] >= min_sample_size:
+            if key1 in self.l1_lookup and self.l1_lookup[key1]["sample_size"] >= min(3, min_sample_size):
                 data = self.l1_lookup[key1]
                 n = data["sample_size"]
                 b = data["breach_count"]
                 raw_rate = data["breach_rate"]
                 parent_risk = parent_cat_risk
-                if use_smoothing:
+                apply_smooth = use_smoothing or (n < min_sample_size)
+                if apply_smooth:
                     smoothed_rate = round((b + k * parent_risk) / (n + k), 4)
                     base_risk = smoothed_rate
                 else:
@@ -397,20 +398,21 @@ class SLAPredictor:
                     "breach_count": b,
                     "fallback_level_used": "L1_category_taluka_department",
                     "parent_level_risk": parent_risk,
-                    "is_smoothed": use_smoothing,
+                    "is_smoothed": apply_smooth,
                     "case_ids": data["case_ids"]
                 }
 
-        # Level 2: Category + Taluka
+        # Level 2: Category + Taluka (allow n >= 3 with Bayesian shrinkage)
         if cat and tal:
             key2 = (cat, tal)
-            if key2 in self.l2_lookup and self.l2_lookup[key2]["sample_size"] >= min_sample_size:
+            if key2 in self.l2_lookup and self.l2_lookup[key2]["sample_size"] >= min(3, min_sample_size):
                 data = self.l2_lookup[key2]
                 n = data["sample_size"]
                 b = data["breach_count"]
                 raw_rate = data["breach_rate"]
                 parent_risk = parent_cat_risk
-                if use_smoothing:
+                apply_smooth = use_smoothing or (n < min_sample_size)
+                if apply_smooth:
                     smoothed_rate = round((b + k * parent_risk) / (n + k), 4)
                     base_risk = smoothed_rate
                 else:
@@ -422,7 +424,7 @@ class SLAPredictor:
                     "breach_count": b,
                     "fallback_level_used": "L2_category_taluka",
                     "parent_level_risk": parent_risk,
-                    "is_smoothed": use_smoothing,
+                    "is_smoothed": apply_smooth,
                     "case_ids": data["case_ids"]
                 }
 
@@ -1569,16 +1571,16 @@ COMPUTED EMPIRICAL FACTS:
                 sample_sz = len(train_cases)
                 breach_cnt = train_breaches
 
-                if (cat, tal, dept) in train_l1 and len(train_l1[(cat, tal, dept)]) >= 5:
+                if (cat, tal, dept) in train_l1 and len(train_l1[(cat, tal, dept)]) >= 3:
                     n = len(train_l1[(cat, tal, dept)])
                     b = sum(1 for x in train_l1[(cat, tal, dept)] if x["breached"])
-                    risk = (b + smoothing_k * parent_r) / (n + smoothing_k) if use_smoothing else b / n
+                    risk = (b + smoothing_k * parent_r) / (n + smoothing_k) if (use_smoothing or n < 5) else b / n
                     fallback_used = "L1_category_taluka_department"
                     sample_sz, breach_cnt = n, b
-                elif (cat, tal) in train_l2 and len(train_l2[(cat, tal)]) >= 5:
+                elif (cat, tal) in train_l2 and len(train_l2[(cat, tal)]) >= 3:
                     n = len(train_l2[(cat, tal)])
                     b = sum(1 for x in train_l2[(cat, tal)] if x["breached"])
-                    risk = (b + smoothing_k * parent_r) / (n + smoothing_k) if use_smoothing else b / n
+                    risk = (b + smoothing_k * parent_r) / (n + smoothing_k) if (use_smoothing or n < 5) else b / n
                     fallback_used = "L2_category_taluka"
                     sample_sz, breach_cnt = n, b
                 elif cat in train_l3 and len(train_l3[cat]) >= 5:
