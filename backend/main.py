@@ -2781,16 +2781,17 @@ def update_status(
                 detail=f"Cannot close {grievance_id}: required linked task(s) {blocking_ids} are not DONE yet.",
             )
 
-    # E4: Require & verify after-fix photo proof for physical civic complaints before resolving
+    # E4: Verify any uploaded after-fix photo; enforce mandatory upload when policy sets evidence_mode='before_after'
     is_resolving = (payload.status or "").strip().lower() in {"resolved", "closed", "fixed", "confirmed", "confirm", "proposed resolved", "resolved - awaiting citizen confirmation"}
     if actor == "HUMAN_OFFICER" and is_resolving:
         from photo_evidence import requires_photo_proof, verify_and_record_photo
-        needs_photo = requires_photo_proof(ticket)
-        photo_data = getattr(payload, "after_fix_photo_url", None)
+        is_before_after_policy = (str(getattr(ticket, "evidence_mode", "") or "").strip().lower() == "before_after")
+        needs_photo = is_before_after_policy and requires_photo_proof(ticket)
+        photo_data = getattr(payload, "after_fix_photo_url", None) or getattr(payload, "supporting_photo_url", None)
         if needs_photo and not photo_data:
             raise HTTPException(
                 status_code=400,
-                detail="After-fix photo proof is required before marking this complaint as resolved.",
+                detail="After-fix photo proof (before_after) is required before marking this complaint as resolved.",
             )
         if photo_data:
             pe_res = verify_and_record_photo(
@@ -3019,9 +3020,9 @@ def update_status(
         action_agent = ActionAgent()
         raw_res_text = payload.resolution_text or "Proposed resolved by department duty officer."
         localized_res_text = action_agent.localize_message(raw_res_text, eff_lang)
-        ticket.status = "Resolved"
-        ticket.resolution_date = now_str
-        ticket.awaiting_confirmation_since = None
+        ticket.status = "Proposed Resolved"
+        ticket.resolution_date = None
+        ticket.awaiting_confirmation_since = now_str
         ticket.resolution_text = localized_res_text
         ticket.resolution_actor = actor
         if payload.citizen_feedback:
@@ -5256,7 +5257,7 @@ def list_officers(
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
-    rows = db.query(User).filter(User.role.in_(["officer", "field_worker"])).order_by(desc(User.created_at)).all()
+    rows = db.query(User).filter(User.role == "officer").order_by(desc(User.created_at)).all()
     dmap = _load_department_name_map(db)
     return [_serialize_officer_out(db, u, dept_name_map=dmap) for u in rows]
 
