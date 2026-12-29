@@ -269,6 +269,15 @@ export async function cleanupVoiceTranscript(transcript, language = 'mr') {
   return parseJsonOrThrow(res, 'Voice cleanup failed');
 }
 
+export async function precheckSimilarOpenComplaint(payload) {
+  const res = await fetch(`${API_BASE}/grievances/precheck-open-similar`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Precheck failed');
+}
+
 export async function submitGrievance(payload) {
   const res = await fetch(`${API_BASE}/grievances`, {
     method: 'POST',

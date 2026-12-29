@@ -15,7 +15,7 @@ import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
 import EscalationTimelineCard from '../components/EscalationTimelineCard';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchComplaintTimeline, fetchInfoRequests,
-  fetchDepartments, respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, submitGrievance,
+  fetchDepartments, respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, precheckSimilarOpenComplaint, submitGrievance,
   updateGrievanceStatus, resubmitFlaggedGrievance, editCitizenGrievance,
   downloadComplaintReceiptPdf, trackGuestGrievance, fetchNotifications,
   fetchActivePolicy, fetchCasePolicyFields, submitCasePolicyAnswers
@@ -186,6 +186,12 @@ const COPY = {
     visionHintPrefix: 'Suggested category from photo:',
     visionConfirm: 'Use suggestion',
     visionDismiss: 'Dismiss',
+    similarOpenTitle: 'You already have an open complaint in this category & taluka:',
+    sameSpotBtn: 'Same spot',
+    diffSpotBtn: 'Different spot',
+    diffSpotHint: 'Different spot selected: enter a specific landmark/area above or tag optional GPS below before submitting.',
+    diffSpotHiddenHint: 'Different spot selected: enter a landmark/area above (GPS/photo remain hidden for privacy).',
+    diffSpotNeedLocErr: 'For a different spot, please enter a landmark/area or tag optional GPS first.',
     back: 'Back',
     submitBtn: 'Submit complaint',
     submitting: 'Submitting...',
@@ -335,6 +341,12 @@ const COPY = {
     visionHintPrefix: 'फोटोवरून सुचवलेला विषय:',
     visionConfirm: 'सूचना स्वीकारा',
     visionDismiss: 'बंद करा',
+    similarOpenTitle: 'या प्रवर्गात आणि तालुक्यात तुमची एक तक्रार आधीच सुरू आहे:',
+    sameSpotBtn: 'तेच ठिकाण',
+    diffSpotBtn: 'वेगळे ठिकाण',
+    diffSpotHint: 'वेगळे ठिकाण निवडले: कृपया वर अचूक खूण/परिसर टाका किंवा खाली ऐच्छिक GPS जोडा.',
+    diffSpotHiddenHint: 'वेगळे ठिकाण निवडले: कृपया वर सर्वसाधारण परिसर/खूण टाका (गोपनीयतेसाठी GPS/फोटो लपवले आहेत).',
+    diffSpotNeedLocErr: 'वेगळ्या ठिकाणासाठी कृपया खूण/परिसर टाका किंवा GPS जोडा.',
     back: 'मागे',
     submitBtn: 'तक्रार पाठवा',
     submitting: 'पाठवत आहे...',
@@ -484,6 +496,12 @@ const COPY = {
     visionHintPrefix: 'फ़ोटो से सुझाई गई श्रेणी:',
     visionConfirm: 'सुझाव चुनें',
     visionDismiss: 'ख़ारिज करें',
+    similarOpenTitle: 'इस श्रेणी और तालुका में आपकी एक शिकायत पहले से खुली है:',
+    sameSpotBtn: 'यही स्थान',
+    diffSpotBtn: 'अलग स्थान',
+    diffSpotHint: 'अलग स्थान चुना गया: कृपया ऊपर लैंडमार्क/क्षेत्र दर्ज करें या नीचे वैकल्पिक GPS जोड़ें।',
+    diffSpotHiddenHint: 'अलग स्थान चुना गया: कृपया ऊपर सामान्य लैंडमार्क/क्षेत्र दर्ज करें (गोपनीयता हेतु GPS/फ़ोटो छिपे रहेंगे)।',
+    diffSpotNeedLocErr: 'अलग स्थान के लिए कृपया पहले लैंडमार्क/क्षेत्र लिखें या GPS जोड़ें।',
     back: 'पीछे',
     submitBtn: 'शिकायत सबमिट करें',
     submitting: 'भेजा जा रहा है...',
@@ -604,6 +622,8 @@ export default function CitizenApp2({
   const [trackedFieldInputs, setTrackedFieldInputs] = useState({});
   const [savingPolicyFields, setSavingPolicyFields] = useState(false);
   const [visionHint, setVisionHint] = useState(null);
+  const [similarOpenMatch, setSimilarOpenMatch] = useState(null);
+  const [spotChoice, setSpotChoice] = useState(null); // null | 'different'
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState(null);
@@ -1006,6 +1026,45 @@ export default function CitizenApp2({
     }
   };
 
+  useEffect(() => {
+    if (nav !== 'lodge' || step !== 2 || !draft || isGuest) {
+      setSimilarOpenMatch(null);
+      setSpotChoice(null);
+      return;
+    }
+    const talukaNow = (draft.taluka || '').trim();
+    const catMatch = categories.find(
+      (c) =>
+        (draft.category_id && c.category_id === draft.category_id) ||
+        (selectedCategory && c.category?.toLowerCase() === selectedCategory.toLowerCase())
+    );
+    const catIdNow = catMatch?.category_id || draft.category_id || '';
+    const catNameNow = selectedCategory || draft.category || '';
+    if (!talukaNow || (!catIdNow && !catNameNow)) {
+      setSimilarOpenMatch(null);
+      return;
+    }
+    let cancelled = false;
+    precheckSimilarOpenComplaint({
+      category_id: catIdNow || undefined,
+      category: catNameNow || undefined,
+      broad_location_taluka: talukaNow,
+      identity_hiding: fileAnonymously,
+      sensitive: Boolean(draft.sensitive_flag || draft.identity_hiding_flag),
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const m = res?.has_similar_open ? res.match : null;
+        setSimilarOpenMatch(m);
+        if (!m) setSpotChoice(null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSimilarOpenMatch(null);
+      });
+    return () => { cancelled = true; };
+  }, [nav, step, draft?.category_id, draft?.category, draft?.taluka, draft?.sensitive_flag, draft?.identity_hiding_flag, selectedCategory, fileAnonymously, isGuest, categories]);
+
   const handleSubmitFinal = async () => {
     if (submitting || !draft) return;
     setFormError('');
@@ -1015,9 +1074,18 @@ export default function CitizenApp2({
       );
       return;
     }
+    const hideMedia = fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag;
+    if (spotChoice === 'different') {
+      const locVal = (draft.locality || '').trim();
+      const hasLandmark = Boolean(locVal && locVal.toLowerCase() !== 'district area');
+      const hasGps = Boolean(!hideMedia && gpsCoords);
+      if (!hasLandmark && !hasGps) {
+        setFormError(h.diffSpotNeedLocErr);
+        return;
+      }
+    }
     setSubmitting(true);
     try {
-      const hideMedia = fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag;
       const catMatch = categories.find(
         (c) =>
           (draft.category_id && c.category_id === draft.category_id) ||
@@ -1038,8 +1106,11 @@ export default function CitizenApp2({
         gps_longitude: hideMedia || !gpsCoords ? null : gpsCoords.lng,
         gps_address: hideMedia ? '' : gpsAddress,
         answers_json: Object.keys(draftAnswers).length > 0 ? draftAnswers : undefined,
+        different_spot: spotChoice === 'different',
       });
       setDraftAnswers({});
+      setSimilarOpenMatch(null);
+      setSpotChoice(null);
       setSubmittedTicket(created);
       setStep(3);
       setNotice(`${created.grievance_id} · ${h.submittedTitle}`);
@@ -1763,6 +1834,43 @@ export default function CitizenApp2({
 
               {step === 2 && draft && (
                 <div className="space-y-4">
+                  {similarOpenMatch && (
+                    <div role="status" className="p-3.5 bg-[#FFFBEB] border border-[#E8C15A] border-l-4 border-l-[#92400e] rounded-[4px] space-y-2 text-xs">
+                      <div className="font-bold text-[#1A1A1A]">
+                        {h.similarOpenTitle}{' '}
+                        <span className="font-mono text-[#073B3E] underline">{similarOpenMatch.grievance_id}</span>
+                        {similarOpenMatch.department_name ? ` (${similarOpenMatch.department_name})` : ''}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openTrackFor(similarOpenMatch.grievance_id)}
+                          className="min-h-[38px] px-3 py-1.5 bg-[#073B3E] text-white font-bold rounded-sm cursor-pointer"
+                        >
+                          {h.sameSpotBtn} ({similarOpenMatch.grievance_id})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setSpotChoice('different'); setFormError(''); }}
+                          className={`min-h-[38px] px-3 py-1.5 border font-bold rounded-sm cursor-pointer ${
+                            spotChoice === 'different'
+                              ? 'bg-[#E8C15A] border-[#073B3E] text-[#073B3E]'
+                              : 'bg-white border-slate-300 text-[#1A1A1A]'
+                          }`}
+                        >
+                          {h.diffSpotBtn}
+                        </button>
+                      </div>
+                      {spotChoice === 'different' && (
+                        <p className="font-semibold text-[#073B3E]">
+                          {(fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag || similarOpenMatch.sensitive)
+                            ? h.diffSpotHiddenHint
+                            : h.diffSpotHint}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {visionHint && (
                     <div className="p-3 bg-[#f0f5f5] border border-[#0a3a40] rounded-[4px] flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span>

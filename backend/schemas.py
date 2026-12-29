@@ -56,6 +56,15 @@ class GrievanceCreate(BaseModel):
     gps_address: Optional[str] = None
     sms_whatsapp_opt_in: bool = True
     answers_json: Optional[Any] = None
+    different_spot: bool = False
+
+
+class SimilarOpenPrecheckRequest(BaseModel):
+    category_id: Optional[str] = None
+    category: Optional[str] = None
+    broad_location_taluka: Optional[str] = None
+    identity_hiding: bool = False
+    sensitive: bool = False
 
 class GrievanceOut(BaseModel):
     grievance_id: str
@@ -275,6 +284,15 @@ class CitizenEditReportRequest(BaseModel):
     gps_address: Optional[str] = None
     sms_whatsapp_opt_in: bool = True
     answers_json: Optional[Any] = None
+    different_spot: bool = False
+
+
+class SimilarOpenPrecheckRequest(BaseModel):
+    category_id: Optional[str] = None
+    category: Optional[str] = None
+    broad_location_taluka: Optional[str] = None
+    identity_hiding: bool = False
+    sensitive: bool = False
 
 class WorkOrderRequest(BaseModel):
     grievance_id: str

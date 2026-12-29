@@ -19,7 +19,7 @@ from fastapi import FastAPI, Body, Depends, HTTPException, Header, Query, Reques
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import desc, or_
+from sqlalchemy import desc, func, or_
 from sqlalchemy.exc import IntegrityError
 
 import database
@@ -50,7 +50,7 @@ from schemas import (
     VoiceCleanupRequest, VoiceCleanupResponse,
     SLARiskOut, PreMortemResponse,
     InfoRequestCreate, InfoRequestRespond, InfoRequestOut,
-    CitizenEditReportRequest
+    CitizenEditReportRequest, SimilarOpenPrecheckRequest
 )
 from auth import (
     AuthPrincipal, hash_password, verify_password, normalize_contact,
@@ -985,6 +985,102 @@ def cleanup_voice_transcript(
     res = intake_agent.cleanup_voice_transcript(raw, language=request.language)
     return VoiceCleanupResponse(**res)
 
+@app.post("/api/grievances/precheck-open-similar")
+def precheck_similar_open_complaint(
+    payload: SimilarOpenPrecheckRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen")),
+):
+    """
+    Read-only pre-submit check for logged-in citizen:
+    If the same citizen already has an open complaint in the same category and taluka,
+    returns a warning payload with its ID (never auto-blocking and preserving identity redaction).
+    """
+    taluka_clean = (payload.broad_location_taluka or "").strip()
+    cat_id_clean = (payload.category_id or "").strip()
+    cat_name_clean = (payload.category or "").strip()
+    if not taluka_clean or taluka_clean.lower() in {"unknown", "none", "null", "n/a", "not specified", "unspecified"}:
+        return {"has_similar_open": False, "match": None}
+    if not cat_id_clean and not cat_name_clean:
+        return {"has_similar_open": False, "match": None}
+
+    ch = hash_contact(current_user.phone)
+    if current_user.user_id and ch:
+        owner_filter = or_(
+            LiveGrievance.citizen_user_id == current_user.user_id,
+            LiveGrievance.citizen_contact_hash == ch,
+        )
+    elif current_user.user_id:
+        owner_filter = (LiveGrievance.citizen_user_id == current_user.user_id)
+    elif ch:
+        owner_filter = (LiveGrievance.citizen_contact_hash == ch)
+    else:
+        return {"has_similar_open": False, "match": None}
+
+    closed_statuses = ("Resolved", "Closed", "AUTO_RESOLVED", "Rejected - Spam")
+    q = db.query(LiveGrievance).filter(
+        owner_filter,
+        LiveGrievance.status.notin_(closed_statuses),
+        func.lower(func.coalesce(LiveGrievance.broad_location_taluka, "")) == taluka_clean.lower(),
+    )
+
+    # Resolve category filter cleanly against category_id and Category master names
+    if cat_id_clean:
+        cat_row = db.query(Category).filter(Category.category_id == cat_id_clean).first()
+        if cat_row and cat_row.category:
+            sibling_ids = [
+                r[0]
+                for r in db.query(Category.category_id).filter(func.lower(Category.category) == cat_row.category.lower()).all()
+            ]
+            q = q.filter(
+                or_(
+                    LiveGrievance.category_id.in_(sibling_ids or [cat_id_clean]),
+                    func.lower(func.coalesce(LiveGrievance.category, "")) == cat_row.category.lower(),
+                )
+            )
+        else:
+            q = q.filter(LiveGrievance.category_id == cat_id_clean)
+    else:
+        matching_ids = [
+            r[0]
+            for r in db.query(Category.category_id).filter(Category.category.ilike(f"%{cat_name_clean}%")).all()
+        ]
+        if matching_ids:
+            q = q.filter(
+                or_(
+                    LiveGrievance.category_id.in_(matching_ids),
+                    LiveGrievance.category.ilike(f"%{cat_name_clean}%"),
+                )
+            )
+        else:
+            q = q.filter(LiveGrievance.category.ilike(f"%{cat_name_clean}%"))
+
+    cand = q.order_by(desc(LiveGrievance.submission_date), desc(LiveGrievance.grievance_id)).first()
+    if not cand:
+        return {"has_similar_open": False, "match": None}
+
+    is_protected = bool(payload.identity_hiding or payload.sensitive or cand.sensitive or cand.identity_hiding)
+    dept_name = (
+        db.query(Department.department_name).filter(Department.department_id == cand.department_id).scalar()
+        if cand.department_id
+        else None
+    )
+    return {
+        "has_similar_open": True,
+        "match": {
+            "grievance_id": cand.grievance_id,
+            "status": cand.status,
+            "category_id": cand.category_id,
+            "category": cand.category,
+            "department_id": cand.department_id,
+            "department_name": dept_name,
+            "broad_location_taluka": cand.broad_location_taluka,
+            "broad_location_locality": "[REDACTED_LOCALITY]" if is_protected else cand.broad_location_locality,
+            "sensitive": is_protected,
+        },
+    }
+
+
 @app.post("/api/grievances", response_model=GrievanceOut, status_code=status.HTTP_201_CREATED)
 def create_grievance(
     payload: GrievanceCreate,
@@ -1837,6 +1933,9 @@ def create_grievance_internal(
                     if sim >= 0.55 or (cand.incident_group_id and cand.incident_group_id == auto_group_id):
                         repeat_orig = cand
                         break
+
+        if repeat_orig and bool(getattr(payload, "different_spot", False)):
+            repeat_orig = None
 
         if repeat_orig:
             dmap = _load_department_name_map(db)
