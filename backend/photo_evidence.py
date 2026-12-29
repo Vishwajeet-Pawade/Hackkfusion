@@ -75,6 +75,26 @@ def ensure_photo_evidence_table(db: Session) -> None:
             """
         )
     )
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS field_worker_photo_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                grievance_id TEXT NOT NULL,
+                dept_id TEXT NOT NULL,
+                requested_by_officer_id TEXT NOT NULL,
+                field_worker_id TEXT NOT NULL,
+                instruction TEXT,
+                photo_b64 TEXT,
+                verdict TEXT,
+                reasons_json TEXT,
+                status TEXT NOT NULL DEFAULT 'REQUESTED',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
     db.commit()
 
 
@@ -93,7 +113,7 @@ def record_officer_photo_warning(
         {"o": officer_id},
     ).scalar() or 0
     count = int(prev_count) + 1
-    escalate = count > 3
+    escalate = count > 5
 
     db.execute(
         text(
@@ -113,13 +133,13 @@ def record_officer_photo_warning(
             grievance_id=grievance_id,
             tool_action="OFFICER_FAKE_PHOTO_ADMIN_COMPLAINT",
             policy_rule="E4_REPEATED_INVALID_PHOTO_ESCALATION",
-            reasoning=f"Officer {officer_id} submitted {count} invalid/suspicious repair photos (>3 limit). Complaint escalated to Admin.",
+            reasoning=f"Staff {officer_id} submitted {count} invalid/suspicious repair photos (>5 limit). Complaint escalated to Admin.",
             confidence=None,
             model="photo-evidence-guard-v1",
         )
-        msg = f"Limit exceeded ({count} attempts). Officer complaint escalated to Admin."
+        msg = f"Limit exceeded ({count} attempts). Complaint escalated to Admin for fake work."
     else:
-        msg = f"Warning {count}/3: Upload a genuine repair photo taken at the site."
+        msg = f"Warning {count}/5: Upload a genuine repair photo taken at the site."
     return {"officer_id": officer_id, "warning_count": count, "escalated_to_admin": escalate, "warning_message": msg}
 
 

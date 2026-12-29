@@ -743,6 +743,48 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   // Data state
   const [tickets, setTickets] = useState([]);
   const [deptTasks, setDeptTasks] = useState([]);
+  const [fieldWorkers, setFieldWorkers] = useState([]);
+  const [selectedFw, setSelectedFw] = useState('');
+  const [fwInstruction, setFwInstruction] = useState('');
+
+  useEffect(() => {
+    const deptId = currentUser?.department_id;
+    if (!deptId || deptId === 'ALL') return;
+    fetch(`/api/departments/${encodeURIComponent(deptId)}/field-workers`, {
+      headers: { Authorization: `Bearer ${localStorage.getItem('grievance_auth_token') || ''}` },
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        const list = Array.isArray(d?.field_workers) ? d.field_workers : [];
+        setFieldWorkers(list);
+        if (list.length > 0 && !selectedFw) setSelectedFw(list[0].user_id);
+      })
+      .catch(() => {});
+  }, [currentUser?.department_id]);
+
+  const handleAssignFieldWorker = async () => {
+    if (!selectedFw || !activeTicket?.grievance_id) return;
+    try {
+      const res = await fetch(`/api/grievances/${encodeURIComponent(activeTicket.grievance_id)}/field-worker-photo-request`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('grievance_auth_token') || ''}`,
+        },
+        body: JSON.stringify({
+          field_worker_id: selectedFw,
+          dept_id: currentUser?.department_id || activeTicket.department_id,
+          requested_by_officer_id: currentUser?.user_id || '',
+          instruction: fwInstruction.trim() || 'Please visit the site and upload a live after-fix photo.',
+        }),
+      });
+      if (!res.ok) throw new Error('Failed to send photo request.');
+      setFwInstruction('');
+      setNotice('Photo request sent to Field Worker.');
+    } catch (err) {
+      setNotice(err?.message || 'Unable to assign Field Worker.');
+    }
+  };
 
   useEffect(() => {
     const deptId = currentUser?.department_id;
@@ -1837,6 +1879,34 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                             {/* Full Action Form */}
                             <form onSubmit={handleTakeAction} className="p-4 border border-[#D6DFDF] rounded bg-[#F4F7F7] space-y-3">
                               <h2 className="text-sm font-bold text-[#073B3E]">{c.takeAction}</h2>
+                    {/* Field Worker Photo Assignment */}
+                    <div className="p-3 rounded border border-[#DCE3E3] bg-[#F8FAFA] space-y-2 text-xs">
+                      <div className="font-bold text-[#073B3E]">Assign Field Worker (Photo Proof)</div>
+                      {fieldWorkers.length === 0 ? (
+                        <div className="text-[#556466]">No field workers found for this department yet.</div>
+                      ) : (
+                        <>
+                          <select value={selectedFw} onChange={(e) => setSelectedFw(e.target.value)} className="w-full h-9 px-2.5 border border-[#CBD5D7] rounded bg-white">
+                            {fieldWorkers.map((fw) => (
+                              <option key={fw.user_id} value={fw.user_id}>{fw.name} (@{fw.username})</option>
+                            ))}
+                          </select>
+                          <input
+                            value={fwInstruction}
+                            onChange={(e) => setFwInstruction(e.target.value)}
+                            placeholder="Instruction for field worker (e.g. Upload repaired pipe photo)"
+                            className="w-full h-9 px-2.5 border border-[#CBD5D7] rounded bg-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAssignFieldWorker}
+                            className="h-9 px-3 rounded bg-[#073B3E] hover:bg-[#0A4D51] text-white font-semibold cursor-pointer"
+                          >
+                            Send Photo Request
+                          </button>
+                        </>
+                      )}
+                    </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
                                   <label htmlFor="off2-action" className="block text-xs font-bold text-[#202B2C] mb-1">{c.actionLbl}</label>

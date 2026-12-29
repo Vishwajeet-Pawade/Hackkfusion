@@ -4949,10 +4949,14 @@ def create_officer(
             raise HTTPException(status_code=409, detail="An account with this phone number already exists.")
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    uid = f"USR-OFF-{uuid.uuid4().hex[:8].upper()}"
+    req_role = str(getattr(payload, "role", "officer") or "officer").strip().lower()
+    if req_role not in ("officer", "field_worker"):
+        req_role = "officer"
+    prefix = "USR-FW" if req_role == "field_worker" else "USR-OFF"
+    uid = f"{prefix}-{uuid.uuid4().hex[:8].upper()}"
     officer_row = User(
         user_id=uid,
-        role="officer",
+        role=req_role,
         name=name,
         phone=phone_norm,
         username=raw_uname,
