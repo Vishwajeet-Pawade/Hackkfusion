@@ -23,7 +23,8 @@ import {
   downloadAuditLogExport, confirmIncidentGroup, releaseFlaggedGrievance, executeActions, fetchAuditLogs,
   fetchNotifications, fetchSLARisk, fetchSLAPreMortem, fetchDepartments,
   fetchAdminOfficers, createOfficerAccount, updateOfficerAccount, resetOfficerPassword, toggleOfficerStatus,
-  fetchDepartmentFieldWorkers, createDepartmentFieldWorker, dispatchToFieldWorker
+  fetchDepartmentFieldWorkers, createDepartmentFieldWorker, dispatchToFieldWorker,
+  fetchDepartmentTasks, updateLinkedTaskStatus
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
@@ -756,6 +757,29 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   // Data state
   const [tickets, setTickets] = useState([]);
   const [deptList, setDeptList] = useState(Array.isArray(departments) ? departments : []);
+  const [deptTasks, setDeptTasks] = useState([]);
+
+  useEffect(() => {
+    const deptId = currentUser?.department_id;
+    if (!deptId || deptId === 'ALL') return;
+    fetchDepartmentTasks(deptId)
+      .then((res) => setDeptTasks(Array.isArray(res?.tasks) ? res.tasks : []))
+      .catch(() => {});
+  }, [currentUser?.department_id, tickets.length]);
+
+  const handleMarkTaskDone = async (taskId) => {
+    try {
+      await updateLinkedTaskStatus(taskId, 'DONE');
+      const deptId = currentUser?.department_id;
+      if (deptId && deptId !== 'ALL') {
+        const res = await fetchDepartmentTasks(deptId);
+        setDeptTasks(Array.isArray(res?.tasks) ? res.tasks : []);
+      }
+      setNotice('Task marked DONE.');
+    } catch (err) {
+      setNotice(err?.message || 'Unable to update task.');
+    }
+  };
   const [clusters, setClusters] = useState([]);
   const [expandedGroupId, setExpandedGroupId] = useState(null);
   const [groupMembersMap, setGroupMembersMap] = useState({});
@@ -1178,7 +1202,20 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
           actor: 'HUMAN_OFFICER',
           resolution_text: finalText,
           supporting_photo_url: afterFixPhoto || undefined,
+          after_fix_photo_url: (afterFixPhoto && !isProtected) ? afterFixPhoto : undefined,
         });
+        if (afterFixPhoto && !isProtected) {
+          try {
+            const evRes = await fetch(`/api/grievances/${encodeURIComponent(gid)}/photo-evidence`, {
+              headers: { Authorization: `Bearer ${localStorage.getItem('grievance_auth_token') || ''}` },
+            });
+            const evData = await evRes.json().catch(() => ({}));
+            const latest = Array.isArray(evData?.records) ? evData.records[0] : null;
+            if (latest && latest.verdict && latest.verdict !== 'MATCHED') {
+              setNotice(`Photo check: ${latest.verdict} — flagged for human review.`);
+            }
+          } catch {}
+        }
         if (afterFixPhoto && !isProtected) {
           await addTimelineMilestone(gid, {
             new_status: 'Resolved',
@@ -2283,6 +2320,43 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
 
               {section === 'queue' && (
                 <div className="space-y-4">
+                  {/* E3: Linked Tasks assigned to this department */}
+                  {deptTasks.length > 0 && (
+                    <div className="bg-white border border-[#DCE3E3] rounded-lg p-3.5 space-y-2">
+                      <div className="text-xs font-bold text-[#073B3E] uppercase tracking-wider">
+                        {lang === 'mr' ? 'संलग्न विभाग कार्ये (Linked Tasks)' : lang === 'hi' ? 'संबद्ध विभाग कार्य (Linked Tasks)' : 'Linked Tasks for Your Department'}
+                      </div>
+                      <div className="space-y-2">
+                        {deptTasks.map((tk) => (
+                          <div key={tk.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded border border-[#E5ECEC] bg-[#F8FAFA] text-xs">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono font-bold text-[#073B3E]">{tk.grievance_id}</span>
+                              <span className="text-[#334144]">{tk.title}</span>
+                              <span className={`px-2 py-0.5 rounded font-bold text-[11px] ${
+                                tk.readiness === 'DONE'
+                                  ? 'bg-[#E6F4EF] text-[#13805C]'
+                                  : tk.readiness === 'BLOCKED'
+                                    ? 'bg-[#FDECEC] text-[#B71C1C]'
+                                    : 'bg-[#FFF3CD] text-[#8A5A00]'
+                              }`}>
+                                {tk.readiness}
+                              </span>
+                            </div>
+                            {tk.readiness !== 'DONE' && (
+                              <button
+                                type="button"
+                                disabled={tk.readiness === 'BLOCKED'}
+                                onClick={() => handleMarkTaskDone(tk.id)}
+                                className="h-8 px-3 rounded bg-[#073B3E] hover:bg-[#0A4D51] disabled:bg-slate-300 text-white font-semibold cursor-pointer disabled:cursor-not-allowed"
+                              >
+                                {lang === 'mr' ? 'पूर्ण करा' : lang === 'hi' ? 'पूर्ण करें' : 'Mark Done'}
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {/* 6 Status Filter Pills */}
                   <div className="flex flex-wrap items-center gap-2">
                     {statCards.map((card) => {

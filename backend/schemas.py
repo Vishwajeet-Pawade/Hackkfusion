@@ -263,6 +263,7 @@ class StatusUpdateRequest(BaseModel):
     dispute_reason: Optional[str] = None
     citizen_feedback: Optional[str] = None
     supporting_photo_url: Optional[str] = None
+    after_fix_photo_url: Optional[str] = None
 
 
 class SchedulerRunRequest(BaseModel):

@@ -14,6 +14,10 @@ import CitizenAccountModal from '../components/CitizenAccountModal';
 import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
 import EscalationTimelineCard from '../components/EscalationTimelineCard';
 import {
+  saveDraft, loadDraft, clearDraft, makeIdempotencyKey,
+  enqueueOfflineSubmission, flushPendingSubmissions,
+} from '../utils/offlineQueue';
+import {
   fetchLiveGrievances, fetchGrievanceById, fetchComplaintTimeline, fetchInfoRequests,
   fetchDepartments, respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, precheckSimilarOpenComplaint, submitGrievance,
   updateGrievanceStatus, resubmitFlaggedGrievance, editCitizenGrievance,
@@ -627,6 +631,41 @@ export default function CitizenApp2({
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState(null);
+
+  // E5: Restore saved draft on mount & auto-flush offline queue when back online
+  useEffect(() => {
+    const saved = loadDraft('citizen_lodge');
+    if (saved) {
+      if (saved.complaintText) setComplaintText(saved.complaintText);
+      if (saved.taluka) setTaluka(saved.taluka);
+      if (saved.locality) setLocality(saved.locality);
+    }
+    const onOnline = async () => {
+      const { succeeded } = await flushPendingSubmissions(submitGrievance);
+      if (succeeded.length > 0) {
+        const last = succeeded[succeeded.length - 1].response;
+        setNotice(
+          lang === 'mr'
+            ? `ऑफलाइन तक्रार पाठवली गेली: ${last?.grievance_id || ''}`
+            : lang === 'hi'
+              ? `ऑफ़लाइन शिकायत भेजी गई: ${last?.grievance_id || ''}`
+              : `Offline complaint submitted: ${last?.grievance_id || ''}`
+        );
+        refreshTickets();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      onOnline();
+    }
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
+
+  useEffect(() => {
+    if (complaintText || locality) {
+      saveDraft('citizen_lodge', { complaintText, taluka, locality });
+    }
+  }, [complaintText, taluka, locality]);
   const [copiedId, setCopiedId] = useState(false);
   const [listening, setListening] = useState(false);
   const [cleaningVoice, setCleaningVoice] = useState(false);
@@ -1091,7 +1130,7 @@ export default function CitizenApp2({
           (draft.category_id && c.category_id === draft.category_id) ||
           (selectedCategory && c.category?.toLowerCase() === selectedCategory.toLowerCase())
       );
-      const created = await submitGrievance({
+      const submitPayload = {
         complaint_text: draft.complaint_text,
         original_text: complaintText.trim(),
         category_id: catMatch?.category_id || draft.category_id || undefined,
@@ -1107,7 +1146,22 @@ export default function CitizenApp2({
         gps_address: hideMedia ? '' : gpsAddress,
         answers_json: Object.keys(draftAnswers).length > 0 ? draftAnswers : undefined,
         different_spot: spotChoice === 'different',
-      });
+      };
+      const idemKey = makeIdempotencyKey();
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        enqueueOfflineSubmission(submitPayload, idemKey);
+        clearDraft('citizen_lodge');
+        setNotice(
+          lang === 'mr'
+            ? 'ऑफलाइन सेव्ह केले. नेटवर्क येताच एकच तक्रार आपोआप पाठवली जाईल.'
+            : lang === 'hi'
+              ? 'ऑफ़लाइन सहेजा गया। नेटवर्क आते ही एक ही शिकायत अपने-आप भेजी जाएगी।'
+              : 'Saved offline. It will auto-submit once reconnected (one case only).'
+        );
+        return;
+      }
+      const created = await submitGrievance(submitPayload, idemKey);
+      clearDraft('citizen_lodge');
       setDraftAnswers({});
       setSimilarOpenMatch(null);
       setSpotChoice(null);
@@ -1118,7 +1172,33 @@ export default function CitizenApp2({
       if (onTicketSubmitted) onTicketSubmitted(created);
       await refreshTickets();
     } catch (err) {
-      setFormError(err?.message || 'Unable to submit complaint.');
+      if (/offline|unable to reach the server/i.test(String(err?.message || ''))) {
+        const hideMedia = fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag;
+        enqueueOfflineSubmission({
+          complaint_text: draft.complaint_text,
+          original_text: complaintText.trim(),
+          category_id: draft.category_id || undefined,
+          broad_location_taluka: draft.taluka.trim(),
+          broad_location_locality: draft.locality?.trim() || 'District Area',
+          citizen_name: fileAnonymously ? 'Anonymous' : (citizenNameInput.trim() || currentUser?.name || 'Citizen'),
+          citizen_contact: fileAnonymously ? '' : (citizenPhoneInput.trim() || currentUser?.phone || ''),
+          identity_hiding: fileAnonymously,
+          sms_whatsapp_opt_in: smsWhatsappOptIn,
+          photo_url: hideMedia ? null : photoPreview,
+          gps_latitude: hideMedia || !gpsCoords ? null : gpsCoords.lat,
+          gps_longitude: hideMedia || !gpsCoords ? null : gpsCoords.lng,
+          gps_address: hideMedia ? '' : gpsAddress,
+        }, makeIdempotencyKey());
+        setNotice(
+          lang === 'mr'
+            ? 'ऑफलाइन सेव्ह केले. नेटवर्क येताच एकच तक्रार आपोआप पाठवली जाईल.'
+            : lang === 'hi'
+              ? 'ऑफ़लाइन सहेजा गया। नेटवर्क आते ही एक ही शिकायत अपने-आप भेजी जाएगी।'
+              : 'Saved offline. It will auto-submit once reconnected (one case only).'
+        );
+      } else {
+        setFormError(err?.message || 'Unable to submit complaint.');
+      }
     } finally {
       setSubmitting(false);
     }
