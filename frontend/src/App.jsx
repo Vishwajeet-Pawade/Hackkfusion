@@ -142,6 +142,21 @@ function AppShell() {
     }
   }, []);
 
+  const refreshMasterData = useCallback(async () => {
+    try {
+      const [cats, depts] = await Promise.all([
+        fetchCategories().catch(() => null),
+        fetchDepartments().catch(() => null),
+      ]);
+      if (Array.isArray(cats)) setCategories(cats);
+      if (Array.isArray(depts)) setDepartments(depts);
+      if (currentUser && currentUser.role !== 'guest') {
+        const live = await fetchLiveGrievances().catch(() => null);
+        if (Array.isArray(live)) setLiveTickets(live);
+      }
+    } catch {}
+  }, [currentUser]);
+
   useEffect(() => {
     loadMasterAndSession();
   }, [loadMasterAndSession]);
@@ -234,7 +249,7 @@ function AppShell() {
   useEffect(() => {
     if (loadingInitial) return;
     if (currentUser) {
-      if (['officer', 'supervisor', 'admin', 'developer', 'field_worker'].includes(currentUser.role)) {
+      if (['officer', 'supervisor', 'senior', 'admin', 'developer', 'field_worker'].includes(currentUser.role)) {
         hideLangPrompt();
       }
       return;
@@ -265,7 +280,13 @@ function AppShell() {
       return;
     }
     try {
-      const live = await fetchLiveGrievances();
+      const [cats, depts, live] = await Promise.all([
+        fetchCategories().catch(() => null),
+        fetchDepartments().catch(() => null),
+        fetchLiveGrievances().catch(() => []),
+      ]);
+      if (Array.isArray(cats)) setCategories(cats);
+      if (Array.isArray(depts)) setDepartments(depts);
       setLiveTickets(live || []);
     } catch {
       setLiveTickets([]);
@@ -364,10 +385,12 @@ function AppShell() {
         return (
           <CitizenApp2
             categories={categories}
+            departments={departments}
             currentUser={currentUser}
             liveTickets={liveTickets}
             initialCategory={pendingCategory}
             onTicketSubmitted={handleTicketSubmitted}
+            onRefreshMasterData={refreshMasterData}
             onUserUpdated={(updatedUser) => setCurrentUser(updatedUser)}
             onLogout={handleLogout}
           />
@@ -376,18 +399,20 @@ function AppShell() {
       return (
         <CitizenPortal
           categories={categories}
+          departments={departments}
           currentUser={currentUser}
           liveTickets={liveTickets}
           onTicketSubmitted={handleTicketSubmitted}
         />
       );
     }
-    if (currentUser.role === 'officer' || currentUser.role === 'supervisor') {
+    if (currentUser.role === 'officer' || currentUser.role === 'supervisor' || currentUser.role === 'senior') {
       if (!useOldUi) {
         return (
           <OfficerApp2
             departments={departments}
             currentUser={currentUser}
+            onRefreshMasterData={refreshMasterData}
             onLogout={handleLogout}
           />
         );
@@ -407,6 +432,7 @@ function AppShell() {
           <AdminApp2
             departments={departments}
             currentUser={currentUser}
+            onRefreshMasterData={refreshMasterData}
             onLogout={handleLogout}
           />
         );
@@ -431,7 +457,7 @@ function AppShell() {
   const isOfficerSession =
     !loadingInitial &&
     !currentUser?.must_change_password &&
-    (currentUser?.role === 'officer' || currentUser?.role === 'supervisor');
+    (currentUser?.role === 'officer' || currentUser?.role === 'supervisor' || currentUser?.role === 'senior');
   const usesOwnShell =
     !loadingInitial &&
     !currentUser?.must_change_password &&

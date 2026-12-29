@@ -172,7 +172,7 @@ def append_timeline_event(
     grievance_id: str,
     payload: TimelineCreateRequest,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "field_worker", "admin", "supervisor"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "field_worker", "admin", "supervisor", "senior"))
 ):
     """
     Appends a new milestone or action to the complaint timeline (officer/admin only).

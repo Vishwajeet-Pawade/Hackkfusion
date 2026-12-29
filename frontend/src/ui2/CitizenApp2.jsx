@@ -12,15 +12,18 @@ import CommunityFeed from '../components/CommunityFeed';
 import CitizenChatbot from '../components/CitizenChatbot';
 import CitizenAccountModal from '../components/CitizenAccountModal';
 import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
+import EscalationTimelineCard from '../components/EscalationTimelineCard';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchComplaintTimeline, fetchInfoRequests,
-  respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, submitGrievance,
+  fetchDepartments, respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, precheckSimilarOpenComplaint, submitGrievance,
   updateGrievanceStatus, resubmitFlaggedGrievance, editCitizenGrievance,
-  downloadComplaintReceiptPdf, trackGuestGrievance, fetchNotifications
+  downloadComplaintReceiptPdf, trackGuestGrievance, fetchNotifications,
+  fetchActivePolicy, fetchCasePolicyFields, submitCasePolicyAnswers
 } from '../api';
 import {
   getDeadlinePhrase, getDeadlineColorClass, getPlainStatusLabel,
-  getStatusColorClass, getProgressStepIndex, isAwaitingConfirmation
+  getStatusColorClass, getProgressStepIndex, isAwaitingConfirmation,
+  getDepartmentName, getFormattedDueDate
 } from './ui2Helpers';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 import { startAudioFallbackRecorder } from '../utils/audioRecorder';
@@ -183,6 +186,12 @@ const COPY = {
     visionHintPrefix: 'Suggested category from photo:',
     visionConfirm: 'Use suggestion',
     visionDismiss: 'Dismiss',
+    similarOpenTitle: 'You already have an open complaint in this category & taluka:',
+    sameSpotBtn: 'Same spot',
+    diffSpotBtn: 'Different spot',
+    diffSpotHint: 'Different spot selected: enter a specific landmark/area above or tag optional GPS below before submitting.',
+    diffSpotHiddenHint: 'Different spot selected: enter a landmark/area above (GPS/photo remain hidden for privacy).',
+    diffSpotNeedLocErr: 'For a different spot, please enter a landmark/area or tag optional GPS first.',
     back: 'Back',
     submitBtn: 'Submit complaint',
     submitting: 'Submitting...',
@@ -218,6 +227,12 @@ const COPY = {
     cancelEdit: 'Cancel Edit',
     saveEditBtn: 'Save Updates',
     infoOpenTitle: 'Additional Information Requested by Officer',
+    policyFieldsTitle: 'Required Policy Details',
+    policyFollowupTitle: 'Additional Policy Details Needed',
+    saveFieldsBtn: 'Save Policy Details',
+    selectOpt: '-- Select --',
+    yesOpt: 'Yes',
+    noOpt: 'No',
     submitAns: 'Submit Answer',
     cantProvide: "I can't provide this",
     ansPh: 'Enter your answer details...',
@@ -326,6 +341,12 @@ const COPY = {
     visionHintPrefix: 'फोटोवरून सुचवलेला विषय:',
     visionConfirm: 'सूचना स्वीकारा',
     visionDismiss: 'बंद करा',
+    similarOpenTitle: 'या प्रवर्गात आणि तालुक्यात तुमची एक तक्रार आधीच सुरू आहे:',
+    sameSpotBtn: 'तेच ठिकाण',
+    diffSpotBtn: 'वेगळे ठिकाण',
+    diffSpotHint: 'वेगळे ठिकाण निवडले: कृपया वर अचूक खूण/परिसर टाका किंवा खाली ऐच्छिक GPS जोडा.',
+    diffSpotHiddenHint: 'वेगळे ठिकाण निवडले: कृपया वर सर्वसाधारण परिसर/खूण टाका (गोपनीयतेसाठी GPS/फोटो लपवले आहेत).',
+    diffSpotNeedLocErr: 'वेगळ्या ठिकाणासाठी कृपया खूण/परिसर टाका किंवा GPS जोडा.',
     back: 'मागे',
     submitBtn: 'तक्रार पाठवा',
     submitting: 'पाठवत आहे...',
@@ -361,6 +382,12 @@ const COPY = {
     cancelEdit: 'रद्द करा',
     saveEditBtn: 'बदल जतन करा',
     infoOpenTitle: 'अधिकाऱ्याने अतिरिक्त माहिती मागितली आहे',
+    policyFieldsTitle: 'आवश्यक धोरण तपशील',
+    policyFollowupTitle: 'अतिरिक्त धोरण तपशील आवश्यक',
+    saveFieldsBtn: 'तपशील जतन करा',
+    selectOpt: '-- निवडा --',
+    yesOpt: 'होय',
+    noOpt: 'नाही',
     submitAns: 'उत्तर पाठवा',
     cantProvide: 'मी ही माहिती देऊ शकत नाही',
     ansPh: 'आपले उत्तर लिहा...',
@@ -469,6 +496,12 @@ const COPY = {
     visionHintPrefix: 'फ़ोटो से सुझाई गई श्रेणी:',
     visionConfirm: 'सुझाव चुनें',
     visionDismiss: 'ख़ारिज करें',
+    similarOpenTitle: 'इस श्रेणी और तालुका में आपकी एक शिकायत पहले से खुली है:',
+    sameSpotBtn: 'यही स्थान',
+    diffSpotBtn: 'अलग स्थान',
+    diffSpotHint: 'अलग स्थान चुना गया: कृपया ऊपर लैंडमार्क/क्षेत्र दर्ज करें या नीचे वैकल्पिक GPS जोड़ें।',
+    diffSpotHiddenHint: 'अलग स्थान चुना गया: कृपया ऊपर सामान्य लैंडमार्क/क्षेत्र दर्ज करें (गोपनीयता हेतु GPS/फ़ोटो छिपे रहेंगे)।',
+    diffSpotNeedLocErr: 'अलग स्थान के लिए कृपया पहले लैंडमार्क/क्षेत्र लिखें या GPS जोड़ें।',
     back: 'पीछे',
     submitBtn: 'शिकायत सबमिट करें',
     submitting: 'भेजा जा रहा है...',
@@ -504,6 +537,12 @@ const COPY = {
     cancelEdit: 'रद्द करें',
     saveEditBtn: 'अपडेट सहेजें',
     infoOpenTitle: 'अधिकारी द्वारा अतिरिक्त जानकारी मांगी गई है',
+    policyFieldsTitle: 'आवश्यक नीति विवरण',
+    policyFollowupTitle: 'अतिरिक्त नीति विवरण आवश्यक',
+    saveFieldsBtn: 'विवरण सहेजें',
+    selectOpt: '-- चुनें --',
+    yesOpt: 'हाँ',
+    noOpt: 'नहीं',
     submitAns: 'जवाब भेजें',
     cantProvide: 'मैं यह जानकारी नहीं दे सकता',
     ansPh: 'अपना उत्तर लिखें...',
@@ -536,9 +575,11 @@ const COPY = {
 export default function CitizenApp2({
   currentUser,
   categories = [],
+  departments = [],
   liveTickets = [],
   initialCategory = '',
   onTicketSubmitted,
+  onRefreshMasterData,
   onUserUpdated,
   onLogout,
 }) {
@@ -549,6 +590,7 @@ export default function CitizenApp2({
   const isGuest = currentUser?.role === 'guest';
   const [nav, setNav] = useState(initialCategory ? 'lodge' : 'home');
   const [tickets, setTickets] = useState(Array.isArray(liveTickets) ? liveTickets : []);
+  const [deptList, setDeptList] = useState(Array.isArray(departments) ? departments : []);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
   const [infoMap, setInfoMap] = useState({});
@@ -574,7 +616,14 @@ export default function CitizenApp2({
   const [gpsAddress, setGpsAddress] = useState('');
   const [gpsLoading, setGpsLoading] = useState(false);
   const [draft, setDraft] = useState(null);
+  const [policyMeta, setPolicyMeta] = useState(null);
+  const [draftAnswers, setDraftAnswers] = useState({});
+  const [trackedPolicyFields, setTrackedPolicyFields] = useState(null);
+  const [trackedFieldInputs, setTrackedFieldInputs] = useState({});
+  const [savingPolicyFields, setSavingPolicyFields] = useState(false);
   const [visionHint, setVisionHint] = useState(null);
+  const [similarOpenMatch, setSimilarOpenMatch] = useState(null);
+  const [spotChoice, setSpotChoice] = useState(null); // null | 'different'
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState(null);
@@ -644,14 +693,27 @@ export default function CitizenApp2({
     } catch {}
   };
 
+  useEffect(() => {
+    if (Array.isArray(departments) && departments.length > 0) {
+      setDeptList(departments);
+    }
+  }, [departments]);
+
   const refreshTickets = async () => {
-    if (isGuest) return;
+    const deptsPromise = fetchDepartments().catch(() => null);
+    if (isGuest) {
+      const deptsRes = await deptsPromise;
+      if (Array.isArray(deptsRes)) setDeptList(deptsRes);
+      return;
+    }
     setLoading(true);
     try {
-      const [data, notifRes] = await Promise.all([
+      const [data, notifRes, deptsRes] = await Promise.all([
         fetchLiveGrievances(),
         fetchNotifications().catch(() => ({ notifications: [] })),
+        deptsPromise,
       ]);
+      if (Array.isArray(deptsRes)) setDeptList(deptsRes);
       const list = Array.isArray(data) ? data : [];
       setTickets(list);
       setNotifications(Array.isArray(notifRes?.notifications) ? notifRes.notifications : []);
@@ -674,7 +736,29 @@ export default function CitizenApp2({
   };
 
   useEffect(() => {
-    if (!isGuest) refreshTickets();
+    fetchActivePolicy().then((p) => setPolicyMeta(p || null)).catch(() => {});
+    refreshTickets();
+  }, [isGuest]);
+
+  useEffect(() => {
+    if (!isGuest && (nav === 'home' || nav === 'mine')) {
+      refreshTickets();
+    }
+  }, [nav, isGuest]);
+
+  useEffect(() => {
+    if (isGuest) return;
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshTickets();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [isGuest]);
 
   const actionNeededItem = useMemo(() => {
@@ -710,14 +794,28 @@ export default function CitizenApp2({
         setTrackedTimeline(Array.isArray(res?.timeline) ? res.timeline : []);
         setTrackedInfoReqs([]);
       } else {
-        const [fresh, tl, reqs] = await Promise.all([
+        const [fresh, tl, reqs, pf, deptsRes] = await Promise.all([
           fetchGrievanceById(gid).catch(() => tickets.find((t) => t.grievance_id === gid) || { grievance_id: gid }),
           fetchComplaintTimeline(gid, 'citizen').catch(() => []),
           fetchInfoRequests(gid).catch(() => []),
+          fetchCasePolicyFields(gid).catch(() => null),
+          fetchDepartments().catch(() => null),
         ]);
+        if (Array.isArray(deptsRes)) setDeptList(deptsRes);
         setTrackedTicket(fresh);
+        if (fresh && fresh.grievance_id) {
+          setTickets((prev) => {
+            const idx = prev.findIndex((t) => t.grievance_id === fresh.grievance_id);
+            if (idx === -1) return prev;
+            const next = [...prev];
+            next[idx] = { ...next[idx], ...fresh };
+            return next;
+          });
+        }
         setTrackedTimeline(Array.isArray(tl) ? tl : []);
-        setTrackedInfoReqs(Array.isArray(reqs) ? reqs : []);
+        setTrackedInfoReqs((Array.isArray(reqs) ? reqs : []).filter((r) => !String(r.type || '').startsWith('FIELD:')));
+        setTrackedPolicyFields(pf || null);
+        if (pf?.answers) setTrackedFieldInputs(pf.answers);
         setEditText(fresh?.original_text || fresh?.complaint_text || '');
         setEditTaluka(fresh?.broad_location_taluka || '');
         setEditLocality(fresh?.broad_location_locality || '');
@@ -928,6 +1026,45 @@ export default function CitizenApp2({
     }
   };
 
+  useEffect(() => {
+    if (nav !== 'lodge' || step !== 2 || !draft || isGuest) {
+      setSimilarOpenMatch(null);
+      setSpotChoice(null);
+      return;
+    }
+    const talukaNow = (draft.taluka || '').trim();
+    const catMatch = categories.find(
+      (c) =>
+        (draft.category_id && c.category_id === draft.category_id) ||
+        (selectedCategory && c.category?.toLowerCase() === selectedCategory.toLowerCase())
+    );
+    const catIdNow = catMatch?.category_id || draft.category_id || '';
+    const catNameNow = selectedCategory || draft.category || '';
+    if (!talukaNow || (!catIdNow && !catNameNow)) {
+      setSimilarOpenMatch(null);
+      return;
+    }
+    let cancelled = false;
+    precheckSimilarOpenComplaint({
+      category_id: catIdNow || undefined,
+      category: catNameNow || undefined,
+      broad_location_taluka: talukaNow,
+      identity_hiding: fileAnonymously,
+      sensitive: Boolean(draft.sensitive_flag || draft.identity_hiding_flag),
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const m = res?.has_similar_open ? res.match : null;
+        setSimilarOpenMatch(m);
+        if (!m) setSpotChoice(null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSimilarOpenMatch(null);
+      });
+    return () => { cancelled = true; };
+  }, [nav, step, draft?.category_id, draft?.category, draft?.taluka, draft?.sensitive_flag, draft?.identity_hiding_flag, selectedCategory, fileAnonymously, isGuest, categories]);
+
   const handleSubmitFinal = async () => {
     if (submitting || !draft) return;
     setFormError('');
@@ -937,9 +1074,18 @@ export default function CitizenApp2({
       );
       return;
     }
+    const hideMedia = fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag;
+    if (spotChoice === 'different') {
+      const locVal = (draft.locality || '').trim();
+      const hasLandmark = Boolean(locVal && locVal.toLowerCase() !== 'district area');
+      const hasGps = Boolean(!hideMedia && gpsCoords);
+      if (!hasLandmark && !hasGps) {
+        setFormError(h.diffSpotNeedLocErr);
+        return;
+      }
+    }
     setSubmitting(true);
     try {
-      const hideMedia = fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag;
       const catMatch = categories.find(
         (c) =>
           (draft.category_id && c.category_id === draft.category_id) ||
@@ -959,7 +1105,12 @@ export default function CitizenApp2({
         gps_latitude: hideMedia || !gpsCoords ? null : gpsCoords.lat,
         gps_longitude: hideMedia || !gpsCoords ? null : gpsCoords.lng,
         gps_address: hideMedia ? '' : gpsAddress,
+        answers_json: Object.keys(draftAnswers).length > 0 ? draftAnswers : undefined,
+        different_spot: spotChoice === 'different',
       });
+      setDraftAnswers({});
+      setSimilarOpenMatch(null);
+      setSpotChoice(null);
       setSubmittedTicket(created);
       setStep(3);
       setNotice(`${created.grievance_id} · ${h.submittedTitle}`);
@@ -1265,24 +1416,30 @@ export default function CitizenApp2({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#E6ECEC]">
-                          {recent.map((item) => (
-                            <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
-                              <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
-                              <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
-                              <td className="py-3 px-4">{item.department_id || h.pending}</td>
-                              <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>{getDeadlinePhrase(item, lang)}</td>
-                              <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</td>
-                              <td className="py-3 px-4 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => openTrackFor(item.grievance_id)}
-                                  className="px-3.5 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
-                                >
-                                  {h.view}
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
+                          {recent.map((item) => {
+                            const dueDate = getFormattedDueDate(item);
+                            return (
+                              <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
+                                <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
+                                <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
+                                <td className="py-3 px-4">{getDepartmentName(item, deptList, h.pending)}</td>
+                                <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>
+                                  <div>{getDeadlinePhrase(item, lang)}</div>
+                                  {dueDate && <div className="text-[11px] font-mono font-normal text-[#556466]">{dueDate}</div>}
+                                </td>
+                                <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</td>
+                                <td className="py-3 px-4 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => openTrackFor(item.grievance_id)}
+                                    className="px-3.5 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
+                                  >
+                                    {h.view}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1297,26 +1454,33 @@ export default function CitizenApp2({
                     )}
 
                     <div className="md:hidden space-y-3">
-                      {recent.map((item) => (
-                        <div key={item.grievance_id} className="p-4 border border-[#DCE3E3] rounded-sm space-y-2 bg-white">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-sm font-bold text-[#073B3E]">{item.grievance_id}</span>
-                            <span className={`text-xs ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</span>
+                      {recent.map((item) => {
+                        const dueDate = getFormattedDueDate(item);
+                        return (
+                          <div key={item.grievance_id} className="p-4 border border-[#DCE3E3] rounded-sm space-y-2 bg-white">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-sm font-bold text-[#073B3E]">{item.grievance_id}</span>
+                              <span className={`text-xs ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</span>
+                            </div>
+                            <p className="text-sm text-[#1A1A1A] line-clamp-2">{item.ai_summary || item.complaint_text}</p>
+                            <div className="text-xs text-[#556466]">
+                              {h.deptLabel}: <strong className="text-[#1A1A1A]">{getDepartmentName(item, deptList, h.pending)}</strong>
+                            </div>
+                            <div className="text-xs text-[#556466]">
+                              {h.expectedBy} <span className={getDeadlineColorClass(item)}>{getDeadlinePhrase(item, lang)}</span>
+                              {dueDate && <span className="ml-1.5 font-mono text-[11px]">({dueDate})</span>}
+                            </div>
+                            <ProgressSteps activeIndex={getProgressStepIndex(item)} />
+                            <button
+                              type="button"
+                              onClick={() => openTrackFor(item.grievance_id)}
+                              className="min-h-[40px] px-4 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
+                            >
+                              {h.view}
+                            </button>
                           </div>
-                          <p className="text-sm text-[#1A1A1A] line-clamp-2">{item.ai_summary || item.complaint_text}</p>
-                          <div className="text-xs text-[#556466]">
-                            {h.expectedBy} <span className={getDeadlineColorClass(item)}>{getDeadlinePhrase(item, lang)}</span>
-                          </div>
-                          <ProgressSteps activeIndex={getProgressStepIndex(item)} />
-                          <button
-                            type="button"
-                            onClick={() => openTrackFor(item.grievance_id)}
-                            className="min-h-[40px] px-4 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
-                          >
-                            {h.view}
-                          </button>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </>
                 )}
@@ -1670,6 +1834,43 @@ export default function CitizenApp2({
 
               {step === 2 && draft && (
                 <div className="space-y-4">
+                  {similarOpenMatch && (
+                    <div role="status" className="p-3.5 bg-[#FFFBEB] border border-[#E8C15A] border-l-4 border-l-[#92400e] rounded-[4px] space-y-2 text-xs">
+                      <div className="font-bold text-[#1A1A1A]">
+                        {h.similarOpenTitle}{' '}
+                        <span className="font-mono text-[#073B3E] underline">{similarOpenMatch.grievance_id}</span>
+                        {similarOpenMatch.department_name ? ` (${similarOpenMatch.department_name})` : ''}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openTrackFor(similarOpenMatch.grievance_id)}
+                          className="min-h-[38px] px-3 py-1.5 bg-[#073B3E] text-white font-bold rounded-sm cursor-pointer"
+                        >
+                          {h.sameSpotBtn} ({similarOpenMatch.grievance_id})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setSpotChoice('different'); setFormError(''); }}
+                          className={`min-h-[38px] px-3 py-1.5 border font-bold rounded-sm cursor-pointer ${
+                            spotChoice === 'different'
+                              ? 'bg-[#E8C15A] border-[#073B3E] text-[#073B3E]'
+                              : 'bg-white border-slate-300 text-[#1A1A1A]'
+                          }`}
+                        >
+                          {h.diffSpotBtn}
+                        </button>
+                      </div>
+                      {spotChoice === 'different' && (
+                        <p className="font-semibold text-[#073B3E]">
+                          {(fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag || similarOpenMatch.sensitive)
+                            ? h.diffSpotHiddenHint
+                            : h.diffSpotHint}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {visionHint && (
                     <div className="p-3 bg-[#f0f5f5] border border-[#0a3a40] rounded-[4px] flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span>
@@ -1730,6 +1931,87 @@ export default function CitizenApp2({
                       />
                     </div>
                   </div>
+
+                  {/* Active Policy Required Fields for Selected Category */}
+                  {(() => {
+                    const catObj = (policyMeta?.categories || []).find(
+                      (c) => c.category_id === draft.category_id || c.category === draft.category
+                    ) || (categories || []).find((c) => c.category_id === draft.category_id);
+                    const reqFids = Array.isArray(catObj?.required_fields)
+                      ? catObj.required_fields
+                      : String(catObj?.required_fields || '').split('|').map((x) => x.trim()).filter(Boolean);
+                    if (!reqFids.length) return null;
+                    const fieldMap = Object.fromEntries((policyMeta?.fields || []).map((f) => [f.field_id, f]));
+                    return (
+                      <div className="p-3 bg-[#F4F7F7] border border-[#CBD5D7] rounded-[4px] space-y-3">
+                        <div className="text-xs font-bold text-[#073B3E]">{h.policyFieldsTitle} ({policyMeta?.version_name || 'V1'})</div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          {reqFids.map((fid) => {
+                            const fdef = fieldMap[fid] || { field_id: fid, prompt: fid, type: 'text', choices: [] };
+                            const val = draftAnswers[fid];
+                            return (
+                              <div key={fid}>
+                                <label className="block font-bold text-[#1A1A1A] mb-1">
+                                  {fdef.prompt} {fdef.constraint ? <span className="text-slate-500 font-normal">({fdef.constraint})</span> : null}
+                                </label>
+                                {fdef.type === 'boolean' ? (
+                                  <select
+                                    value={val === true ? 'true' : val === false ? 'false' : ''}
+                                    onChange={(e) => setDraftAnswers((p) => {
+                                      const next = { ...p };
+                                      if (e.target.value === '') delete next[fid];
+                                      else next[fid] = e.target.value === 'true';
+                                      return next;
+                                    })}
+                                    className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                                  >
+                                    <option value="">{h.selectOpt}</option>
+                                    <option value="true">{h.yesOpt}</option>
+                                    <option value="false">{h.noOpt}</option>
+                                  </select>
+                                ) : fdef.type === 'enum' ? (
+                                  <select
+                                    value={val || ''}
+                                    onChange={(e) => setDraftAnswers((p) => {
+                                      const next = { ...p };
+                                      if (!e.target.value) delete next[fid];
+                                      else next[fid] = e.target.value;
+                                      return next;
+                                    })}
+                                    className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                                  >
+                                    <option value="">{h.selectOpt}</option>
+                                    {(fdef.choices || String(fdef.constraint || '').split('|').filter(Boolean)).map((ch) => (
+                                      <option key={ch} value={ch}>{ch}</option>
+                                    ))}
+                                  </select>
+                                ) : fdef.type === 'integer' ? (
+                                  <input
+                                    type="number"
+                                    value={val !== undefined && val !== null ? val : ''}
+                                    onChange={(e) => setDraftAnswers((p) => {
+                                      const next = { ...p };
+                                      if (e.target.value === '') delete next[fid];
+                                      else next[fid] = parseInt(e.target.value, 10);
+                                      return next;
+                                    })}
+                                    className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                                  />
+                                ) : (
+                                  <input
+                                    type="text"
+                                    value={val || ''}
+                                    onChange={(e) => setDraftAnswers((p) => ({ ...p, [fid]: e.target.value }))}
+                                    className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Live GPS Tag + Remove Location */}
                   {!(fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag) && (
@@ -1955,9 +2237,24 @@ export default function CitizenApp2({
                         </span>
                       </td>
                     </tr>
-                    <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">{h.deptLabel}</th><td className="py-3 px-4 text-[#202B2C]">{trackedTicket.department_id || h.pending}</td></tr>
+                    <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">{h.deptLabel}</th><td className="py-3 px-4 text-[#202B2C]">{getDepartmentName(trackedTicket, deptList, h.pending)}</td></tr>
                     <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">{h.statusLabel}</th><td className={`py-3 px-4 font-semibold ${getStatusColorClass(trackedTicket.status)}`}>{getPlainStatusLabel(trackedTicket.status, lang)}</td></tr>
-                    <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">{h.deadlineLabel}</th><td className={`py-3 px-4 font-medium ${getDeadlineColorClass(trackedTicket)}`}>{getDeadlinePhrase(trackedTicket, lang)}</td></tr>
+                    <tr>
+                      <th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">{h.deadlineLabel}</th>
+                      <td className={`py-3 px-4 font-medium ${getDeadlineColorClass(trackedTicket)}`}>
+                        <span>{getDeadlinePhrase(trackedTicket, lang)}</span>
+                        {getFormattedDueDate(trackedTicket) && (
+                          <span className="ml-2 text-xs font-mono font-normal text-[#556466]">({getFormattedDueDate(trackedTicket)})</span>
+                        )}
+                        {trackedTicket.original_sla_due_date && trackedTicket.sla_due_date && trackedTicket.original_sla_due_date !== trackedTicket.sla_due_date && (
+                          <div className="text-[11px] font-mono text-[#556466] mt-0.5">
+                            {lang === 'mr' ? 'मूळ मुदत:' : lang === 'hi' ? 'मूल समयसीमा:' : 'Original SLA:'} {String(trackedTicket.original_sla_due_date).slice(0, 10)}
+                            {' · '}
+                            {lang === 'mr' ? 'सुधारित:' : lang === 'hi' ? 'संशोधित:' : 'Revised:'} {getFormattedDueDate(trackedTicket)}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
                     {(trackedTicket.original_text || trackedTicket.complaint_text) && (
                       <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">{h.origTextLabel}</th><td className="py-3 px-4 text-[#202B2C]">{trackedTicket.original_text || trackedTicket.complaint_text}</td></tr>
                     )}
@@ -1967,6 +2264,13 @@ export default function CitizenApp2({
                   </tbody>
                 </table>
               </div>
+
+              {!isGuest && (
+                <EscalationTimelineCard
+                  grievanceId={trackedTicket.grievance_id}
+                  refreshKey={`${trackedTicket.dispute_count || 0}|${trackedTicket.escalation_level || ''}|${trackedTicket.level_due_at || ''}|${trackedTicket.sla_due_date || ''}|${trackedTicket.policy_version || ''}`}
+                />
+              )}
 
               {(trackedTicket.incident_group_id || trackedTicket.suggested_incident_id) && (
                 <div className="p-3 bg-[#F4F7F7] border border-[#D6DFDF] rounded-sm text-xs font-semibold text-[#05333A] flex items-center gap-2">
@@ -2076,6 +2380,97 @@ export default function CitizenApp2({
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {/* Missing/Invalid Policy Fields Follow-up (E1) */}
+              {!isGuest && trackedPolicyFields?.missing_or_invalid?.length > 0 && (
+                <div className="p-4 bg-[#F0F7F7] border border-[#073B3E] rounded-sm space-y-3 text-xs">
+                  <div className="font-bold text-sm text-[#073B3E]">
+                    {h.policyFollowupTitle} ({trackedPolicyFields.policy_version})
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {trackedPolicyFields.missing_or_invalid.map((item) => {
+                      const fdef = (trackedPolicyFields.field_definitions || []).find((f) => f.field_id === item.field_id) || {
+                        field_id: item.field_id,
+                        prompt: item.prompt || item.field_id,
+                        type: 'text',
+                        constraint: '',
+                      };
+                      const val = trackedFieldInputs[item.field_id];
+                      return (
+                        <div key={item.field_id} className="p-2.5 bg-white border border-slate-200 rounded space-y-1.5">
+                          <label className="block font-bold text-[#073B3E]">
+                            {fdef.prompt} {fdef.constraint ? <span className="text-slate-500 font-normal">({fdef.constraint})</span> : null}
+                          </label>
+                          {item.status === 'invalid' && (
+                            <p className="text-rose-800 font-semibold">{item.error}</p>
+                          )}
+                          {fdef.type === 'boolean' ? (
+                            <select
+                              value={val === true ? 'true' : val === false ? 'false' : ''}
+                              onChange={(e) => setTrackedFieldInputs((p) => {
+                                const next = { ...p };
+                                if (e.target.value === '') delete next[item.field_id];
+                                else next[item.field_id] = e.target.value === 'true';
+                                return next;
+                              })}
+                              className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                            >
+                              <option value="">{h.selectOpt}</option>
+                              <option value="true">{h.yesOpt}</option>
+                              <option value="false">{h.noOpt}</option>
+                            </select>
+                          ) : fdef.type === 'enum' ? (
+                            <select
+                              value={val || ''}
+                              onChange={(e) => setTrackedFieldInputs((p) => ({ ...p, [item.field_id]: e.target.value }))}
+                              className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                            >
+                              <option value="">{h.selectOpt}</option>
+                              {String(fdef.constraint || '').split('|').filter(Boolean).map((ch) => (
+                                <option key={ch} value={ch}>{ch}</option>
+                              ))}
+                            </select>
+                          ) : fdef.type === 'integer' ? (
+                            <input
+                              type="number"
+                              value={val !== undefined && val !== null ? val : ''}
+                              onChange={(e) => setTrackedFieldInputs((p) => ({ ...p, [item.field_id]: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
+                              className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                            />
+                          ) : (
+                            <input
+                              type="text"
+                              value={val || ''}
+                              onChange={(e) => setTrackedFieldInputs((p) => ({ ...p, [item.field_id]: e.target.value }))}
+                              className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingPolicyFields}
+                    onClick={async () => {
+                      setSavingPolicyFields(true);
+                      setTrackError('');
+                      try {
+                        const updated = await submitCasePolicyAnswers(trackedTicket.grievance_id, trackedFieldInputs);
+                        setTrackedPolicyFields((prev) => ({ ...(prev || {}), ...updated }));
+                        await openTrackFor(trackedTicket.grievance_id);
+                      } catch (err) {
+                        setTrackError(err?.message || 'Unable to save details.');
+                      } finally {
+                        setSavingPolicyFields(false);
+                      }
+                    }}
+                    className="min-h-[40px] px-4 py-2 bg-[#073B3E] text-white rounded-sm font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    {h.saveFieldsBtn}
+                  </button>
                 </div>
               )}
 
@@ -2217,24 +2612,30 @@ export default function CitizenApp2({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E6ECEC]">
-                  {tickets.map((item) => (
-                    <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
-                      <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
-                      <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
-                      <td className="py-3 px-4">{item.department_id || h.pending}</td>
-                      <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>{getDeadlinePhrase(item, lang)}</td>
-                      <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</td>
-                      <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => openTrackFor(item.grievance_id)}
-                          className="px-3.5 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
-                        >
-                          {h.view}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {tickets.map((item) => {
+                    const dueDate = getFormattedDueDate(item);
+                    return (
+                      <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
+                        <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
+                        <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
+                        <td className="py-3 px-4">{getDepartmentName(item, deptList, h.pending)}</td>
+                        <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>
+                          <div>{getDeadlinePhrase(item, lang)}</div>
+                          {dueDate && <div className="text-[11px] font-mono font-normal text-[#556466]">{dueDate}</div>}
+                        </td>
+                        <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openTrackFor(item.grievance_id)}
+                            className="px-3.5 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
+                          >
+                            {h.view}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

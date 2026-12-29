@@ -16,6 +16,10 @@ class Category(Base):
     default_priority = Column(String, nullable=False, default="MEDIUM")
     auto_resolution_allowed = Column(Boolean, nullable=False, default=True)
     policy_note = Column(Text, nullable=True)
+    required_fields = Column(Text, nullable=True)
+    evidence_mode = Column(String, nullable=True)
+    escalation_hours = Column(String, nullable=True, default="24|12")
+    policy_version = Column(String, nullable=True, default="V1")
 
 class Department(Base):
     __tablename__ = "departments"
@@ -91,6 +95,7 @@ class LiveGrievance(Base):
     incident_group_id = Column(String, nullable=True, index=True)
     suggested_incident_id = Column(String, nullable=True)
     sla_due_date = Column(String, nullable=True)
+    original_sla_due_date = Column(String, nullable=True)
     sla_breach_risk = Column(Boolean, nullable=False, default=False)
     sla_risk_score = Column(Float, nullable=True)
     sla_alert_tier = Column(String, nullable=True, default="GREEN")
@@ -142,6 +147,23 @@ class LiveGrievance(Base):
     assigned_field_worker_id = Column(String, nullable=True, index=True)
     assigned_field_worker_name = Column(String, nullable=True)
     reassignment_count = Column(Integer, nullable=False, default=0)
+
+    # E1 Live Policy Versioning & Dynamic Fields
+    policy_version = Column(String, nullable=True, default="V1")
+    required_fields = Column(Text, nullable=True)
+    answers_json = Column(Text, nullable=True)
+    missing_invalid_fields = Column(Text, nullable=True)
+    evidence_mode = Column(String, nullable=True)
+    escalation_hours = Column(String, nullable=True, default="24|12")
+    local_rule_applied = Column(Boolean, nullable=False, default=False)
+
+    # E7 Escalation Ladder State (never overwrites submission_date or sla_due_date)
+    escalation_level = Column(String, nullable=True, default="OFFICER")
+    escalation_owner_role = Column(String, nullable=True)
+    escalation_owner_id = Column(String, nullable=True)
+    escalation_owner_name = Column(String, nullable=True)
+    level_due_at = Column(String, nullable=True)
+    human_intervention_flagged = Column(Boolean, nullable=False, default=False)
 
 class Reminder(Base):
     __tablename__ = "reminders"

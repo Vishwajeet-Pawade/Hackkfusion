@@ -380,3 +380,87 @@ def test_chatbot_off_topic_refusal_runs_before_gemini_multilingual(db_session, c
     assert r_ok.status_code == 200
     assert r_ok.json().get("off_topic") is not True
     assert r_ok.json()["ready_for_confirmation"] is True
+
+
+def test_pre_submit_open_similar_warning_different_spot_and_identity_redaction(db_session, monkeypatch):
+    """Pre-submit check warns with own open ticket ID (same category+taluka), different_spot creates separate ticket without blocking, and identity redaction stays intact."""
+    monkeypatch.setattr(main.intake_agent, "client", None)
+    client = TestClient(main.app)
+    cit1_hdrs, _, _ = _signup_citizen(client, 71)
+    cit2_hdrs, _, _ = _signup_citizen(client, 72)
+
+    # 1. File open complaint for citizen 1 in C001 + Nanded
+    r1 = client.post(
+        "/api/grievances",
+        headers=cit1_hdrs,
+        json={
+            "complaint_text": "Large dangerous pothole on Station Road in Nanded.",
+            "category_id": "C001",
+            "broad_location_taluka": "Nanded",
+            "broad_location_locality": "Station Road",
+        },
+    )
+    assert r1.status_code == 201, r1.text
+    gid1 = r1.json()["grievance_id"]
+
+    # Pre-submit check warns citizen 1 with gid1
+    pre1 = client.post(
+        "/api/grievances/precheck-open-similar",
+        headers=cit1_hdrs,
+        json={"category_id": "C001", "broad_location_taluka": "Nanded"},
+    )
+    assert pre1.status_code == 200
+    assert pre1.json()["has_similar_open"] is True
+    assert pre1.json()["match"]["grievance_id"] == gid1
+
+    # Different citizen, different taluka, and different category do NOT trigger own-open warning
+    assert client.post("/api/grievances/precheck-open-similar", headers=cit2_hdrs, json={"category_id": "C001", "broad_location_taluka": "Nanded"}).json()["has_similar_open"] is False
+    assert client.post("/api/grievances/precheck-open-similar", headers=cit1_hdrs, json={"category_id": "C001", "broad_location_taluka": "Mukhed"}).json()["has_similar_open"] is False
+    assert client.post("/api/grievances/precheck-open-similar", headers=cit1_hdrs, json={"category_id": "C005", "broad_location_taluka": "Nanded"}).json()["has_similar_open"] is False
+
+    # Choosing "Different spot" with a landmark/GPS never auto-blocks and creates a second ticket
+    r2 = client.post(
+        "/api/grievances",
+        headers=cit1_hdrs,
+        json={
+            "complaint_text": "Large dangerous pothole near Station Road in Nanded.",
+            "category_id": "C001",
+            "broad_location_taluka": "Nanded",
+            "broad_location_locality": "Civil Hospital Gate",
+            "gps_latitude": 19.1602,
+            "gps_longitude": 77.3199,
+            "different_spot": True,
+        },
+    )
+    assert r2.status_code == 201, r2.text
+    assert r2.json()["grievance_id"] != gid1
+    assert r2.json().get("new_ticket_created") is True
+
+    # Sensitive/identity-hiding ticket keeps locality, GPS, photo, and PII redacted in precheck
+    r_sens = client.post(
+        "/api/grievances",
+        headers=cit1_hdrs,
+        json={
+            "complaint_text": "Bribe demanded at office counter in Degloor.",
+            "category_id": "C018",
+            "broad_location_taluka": "Degloor",
+            "broad_location_locality": "Secret Ward 5 Lane",
+            "identity_hiding": True,
+        },
+    )
+    assert r_sens.status_code == 201, r_sens.text
+    gid_sens = r_sens.json()["grievance_id"]
+
+    pre_sens = client.post(
+        "/api/grievances/precheck-open-similar",
+        headers=cit1_hdrs,
+        json={"category_id": "C018", "broad_location_taluka": "Degloor", "identity_hiding": True},
+    )
+    assert pre_sens.status_code == 200
+    assert pre_sens.json()["has_similar_open"] is True
+    m = pre_sens.json()["match"]
+    assert m["grievance_id"] == gid_sens
+    assert m["sensitive"] is True
+    assert m["broad_location_locality"] == "[REDACTED_LOCALITY]"
+    for secret in ("citizen_name", "citizen_contact", "gps_latitude", "gps_longitude", "photo_url", "complaint_text"):
+        assert secret not in m

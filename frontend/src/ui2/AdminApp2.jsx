@@ -6,18 +6,20 @@ import SLABacktestProof from '../components/SLABacktestProof';
 import LocationDetailsModal from '../components/LocationDetailsModal';
 import OfficerAccountModal from '../components/OfficerAccountModal';
 import ComplaintDetailsView from '../components/officer/ComplaintDetailsView';
+import PolicyManagerPanel from '../components/PolicyManagerPanel';
 import { useUi } from '../context/UiContext';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchAdminOfficers, fetchAuditLogs,
-  fetchPerformanceLeaderboard, createOfficerAccount, updateOfficerAccount,
+  fetchPerformanceLeaderboard, fetchDepartments, createOfficerAccount, updateOfficerAccount,
   toggleOfficerStatus, resetOfficerPassword, downloadAllDepartmentsWeeklyReport,
   downloadAuditLogExport, assignGrievance, updateGrievanceStatus, confirmIncidentGroup,
-  releaseFlaggedGrievance, addTimelineMilestone
+  releaseFlaggedGrievance, addTimelineMilestone, runSlaScheduler
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
   getDeadlineMetrics, getDeadlinePhrase, getDeadlineColorClass,
-  getPlainStatusLabel, getAgeBucket, isTicketResolved, isAwaitingConfirmation
+  getPlainStatusLabel, getAgeBucket, isTicketResolved, isAwaitingConfirmation,
+  getDepartmentName, getFormattedDueDate
 } from './ui2Helpers';
 
 const ADMIN_NAV = [
@@ -25,6 +27,7 @@ const ADMIN_NAV = [
   { id: 'complaints', label: 'Complaints' },
   { id: 'officers', label: 'Officers' },
   { id: 'departments', label: 'Departments and Performance' },
+  { id: 'policy', label: 'Policy Versions' },
   {
     id: 'reports-menu',
     label: 'Reports',
@@ -127,6 +130,12 @@ const COPY = {
     errLoad: 'Unable to load admin data.',
     errCreateOfficer: 'Unable to create officer.',
     errGeneric: 'Operation failed.',
+    simClockTitle: 'SLA & Escalation Simulated Clock (Admin Only)',
+    simClockSub: 'Run escalation checks against a simulated date/time without modifying server time.',
+    simClockLbl: 'Simulated Date/Time (as_of)',
+    simRunBtn: 'Run Scheduler Sweep',
+    simRunning: 'Running sweep...',
+    simDone: (n, t) => `Sweep completed (${t}): ${n} escalation ladder transition(s).`,
   },
   mr: {
     adminHome: 'प्रशासक मुख्यपृष्ठ',
@@ -217,6 +226,12 @@ const COPY = {
     errLoad: 'प्रशासन माहिती लोड करता आली नाही.',
     errCreateOfficer: 'अधिकारी खाते तयार करता आले नाही.',
     errGeneric: 'कार्य पूर्ण होऊ शकले नाही.',
+    simClockTitle: 'SLA आणि एस्केलेशन सिम्युलेटेड घड्याळ (फक्त प्रशासक)',
+    simClockSub: 'सिस्टमची वेळ न बदलता दिलेल्या तारीख/वेळेनुसार एस्केलेशन तपासा.',
+    simClockLbl: 'सिम्युलेटेड तारीख/वेळ (as_of)',
+    simRunBtn: 'शेड्यूलर चालवा',
+    simRunning: 'तपासणी सुरू आहे...',
+    simDone: (n, t) => `तपासणी पूर्ण (${t}): ${n} एस्केलेशन टप्पे पुढे गेले.`,
   },
   hi: {
     adminHome: 'प्रशासक होम',
@@ -307,15 +322,22 @@ const COPY = {
     errLoad: 'प्रशासन डेटा लोड नहीं हो सका।',
     errCreateOfficer: 'अधिकारी खाता नहीं बनाया जा सका।',
     errGeneric: 'कार्य पूरा नहीं हो सका।',
+    simClockTitle: 'SLA और एस्केलेशन सिम्युलेटेड घड़ी (केवल प्रशासक)',
+    simClockSub: 'सिस्टम समय बदले बिना किसी भी दिनांक/समय पर एस्केलेशन जांच चलाएं।',
+    simClockLbl: 'सिम्युलेटेड दिनांक/समय (as_of)',
+    simRunBtn: 'शेड्यूलर चलाएं',
+    simRunning: 'जांच चल रही है...',
+    simDone: (n, t) => `जांच पूर्ण (${t}): ${n} एस्केलेशन स्तर आगे बढ़े।`,
   },
 };
 
-export default function AdminApp2({ currentUser, departments = [], onLogout }) {
+export default function AdminApp2({ currentUser, departments = [], onRefreshMasterData, onLogout }) {
   const { lang, notify, confirmAction } = useUi();
   const c = COPY[lang] || COPY.en;
 
   const [nav, setNav] = useState('home');
   const [tickets, setTickets] = useState([]);
+  const [deptList, setDeptList] = useState(Array.isArray(departments) ? departments : []);
   const [officers, setOfficers] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [notice, setNotice] = useState('');
@@ -357,14 +379,26 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
   const [auditActor, setAuditActor] = useState('ALL');
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
+  // E7 Admin Simulated Clock
+  const [simAsOf, setSimAsOf] = useState('');
+  const [simBusy, setSimBusy] = useState(false);
+
+  useEffect(() => {
+    if (Array.isArray(departments) && departments.length > 0) {
+      setDeptList(departments);
+    }
+  }, [departments]);
+
   const loadAll = async () => {
     setError('');
     try {
-      const [tRes, oRes, aRes] = await Promise.all([
+      const [tRes, oRes, aRes, deptsRes] = await Promise.all([
         fetchLiveGrievances(),
         fetchAdminOfficers(),
         fetchAuditLogs({ limit: 120 }),
+        fetchDepartments().catch(() => null),
       ]);
+      if (Array.isArray(deptsRes)) setDeptList(deptsRes);
       setTickets(Array.isArray(tRes) ? tRes : []);
       setOfficers(Array.isArray(oRes) ? oRes : []);
       setAuditLogs(Array.isArray(aRes) ? aRes : []);
@@ -376,6 +410,24 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
 
   useEffect(() => {
     loadAll();
+  }, []);
+
+  useEffect(() => {
+    if (nav === 'home' || nav === 'complaints' || nav === 'officers') {
+      loadAll();
+    }
+  }, [nav]);
+
+  useEffect(() => {
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') loadAll();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, []);
 
   useEffect(() => {
@@ -451,12 +503,13 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
     const map = {};
     for (const t of tickets) {
       const id = t.department_id || 'Unassigned';
-      if (!map[id]) map[id] = { id, total: 0, overdue: 0 };
+      const name = getDepartmentName(t, deptList, c.unassigned);
+      if (!map[id]) map[id] = { id, name, total: 0, overdue: 0 };
       map[id].total += 1;
       if (getDeadlineMetrics(t).kind === 'overdue') map[id].overdue += 1;
     }
     return Object.values(map);
-  }, [tickets]);
+  }, [tickets, deptList, c.unassigned]);
 
   const ageRows = useMemo(() => {
     const suffix = lang === 'mr' ? 'दिवस' : lang === 'hi' ? 'दिन' : 'days';
@@ -478,7 +531,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
     return tickets.filter((t) => {
       if (!matchesFilterKind(t, filterKind)) return false;
       if (q) {
-        const hay = [t.grievance_id, t.ai_summary, t.complaint_text, t.department_id, t.broad_location_taluka]
+        const hay = [t.grievance_id, t.ai_summary, t.complaint_text, t.department_name, getDepartmentName(t, deptList, ''), t.department_id, t.broad_location_taluka]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
@@ -486,7 +539,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
       }
       return true;
     });
-  }, [tickets, search, filterKind]);
+  }, [tickets, search, filterKind, deptList]);
 
   const filteredAuditLogs = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
@@ -517,6 +570,15 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
     try {
       const fresh = await fetchGrievanceById(gid);
       if (activeDetailRef.current === gid) setSelectedTicket(fresh);
+      if (fresh && fresh.grievance_id) {
+        setTickets((prev) => {
+          const idx = prev.findIndex((t) => t.grievance_id === fresh.grievance_id);
+          if (idx === -1) return prev;
+          const next = [...prev];
+          next[idx] = { ...next[idx], ...fresh };
+          return next;
+        });
+      }
     } catch (err) {
       if (activeDetailRef.current === gid) setDetailError(err?.message || c.errLoad);
     } finally {
@@ -594,6 +656,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
         status: 'Resolved',
         actor: 'HUMAN_OFFICER',
         resolution_text: resolutionText.trim(),
+        supporting_photo_url: afterFixPhoto || undefined,
       });
       if (afterFixPhoto && !(resolveModal.sensitive || resolveModal.identity_hiding)) {
         await addTimelineMilestone(resolveModal.grievance_id, {
@@ -660,6 +723,45 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
 
           <section className="space-y-3">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[#556466]">{c.urgentTitle}</h2>
+            <div className="bg-white border border-[#DCE3E3] rounded-sm p-4 flex flex-wrap items-end justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-[#073B3E]">{c.simClockTitle}</div>
+                <p className="text-xs text-[#556466]">{c.simClockSub}</p>
+              </div>
+              <div className="flex flex-wrap items-end gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-[#073B3E] mb-1">{c.simClockLbl}</label>
+                  <input
+                    type="text"
+                    placeholder="2026-12-30T18:00:00"
+                    value={simAsOf}
+                    onChange={(e) => setSimAsOf(e.target.value)}
+                    className="min-h-[40px] px-3 py-1.5 border border-[#CBD5D7] rounded-sm text-xs font-mono bg-white"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={simBusy}
+                  onClick={async () => {
+                    setSimBusy(true);
+                    setError('');
+                    setNotice('');
+                    try {
+                      const res = await runSlaScheduler(simAsOf.trim() || null);
+                      setNotice(c.simDone(res?.ladder_escalations_count ?? 0, res?.as_of || res?.timestamp || 'now'));
+                      await loadAll();
+                    } catch (err) {
+                      setError(err?.message || c.errGeneric);
+                    } finally {
+                      setSimBusy(false);
+                    }
+                  }}
+                  className="min-h-[40px] px-4 py-2 bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold rounded-sm cursor-pointer disabled:opacity-60"
+                >
+                  {simBusy ? c.simRunning : c.simRunBtn}
+                </button>
+              </div>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <button
                 type="button"
@@ -725,7 +827,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
                 <tbody className="divide-y divide-[#EDF1F1]">
                   {deptRows.map((r) => (
                     <tr key={r.id} className="hover:bg-[#F8FAFA] transition-colors">
-                      <td className="py-3 px-4 font-mono font-semibold text-[#073B3E]">{r.id}</td>
+                      <td className="py-3 px-4 font-semibold text-[#073B3E]">{r.name}</td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums">{r.total}</td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-[#D32F2F] font-semibold">{r.overdue}</td>
                     </tr>
@@ -767,7 +869,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-6">
           <ComplaintDetailsView
             ticket={selectedTicket}
-            departments={departments}
+            departments={deptList}
             currentUser={currentUser}
             detailLoading={detailLoading}
             detailError={detailError}
@@ -866,32 +968,38 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E6ECEC]">
-                  {filteredTickets.map((t) => (
-                    <tr key={t.grievance_id} className="hover:bg-[#F8FAFA] transition-colors">
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => openDetail(t)}
-                          className="px-2 py-0.5 rounded-sm bg-[#F2F6F6] border border-[#CBD7D7] text-[#073B3E] font-mono text-xs font-bold hover:bg-[#E8C15A] cursor-pointer transition-colors"
-                        >
-                          {t.grievance_id}
-                        </button>
-                      </td>
-                      <td className="py-3 px-3 max-w-[260px] truncate text-[13px] text-[#202B2C]">{t.ai_summary || t.complaint_text}</td>
-                      <td className="py-3 px-3 font-mono text-xs text-[#334144] whitespace-nowrap">{t.department_id || '—'}</td>
-                      <td className={`py-3 px-3 text-xs whitespace-nowrap ${getDeadlineColorClass(t)}`}>{getDeadlinePhrase(t, lang)}</td>
-                      <td className="py-3 px-3 text-xs whitespace-nowrap">{getPlainStatusLabel(t.status, lang)}</td>
-                      <td className="py-3 px-3 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => openDetail(t)}
-                          className="h-8 px-3 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-semibold cursor-pointer transition-colors"
-                        >
-                          {c.viewBtn}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {filteredTickets.map((t) => {
+                    const dueDate = getFormattedDueDate(t);
+                    return (
+                      <tr key={t.grievance_id} className="hover:bg-[#F8FAFA] transition-colors">
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openDetail(t)}
+                            className="px-2 py-0.5 rounded-sm bg-[#F2F6F6] border border-[#CBD7D7] text-[#073B3E] font-mono text-xs font-bold hover:bg-[#E8C15A] cursor-pointer transition-colors"
+                          >
+                            {t.grievance_id}
+                          </button>
+                        </td>
+                        <td className="py-3 px-3 max-w-[260px] truncate text-[13px] text-[#202B2C]">{t.ai_summary || t.complaint_text}</td>
+                        <td className="py-3 px-3 text-xs text-[#334144] whitespace-nowrap">{getDepartmentName(t, deptList, '—')}</td>
+                        <td className={`py-3 px-3 text-xs whitespace-nowrap ${getDeadlineColorClass(t)}`}>
+                          <div>{getDeadlinePhrase(t, lang)}</div>
+                          {dueDate && <div className="text-[11px] font-mono font-normal text-[#556466]">{dueDate}</div>}
+                        </td>
+                        <td className="py-3 px-3 text-xs whitespace-nowrap">{getPlainStatusLabel(t.status, lang)}</td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openDetail(t)}
+                            className="h-8 px-3 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-semibold cursor-pointer transition-colors"
+                          >
+                            {c.viewBtn}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -927,7 +1035,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
             <div>
               <label htmlFor="adm2-dept" className="block text-xs font-bold text-[#073B3E] mb-1">{c.deptReq}</label>
               <select id="adm2-dept" value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm">
-                {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                {deptList.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
                 <option value="__CUSTOM__">
                   {lang === 'mr' ? '+ नवीन विभाग प्रविष्ट करा...' : lang === 'hi' ? '+ नया विभाग दर्ज करें...' : '+ Enter new department...'}
                 </option>
@@ -985,7 +1093,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
                     </td>
                     <td className="py-2.5 px-4 font-mono">{o.username}</td>
                     <td className="py-2.5 px-4 font-mono">{o.phone || '—'}</td>
-                    <td className="py-2.5 px-4 font-mono">{o.department_id}</td>
+                    <td className="py-2.5 px-4">{getDepartmentName(o, deptList, '—')}</td>
                     <td className="py-2.5 px-4">{o.is_active ? c.active : c.disabled}</td>
                     <td className="py-2.5 px-4 text-right space-x-3 whitespace-nowrap">
                       <button
@@ -1046,6 +1154,17 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
           </div>
           <PerformanceTracker />
         </div>
+      );
+    }
+
+    if (nav === 'policy') {
+      return (
+        <PolicyManagerPanel
+          onActivated={async () => {
+            await loadAll();
+            if (onRefreshMasterData) await onRefreshMasterData();
+          }}
+        />
       );
     }
 
@@ -1228,7 +1347,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
             <div>
               <label className="block font-bold text-xs mb-1">{c.deptReq}</label>
               <select value={editForm.department_id} onChange={(e) => setEditForm({ ...editForm, department_id: e.target.value })} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px] bg-white">
-                {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                {deptList.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
               </select>
             </div>
             <div>
@@ -1307,7 +1426,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
             <h3 className="font-bold text-base text-[#073B3E]">{c.reassignModalTitle} · {reassignModal.grievance_id}</h3>
             <select required value={targetDept} onChange={(e) => setTargetDept(e.target.value)} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px] bg-white">
               <option value="">{c.selectDept}</option>
-              {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+              {deptList.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
             </select>
             <div>
               <label className="block font-bold text-xs mb-1">{c.reassignReasonLbl}</label>

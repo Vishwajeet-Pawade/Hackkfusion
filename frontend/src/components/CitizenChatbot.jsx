@@ -5,7 +5,7 @@ import {
   Sparkles, Camera, Eye, Upload, ThumbsUp, Users, ExternalLink, HelpCircle, Navigation, Trash2,
   Volume2, VolumeX, Copy
 } from 'lucide-react';
-import { sendChatMessage, confirmChatbotComplaint, analyzeIntake, cleanupVoiceTranscript, fetchChatbotTts, fetchInfoRequests, respondToInfoRequest, editCitizenGrievance, resubmitFlaggedGrievance, updateGrievanceStatus, downloadComplaintReceiptPdf } from '../api';
+import { sendChatMessage, confirmChatbotComplaint, analyzeIntake, cleanupVoiceTranscript, precheckSimilarOpenComplaint, fetchChatbotTts, fetchInfoRequests, respondToInfoRequest, editCitizenGrievance, resubmitFlaggedGrievance, updateGrievanceStatus, downloadComplaintReceiptPdf } from '../api';
 import { useUi } from '../context/UiContext';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
 import ComplaintTimeline from './ComplaintTimeline';
@@ -48,6 +48,8 @@ export default function CitizenChatbot({
   // Duplicate warning state
   const [duplicateWarning, setDuplicateWarning] = useState(null);
   const [selectedIncidentGroup, setSelectedIncidentGroup] = useState(null);
+  const [similarOpenMatch, setSimilarOpenMatch] = useState(null);
+  const [chatbotSpotChoice, setChatbotSpotChoice] = useState(null);
 
   // Submitted ticket state
   const [submittedTicket, setSubmittedTicket] = useState(null);
@@ -648,6 +650,39 @@ export default function CitizenChatbot({
     );
   };
 
+  useEffect(() => {
+    if (!showConfirmationCard || !collectedDraft || activeCitizen?.role === 'guest') {
+      setSimilarOpenMatch(null);
+      setChatbotSpotChoice(null);
+      return;
+    }
+    const talukaNow = (collectedDraft.taluka || '').trim();
+    const catIdNow = (collectedDraft.category_id || '').trim();
+    const catNameNow = (collectedDraft.category || collectedDraft.problem_type || '').trim();
+    if (!talukaNow || (!catIdNow && !catNameNow)) {
+      setSimilarOpenMatch(null);
+      return;
+    }
+    let cancelled = false;
+    precheckSimilarOpenComplaint({
+      category_id: catIdNow || undefined,
+      category: catNameNow || undefined,
+      broad_location_taluka: talukaNow,
+      identity_hiding: fileAnonymously,
+      sensitive: Boolean(collectedDraft.sensitive_flag || collectedDraft.identity_hiding_flag),
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const m = res?.has_similar_open ? res.match : null;
+        setSimilarOpenMatch(m);
+        if (!m) setChatbotSpotChoice(null);
+      })
+      .catch(() => {
+        if (!cancelled) setSimilarOpenMatch(null);
+      });
+    return () => { cancelled = true; };
+  }, [showConfirmationCard, collectedDraft?.category_id, collectedDraft?.category, collectedDraft?.problem_type, collectedDraft?.taluka, collectedDraft?.sensitive_flag, fileAnonymously, activeCitizen?.role]);
+
   // Confirm complaint registration
   const handleConfirmSubmission = async () => {
     if (!collectedDraft) return;
@@ -659,6 +694,20 @@ export default function CitizenChatbot({
     if (!descVal && !origVal) {
       setDraftError('Complaint description is required before confirming.');
       return;
+    }
+    if (chatbotSpotChoice === 'different') {
+      const hasLandmark = Boolean((collectedDraft.locality || collectedDraft.landmark || '').trim());
+      const hasGps = Boolean(!fileAnonymously && gpsCoords);
+      if (!hasLandmark && !hasGps) {
+        setDraftError(
+          language === 'mr'
+            ? 'वेगळ्या ठिकाणासाठी कृपया खूण/परिसर लिहा किंवा GPS जोडा.'
+            : language === 'hi'
+              ? 'अलग स्थान के लिए कृपया लैंडमार्क/क्षेत्र लिखें या GPS जोड़ें।'
+              : 'For a different spot, please enter a landmark/locality or tag optional GPS.'
+        );
+        return;
+      }
     }
     if (!talukaVal || !localityVal) {
       setDraftError('Please enter both Taluka and Locality before confirming your grievance.');
@@ -685,7 +734,8 @@ export default function CitizenChatbot({
         gps_address: fileAnonymously ? undefined : (gpsAddress || undefined),
         incident_group_id: selectedIncidentGroup || duplicateWarning?.incident_group_id,
         identity_hiding: fileAnonymously,
-        sms_whatsapp_opt_in: smsWhatsappOptIn
+        sms_whatsapp_opt_in: smsWhatsappOptIn,
+        different_spot: chatbotSpotChoice === 'different',
       };
 
       const result = await confirmChatbotComplaint(confirmPayload);
@@ -765,6 +815,8 @@ export default function CitizenChatbot({
     setShowConfirmationCard(false);
     setDuplicateWarning(null);
     setSelectedIncidentGroup(null);
+    setSimilarOpenMatch(null);
+    setChatbotSpotChoice(null);
     setSubmittedTicket(null);
     photoHintReqRef.current += 1;
     setPhotoPreview(null);
@@ -1175,6 +1227,44 @@ export default function CitizenChatbot({
                 {language === 'mr' ? 'मसुदा तयार (खाली पुष्टी करा)' : language === 'hi' ? 'ड्राफ़्ट तैयार (नीचे पुष्टि करें)' : 'Draft Ready (Confirm Below)'}
               </span>
             </div>
+
+            {similarOpenMatch && (
+              <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl space-y-2 text-[11px] text-amber-950">
+                <div className="font-bold">
+                  {language === 'mr'
+                    ? 'या प्रवर्गात व तालुक्यात तुमची तक्रार सुरू आहे:'
+                    : language === 'hi'
+                      ? 'इस श्रेणी और तालुका में आपकी शिकायत खुली है:'
+                      : 'You already have an open complaint in this category & taluka:'}{' '}
+                  <span className="font-mono underline">{similarOpenMatch.grievance_id}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onTrackTicket && onTrackTicket(similarOpenMatch.grievance_id)}
+                    className="min-h-[36px] px-3 py-1 bg-[#073B3E] text-white rounded-lg font-bold cursor-pointer"
+                  >
+                    {language === 'mr' ? 'तेच ठिकाण' : language === 'hi' ? 'यही स्थान' : 'Same spot'} ({similarOpenMatch.grievance_id})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setChatbotSpotChoice('different'); setDraftError(''); }}
+                    className={`min-h-[36px] px-3 py-1 border rounded-lg font-bold cursor-pointer ${
+                      chatbotSpotChoice === 'different' ? 'bg-amber-200 border-amber-700' : 'bg-white border-amber-400'
+                    }`}
+                  >
+                    {language === 'mr' ? 'वेगळे ठिकाण' : language === 'hi' ? 'अलग स्थान' : 'Different spot'}
+                  </button>
+                </div>
+                {chatbotSpotChoice === 'different' && (
+                  <p className="font-semibold text-amber-900">
+                    {(fileAnonymously || collectedDraft.sensitive_flag || similarOpenMatch.sensitive)
+                      ? (language === 'mr' ? 'कृपया वर सर्वसाधारण परिसर/खूण लिहा.' : language === 'hi' ? 'कृपया ऊपर सामान्य लैंडमार्क लिखें।' : 'Please enter a general landmark above.')
+                      : (language === 'mr' ? 'कृपया वर खूण/परिसर लिहा किंवा खाली GPS जोडा.' : language === 'hi' ? 'कृपया ऊपर लैंडमार्क लिखें या नीचे GPS जोड़ें।' : 'Please enter a landmark above or tag optional GPS below.')}
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
               <div>

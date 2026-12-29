@@ -144,7 +144,7 @@ def compute_department_metrics(db: Session) -> List[Dict[str, Any]]:
 @router.get("/officers")
 def get_officer_performance(
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "developer")),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "senior", "developer")),
 ):
     """Returns department and officer resolution metrics and SLA breach statistics."""
     data = compute_department_metrics(db)
@@ -159,7 +159,7 @@ def get_officer_performance(
 @router.get("/leaderboard")
 def get_performance_leaderboard(
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "developer")),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "senior", "developer")),
 ):
     """Returns performance leaderboard ranked by fastest average resolution days and resolution rate."""
     data = compute_department_metrics(db)
@@ -274,7 +274,7 @@ def compute_taluka_category_bottlenecks(
 def get_taluka_category_bottlenecks(
     limit: int = 40,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin", "developer")),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "senior", "admin", "developer")),
 ):
     """Bottleneck table: grievances aggregated by taluka x category (dept-scoped for officers)."""
     dept_scope = None

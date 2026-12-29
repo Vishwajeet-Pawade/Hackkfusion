@@ -12,6 +12,7 @@ import PerformanceTracker from '../components/PerformanceTracker';
 import ActionCenter from '../components/ActionCenter';
 import SLABacktestProof from '../components/SLABacktestProof';
 import EvidenceCard from '../components/EvidenceCard';
+import EscalationTimelineCard from '../components/EscalationTimelineCard';
 import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
 import OfficerAccountModal from '../components/OfficerAccountModal';
 import LocationDetailsModal from '../components/LocationDetailsModal';
@@ -20,14 +21,15 @@ import {
   assignGrievance, addTimelineMilestone, createInfoRequest, fetchInfoRequests,
   fetchClusterReport, fetchClusterMembers, downloadWeeklyReport, downloadAllDepartmentsWeeklyReport,
   downloadAuditLogExport, confirmIncidentGroup, releaseFlaggedGrievance, executeActions, fetchAuditLogs,
-  fetchNotifications, fetchSLARisk, fetchSLAPreMortem,
+  fetchNotifications, fetchSLARisk, fetchSLAPreMortem, fetchDepartments,
   fetchAdminOfficers, createOfficerAccount, updateOfficerAccount, resetOfficerPassword, toggleOfficerStatus,
   fetchDepartmentFieldWorkers, createDepartmentFieldWorker, dispatchToFieldWorker
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
   getDeadlinePhrase, getPlainStatusLabel, getTicketState,
-  compareTickets, canOfficerAct, getProgressStepIndex
+  compareTickets, canOfficerAct, getProgressStepIndex,
+  getDepartmentName, getFormattedDueDate
 } from './ui2Helpers';
 
 const SIDEBAR_KEY = 'samadhan_officer_sidebar_collapsed';
@@ -58,6 +60,7 @@ const COPY = {
     portalTitle: 'Nanded District Grievance Portal',
     officerPortal: 'Officer Portal',
     supervisorPortal: 'District Supervisor Portal',
+    seniorPortal: 'Senior Officer Portal',
     lightMode: 'Light',
     darkMode: 'Dark',
     myProfile: 'My Profile',
@@ -76,6 +79,7 @@ const COPY = {
     navAlerts: 'Alerts',
     secQueue: 'Complaints Management',
     secQueueSup: 'District Supervisor Overview',
+    secQueueSen: 'Senior Officer Escalation Queue',
     secGroups: 'Duplicate Groups',
     secOfficers: 'Department Officers',
     secMap: 'District Map',
@@ -277,6 +281,7 @@ const COPY = {
     portalTitle: 'नांदेड जिल्हा तक्रार निवारण पोर्टल',
     officerPortal: 'अधिकारी पोर्टल',
     supervisorPortal: 'जिल्हा पर्यवेक्षक पोर्टल',
+    seniorPortal: 'वरिष्ठ अधिकारी पोर्टल',
     lightMode: 'प्रकाश',
     darkMode: 'गडद',
     myProfile: 'माझी प्रोफाइल',
@@ -295,6 +300,7 @@ const COPY = {
     navAlerts: 'सूचना',
     secQueue: 'तक्रारींचे व्यवस्थापन',
     secQueueSup: 'जिल्हा पर्यवेक्षक आढावा',
+    secQueueSen: 'वरिष्ठ अधिकारी तक्रार रांग',
     secGroups: 'दुबार तक्रारींचे गट',
     secOfficers: 'विभाग अधिकारी व्यवस्थापन',
     secMap: 'जिल्हा नकाशा',
@@ -496,6 +502,7 @@ const COPY = {
     portalTitle: 'नांदेड़ जिला शिकायत निवारण पोर्टल',
     officerPortal: 'अधिकारी पोर्टल',
     supervisorPortal: 'जिला पर्यवेक्षक पोर्टल',
+    seniorPortal: 'वरिष्ठ अधिकारी पोर्टल',
     lightMode: 'लाइट',
     darkMode: 'डार्क',
     myProfile: 'मेरी प्रोफाइल',
@@ -514,6 +521,7 @@ const COPY = {
     navAlerts: 'अलर्ट',
     secQueue: 'शिकायत प्रबंधन',
     secQueueSup: 'जिला पर्यवेक्षक समीक्षा',
+    secQueueSen: 'वरिष्ठ अधिकारी एस्केलेशन कतार',
     secGroups: 'डुप्लिकेट समूह',
     secOfficers: 'विभाग अधिकारी प्रबंधन',
     secMap: 'जिला मानचित्र',
@@ -718,6 +726,8 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const c = COPY[lang] || COPY.en;
   const isAdmin = currentUser?.role === 'admin';
   const isSupervisor = currentUser?.role === 'supervisor';
+  const isSenior = currentUser?.role === 'senior';
+  const isEscalationReviewer = isSupervisor || isSenior;
   const rolePrefix = isAdmin ? 'admin' : 'officer';
   const seenKey = `samadhan_seen_reopens_${currentUser?.user_id || 'anon'}`;
 
@@ -745,6 +755,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
 
   // Data state
   const [tickets, setTickets] = useState([]);
+  const [deptList, setDeptList] = useState(Array.isArray(departments) ? departments : []);
   const [clusters, setClusters] = useState([]);
   const [expandedGroupId, setExpandedGroupId] = useState(null);
   const [groupMembersMap, setGroupMembersMap] = useState({});
@@ -919,20 +930,28 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     });
   };
 
+  useEffect(() => {
+    if (Array.isArray(departments) && departments.length > 0) {
+      setDeptList(departments);
+    }
+  }, [departments]);
+
   const loadData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     setError('');
     try {
-      const [list, cl, al, notif, offs, fws] = await Promise.all([
+      const [list, cl, al, notif, offs, fws, deptsRes] = await Promise.all([
         fetchLiveGrievances(),
-        isSupervisor ? Promise.resolve({ clusters: [] }) : fetchClusterReport(2).catch(() => ({ clusters: [] })),
+        isEscalationReviewer ? Promise.resolve({ clusters: [] }) : fetchClusterReport(2).catch(() => ({ clusters: [] })),
         fetchAuditLogs({ limit: 120 }).catch(() => []),
         fetchNotifications().catch(() => ({ notifications: [] })),
         isSupervisor ? fetchAdminOfficers().catch(() => []) : Promise.resolve([]),
-        !isSupervisor ? fetchDepartmentFieldWorkers().catch(() => []) : Promise.resolve([]),
+        !isEscalationReviewer ? fetchDepartmentFieldWorkers().catch(() => []) : Promise.resolve([]),
+        fetchDepartments().catch(() => null),
       ]);
+      if (Array.isArray(deptsRes)) setDeptList(deptsRes);
       const safe = Array.isArray(list) ? list : [];
-      const deptFiltered = !isAdmin && !isSupervisor && currentUser?.department_id
+      const deptFiltered = !isAdmin && !isEscalationReviewer && currentUser?.department_id
         ? safe.filter((t) => t.department_id === currentUser.department_id)
         : safe;
       setTickets(deptFiltered);
@@ -946,7 +965,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [isAdmin, isSupervisor, currentUser?.department_id, c.errLoad]);
+  }, [isAdmin, isSupervisor, isEscalationReviewer, currentUser?.department_id, c.errLoad]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -984,17 +1003,22 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     setDetailLoading(true);
     setDetailError('');
     try {
-      const localFallback = tickets.find((t) => t.grievance_id === gid) || null;
-      const detailPromise = isSupervisor
-        ? (localFallback ? Promise.resolve(localFallback) : fetchGrievanceById(gid))
-        : fetchGrievanceById(gid);
       const [fresh, tl, reqs, risk] = await Promise.all([
-        detailPromise,
+        fetchGrievanceById(gid),
         fetchComplaintTimeline(gid, 'officer').catch(() => []),
         fetchInfoRequests(gid).catch(() => []),
         fetchSLARisk(gid).catch(() => null),
       ]);
       setFetchedDetail(fresh);
+      if (fresh && fresh.grievance_id) {
+        setTickets((prev) => {
+          const idx = prev.findIndex((t) => t.grievance_id === fresh.grievance_id);
+          if (idx === -1) return prev;
+          const next = [...prev];
+          next[idx] = { ...next[idx], ...fresh };
+          return next;
+        });
+      }
       setTimeline(Array.isArray(tl?.events || tl) ? (tl.events || tl) : []);
       setInfoRequests(Array.isArray(reqs) ? reqs : []);
       if (risk) setPreMortem((prev) => prev || risk);
@@ -1007,7 +1031,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     } finally {
       setDetailLoading(false);
     }
-  }, [isSupervisor, tickets, c.notFoundTitle]);
+  }, [c.notFoundTitle]);
 
   useEffect(() => {
     if (routeTicketId) {
@@ -1034,10 +1058,9 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     }
   };
 
-  const deptObj = departments.find((d) => d.department_id === currentUser?.department_id);
-  const deptName = (isAdmin || isSupervisor)
+  const deptName = (isAdmin || isEscalationReviewer)
     ? c.nandedDistrict
-    : (deptObj?.department_name || currentUser?.department_id || c.allDepts);
+    : getDepartmentName(currentUser?.department_id, deptList, c.allDepts);
 
   const reopenAlerts = useMemo(() => {
     return tickets.filter((t) => {
@@ -1087,7 +1110,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       if (prioFilter !== 'ALL' && String(t.priority || '').toUpperCase() !== prioFilter) return false;
       if (gateFilter !== 'ALL' && String(t.policy_gate_status || t.policy_status || '').toUpperCase() !== gateFilter) return false;
       if (q) {
-        const hay = [t.grievance_id, t.complaint_text, t.english_translation, t.broad_location_taluka, t.citizen_name, t.category, t.department_id]
+        const hay = [t.grievance_id, t.complaint_text, t.english_translation, t.broad_location_taluka, t.citizen_name, t.category, t.department_name, getDepartmentName(t, deptList, ''), t.department_id]
           .filter(Boolean).join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
@@ -1154,6 +1177,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
           status: 'Resolved',
           actor: 'HUMAN_OFFICER',
           resolution_text: finalText,
+          supporting_photo_url: afterFixPhoto || undefined,
         });
         if (afterFixPhoto && !isProtected) {
           await addTimelineMilestone(gid, {
@@ -1245,7 +1269,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     setSubmitting(true);
     try {
       await assignGrievance(activeTicket.grievance_id, { department_id: reassignDept, actor: 'HUMAN_OFFICER' });
-      setNotice(c.savedReassign(activeTicket.grievance_id, reassignDept));
+      setNotice(c.savedReassign(activeTicket.grievance_id, getDepartmentName(reassignDept, deptList, reassignDept)));
       setShowReassign(false);
       await loadData();
       if (currentUser?.role === 'officer' && currentUser?.department_id && reassignDept !== currentUser.department_id) {
@@ -1328,7 +1352,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const navItems = useMemo(() => {
     const base = [
       { id: 'queue', label: c.navQueue, icon: Inbox, count: tickets.length },
-      ...(!isSupervisor ? [{ id: 'groups', label: c.navGroups, icon: Copy, count: clusters.length }] : []),
+      ...(!isEscalationReviewer ? [{ id: 'groups', label: c.navGroups, icon: Copy, count: clusters.length }] : []),
       ...(isSupervisor ? [{ id: 'officers', label: c.navOfficers, icon: Users, count: officersList.length }] : []),
       { id: 'map', label: c.navMap, icon: MapPin },
       { id: 'performance', label: c.navPerformance, icon: Trophy },
@@ -1336,7 +1360,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       { id: 'alerts', label: c.navAlerts, icon: Bell, count: reopenAlerts.length + filteredAlerts.length },
     ];
     return base;
-  }, [c, tickets.length, clusters.length, officersList.length, isSupervisor, reopenAlerts.length, filteredAlerts.length]);
+  }, [c, tickets.length, clusters.length, officersList.length, isSupervisor, isEscalationReviewer, reopenAlerts.length, filteredAlerts.length]);
 
   const statCards = [
     { id: 'all', label: c.all, count: counts.all },
@@ -1430,8 +1454,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                     <span className="truncate">{currentUser?.name || 'Officer'}</span>
                     <ChevronDown className="w-3.5 h-3.5 text-white/70 flex-shrink-0" />
                   </div>
-                  <div className="text-[11px] text-white/85 truncate">{deptName}</div>
-                  <div className="text-[10px] text-[#E8C15A] font-mono">{currentUser?.department_id || 'ALL'}</div>
+                  <div className="text-[11px] text-[#E8C15A] truncate">{deptName}</div>
                 </div>
               </button>
             ) : (
@@ -1553,7 +1576,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                   SamadhanAI
                 </span>
                 <span className="text-xs font-medium text-[#4A5B5E]">
-                  {(isSupervisor ? c.supervisorPortal : c.officerPortal)} — {deptName}
+                  {(isSupervisor ? c.supervisorPortal : isSenior ? c.seniorPortal : c.officerPortal)} — {deptName}
                 </span>
               </div>
             </div>
@@ -1642,7 +1665,8 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
               const origText = (activeTicket.original_text || activeTicket.original_complaint_text || '').trim();
               const engText = (activeTicket.english_translation || activeTicket.complaint_text || '').trim();
               const showTranslated = Boolean(origText && engText && origText !== engText);
-              const activeDeptName = departments.find((d) => d.department_id === activeTicket.department_id)?.department_name;
+              const activeDeptName = getDepartmentName(activeTicket, deptList, '—');
+              const activeDueDate = getFormattedDueDate(activeTicket);
 
               return (
                 <div className="space-y-4 pb-20 md:pb-0">
@@ -1693,7 +1717,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                           {renderPriorityBadge(activeTicket.priority)}
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#D6DFDF] text-xs font-medium text-[#202B2C]">
                             <Clock className="w-3.5 h-3.5 text-[#556466]" />
-                            {c.colDeadline}: {getDeadlinePhrase(activeTicket, lang)}
+                            {c.colDeadline}: {getDeadlinePhrase(activeTicket, lang)}{activeDueDate ? ` (${activeDueDate})` : ''}
                           </span>
                         </div>
                       </div>
@@ -1707,7 +1731,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                             <span>{c.locationDetails}</span>
                           </button>
                         )}
-                        {!isSupervisor && canOfficerAct(activeTicket).canReassign && (
+                        {!isEscalationReviewer && canOfficerAct(activeTicket).canReassign && (
                           <button type="button" onClick={() => { setReassignDept(activeTicket.department_id || ''); setShowReassign(true); }} className="h-9 px-3 rounded bg-[#F4C542] text-[#073B3E] text-xs font-bold hover:bg-[#e6b735] cursor-pointer">
                             {c.reassignBtn}
                           </button>
@@ -1751,7 +1775,20 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 bg-[#F4F6F6] border border-[#D6DFDF] rounded text-xs">
                               <div><dt className="text-[#556466]">{c.citizenLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{isProtected ? c.hidden : (activeTicket.citizen_name || '—')}</dd></div>
                               <div><dt className="text-[#556466]">{c.contactLbl}</dt><dd className="font-bold font-mono text-[#202B2C] mt-0.5">{isProtected ? c.hidden : (activeTicket.citizen_contact || activeTicket.citizen_phone || '—')}</dd></div>
-                              <div><dt className="text-[#556466]">{c.colDept}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeDeptName ? `${activeDeptName} (${activeTicket.department_id})` : (activeTicket.department_id || '—')}</dd></div>
+                              <div><dt className="text-[#556466]">{c.colDept}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeDeptName}</dd></div>
+                              <div>
+                                <dt className="text-[#556466]">{c.colDeadline}</dt>
+                                <dd className="font-bold text-[#202B2C] mt-0.5">
+                                  <span>{getDeadlinePhrase(activeTicket, lang)}{activeDueDate ? ` (${activeDueDate})` : ''}</span>
+                                  {activeTicket.original_sla_due_date && activeTicket.sla_due_date && activeTicket.original_sla_due_date !== activeTicket.sla_due_date && (
+                                    <div className="text-[11px] font-mono font-normal text-[#556466] mt-0.5">
+                                      {lang === 'mr' ? 'मूळ:' : lang === 'hi' ? 'मूल:' : 'Original:'} {String(activeTicket.original_sla_due_date).slice(0, 10)}
+                                      {' · '}
+                                      {lang === 'mr' ? 'सुधारित:' : lang === 'hi' ? 'संशोधित:' : 'Revised:'} {activeDueDate}
+                                    </div>
+                                  )}
+                                </dd>
+                              </div>
                               <div><dt className="text-[#556466]">{lang === 'mr' ? 'प्रवर्ग' : lang === 'hi' ? 'श्रेणी' : 'Category'}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.category || '—'}</dd></div>
                               <div><dt className="text-[#556466]">{c.colLoc}</dt><dd className="font-bold text-[#202B2C] mt-0.5 inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-[#D32F2F]" /> {isProtected ? c.hidden : ([activeTicket.broad_location_locality, activeTicket.broad_location_taluka, activeTicket.district].filter(Boolean).join(', ') || 'Nanded')}</dd></div>
                               <div><dt className="text-[#556466]">{c.aiConfLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.ai_confidence != null ? `${Math.round(Number(activeTicket.ai_confidence) * 100)}%` : '—'}</dd></div>
@@ -1845,10 +1882,10 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                     <option value="progress">{c.actProgress}</option>
                                     <option value="note">{c.actNote}</option>
                                     <option value="info">{c.actInfo}</option>
-                                    {!isSupervisor && canOfficerAct(activeTicket).canReassign && <option value="reassign">{c.actReassign}</option>}
-                                    {!isSupervisor && <option value="confirm_group">{c.actConfirmGroup}</option>}
-                                    {!isSupervisor && <option value="release_spam">{c.actReleaseSpam}</option>}
-                                    {!isSupervisor && <option value="reject_spam">{c.actRejectSpam}</option>}
+                                    {!isEscalationReviewer && canOfficerAct(activeTicket).canReassign && <option value="reassign">{c.actReassign}</option>}
+                                    {!isEscalationReviewer && <option value="confirm_group">{c.actConfirmGroup}</option>}
+                                    {!isEscalationReviewer && <option value="release_spam">{c.actReleaseSpam}</option>}
+                                    {!isEscalationReviewer && <option value="reject_spam">{c.actRejectSpam}</option>}
                                     <option value="execute_actions">{c.actExecute}</option>
                                     <option value="reopen">{c.actReopen}</option>
                                   </select>
@@ -1859,7 +1896,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                       <label htmlFor="off2-fw" className="block text-xs font-bold text-[#202B2C]">
                                         {lang === 'mr' ? 'फिल्ड वर्कर निवडा' : lang === 'hi' ? 'फील्ड वर्कर चुनें' : 'Field Worker'}
                                       </label>
-                                      {!isSupervisor && (
+                                      {!isEscalationReviewer && (
                                         <button
                                           type="button"
                                           onClick={() => setShowAddWorker((v) => !v)}
@@ -1886,7 +1923,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                     </select>
                                   </div>
                                 )}
-                                {actionType === 'reassign' && !isSupervisor && (
+                                {actionType === 'reassign' && !isEscalationReviewer && (
                                   <div>
                                     <label htmlFor="off2-dept" className="block text-xs font-bold text-[#202B2C] mb-1">{c.newDeptLbl}</label>
                                     <select
@@ -1896,7 +1933,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                       className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-xs"
                                     >
                                       <option value="">{c.selectDept}</option>
-                                      {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                                      {deptList.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
                                     </select>
                                   </div>
                                 )}
@@ -2094,6 +2131,13 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                           {activeTicket.resolution_date && <div className="flex justify-between"><span>{c.resolvedOnLbl}</span><strong className="font-mono">{activeTicket.resolution_date}</strong></div>}
                         </div>
 
+                        {/* E7 Escalation Ladder & Active Owner Timer */}
+                        <EscalationTimelineCard
+                          grievanceId={activeTicket.grievance_id}
+                          lang={lang}
+                          refreshKey={`${activeTicket.dispute_count || 0}|${activeTicket.escalation_level || ''}|${activeTicket.level_due_at || ''}|${activeTicket.sla_due_date || ''}|${activeTicket.policy_version || ''}`}
+                        />
+
                         {/* SLA Risk & Pre-Mortem */}
                         <div className="p-4 border border-[#D6DFDF] rounded bg-white space-y-2.5 text-xs">
                           <h2 className="font-bold text-sm text-[#073B3E]">{c.slaRiskLbl}</h2>
@@ -2139,7 +2183,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                     <div className="text-xs font-medium text-[#556466]">{c.welcome} {currentUser?.name || 'Officer'}</div>
                     <h1 className="text-2xl font-bold text-[#073B3E] leading-tight tracking-tight" style={{ fontFamily: 'var(--ux4g-font-family-display)' }}>
                       {section === 'queue'
-                        ? (isSupervisor ? c.secQueueSup : c.secQueue)
+                        ? (isSupervisor ? c.secQueueSup : isSenior ? c.secQueueSen : c.secQueue)
                         : section === 'groups'
                           ? c.secGroups
                           : section === 'officers'
@@ -2365,7 +2409,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                             <tr className="text-xs font-bold tracking-wide">
                               <th className="py-3 px-4 whitespace-nowrap">{c.colCaseId}</th>
                               <th className="py-3 px-4">{c.colSummary}</th>
-                              {isSupervisor && <th className="py-3 px-4 whitespace-nowrap">{c.colDept}</th>}
+                              {isEscalationReviewer && <th className="py-3 px-4 whitespace-nowrap">{c.colDept}</th>}
                               <th className="py-3 px-4 whitespace-nowrap">{c.colLoc}</th>
                               <th className="py-3 px-4 whitespace-nowrap">{c.colPrio}</th>
                               <th className="py-3 px-4 whitespace-nowrap">{c.colDeadline}</th>
@@ -2376,6 +2420,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                           <tbody className="divide-y divide-[#E6ECEC]">
                             {paginated.map((item) => {
                               const deadline = getDeadlinePhrase(item, lang);
+                              const dueDate = getFormattedDueDate(item);
                               const isUrgentDeadline = /today|overdue|hour|मुदतबाह्य|आज|अतिदेय/i.test(deadline);
                               const isProt = Boolean(item.sensitive || item.identity_hiding);
                               return (
@@ -2402,7 +2447,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                       {item.english_translation || item.ai_summary || item.complaint_text}
                                     </p>
                                   </td>
-                                  {isSupervisor && <td className="py-3.5 px-4 font-mono text-xs whitespace-nowrap">{item.department_id || '—'}</td>}
+                                  {isEscalationReviewer && <td className="py-3.5 px-4 text-xs whitespace-nowrap">{getDepartmentName(item, deptList, '—')}</td>}
                                   <td className="py-3.5 px-4 whitespace-nowrap text-xs text-[#202B2C]">
                                     <span className="inline-flex items-center gap-1.5">
                                       <MapPin className="w-3.5 h-3.5 text-[#D32F2F] flex-shrink-0" aria-hidden="true" />
@@ -2415,6 +2460,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                       <Clock className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
                                       <span>{deadline}</span>
                                     </span>
+                                    {dueDate && <div className="text-[11px] font-mono text-[#556466] mt-0.5">{dueDate}</div>}
                                   </td>
                                   <td className="py-3.5 px-4 whitespace-nowrap">{renderStatusBadge(item)}</td>
                                   <td className="py-3.5 px-4 text-right whitespace-nowrap">
@@ -2492,7 +2538,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                 </div>
               )}
 
-              {section === 'groups' && !isSupervisor && (
+              {section === 'groups' && !isEscalationReviewer && (
                 <div className="space-y-3">
                   {clusters.length === 0 ? (
                     <div className="p-6 bg-white border border-[#DCE3E3] rounded-sm text-sm text-[#556466]">{c.noDups}</div>
@@ -2621,7 +2667,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                     <div>
                       <label className="block text-xs font-bold mb-1">{c.deptReq}</label>
                       <select value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-sm">
-                        {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                        {deptList.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
                       </select>
                     </div>
                     <div>
@@ -2661,7 +2707,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                             <td className="py-3 px-4 font-semibold">{o.name}</td>
                             <td className="py-3 px-4 font-mono text-xs">{o.username}</td>
                             <td className="py-3 px-4 font-mono text-xs">{o.phone || '—'}</td>
-                            <td className="py-3 px-4 font-mono text-xs">{o.department_id}</td>
+                            <td className="py-3 px-4 text-xs">{getDepartmentName(o, deptList, '—')}</td>
                             <td className="py-3 px-4 text-xs">{o.is_active ? c.activeWord : c.disabledWord}</td>
                             <td className="py-3 px-4 text-right space-x-3 whitespace-nowrap text-xs">
                               <button
@@ -2941,12 +2987,12 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
         </main>
       </div>
 
-      {showReassign && !isSupervisor && (
+      {showReassign && !isEscalationReviewer && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label={c.reassignBtn}>
           <div className="bg-white border border-[#D6DFDF] rounded p-5 max-w-sm w-full space-y-4">
             <h3 className="text-base font-bold text-[#073B3E]">{c.reassignBtn} {activeTicket?.grievance_id}</h3>
             <select value={reassignDept} onChange={(e) => setReassignDept(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded text-sm bg-white">
-              {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_id} — {d.department_name}</option>)}
+              {deptList.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
             </select>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setShowReassign(false)} className="h-9 px-4 border border-[#D6DFDF] rounded text-xs font-semibold cursor-pointer">{c.cancel}</button>
@@ -2980,7 +3026,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
           >
             <h3 className="font-bold text-base text-[#073B3E]">{c.editOfficerTitle} ({editingOfficer.username})</h3>
             <div><label className="block font-bold text-xs mb-1">{c.fullNameReq}</label><input required value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="w-full h-10 px-3 border border-[#CBD5D7] rounded" /></div>
-            <div><label className="block font-bold text-xs mb-1">{c.deptReq}</label><select value={editForm.department_id} onChange={(e) => setEditForm({ ...editForm, department_id: e.target.value })} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white">{departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}</select></div>
+            <div><label className="block font-bold text-xs mb-1">{c.deptReq}</label><select value={editForm.department_id} onChange={(e) => setEditForm({ ...editForm, department_id: e.target.value })} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white">{deptList.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}</select></div>
             <div><label className="block font-bold text-xs mb-1">{c.usernameLbl}</label><input required value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} className="w-full h-10 px-3 border border-[#CBD5D7] rounded" /></div>
             <div><label className="block font-bold text-xs mb-1">{c.phoneLbl}</label><input value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} className="w-full h-10 px-3 border border-[#CBD5D7] rounded" /></div>
             <div className="flex justify-end gap-2 pt-2">

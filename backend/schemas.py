@@ -1,4 +1,4 @@
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from pydantic import BaseModel
 
 class CategoryBase(BaseModel):
@@ -14,6 +14,10 @@ class CategoryBase(BaseModel):
     default_priority: str = "MEDIUM"
     auto_resolution_allowed: bool = True
     policy_note: Optional[str] = None
+    required_fields: Optional[str] = None
+    evidence_mode: Optional[str] = None
+    escalation_hours: Optional[str] = "24|12"
+    policy_version: Optional[str] = "V1"
 
     class Config:
         from_attributes = True
@@ -51,6 +55,16 @@ class GrievanceCreate(BaseModel):
     gps_longitude: Optional[float] = None
     gps_address: Optional[str] = None
     sms_whatsapp_opt_in: bool = True
+    answers_json: Optional[Any] = None
+    different_spot: bool = False
+
+
+class SimilarOpenPrecheckRequest(BaseModel):
+    category_id: Optional[str] = None
+    category: Optional[str] = None
+    broad_location_taluka: Optional[str] = None
+    identity_hiding: bool = False
+    sensitive: bool = False
 
 class GrievanceOut(BaseModel):
     grievance_id: str
@@ -59,6 +73,7 @@ class GrievanceOut(BaseModel):
     category: Optional[str] = None
     subcategory: Optional[str] = None
     department_id: Optional[str] = None
+    department_name: Optional[str] = None
     district: Optional[str] = None
     broad_location_taluka: Optional[str] = None
     broad_location_locality: Optional[str] = None
@@ -68,6 +83,7 @@ class GrievanceOut(BaseModel):
     gps_longitude: Optional[float] = None
     gps_address: Optional[str] = None
     sms_whatsapp_opt_in: bool = True
+    answers_json: Optional[Any] = None
     submission_date: Optional[str] = None
     resolution_date: Optional[str] = None
     status: str
@@ -93,6 +109,7 @@ class GrievanceOut(BaseModel):
     incident_group_id: Optional[str] = None
     suggested_incident_id: Optional[str] = None
     sla_due_date: Optional[str] = None
+    original_sla_due_date: Optional[str] = None
     sla_breach_risk: bool = False
     sla_risk_score: Optional[float] = None
     sla_alert_tier: Optional[str] = "GREEN"
@@ -145,6 +162,19 @@ class GrievanceOut(BaseModel):
     abusive_language_flag: bool = False
     sms_whatsapp_opt_in: bool = True
     status_note: Optional[str] = None
+    policy_version: Optional[str] = "V1"
+    required_fields: Optional[str] = None
+    answers_json: Optional[str] = None
+    missing_invalid_fields: Optional[str] = None
+    evidence_mode: Optional[str] = None
+    escalation_hours: Optional[str] = "24|12"
+    local_rule_applied: bool = False
+    escalation_level: Optional[str] = "OFFICER"
+    escalation_owner_role: Optional[str] = None
+    escalation_owner_id: Optional[str] = None
+    escalation_owner_name: Optional[str] = None
+    level_due_at: Optional[str] = None
+    human_intervention_flagged: bool = False
 
     class Config:
         from_attributes = True
@@ -163,6 +193,7 @@ class InfoRequestRespond(BaseModel):
     gps_longitude: Optional[float] = None
     gps_address: Optional[str] = None
     sms_whatsapp_opt_in: bool = True
+    answers_json: Optional[Any] = None
     photo_url: Optional[str] = None
 
 
@@ -231,6 +262,11 @@ class StatusUpdateRequest(BaseModel):
     resolution_text: Optional[str] = None
     dispute_reason: Optional[str] = None
     citizen_feedback: Optional[str] = None
+    supporting_photo_url: Optional[str] = None
+
+
+class SchedulerRunRequest(BaseModel):
+    as_of: Optional[str] = None
 
 class ConfirmGroupRequest(BaseModel):
     incident_group_id: Optional[str] = None
@@ -250,6 +286,16 @@ class CitizenEditReportRequest(BaseModel):
     gps_longitude: Optional[float] = None
     gps_address: Optional[str] = None
     sms_whatsapp_opt_in: bool = True
+    answers_json: Optional[Any] = None
+    different_spot: bool = False
+
+
+class SimilarOpenPrecheckRequest(BaseModel):
+    category_id: Optional[str] = None
+    category: Optional[str] = None
+    broad_location_taluka: Optional[str] = None
+    identity_hiding: bool = False
+    sensitive: bool = False
 
 class WorkOrderRequest(BaseModel):
     grievance_id: str
@@ -395,6 +441,7 @@ class OfficerAccountOut(BaseModel):
     username: str
     phone: Optional[str] = None
     department_id: Optional[str] = None
+    department_name: Optional[str] = None
     is_active: bool
     must_change_password: bool = False
     created_by: Optional[str] = None

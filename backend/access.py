@@ -58,7 +58,7 @@ def ensure_ticket_access(
             detail=f"Role '{user.role}' has read-only access.",
         )
 
-    if user.role in SUPERVISOR_ROLES or user.role == "mcp_service":
+    if user.role in SUPERVISOR_ROLES or user.role in ("senior", "mcp_service"):
         return
 
     if user.role == "developer":
@@ -99,7 +99,7 @@ def ensure_department_access(
             detail=f"Role '{user.role}' has read-only access.",
         )
 
-    if user.role in SUPERVISOR_ROLES or user.role == "mcp_service":
+    if user.role in SUPERVISOR_ROLES or user.role in ("senior", "mcp_service"):
         return
 
     if user.role == "developer":
@@ -121,13 +121,41 @@ def ensure_department_access(
 
 def filter_tickets_for_user(query: Query, user: AuthPrincipal) -> Query:
     """Scope a LiveGrievance SQLAlchemy query to what the principal is allowed to see."""
-    if user.role in SUPERVISOR_ROLES or user.role == "developer" or user.role == "mcp_service":
+    if user.role in ("admin", "developer", "mcp_service"):
         return query
+
+    if user.role == "supervisor":
+        return query.filter(
+            or_(
+                LiveGrievance.escalation_level == "SUPERVISOR",
+                LiveGrievance.escalation_owner_role == "SUPERVISOR",
+                LiveGrievance.escalation_owner_id == user.user_id,
+            )
+        )
+
+    if user.role == "senior":
+        return query.filter(
+            or_(
+                LiveGrievance.escalation_level == "SENIOR",
+                LiveGrievance.escalation_owner_role == "SENIOR",
+                LiveGrievance.escalation_owner_id == user.user_id,
+            )
+        )
 
     if user.role in DEPARTMENT_SCOPED_ROLES:
         if not user.department_id:
             return query.filter(False)
-        return query.filter(LiveGrievance.department_id == user.department_id)
+        base = LiveGrievance.department_id == user.department_id
+        if user.role == "officer":
+            return query.filter(
+                base,
+                or_(
+                    LiveGrievance.escalation_level.is_(None),
+                    LiveGrievance.escalation_level == "",
+                    LiveGrievance.escalation_level == "OFFICER",
+                ),
+            )
+        return query.filter(base)
 
     if user.role == "citizen":
         conditions = [LiveGrievance.citizen_user_id == user.user_id]
@@ -170,6 +198,7 @@ def verify_guest_ticket_access(
 def format_guest_tracking_view(
     ticket: LiveGrievance,
     timeline_events: Iterable[Any] = (),
+    department_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Return strictly public status & timeline metadata for guest tracking.
@@ -187,15 +216,19 @@ def format_guest_tracking_view(
             }
         )
 
+    due_val = getattr(ticket, "sla_deadline", None) or getattr(ticket, "sla_due_date", None)
     return {
         "grievance_id": ticket.grievance_id,
         "status": ticket.status,
         "category_id": ticket.category_id,
         "department_id": ticket.department_id,
+        "department_name": department_name or getattr(ticket, "department_name", None),
         "priority": ticket.priority,
         "broad_location_taluka": ticket.broad_location_taluka,
         "submission_date": getattr(ticket, "submission_date", None),
-        "sla_deadline": getattr(ticket, "sla_deadline", None) or getattr(ticket, "sla_due_date", None),
+        "sla_deadline": due_val,
+        "sla_due_date": getattr(ticket, "sla_due_date", None) or due_val,
+        "sla_days": getattr(ticket, "sla_days", None),
         "incident_group_id": ticket.incident_group_id,
         "timeline": safe_timeline,
     }

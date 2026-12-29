@@ -190,6 +190,15 @@ def run_sla_sweep_with_lock(
             as_of=as_of,
         )
         try:
+            from escalation_engine import evaluate_escalation_ladder
+            ladder_res = evaluate_escalation_ladder(sweep_db, as_of=as_of)
+            if isinstance(result, dict):
+                result["ladder_escalations_count"] = ladder_res.get("escalations_count", 0)
+                result["ladder_transitions"] = ladder_res.get("transitions", [])
+                result["as_of"] = ladder_res.get("as_of")
+        except Exception as _lad_err:
+            print(f"[SLAWorker] Escalation ladder note: {_lad_err}")
+        try:
             from agents.action_agent import ActionAgent as _SchedActionAgent
             no_off_res = _SchedActionAgent().realert_unassigned_department_tickets(sweep_db)
             if isinstance(result, dict):

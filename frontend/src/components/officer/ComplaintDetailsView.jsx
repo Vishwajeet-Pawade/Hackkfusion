@@ -12,6 +12,7 @@ import { useUi } from '../../context/UiContext';
 import ComplaintTimeline from '../ComplaintTimeline';
 import ComplaintReceiptModal from '../ComplaintReceiptModal';
 import EvidenceCard from '../EvidenceCard';
+import EscalationTimelineCard from '../EscalationTimelineCard';
 import StatusBadge from '../StatusBadge';
 import ProgressStepper from '../ProgressStepper';
 import {
@@ -19,6 +20,7 @@ import {
   LangTag, PriorityTag, StatusTag, SlaTag,
   SectionPanel, MetaField, ErrorState, LoadingState
 } from './OfficerUi';
+import { getDepartmentName, getDeadlinePhrase, getFormattedDueDate } from '../../ui2/ui2Helpers';
 
 export default function ComplaintDetailsView({
   ticket,
@@ -267,10 +269,7 @@ export default function ComplaintDetailsView({
   const originalSubmission = origText || engText || 'No complaint text recorded.';
   const hasValidTranslation = Boolean(engText && !hasDevanagariEng && engText !== origText);
 
-  const deptObj = departments.find((d) => d.department_id === ticket.department_id);
-  const deptDisplay = deptObj
-    ? `${deptObj.department_name} (${ticket.department_id})`
-    : (ticket.department_id || 'Unassigned Department');
+  const deptDisplay = getDepartmentName(ticket, departments, 'Unassigned Department');
 
   const assignedOfficerDisplay = (() => {
     if (currentUser?.role === 'officer' && currentUser?.department_id === ticket.department_id && currentUser?.name) {
@@ -279,7 +278,7 @@ export default function ComplaintDetailsView({
     if (ticket.resolution_actor && ticket.resolution_actor !== 'SYSTEM') {
       return ticket.resolution_actor;
     }
-    return `Department Desk (${ticket.department_id || 'General'})`;
+    return `Department Desk (${deptDisplay})`;
   })();
 
   const citizenDisplayName = isProtected
@@ -723,6 +722,19 @@ export default function ComplaintDetailsView({
                   <MetaField label="Routing Recommendation" value={deptDisplay} />
                   <MetaField label="Suggestion Confidence (Advisory)" value={confidencePct} mono />
                   <MetaField label="Review Decision" value={ticket.policy_gate_status || 'AUTO_ROUTED'} mono />
+                  <MetaField
+                    label={uiLang === 'mr' ? 'धोरण आवृत्ती / पुरावा' : uiLang === 'hi' ? 'नीति संस्करण / साक्ष्य' : 'Policy Version / Evidence'}
+                    value={`${ticket.policy_version || 'V1'} · ${ticket.evidence_mode || 'standard'} · ${ticket.escalation_hours || '24|12'}h`}
+                    mono
+                  />
+                  {ticket.answers_json && (
+                    <MetaField
+                      span2
+                      label={uiLang === 'mr' ? 'नागरिकांची अतिरिक्त उत्तरे' : uiLang === 'hi' ? 'नागरिक फ़ील्ड उत्तर' : 'Policy Field Answers'}
+                      value={ticket.answers_json}
+                      mono
+                    />
+                  )}
                   {ticket.policy_gate_reason && (
                     <MetaField
                       span2
@@ -757,7 +769,16 @@ export default function ComplaintDetailsView({
               {/* SLA Summary Grid */}
               <div className="bg-slate-50 border border-slate-200 rounded-md p-4">
                 <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <MetaField label={cd.slaTargetLbl} value={ticket.sla_due_date || 'Standard Target SLA'} mono />
+                  <MetaField
+                    label={cd.slaTargetLbl}
+                    value={
+                      ticket.original_sla_due_date && ticket.sla_due_date && ticket.original_sla_due_date !== ticket.sla_due_date
+                        ? `${getDeadlinePhrase(ticket, uiLang)} (${getFormattedDueDate(ticket)}) · Original: ${String(ticket.original_sla_due_date).slice(0, 10)}`
+                        : (getFormattedDueDate(ticket)
+                            ? `${getDeadlinePhrase(ticket, uiLang)} (${getFormattedDueDate(ticket)})`
+                            : getDeadlinePhrase(ticket, uiLang))
+                    }
+                  />
                   <MetaField
                     label={cd.slaTierLbl}
                     value={
@@ -783,6 +804,11 @@ export default function ComplaintDetailsView({
                   />
                 </dl>
               </div>
+
+              <EscalationTimelineCard
+                grievanceId={ticket.grievance_id}
+                refreshKey={`${ticket.dispute_count || 0}|${ticket.escalation_level || ''}|${ticket.level_due_at || ''}|${ticket.sla_due_date || ''}|${ticket.policy_version || ''}`}
+              />
 
               {/* Open / Historical Information Requests */}
               {(infoLoading || infoRequests.length > 0 || openInfoCount > 0) && (

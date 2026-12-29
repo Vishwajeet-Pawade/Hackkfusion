@@ -1803,7 +1803,7 @@ export default function OfficerDashboard({ departments = [], currentUser, liveCo
                       {isSupervisor ? 'Active Supervisor' : 'Duty Officer'} · <span className="font-mono text-slate-900">@{currentUser?.username || (isSupervisor ? 'supervisor' : 'officer')}</span>
                     </div>
                     <div className="text-sm font-bold text-slate-950">
-                      {currentUser?.name || (isSupervisor ? 'Supervisor' : 'Duty Officer')} — {isSupervisor ? 'All Departments' : (officerDeptName ? `${officerDeptName} (${currentUser.department_id})` : 'All Departments')}
+                      {currentUser?.name || (isSupervisor ? 'Supervisor' : 'Duty Officer')} — {isSupervisor ? 'All Departments' : (officerDeptName || 'All Departments')}
                     </div>
                   </div>
                 </div>

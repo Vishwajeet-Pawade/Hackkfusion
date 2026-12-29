@@ -15,11 +15,11 @@ from datetime import datetime, timedelta
 from contextlib import asynccontextmanager, ExitStack
 from typing import List, Optional, Dict, Any
 
-from fastapi import FastAPI, Depends, HTTPException, Header, Query, Request, BackgroundTasks, status, Response
+from fastapi import FastAPI, Body, Depends, HTTPException, Header, Query, Request, BackgroundTasks, status, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import desc, or_
+from sqlalchemy import desc, func, or_
 from sqlalchemy.exc import IntegrityError
 
 import database
@@ -29,10 +29,19 @@ from models import (
     AuditLog, Reminder, User, AuthSession, ComplaintStatusHistory, IdCounter, InfoRequest,
     CitizenOTP
 )
+import policy_models  # noqa: F401
+import escalation_models  # noqa: F401
+from policy_engine import (
+    build_snapshot_from_db,
+    evaluate_case_under_policy,
+    sync_case_field_answers_and_followups,
+    validate_resolution_evidence,
+)
+from escalation_engine import advance_escalation_level, parse_as_of_datetime, resolve_original_sla_due_date
 from action_models import ActionWebhookLog, ActionNotificationLog
 from schemas import (
     CategoryBase, DepartmentBase, GrievanceCreate, GrievanceOut,
-    AssignRequest, StatusUpdateRequest, ConfirmGroupRequest, SpamResubmitRequest,
+    AssignRequest, StatusUpdateRequest, SchedulerRunRequest, ConfirmGroupRequest, SpamResubmitRequest,
     WorkOrderRequest, AuditLogOut, IntakeRequest, IntakeResponse,
     CitizenSignupRequest, LoginRequest, CitizenOTPRequest, CitizenOTPVerifyRequest,
     AuthUserOut, AuthSessionOut, ChangePasswordRequest, UpdateProfileRequest,
@@ -41,7 +50,7 @@ from schemas import (
     VoiceCleanupRequest, VoiceCleanupResponse,
     SLARiskOut, PreMortemResponse,
     InfoRequestCreate, InfoRequestRespond, InfoRequestOut,
-    CitizenEditReportRequest
+    CitizenEditReportRequest, SimilarOpenPrecheckRequest
 )
 from auth import (
     AuthPrincipal, hash_password, verify_password, normalize_contact,
@@ -269,6 +278,29 @@ def ensure_schema_migrations():
                 ("assigned_field_worker_id", "VARCHAR", "VARCHAR"),
                 ("assigned_field_worker_name", "VARCHAR", "VARCHAR"),
                 ("reassignment_count", "INTEGER DEFAULT 0", "INTEGER DEFAULT 0"),
+                ("policy_version", "VARCHAR DEFAULT 'V1'", "VARCHAR DEFAULT 'V1'"),
+                ("required_fields", "TEXT", "TEXT"),
+                ("answers_json", "TEXT", "TEXT"),
+                ("missing_invalid_fields", "TEXT", "TEXT"),
+                ("evidence_mode", "VARCHAR", "VARCHAR"),
+                ("escalation_hours", "VARCHAR DEFAULT '24|12'", "VARCHAR DEFAULT '24|12'"),
+                ("local_rule_applied", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
+                ("escalation_level", "VARCHAR DEFAULT 'OFFICER'", "VARCHAR DEFAULT 'OFFICER'"),
+                ("escalation_owner_role", "VARCHAR", "VARCHAR"),
+                ("escalation_owner_id", "VARCHAR", "VARCHAR"),
+                ("escalation_owner_name", "VARCHAR", "VARCHAR"),
+                ("level_due_at", "VARCHAR", "VARCHAR"),
+                ("human_intervention_flagged", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
+                ("original_sla_due_date", "VARCHAR", "VARCHAR"),
+            ],
+        )
+        _add_missing_columns(
+            "categories",
+            [
+                ("required_fields", "TEXT", "TEXT"),
+                ("evidence_mode", "VARCHAR", "VARCHAR"),
+                ("escalation_hours", "VARCHAR DEFAULT '24|12'", "VARCHAR DEFAULT '24|12'"),
+                ("policy_version", "VARCHAR DEFAULT 'V1'", "VARCHAR DEFAULT 'V1'"),
             ],
         )
         _add_missing_columns(
@@ -466,6 +498,15 @@ def get_grievance_history(
         "items": items
     }
 
+def _attach_original_sla_dates(db: Session, records: List[Any]) -> None:
+    """Populate transient `original_sla_due_date` read-only for rows missing it after prior policy updates."""
+    missing = [r for r in records if r is not None and not getattr(r, "original_sla_due_date", None)]
+    for r in missing:
+        resolved = resolve_original_sla_due_date(db, r)
+        if resolved:
+            setattr(r, "original_sla_due_date", resolved)
+
+
 def _load_protected_user_names(db: Session, records: List[Any]) -> Dict[str, str]:
     """Batch-load real User.name values for protected tickets (read-only, single IN query)."""
     user_ids = {
@@ -481,9 +522,79 @@ def _load_protected_user_names(db: Session, records: List[Any]) -> Dict[str, str
     return {uid: name for uid, name in rows if uid and name}
 
 
-def _sanitize_protected_ticket_for_display(record: Any, user_name_map: Dict[str, str]) -> Dict[str, Any]:
+def _load_department_name_map(db: Session) -> Dict[str, str]:
+    rows = db.query(Department.department_id, Department.department_name).all()
+    return {did: dname for did, dname in rows if did and dname}
+
+
+def _attach_department_names(db: Session, records: List[Any]) -> None:
+    rows = [r for r in records if r is not None]
+    dept_ids = {getattr(r, "department_id", None) for r in rows if getattr(r, "department_id", None)}
+    if not dept_ids:
+        return
+    dmap = {
+        did: dname
+        for did, dname in (
+            db.query(Department.department_id, Department.department_name)
+            .filter(Department.department_id.in_(dept_ids))
+            .all()
+        )
+        if did and dname
+    }
+    for r in rows:
+        did = getattr(r, "department_id", None)
+        if did and did in dmap:
+            setattr(r, "department_name", dmap[did])
+
+
+def _with_department_name(
+    data: Dict[str, Any],
+    dept_name_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    did = data.get("department_id")
+    if dept_name_map and did:
+        data["department_name"] = dept_name_map.get(did)
+    elif did and not data.get("department_name"):
+        data["department_name"] = None
+    return data
+
+
+def _serialize_grievance_out(
+    db: Session,
+    record: Any,
+    *,
+    dept_name_map: Optional[Dict[str, str]] = None,
+    apply_developer_mask: bool = False,
+) -> Dict[str, Any]:
+    dmap = dept_name_map if dept_name_map is not None else _load_department_name_map(db)
+    data = GrievanceOut.model_validate(record).model_dump()
+    _with_department_name(data, dmap)
+    if apply_developer_mask:
+        return mask_ticket_for_developer(data)
+    return data
+
+
+def _serialize_officer_out(
+    db: Session,
+    officer: User,
+    *,
+    dept_name_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    dmap = dept_name_map if dept_name_map is not None else _load_department_name_map(db)
+    data = OfficerAccountOut.model_validate(officer).model_dump()
+    if data.get("department_id"):
+        data["department_name"] = dmap.get(data["department_id"])
+    return data
+
+
+def _sanitize_protected_ticket_for_display(
+    record: Any,
+    user_name_map: Dict[str, str],
+    dept_name_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
     """Return a GrievanceOut dict with cross-script name masking applied for sensitive/anonymous tickets (no DB write)."""
     data = GrievanceOut.model_validate(record).model_dump()
+    _with_department_name(data, dept_name_map)
     if not (data.get("sensitive") or data.get("identity_hiding")):
         return data
 
@@ -538,7 +649,7 @@ def get_live_grievances(
     limit: Optional[int] = Query(None, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "senior", "developer"))
 ):
     """Retrieves live grievances scoped strictly by role with pagination (read-only; citizen sees all own tickets; developer/protected masked)."""
     query = filter_tickets_for_user(db.query(LiveGrievance), current_user)
@@ -566,8 +677,10 @@ def get_live_grievances(
     _attach_open_info_request_counts(db, records)
     _attach_other_reporters_counts(db, records, current_user)
     _attach_citizen_update_hints(db, records)
+    _attach_original_sla_dates(db, records)
     user_name_map = _load_protected_user_names(db, records)
-    sanitized = [_sanitize_protected_ticket_for_display(r, user_name_map) for r in records]
+    dept_name_map = _load_department_name_map(db)
+    sanitized = [_sanitize_protected_ticket_for_display(r, user_name_map, dept_name_map) for r in records]
     if current_user.role == "developer":
         return [mask_ticket_for_developer(d) for d in sanitized]
     return sanitized
@@ -591,9 +704,11 @@ def get_community_feed(
         query = query.filter(LiveGrievance.broad_location_taluka.ilike(f"%{taluka}%"))
 
     rows = query.order_by(desc(LiveGrievance.vote_count), desc(LiveGrievance.submission_date)).limit(limit).all()
+    dept_name_map = _load_department_name_map(db)
     sanitized = []
     for r in rows:
         item = GrievanceOut.model_validate(r).model_dump()
+        _with_department_name(item, dept_name_map)
         item["photo_url"] = None
         item["gps_latitude"] = None
         item["gps_longitude"] = None
@@ -636,7 +751,14 @@ def guest_track_grievance(
         .order_by(ComplaintStatusHistory.id.asc())
         .all()
     )
-    return format_guest_tracking_view(record, timeline_events)
+    dept_name = (
+        db.query(Department.department_name)
+        .filter(Department.department_id == record.department_id)
+        .scalar()
+        if record.department_id
+        else None
+    )
+    return format_guest_tracking_view(record, timeline_events, department_name=dept_name)
 
 
 @app.get("/api/grievances/track/{grievance_id}")
@@ -668,13 +790,20 @@ def track_grievance_by_id(
         .order_by(ComplaintStatusHistory.id.asc())
         .all()
     )
-    return format_guest_tracking_view(record, events)
+    dept_name = (
+        db.query(Department.department_name)
+        .filter(Department.department_id == record.department_id)
+        .scalar()
+        if record.department_id
+        else None
+    )
+    return format_guest_tracking_view(record, events, department_name=dept_name)
 
 @app.get("/api/grievances/{grievance_id}", response_model=GrievanceOut)
 def get_grievance_by_id(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "supervisor", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "supervisor", "senior", "admin", "developer"))
 ):
     """Retrieves a single live grievance by ID (scoped by role)."""
     _auto_close_expired_confirmations(db)
@@ -701,8 +830,10 @@ def get_grievance_by_id(
     _attach_open_info_request_counts(db, [record])
     _attach_other_reporters_counts(db, [record], current_user)
     _attach_citizen_update_hints(db, [record])
+    _attach_original_sla_dates(db, [record])
     user_name_map = _load_protected_user_names(db, [record])
-    sanitized = _sanitize_protected_ticket_for_display(record, user_name_map)
+    dept_name_map = _load_department_name_map(db)
+    sanitized = _sanitize_protected_ticket_for_display(record, user_name_map, dept_name_map)
     if current_user.role == "developer":
         return mask_ticket_for_developer(sanitized)
     return sanitized
@@ -711,7 +842,7 @@ def get_grievance_by_id(
 def get_grievance_evidence(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "senior", "admin", "developer"))
 ):
     """
     Read-only evidence inspection endpoint.
@@ -798,7 +929,7 @@ def get_grievance_evidence(
 def upvote_grievance(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "senior"))
 ):
     """Feature D: Citizens upvote non-sensitive public complaints they also face."""
     record = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
@@ -867,6 +998,102 @@ def cleanup_voice_transcript(
         raise HTTPException(status_code=400, detail="Transcript text is required.")
     res = intake_agent.cleanup_voice_transcript(raw, language=request.language)
     return VoiceCleanupResponse(**res)
+
+@app.post("/api/grievances/precheck-open-similar")
+def precheck_similar_open_complaint(
+    payload: SimilarOpenPrecheckRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen")),
+):
+    """
+    Read-only pre-submit check for logged-in citizen:
+    If the same citizen already has an open complaint in the same category and taluka,
+    returns a warning payload with its ID (never auto-blocking and preserving identity redaction).
+    """
+    taluka_clean = (payload.broad_location_taluka or "").strip()
+    cat_id_clean = (payload.category_id or "").strip()
+    cat_name_clean = (payload.category or "").strip()
+    if not taluka_clean or taluka_clean.lower() in {"unknown", "none", "null", "n/a", "not specified", "unspecified"}:
+        return {"has_similar_open": False, "match": None}
+    if not cat_id_clean and not cat_name_clean:
+        return {"has_similar_open": False, "match": None}
+
+    ch = hash_contact(current_user.phone)
+    if current_user.user_id and ch:
+        owner_filter = or_(
+            LiveGrievance.citizen_user_id == current_user.user_id,
+            LiveGrievance.citizen_contact_hash == ch,
+        )
+    elif current_user.user_id:
+        owner_filter = (LiveGrievance.citizen_user_id == current_user.user_id)
+    elif ch:
+        owner_filter = (LiveGrievance.citizen_contact_hash == ch)
+    else:
+        return {"has_similar_open": False, "match": None}
+
+    closed_statuses = ("Resolved", "Closed", "AUTO_RESOLVED", "Rejected - Spam")
+    q = db.query(LiveGrievance).filter(
+        owner_filter,
+        LiveGrievance.status.notin_(closed_statuses),
+        func.lower(func.coalesce(LiveGrievance.broad_location_taluka, "")) == taluka_clean.lower(),
+    )
+
+    # Resolve category filter cleanly against category_id and Category master names
+    if cat_id_clean:
+        cat_row = db.query(Category).filter(Category.category_id == cat_id_clean).first()
+        if cat_row and cat_row.category:
+            sibling_ids = [
+                r[0]
+                for r in db.query(Category.category_id).filter(func.lower(Category.category) == cat_row.category.lower()).all()
+            ]
+            q = q.filter(
+                or_(
+                    LiveGrievance.category_id.in_(sibling_ids or [cat_id_clean]),
+                    func.lower(func.coalesce(LiveGrievance.category, "")) == cat_row.category.lower(),
+                )
+            )
+        else:
+            q = q.filter(LiveGrievance.category_id == cat_id_clean)
+    else:
+        matching_ids = [
+            r[0]
+            for r in db.query(Category.category_id).filter(Category.category.ilike(f"%{cat_name_clean}%")).all()
+        ]
+        if matching_ids:
+            q = q.filter(
+                or_(
+                    LiveGrievance.category_id.in_(matching_ids),
+                    LiveGrievance.category.ilike(f"%{cat_name_clean}%"),
+                )
+            )
+        else:
+            q = q.filter(LiveGrievance.category.ilike(f"%{cat_name_clean}%"))
+
+    cand = q.order_by(desc(LiveGrievance.submission_date), desc(LiveGrievance.grievance_id)).first()
+    if not cand:
+        return {"has_similar_open": False, "match": None}
+
+    is_protected = bool(payload.identity_hiding or payload.sensitive or cand.sensitive or cand.identity_hiding)
+    dept_name = (
+        db.query(Department.department_name).filter(Department.department_id == cand.department_id).scalar()
+        if cand.department_id
+        else None
+    )
+    return {
+        "has_similar_open": True,
+        "match": {
+            "grievance_id": cand.grievance_id,
+            "status": cand.status,
+            "category_id": cand.category_id,
+            "category": cand.category,
+            "department_id": cand.department_id,
+            "department_name": dept_name,
+            "broad_location_taluka": cand.broad_location_taluka,
+            "broad_location_locality": "[REDACTED_LOCALITY]" if is_protected else cand.broad_location_locality,
+            "sensitive": is_protected,
+        },
+    }
+
 
 @app.post("/api/grievances", response_model=GrievanceOut, status_code=status.HTTP_201_CREATED)
 def create_grievance(
@@ -1402,6 +1629,7 @@ def create_grievance_internal(
             policy_gate_status="HUMAN_REVIEW_REQUIRED",
             policy_gate_reason=f"Flagged - Spam Review: {spam_res['reason']}",
             sla_due_date=spam_due,
+            original_sla_due_date=spam_due,
             sla_breach_risk=False,
             spam_flagged=True,
             spam_reason=spam_res["reason"],
@@ -1450,8 +1678,8 @@ def create_grievance_internal(
         except Exception:
             db.rollback()
 
-        out_obj = GrievanceOut.model_validate(spam_ticket)
-        out_obj.message = f"Your submission was flagged for spam review: {spam_res['reason']} You can edit and resubmit it."
+        out_obj = _serialize_grievance_out(db, spam_ticket)
+        out_obj["message"] = f"Your submission was flagged for spam review: {spam_res['reason']} You can edit and resubmit it."
         return out_obj
 
     tracer = get_tracer()
@@ -1721,9 +1949,13 @@ def create_grievance_internal(
                         repeat_orig = cand
                         break
 
+        if repeat_orig and bool(getattr(payload, "different_spot", False)):
+            repeat_orig = None
+
         if repeat_orig:
+            dmap = _load_department_name_map(db)
             if not _is_sla_passed(repeat_orig.sla_due_date):
-                out_data = GrievanceOut.model_validate(repeat_orig).model_dump()
+                out_data = _serialize_grievance_out(db, repeat_orig, dept_name_map=dmap)
                 out_data.update({
                     "repeat_detected": True,
                     "new_ticket_created": False,
@@ -1735,7 +1967,7 @@ def create_grievance_internal(
             # SLA deadline HAS passed: max 1 reminder per 24h
             last_rem_dt = _parse_dt(repeat_orig.last_reminder_at)
             if last_rem_dt and (datetime.now() - last_rem_dt).total_seconds() < 24 * 3600:
-                out_data = GrievanceOut.model_validate(repeat_orig).model_dump()
+                out_data = _serialize_grievance_out(db, repeat_orig, dept_name_map=dmap)
                 out_data.update({
                     "repeat_detected": True,
                     "new_ticket_created": False,
@@ -1792,7 +2024,7 @@ def create_grievance_internal(
             if repeat_orig.stars >= 5:
                 _notify_supervisor_five_stars(db, repeat_orig)
 
-            out_data = GrievanceOut.model_validate(repeat_orig).model_dump()
+            out_data = _serialize_grievance_out(db, repeat_orig, dept_name_map=dmap)
             out_data.update({
                 "repeat_detected": True,
                 "new_ticket_created": False,
@@ -1823,14 +2055,39 @@ def create_grievance_internal(
 
         policy_status = policy_res["policy_gate_status"]
         policy_reason = policy_res["policy_gate_reason"]
+
+        # E1 Active Policy / Local Rule / Fields Evaluation
+        active_snapshot = build_snapshot_from_db(db)
+        raw_answers_in = getattr(payload, "answers_json", None)
+        ev_policy = evaluate_case_under_policy(
+            active_snapshot,
+            category_id=category_id,
+            taluka=taluka,
+            submission_date=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            answers_json=raw_answers_in,
+            extra_sensitive=bool(policy_res["sensitive"] or pre_sensitive),
+            extra_identity_hiding=bool(policy_res["identity_hiding"] or pre_identity_hiding),
+            ai_confidence=confidence,
+            guard_triggered=bool(guard_res.get("triggered")),
+            guard_signals=guard_res.get("signals"),
+            evidence_verdict=evidence_data.get("verdict"),
+        )
+        if ev_policy.get("local_rule_applied"):
+            dept_id = ev_policy["effective_department_id"]
+            sla_days = ev_policy["sla_days"]
+            if ev_policy["human_review_required"] and policy_status != "HUMAN_REVIEW_REQUIRED":
+                policy_status = "HUMAN_REVIEW_REQUIRED"
+                policy_reason = ev_policy["policy_gate_reason"]
+        else:
+            dept_id = policy_res["department_id"] or default_dept_id
+            sla_days = policy_res["sla_days"]
+
         if taluka_missing:
             policy_status = "HUMAN_REVIEW_REQUIRED"
             taluka_prompt = "Taluka was not specified; please ask the citizen which taluka this complaint belongs to instead of defaulting to Nanded."
             policy_reason = f"{policy_reason} | {taluka_prompt}" if policy_reason else taluka_prompt
-        sensitive = policy_res["sensitive"] or pre_sensitive
-        identity_hiding = policy_res["identity_hiding"] or pre_identity_hiding
-        sla_days = policy_res["sla_days"]
-        dept_id = policy_res["department_id"] or default_dept_id
+        sensitive = policy_res["sensitive"] or pre_sensitive or ev_policy["sensitive"]
+        identity_hiding = policy_res["identity_hiding"] or pre_identity_hiding or ev_policy["identity_hiding"]
         if sensitive or identity_hiding:
             pipeline_trace.mark_sensitive()
         pipeline_trace.add_metadata({
@@ -2032,6 +2289,7 @@ def create_grievance_internal(
             incident_group_id=auto_group_id,
             suggested_incident_id=suggested_group_id,
             sla_due_date=sla_calc["sla_due_date"],
+            original_sla_due_date=sla_calc["sla_due_date"],
             sla_breach_risk=sla_calc["sla_breach_risk"],
             sla_risk_score=sla_calc["risk"],
             sla_alert_tier=sla_calc["alert_tier"],
@@ -2054,6 +2312,17 @@ def create_grievance_internal(
             spam_rules=json.dumps(spam_res["rules_fired"]) if spam_res.get("rules_fired") else None,
             abusive_language_flag=bool(spam_res.get("abusive_flag")),
             sms_whatsapp_opt_in=bool(getattr(payload, "sms_whatsapp_opt_in", True)),
+            policy_version=ev_policy["policy_version"],
+            required_fields=ev_policy["required_fields_spec"] or None,
+            answers_json=(
+                raw_answers_in
+                if isinstance(raw_answers_in, str)
+                else (json.dumps(raw_answers_in, ensure_ascii=False) if isinstance(raw_answers_in, dict) else None)
+            ),
+            missing_invalid_fields=json.dumps(ev_policy["missing_or_invalid"], ensure_ascii=False),
+            evidence_mode=ev_policy["evidence_mode"],
+            escalation_hours=ev_policy["escalation_hours"],
+            local_rule_applied=bool(ev_policy["local_rule_applied"]),
         )
 
         routed_officer, routing_rule, routing_reason = (None, "AUTO_CLOSED", "")
@@ -2306,11 +2575,22 @@ def create_grievance_internal(
                 intake_data=intake_data,
                 action_agent=_InfoActionAgent(),
             )
+            sync_case_field_answers_and_followups(
+                db,
+                live_ticket,
+                eval_res=ev_policy,
+                updated_by="CITIZEN",
+                now_str=now_str,
+                emit_info_requests=True,
+            )
+            db.commit()
+            db.refresh(live_ticket)
         except Exception as info_err:
             print(f"[InfoRequest] Auto-request note for {new_id}: {info_err}")
 
         _attach_open_info_request_counts(db, [live_ticket])
         _attach_other_reporters_counts(db, [live_ticket], current_user)
+        _attach_department_names(db, [live_ticket])
 
         pipeline_trace.set_outputs(
             {
@@ -2492,14 +2772,14 @@ def assign_grievance(
     except Exception as notif_err:
         print(f"[Main] Reassignment notification note: {notif_err}")
 
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 @app.patch("/api/grievances/{grievance_id}/status", response_model=GrievanceOut)
 def update_status(
     grievance_id: str,
     payload: StatusUpdateRequest,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "senior"))
 ):
     """
     Updates status with strict role and ownership enforcement.
@@ -2544,14 +2824,21 @@ def update_status(
 
         ticket.repeat_count = (ticket.repeat_count or 0) + 1
         ticket.stars = min(5, (ticket.stars or 1) + 1)
-        new_sla = sla_predictor.calculate_sla(now_str, ticket.sla_days or 7)
-        ticket.sla_due_date = new_sla["sla_due_date"]
+        # Preserve original submission_date and sla_due_date; start a new level timer via Escalation Ladder
         ticket.sla_breach_risk = False
 
         if ticket.stars == 3:
             ticket.priority = _bump_priority_one_level(ticket.priority)
         if ticket.stars >= 5:
             ticket.sla_breach_risk = True
+
+        advance_escalation_level(
+            db,
+            ticket,
+            trigger_type="DISPUTE",
+            trigger_key=f"DISPUTE_{ticket.dispute_count}",
+            reason=f"Citizen dispute #{ticket.dispute_count}: {ticket.dispute_reason}",
+        )
 
         db.commit()
         db.refresh(ticket)
@@ -2589,7 +2876,7 @@ def update_status(
         )
         if ticket.stars >= 5:
             _notify_supervisor_five_stars(db, ticket)
-        return ticket
+        return _serialize_grievance_out(db, ticket)
 
     # Citizen confirmation closes awaiting-confirmation / Proposed Resolved ticket
     if "CITIZEN" in actor and payload.status.lower() in ["resolved", "confirmed", "confirm", "closed"]:
@@ -2611,11 +2898,20 @@ def update_status(
             confidence=1.0
         )
         rag_agent.index_resolved_ticket(ticket, db=db)
-        return ticket
+        return _serialize_grievance_out(db, ticket)
 
     # Officer direct resolution ("Resolved") vs explicit "Proposed Resolved"
     eff_lang = (getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en").strip().lower()
     if payload.status.lower() == "resolved":
+        try:
+            stored_after_photo = validate_resolution_evidence(
+                db,
+                ticket,
+                resolution_text=payload.resolution_text,
+                supporting_photo_url=getattr(payload, "supporting_photo_url", None),
+            )
+        except ValueError as ev_err:
+            raise HTTPException(status_code=400, detail=str(ev_err))
         status_changed = (prev_st or "").strip().lower() != "resolved"
         from agents.action_agent import ActionAgent
         action_agent = ActionAgent()
@@ -2672,7 +2968,8 @@ def update_status(
                     updated_by_role="OFFICER",
                     department_id=ticket.department_id,
                     timestamp=now_str,
-                    is_public=True
+                    is_public=True,
+                    supporting_photo_url=stored_after_photo,
                 )
                 db.add(ev)
                 db.commit()
@@ -2689,9 +2986,18 @@ def update_status(
                 confidence=1.0
             )
         rag_agent.index_resolved_ticket(ticket, db=db)
-        return ticket
+        return _serialize_grievance_out(db, ticket)
 
     if payload.status.lower() == "proposed resolved":
+        try:
+            stored_after_photo = validate_resolution_evidence(
+                db,
+                ticket,
+                resolution_text=payload.resolution_text,
+                supporting_photo_url=getattr(payload, "supporting_photo_url", None),
+            )
+        except ValueError as ev_err:
+            raise HTTPException(status_code=400, detail=str(ev_err))
         status_changed = (prev_st or "").strip().lower() != "proposed resolved"
         from agents.action_agent import ActionAgent
         action_agent = ActionAgent()
@@ -2749,7 +3055,8 @@ def update_status(
                     updated_by_role="OFFICER",
                     department_id=ticket.department_id,
                     timestamp=now_str,
-                    is_public=True
+                    is_public=True,
+                    supporting_photo_url=stored_after_photo,
                 )
                 db.add(ev)
                 db.commit()
@@ -2765,7 +3072,7 @@ def update_status(
                 reasoning=f"Officer marked as Proposed Resolved (awaiting citizen confirmation / 72h auto-close). Resolution: {ticket.resolution_text}.",
                 confidence=1.0
             )
-        return ticket
+        return _serialize_grievance_out(db, ticket)
 
     # Other status update
     status_changed = (prev_st or "").strip().lower() != (payload.status or "").strip().lower()
@@ -2831,7 +3138,7 @@ def update_status(
     if ticket.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
         rag_agent.index_resolved_ticket(ticket, db=db)
 
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 
 def _reprocess_released_ticket(db: Session, ticket: LiveGrievance) -> LiveGrievance:
@@ -2930,6 +3237,8 @@ def _reprocess_released_ticket(db: Session, ticket: LiveGrievance) -> LiveGrieva
     ticket.priority = prio_res["label"]
     ticket.sla_days = policy_res["sla_days"]
     ticket.sla_due_date = sla_calc["sla_due_date"]
+    if not getattr(ticket, "original_sla_due_date", None):
+        ticket.original_sla_due_date = sla_calc["sla_due_date"]
     ticket.sla_breach_risk = sla_calc["sla_breach_risk"]
     ticket.sla_risk_score = sla_calc["risk"]
     ticket.sla_alert_tier = sla_calc["alert_tier"]
@@ -3012,8 +3321,8 @@ def resubmit_flagged_grievance(
             confidence=1.0,
             model=None,
         )
-        out_obj = GrievanceOut.model_validate(ticket)
-        out_obj.message = f"Edited submission is still flagged: {spam_res['reason']}"
+        out_obj = _serialize_grievance_out(db, ticket)
+        out_obj["message"] = f"Edited submission is still flagged: {spam_res['reason']}"
         return out_obj
 
     ticket.complaint_text = new_text
@@ -3052,7 +3361,7 @@ def resubmit_flagged_grievance(
     _attach_open_info_request_counts(db, [ticket])
     _attach_other_reporters_counts(db, [ticket], current_user)
     _attach_citizen_update_hints(db, [ticket])
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 
 @app.patch("/api/grievances/{grievance_id}/edit", response_model=GrievanceOut)
@@ -3229,13 +3538,13 @@ def citizen_edit_grievance(
     _attach_open_info_request_counts(db, [ticket])
     _attach_other_reporters_counts(db, [ticket], current_user)
     _attach_citizen_update_hints(db, [ticket])
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 
 @app.get("/api/notifications")
 def get_role_notifications(
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor")),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "senior")),
 ):
     """Returns role-scoped in-app notifications: officer info requests/updates for citizens, citizen updates/edits for officers."""
     if current_user.role == "citizen":
@@ -3346,56 +3655,63 @@ def get_role_notifications(
         unread_count = sum(1 for item in notifications if item.get("is_unread"))
         return {"unread_count": unread_count, "notifications": notifications[:40]}
 
-    # Officer / Admin notifications: recent citizen answers, edits, and reopen/resubmit actions
-    ticket_query = db.query(LiveGrievance)
-    if current_user.role == "officer":
-        if not current_user.department_id:
-            return {"unread_count": 0, "notifications": []}
-        ticket_query = ticket_query.filter(LiveGrievance.department_id == current_user.department_id)
-    dept_tickets = ticket_query.all()
+    # Officer / Supervisor / Senior / Admin notifications: recent citizen updates and escalation alerts
+    dept_tickets = filter_tickets_for_user(db.query(LiveGrievance), current_user).all()
     by_gid = {t.grievance_id: t for t in dept_tickets}
     gids = list(by_gid.keys())
-    if not gids:
+    if current_user.role == "officer" and not gids:
         return {"unread_count": 0, "notifications": []}
 
-    logs = (
-        db.query(AuditLog)
-        .filter(
-            AuditLog.grievance_id.in_(gids),
-            AuditLog.tool_action.in_(_CITIZEN_UPDATE_ACTIONS),
-        )
-        .order_by(AuditLog.log_id.desc())
-        .limit(40)
-        .all()
-    )
     items = []
-    for log in logs:
-        t = by_gid.get(log.grievance_id)
-        items.append({
-            "id": f"audit-{log.log_id}",
-            "kind": "CITIZEN_UPDATE",
-            "action": log.tool_action,
-            "grievance_id": log.grievance_id,
-            "category": t.category if t else None,
-            "status": t.status if t else None,
-            "department_id": t.department_id if t else None,
-            "title": (
-                "Citizen edited complaint report"
-                if log.tool_action == "CITIZEN_REPORT_EDITED"
-                else "Citizen responded to information request"
-                if log.tool_action in ("INFO_REQUEST_ANSWERED", "INFO_REQUEST_DECLINED")
-                else "Citizen updated grievance"
-            ),
-            "message": log.reasoning,
-            "timestamp": log.timestamp,
-            "is_unread": True,
-        })
-    if current_user.role in ("admin", "supervisor"):
+    if gids:
+        logs = (
+            db.query(AuditLog)
+            .filter(
+                AuditLog.grievance_id.in_(gids),
+                AuditLog.tool_action.in_(_CITIZEN_UPDATE_ACTIONS),
+            )
+            .order_by(AuditLog.log_id.desc())
+            .limit(40)
+            .all()
+        )
+        for log in logs:
+            t = by_gid.get(log.grievance_id)
+            items.append({
+                "id": f"audit-{log.log_id}",
+                "kind": "CITIZEN_UPDATE",
+                "action": log.tool_action,
+                "grievance_id": log.grievance_id,
+                "category": t.category if t else None,
+                "status": t.status if t else None,
+                "department_id": t.department_id if t else None,
+                "title": (
+                    "Citizen edited complaint report"
+                    if log.tool_action == "CITIZEN_REPORT_EDITED"
+                    else "Citizen responded to information request"
+                    if log.tool_action in ("INFO_REQUEST_ANSWERED", "INFO_REQUEST_DECLINED")
+                    else "Citizen updated grievance"
+                ),
+                "message": log.reasoning,
+                "timestamp": log.timestamp,
+                "is_unread": True,
+            })
+    escalated_alert_gids = set()
+    if current_user.role in ("admin", "supervisor", "senior"):
+        role_targets = (
+            ["SUPERVISOR"] if current_user.role == "supervisor"
+            else ["SENIOR"] if current_user.role == "senior"
+            else ["SUPERVISOR", "SENIOR", "ADMIN"]
+        )
         sup_q = db.query(ActionNotificationLog).filter(
-            ActionNotificationLog.recipient_role == "SUPERVISOR",
+            ActionNotificationLog.recipient_role.in_(role_targets),
             ActionNotificationLog.channel == "IN_APP",
         )
-        if current_user.username:
+        if current_user.role != "admin" and current_user.username:
+            sup_q = sup_q.filter(
+                (ActionNotificationLog.recipient_address == current_user.username)
+                | (ActionNotificationLog.recipient_address == current_user.user_id)
+            )
+        elif current_user.username:
             sup_q = sup_q.filter(
                 (ActionNotificationLog.recipient_address == current_user.username)
                 | (ActionNotificationLog.recipient_address == current_user.user_id)
@@ -3403,53 +3719,60 @@ def get_role_notifications(
             )
         for sn in sup_q.order_by(ActionNotificationLog.notification_id.desc()).limit(40).all():
             t = by_gid.get(sn.grievance_id)
+            if not t:
+                t = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == sn.grievance_id).first()
+            subj = sn.subject or "Supervisor Escalation Alert"
+            is_ladder = "ESCALATION]" in subj
+            if is_ladder and sn.grievance_id:
+                escalated_alert_gids.add(sn.grievance_id)
             items.append({
                 "id": f"sup-notif-{sn.notification_id}",
-                "kind": "SUPERVISOR_ALERT",
-                "action": "NO_OFFICER_SUPERVISOR_ALERT",
+                "kind": "ESCALATION_ALERT" if is_ladder else "SUPERVISOR_ALERT",
+                "action": "ESCALATION_LEVEL_ADVANCED" if is_ladder else "NO_OFFICER_SUPERVISOR_ALERT",
                 "grievance_id": sn.grievance_id,
                 "category": t.category if t else None,
                 "status": t.status if t else None,
                 "department_id": t.department_id if t else None,
-                "title": sn.subject or "Supervisor Escalation Alert",
+                "title": subj,
                 "message": sn.message_body,
                 "timestamp": sn.created_at,
                 "is_unread": True,
             })
 
     # Also surface recent field-worker updates (photos / site notes) to the connected officer
-    fw_events = (
-        db.query(ComplaintStatusHistory)
-        .filter(
-            ComplaintStatusHistory.grievance_id.in_(gids),
-            ComplaintStatusHistory.updated_by_role == "FIELD_WORKER",
+    if gids:
+        fw_events = (
+            db.query(ComplaintStatusHistory)
+            .filter(
+                ComplaintStatusHistory.grievance_id.in_(gids),
+                ComplaintStatusHistory.updated_by_role == "FIELD_WORKER",
+            )
+            .order_by(ComplaintStatusHistory.id.desc())
+            .limit(30)
+            .all()
         )
-        .order_by(ComplaintStatusHistory.id.desc())
-        .limit(30)
-        .all()
-    )
-    for fe in fw_events:
-        t = by_gid.get(fe.grievance_id)
-        has_img = bool(getattr(fe, "supporting_photo_url", None))
-        items.append({
-            "id": f"fw-{fe.id}",
-            "kind": "FIELD_WORKER_UPDATE",
-            "action": "FIELD_WORKER_PHOTO_UPDATE" if has_img else "FIELD_WORKER_NOTE",
-            "grievance_id": fe.grievance_id,
-            "category": t.category if t else None,
-            "status": t.status if t else None,
-            "department_id": t.department_id if t else None,
-            "title": (
-                f"Field worker {fe.updated_by} uploaded site photo"
-                if has_img
-                else f"Field worker {fe.updated_by} posted update: {fe.stage_name}"
-            ),
-            "message": fe.description or fe.remarks or "",
-            "timestamp": fe.timestamp,
-            "is_unread": True,
-        })
+        for fe in fw_events:
+            t = by_gid.get(fe.grievance_id)
+            has_img = bool(getattr(fe, "supporting_photo_url", None))
+            items.append({
+                "id": f"fw-{fe.id}",
+                "kind": "FIELD_WORKER_UPDATE",
+                "action": "FIELD_WORKER_PHOTO_UPDATE" if has_img else "FIELD_WORKER_NOTE",
+                "grievance_id": fe.grievance_id,
+                "category": t.category if t else None,
+                "status": t.status if t else None,
+                "department_id": t.department_id if t else None,
+                "title": (
+                    f"Field worker {fe.updated_by} uploaded site photo"
+                    if has_img
+                    else f"Field worker {fe.updated_by} posted update: {fe.stage_name}"
+                ),
+                "message": fe.description or fe.remarks or "",
+                "timestamp": fe.timestamp,
+                "is_unread": True,
+            })
 
-    # Also surface recent new complaints in the officer's department
+    # Also surface recent owned complaints in queue
     recent_tickets = sorted(
         dept_tickets,
         key=lambda t: str(t.submission_date or ""),
@@ -3458,16 +3781,23 @@ def get_role_notifications(
     for rt in recent_tickets:
         if rt.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
             continue
+        if rt.grievance_id in escalated_alert_gids:
+            continue
         is_prot = bool(rt.sensitive or rt.identity_hiding)
+        is_elevated = current_user.role in ("supervisor", "senior")
         items.append({
             "id": f"new-{rt.grievance_id}",
-            "kind": "NEW_COMPLAINT",
-            "action": "GRIEVANCE_CREATED",
+            "kind": "ESCALATION_ALERT" if is_elevated else "NEW_COMPLAINT",
+            "action": "ESCALATION_LEVEL_ADVANCED" if is_elevated else "GRIEVANCE_CREATED",
             "grievance_id": rt.grievance_id,
             "category": rt.category,
             "status": rt.status,
             "department_id": rt.department_id,
-            "title": f"New {rt.priority or 'MEDIUM'} complaint: {rt.category or rt.grievance_id}",
+            "title": (
+                f"Escalated case ({rt.escalation_level or current_user.role.upper()}): {rt.category or rt.grievance_id}"
+                if is_elevated
+                else f"New {rt.priority or 'MEDIUM'} complaint: {rt.category or rt.grievance_id}"
+            ),
             "message": (
                 f"Confidential grievance queued in {rt.department_id} ({rt.broad_location_taluka or 'Nanded'})."
                 if is_prot
@@ -3529,7 +3859,7 @@ def release_flagged_spam(
         db.rollback()
     _attach_open_info_request_counts(db, [ticket])
     _attach_other_reporters_counts(db, [ticket], current_user)
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 
 @app.post("/api/grievances/{grievance_id}/expire-sla", response_model=GrievanceOut)
@@ -3558,8 +3888,8 @@ def expire_sla_for_demo(
         confidence=1.0
     )
     if current_user.role == "developer":
-        return mask_ticket_for_developer(GrievanceOut.model_validate(ticket).model_dump())
-    return ticket
+        return _serialize_grievance_out(db, ticket, apply_developer_mask=True)
+    return _serialize_grievance_out(db, ticket)
 
 @app.post("/api/grievances/{grievance_id}/confirm-group", response_model=GrievanceOut)
 def confirm_incident_group(
@@ -3616,14 +3946,14 @@ def confirm_incident_group(
         confidence=1.0
     )
 
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 
 @app.get("/api/grievances/{grievance_id}/info-requests", response_model=List[InfoRequestOut])
 def list_info_requests(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor")),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "field_worker", "admin", "supervisor", "senior")),
 ):
     """Lists information requests for a grievance (scoped strictly to ticket owner, assigned dept officer, or admin)."""
     ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
@@ -3650,7 +3980,7 @@ def create_officer_info_request(
     grievance_id: str,
     payload: InfoRequestCreate,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin")),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "senior", "admin")),
 ):
     """Officer (own department) or Admin requests more information from the citizen on the same ticket."""
     ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
@@ -3782,7 +4112,7 @@ def respond_to_info_request(
         _attach_citizen_update_hints(db, [ticket])
         return {
             "info_request": InfoRequestOut.model_validate(info_req).model_dump(),
-            "ticket": GrievanceOut.model_validate(ticket).model_dump(),
+            "ticket": _serialize_grievance_out(db, ticket),
         }
 
     if action != "ANSWER":
@@ -3964,7 +4294,7 @@ def respond_to_info_request(
     _attach_citizen_update_hints(db, [ticket])
     return {
         "info_request": InfoRequestOut.model_validate(info_req).model_dump(),
-        "ticket": GrievanceOut.model_validate(ticket).model_dump(),
+        "ticket": _serialize_grievance_out(db, ticket),
     }
 
 @app.post("/api/work-orders")
@@ -4041,7 +4371,7 @@ def dispatch_work_order(
 def get_sla_risk_by_id(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "admin", "supervisor", "senior", "developer"))
 ):
     """
     Returns real-time predictive SLA delay risk, dynamic alert tier (Green/Yellow/Orange/Red),
@@ -4170,7 +4500,7 @@ def get_sla_risk_by_id(
 def get_or_generate_premortem(
     grievance_id: str,
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "senior", "developer"))
 ):
     """
     Phase 4: Pre-Mortem Explanation Generation Endpoint
@@ -4285,19 +4615,34 @@ def get_or_generate_premortem(
 
 @app.post("/api/sla/run-scheduler")
 def run_sla_scheduler(
+    payload: Optional[SchedulerRunRequest] = Body(default=None),
+    as_of: Optional[str] = Query(default=None),
     current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
     """
-    Manual SLA sweep trigger sharing the database lease lock with backend/sla_worker.py.
-    Processes ONLY live open grievances in live_grievances.
-    De-duplicates alerts (only fires when tier gets worse).
+    Manual SLA & Escalation Ladder sweep trigger sharing the database lease lock with backend/sla_worker.py.
+    Supports admin-only simulated clock (`as_of`) for deterministic E7 testing and demos.
     """
+    raw_as_of = (payload.as_of if payload else None) or as_of
+    as_of_dt: Optional[datetime] = None
+    if raw_as_of and str(raw_as_of).strip():
+        if current_user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Simulated clock (as_of) is restricted to admin users.",
+            )
+        try:
+            as_of_dt = parse_as_of_datetime(raw_as_of)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err))
+
     from sla_worker import run_sla_sweep_with_lock
     return run_sla_sweep_with_lock(
         session_factory=SessionLocal,
         predictor=sla_predictor,
         webhook_dispatcher=dispatch_sla_escalation_via_action_agent,
         auto_close_fn=_auto_close_expired_confirmations,
+        as_of=as_of_dt,
     )
 
 @app.get("/api/sla/backtest")
@@ -4330,7 +4675,7 @@ def get_audit_logs(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "developer"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "senior", "developer"))
 ):
     """Returns chronological audit trail (dept-scoped for officers; protected references redacted for developer)."""
     query = db.query(AuditLog)
@@ -4895,7 +5240,9 @@ def list_officers(
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
-    return db.query(User).filter(User.role.in_(["officer", "field_worker"])).order_by(desc(User.created_at)).all()
+    rows = db.query(User).filter(User.role.in_(["officer", "field_worker"])).order_by(desc(User.created_at)).all()
+    dmap = _load_department_name_map(db)
+    return [_serialize_officer_out(db, u, dept_name_map=dmap) for u in rows]
 
 
 @app.get("/api/officer/field-workers", response_model=List[OfficerAccountOut])
@@ -4908,7 +5255,9 @@ def list_department_field_workers(
         if not current_user.department_id:
             return []
         q = q.filter(User.department_id == current_user.department_id)
-    return q.order_by(desc(User.created_at)).all()
+    rows = q.order_by(desc(User.created_at)).all()
+    dmap = _load_department_name_map(db)
+    return [_serialize_officer_out(db, u, dept_name_map=dmap) for u in rows]
 
 
 @app.post("/api/officer/field-workers", response_model=OfficerAccountOut, status_code=status.HTTP_201_CREATED)
@@ -4978,7 +5327,7 @@ def officer_create_field_worker(
         reasoning=f"{current_user.name} created field_worker {raw_uname} in department {dept_id}.",
         confidence=None,
     )
-    return fw_row
+    return _serialize_officer_out(db, fw_row)
 
 
 @app.post("/api/grievances/{grievance_id}/dispatch-worker", response_model=GrievanceOut)
@@ -5055,7 +5404,7 @@ def dispatch_ticket_to_field_worker(
         reasoning=f"{current_user.name} dispatched {grievance_id} to field worker {worker.name} ({worker.username}). Note: {payload.note or 'None'}",
         confidence=1.0,
     )
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 
 @app.post("/api/admin/officers", response_model=OfficerAccountOut, status_code=status.HTTP_201_CREATED)
@@ -5158,7 +5507,7 @@ def create_officer(
         reasoning=f"Created officer account {uid} ({raw_uname}) for department {dept_id}.",
         confidence=None,
     )
-    return officer_row
+    return _serialize_officer_out(db, officer_row)
 
 
 def _get_manageable_officer(db: Session, current_user: AuthPrincipal, user_id: str) -> User:
@@ -5259,7 +5608,7 @@ def update_officer(
         reasoning=f"Updated officer {officer.user_id} ({officer.username}): {', '.join(changed_fields) if changed_fields else 'no field changes'}.",
         confidence=None,
     )
-    return officer
+    return _serialize_officer_out(db, officer)
 
 
 @app.post("/api/admin/officers/{user_id}/reset-password")
@@ -5324,7 +5673,7 @@ def toggle_officer_status(
         reasoning=f"Officer {officer.user_id} ({officer.username}) is_active set to {officer.is_active}.",
         confidence=None,
     )
-    return officer
+    return _serialize_officer_out(db, officer)
 
 
 @app.get("/api/dev/system")
@@ -5424,7 +5773,7 @@ def health_check():
 def download_weekly_pdf_report(
     district: str = "Nanded District",
     db: Session = Depends(get_db),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor"))
+    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "senior"))
 ):
     """Feature E: Generates weekly AI PDF report (dept-scoped for officers, all-dept for admin/supervisor)."""
     from report_generator import generate_weekly_pdf_report
@@ -5488,6 +5837,16 @@ print("[Startup] AI Citizen Chatbot router registered.")
 from timeline_routes import router as timeline_router
 app.include_router(timeline_router)
 print("[Startup] Complaint Timeline & Receipt router registered.")
+
+# E1: Live Policy Versioning Router
+from policy_router import router as policy_router
+app.include_router(policy_router)
+print("[Startup] Live Policy Versioning router registered.")
+
+# E7: Escalation Ladder Router
+from escalation_router import router as escalation_router
+app.include_router(escalation_router)
+print("[Startup] Escalation Ladder router registered.")
 
 # Mount static frontend build if present
 from pathlib import Path

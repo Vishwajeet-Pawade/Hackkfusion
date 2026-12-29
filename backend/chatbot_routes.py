@@ -57,6 +57,7 @@ class ChatConfirmRequest(BaseModel):
     incident_group_id: Optional[str] = None
     identity_hiding: Optional[bool] = False
     sms_whatsapp_opt_in: bool = True
+    different_spot: bool = False
 
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
@@ -204,6 +205,7 @@ def confirm_complaint(
         gps_address=payload.gps_address,
         identity_hiding=bool(payload.identity_hiding),
         sms_whatsapp_opt_in=bool(payload.sms_whatsapp_opt_in),
+        different_spot=bool(payload.different_spot),
     )
 
     result = create_grievance_internal(
@@ -255,6 +257,8 @@ def confirm_complaint(
             "grievance_id": live_ticket.grievance_id,
             "status": live_ticket.status,
             "category": live_ticket.category,
+            "department_id": live_ticket.department_id,
+            "department_name": getattr(live_ticket, "department_name", None),
             "data_origin": live_ticket.data_origin,
             "taluka": live_ticket.broad_location_taluka,
             "submission_date": live_ticket.submission_date,

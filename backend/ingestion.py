@@ -3,6 +3,7 @@ import csv
 from pathlib import Path
 from sqlalchemy.orm import Session
 from models import Category, Department, GrievanceHistory
+from policy_models import PolicyVersion
 from database import Base, engine
 
 def to_bool(val) -> bool:
@@ -75,7 +76,11 @@ def ingest_csv_data(db: Session, force_reload: bool = False):
                         identity_hiding=to_bool(row.get("identity_hiding")),
                         default_priority=row.get("default_priority", "MEDIUM").strip() or "MEDIUM",
                         auto_resolution_allowed=to_bool(row.get("auto_resolution_allowed")),
-                        policy_note=row.get("policy_note", "").strip()
+                        policy_note=row.get("policy_note", "").strip(),
+                        required_fields=(row.get("required_fields") or "").strip() or None,
+                        evidence_mode=(row.get("evidence_mode") or "").strip() or None,
+                        escalation_hours=(row.get("escalation_hours") or "24|12").strip() or "24|12",
+                        policy_version="V1",
                     )
                     db.merge(cat_obj)
             db.commit()
@@ -150,3 +155,21 @@ def ingest_csv_data(db: Session, force_reload: bool = False):
                 if batch:
                     db.bulk_save_objects(batch)
                     db.commit()
+
+    # 4. Seed baseline PolicyVersion V1 log entry if none exists
+    if db.query(PolicyVersion).count() == 0:
+        from datetime import datetime
+        db.add(PolicyVersion(
+            version_name="V1",
+            source_path=str(data_dir),
+            status="ACTIVE",
+            is_active=True,
+            activated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            activated_by="SYSTEM_STARTUP",
+            departments_count=db.query(Department).count(),
+            categories_count=db.query(Category).count(),
+            local_rules_count=0,
+            fields_count=0,
+            reevaluated_open_cases=0,
+        ))
+        db.commit()
