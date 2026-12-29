@@ -1411,6 +1411,135 @@ def activate_policy_version(
     }
 
 
+def preview_policy_impact(
+    db: Session,
+    *,
+    version_name: str,
+    policy_dir: Optional[Path] = None,
+    csv_contents: Optional[Dict[str, str]] = None,
+    filter_department_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Read-only dry-run validation & impact preview for a candidate policy snapshot.
+    Validates rule files strictly and evaluates matching open cases with zero DB writes.
+    """
+    raw_files = csv_contents if csv_contents is not None else load_policy_csv_texts_from_dir(policy_dir)
+    snapshot = parse_and_validate_snapshot(raw_files, version_name=version_name)
+
+    ver = snapshot["version_name"]
+    dept_filter = (filter_department_id or "").strip()
+    if dept_filter.upper() == "ALL" or not dept_filter:
+        dept_filter = None
+
+    curr_dept_map = {
+        d.department_id: d.department_name
+        for d in db.query(Department.department_id, Department.department_name).all()
+        if d.department_id
+    }
+
+    query = db.query(LiveGrievance).filter(LiveGrievance.status.notin_(list(_CLOSED_STATUSES)))
+    if dept_filter:
+        query = query.filter(LiveGrievance.department_id == dept_filter)
+    open_tickets = query.order_by(LiveGrievance.grievance_id.asc()).all()
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    changed_cases: List[Dict[str, Any]] = []
+
+    for t in open_tickets:
+        ev_res = evaluate_case_under_policy(
+            snapshot,
+            category_id=t.category_id or "C029",
+            taluka=t.broad_location_taluka,
+            submission_date=t.submission_date or now_str,
+            answers_json=t.answers_json,
+            extra_sensitive=bool(t.sensitive),
+            extra_identity_hiding=bool(t.identity_hiding),
+            ai_confidence=t.ai_confidence,
+        )
+
+        old_dept = t.department_id
+        old_dept_name = curr_dept_map.get(old_dept) or old_dept or "Unassigned"
+        new_dept = ev_res["effective_department_id"]
+        new_dept_name = ev_res["effective_department_name"] or new_dept
+        old_due = t.sla_due_date
+        new_due = ev_res["due_date_str"]
+        old_sla_days = int(t.sla_days or 0)
+        new_sla_days = int(ev_res["sla_days"] or 0)
+        old_req_spec = t.required_fields or ""
+        new_req_spec = ev_res["required_fields_spec"] or ""
+        old_req_set = set(parse_required_fields(old_req_spec))
+
+        try:
+            old_missing_norm = json.loads(t.missing_invalid_fields) if t.missing_invalid_fields else []
+        except Exception:
+            old_missing_norm = []
+        new_missing_list = ev_res["missing_or_invalid"] or []
+
+        dept_changed = old_dept != new_dept
+        due_changed = (old_due != new_due) or (old_sla_days != new_sla_days)
+        gate_changed = (t.policy_gate_status or "") != (ev_res["policy_gate_status"] or "")
+        fields_changed = (old_req_spec != new_req_spec) or (old_missing_norm != new_missing_list)
+
+        new_questions = [
+            {
+                "field_id": item["field_id"],
+                "prompt": item["prompt"],
+                "status": item["status"],
+                "is_new": item["field_id"] not in old_req_set,
+            }
+            for item in new_missing_list
+            if (item["field_id"] not in old_req_set) or (item.get("status") == "invalid")
+        ]
+
+        if dept_changed or due_changed or gate_changed or fields_changed:
+            changed_cases.append(
+                {
+                    "grievance_id": t.grievance_id,
+                    "status": t.status,
+                    "department_changed": dept_changed,
+                    "old_department_id": old_dept,
+                    "old_department_name": old_dept_name,
+                    "new_department_id": new_dept,
+                    "new_department_name": new_dept_name,
+                    "due_date_changed": due_changed,
+                    "old_sla_due_date": old_due,
+                    "new_sla_due_date": new_due,
+                    "old_sla_days": old_sla_days,
+                    "new_sla_days": new_sla_days,
+                    "old_policy_gate_status": t.policy_gate_status,
+                    "new_policy_gate_status": ev_res["policy_gate_status"],
+                    "new_questions": new_questions,
+                    "all_pending_questions": [
+                        {
+                            "field_id": item["field_id"],
+                            "prompt": item["prompt"],
+                            "status": item["status"],
+                            "is_new": item["field_id"] not in old_req_set,
+                        }
+                        for item in new_missing_list
+                    ],
+                }
+            )
+
+    return {
+        "status": "PREVIEW",
+        "read_only": True,
+        "version_name": ver,
+        "active_version": get_active_version_name(db),
+        "filter_department_id": dept_filter,
+        "counts": {
+            "departments": len(snapshot["departments"]),
+            "categories": len(snapshot["categories"]),
+            "local_rules": len(snapshot["local_rules"]),
+            "fields": len(snapshot["fields"]),
+        },
+        "open_cases_checked": len(open_tickets),
+        "changed_cases_count": len(changed_cases),
+        "unchanged_cases_count": len(open_tickets) - len(changed_cases),
+        "changed_cases": changed_cases,
+    }
+
+
 def validate_resolution_evidence(
     db: Session,
     ticket: LiveGrievance,

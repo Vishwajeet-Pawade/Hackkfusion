@@ -32,6 +32,7 @@ from policy_engine import (
     get_policy_root_dir,
     parse_escalation_hours,
     parse_required_fields,
+    preview_policy_impact,
     sync_case_field_answers_and_followups,
     validate_field_answers,
 )
@@ -44,10 +45,44 @@ class PolicyActivateRequest(BaseModel):
     version: Optional[str] = None
     version_name: Optional[str] = None
     csv_contents: Optional[Dict[str, str]] = None
+    department_id: Optional[str] = None
 
 
 class CaseAnswersRequest(BaseModel):
     answers_json: Any
+
+
+def _resolve_policy_source_from_request(payload: PolicyActivateRequest) -> Dict[str, Any]:
+    target_ver = (payload.version_name or payload.version or "").strip()
+    if not target_ver:
+        raise HTTPException(status_code=400, detail="version or version_name is required")
+    if payload.csv_contents is not None:
+        return {"version_name": target_ver, "csv_contents": payload.csv_contents, "source_path": "inline_upload"}
+    if target_ver.upper() == "V1":
+        return {"version_name": "V1", "csv_contents": _load_v1_csv_contents(), "source_path": "data/"}
+    root = get_policy_root_dir()
+    candidate = (root / target_ver).resolve()
+    try:
+        in_root = candidate.is_relative_to(root)
+    except AttributeError:
+        in_root = str(candidate).startswith(str(root))
+    if not in_root or not candidate.exists() or not candidate.is_dir():
+        raise HTTPException(status_code=400, detail=f"Unknown or invalid policy version folder '{target_ver}'")
+    return {"version_name": candidate.name, "policy_dir": candidate, "source_path": str(candidate)}
+
+
+async def _read_uploaded_policy_csvs(
+    department_directory: UploadFile,
+    grievance_category_master: UploadFile,
+    local_rules: UploadFile,
+    fields: UploadFile,
+) -> Dict[str, str]:
+    return {
+        "department_directory.csv": (await department_directory.read()).decode("utf-8-sig"),
+        "grievance_category_master.csv": (await grievance_category_master.read()).decode("utf-8-sig"),
+        "local_rules.csv": (await local_rules.read()).decode("utf-8-sig"),
+        "fields.csv": (await fields.read()).decode("utf-8-sig"),
+    }
 
 
 def _refresh_runtime_sla_predictor() -> None:
@@ -166,6 +201,64 @@ def list_policy_versions(
     }
 
 
+@router.post("/admin/policy/preview")
+def preview_policy_preset_or_inline(
+    payload: PolicyActivateRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("admin")),
+):
+    """
+    Admin-only read-only impact preview for preset or inline 4 CSV rules.
+    Validates rule files and reports which open cases would change without writing to DB.
+    """
+    try:
+        src = _resolve_policy_source_from_request(payload)
+        return preview_policy_impact(
+            db,
+            version_name=src["version_name"],
+            policy_dir=src.get("policy_dir"),
+            csv_contents=src.get("csv_contents"),
+            filter_department_id=payload.department_id,
+        )
+    except PolicyValidationError as exc:
+        return JSONResponse(status_code=400, content=exc.to_dict())
+
+
+@router.post("/admin/policy/preview-files")
+async def preview_policy_uploaded_files(
+    version_name: str = Form(...),
+    department_id: Optional[str] = Form(None),
+    department_directory: UploadFile = File(...),
+    grievance_category_master: UploadFile = File(...),
+    local_rules: UploadFile = File(...),
+    fields: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("admin")),
+):
+    """Admin-only read-only multipart validation & impact preview for uploaded 4 CSV files."""
+    ver = (version_name or "").strip()
+    if not ver:
+        raise HTTPException(status_code=400, detail="version_name is required")
+    try:
+        csv_contents = await _read_uploaded_policy_csvs(
+            department_directory, grievance_category_master, local_rules, fields
+        )
+    except UnicodeDecodeError as exc:
+        return JSONResponse(
+            status_code=400,
+            content={"file": "csv_upload", "row": 1, "cause": f"Invalid UTF-8 CSV encoding: {exc}", "detail": f"Invalid UTF-8 encoding: {exc}"},
+        )
+    try:
+        return preview_policy_impact(
+            db,
+            version_name=ver,
+            csv_contents=csv_contents,
+            filter_department_id=department_id,
+        )
+    except PolicyValidationError as exc:
+        return JSONResponse(status_code=400, content=exc.to_dict())
+
+
 @router.post("/admin/policy/activate")
 def activate_policy_preset_or_inline(
     payload: PolicyActivateRequest,
@@ -177,46 +270,16 @@ def activate_policy_preset_or_inline(
     Accepts either `version` preset name (V1/V2/V3/V4) OR inline 4 CSV contents.
     All-or-nothing validation; rejects invalid files cleanly without changing active state.
     """
-    target_ver = (payload.version_name or payload.version or "").strip()
-    if not target_ver:
-        raise HTTPException(status_code=400, detail="version or version_name is required")
-
     try:
-        if payload.csv_contents is not None:
-            res = activate_policy_version(
-                db,
-                version_name=target_ver,
-                activated_by=current_user.username,
-                csv_contents=payload.csv_contents,
-                source_path="inline_upload",
-            )
-        elif target_ver.upper() == "V1":
-            res = activate_policy_version(
-                db,
-                version_name="V1",
-                activated_by=current_user.username,
-                csv_contents=_load_v1_csv_contents(),
-                source_path="data/",
-            )
-        else:
-            root = get_policy_root_dir()
-            candidate = (root / target_ver).resolve()
-            try:
-                in_root = candidate.is_relative_to(root)
-            except AttributeError:
-                in_root = str(candidate).startswith(str(root))
-            if not in_root or not candidate.exists() or not candidate.is_dir():
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Unknown or invalid policy version folder '{target_ver}'",
-                )
-            res = activate_policy_version(
-                db,
-                version_name=candidate.name,
-                activated_by=current_user.username,
-                policy_dir=candidate,
-                source_path=str(candidate),
-            )
+        src = _resolve_policy_source_from_request(payload)
+        res = activate_policy_version(
+            db,
+            version_name=src["version_name"],
+            activated_by=current_user.username,
+            policy_dir=src.get("policy_dir"),
+            csv_contents=src.get("csv_contents"),
+            source_path=src["source_path"],
+        )
     except PolicyValidationError as exc:
         return JSONResponse(status_code=400, content=exc.to_dict())
 
@@ -240,12 +303,9 @@ async def activate_policy_uploaded_files(
         raise HTTPException(status_code=400, detail="version_name is required")
 
     try:
-        csv_contents = {
-            "department_directory.csv": (await department_directory.read()).decode("utf-8-sig"),
-            "grievance_category_master.csv": (await grievance_category_master.read()).decode("utf-8-sig"),
-            "local_rules.csv": (await local_rules.read()).decode("utf-8-sig"),
-            "fields.csv": (await fields.read()).decode("utf-8-sig"),
-        }
+        csv_contents = await _read_uploaded_policy_csvs(
+            department_directory, grievance_category_master, local_rules, fields
+        )
     except UnicodeDecodeError as exc:
         return JSONResponse(
             status_code=400,

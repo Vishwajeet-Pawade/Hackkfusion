@@ -465,3 +465,142 @@ def test_scripts_check_policy_batch_evaluator():
         assert rep["demo_date"] == "2026-12-29"
         if ver == "V4":
             assert any(k in rep["escalation_windows"] for k in ("12|6", "48|24"))
+
+
+def test_admin_only_policy_preview_impact_read_only_and_filter(db_session, restore_v1_after_test):
+    client = TestClient(main.app)
+    cit_hdrs = _role_headers(db_session, "citizen")
+    off_hdrs = _role_headers(db_session, "officer", department_id="D001")
+    sup_hdrs = _role_headers(db_session, "supervisor")
+    dev_hdrs = _role_headers(db_session, "developer")
+    admin_hdrs = _role_headers(db_session, "admin")
+
+    # Seed one open D001 ticket (C001 Nanded -> changes in V2) and one closed D001 ticket (untouched)
+    open_gid = f"PREV-OPEN-{uuid.uuid4().hex[:6]}"
+    closed_gid = f"PREV-CLOSED-{uuid.uuid4().hex[:6]}"
+    db_session.add_all([
+        LiveGrievance(
+            grievance_id=open_gid,
+            complaint_text="Deep pothole near Nanded Station",
+            category_id="C001",
+            category="Roads and Infrastructure",
+            department_id="D001",
+            broad_location_taluka="Nanded",
+            broad_location_locality="Station Road",
+            submission_date="2026-12-20 10:00:00",
+            sla_due_date="2026-12-25 10:00:00",
+            sla_days=5,
+            status="In Progress",
+            policy_gate_status="AUTO_ROUTED",
+            policy_version="V1",
+        ),
+        LiveGrievance(
+            grievance_id=closed_gid,
+            complaint_text="Already closed road work",
+            category_id="C001",
+            category="Roads and Infrastructure",
+            department_id="D001",
+            broad_location_taluka="Nanded",
+            broad_location_locality="Vazirabad",
+            submission_date="2026-12-10 10:00:00",
+            sla_due_date="2026-12-15 10:00:00",
+            sla_days=5,
+            status="Closed",
+            policy_gate_status="AUTO_ROUTED",
+            policy_version="V1",
+        ),
+    ])
+    db_session.commit()
+
+    # Non-admins strictly get 403 on preview endpoints
+    for hdrs in (cit_hdrs, off_hdrs, sup_hdrs, dev_hdrs):
+        assert client.post("/api/admin/policy/preview", headers=hdrs, json={"version": "V2"}).status_code == 403
+        assert (
+            client.post(
+                "/api/admin/policy/preview-files",
+                headers=hdrs,
+                data={"version_name": "V2"},
+                files={
+                    "department_directory": ("department_directory.csv", b"a", "text/csv"),
+                    "grievance_category_master": ("grievance_category_master.csv", b"b", "text/csv"),
+                    "local_rules": ("local_rules.csv", b"c", "text/csv"),
+                    "fields": ("fields.csv", b"d", "text/csv"),
+                },
+            ).status_code
+            == 403
+        )
+
+    pv_before = db_session.query(PolicyVersion).count()
+    wo_before = db_session.query(PolicyWorkOrder).count()
+    ir_before = db_session.query(InfoRequest).count()
+    al_before = db_session.query(AuditLog).count()
+
+    # Invalid uploaded CSV fails validation with 400 and writes ZERO rows (not even REJECTED log)
+    v2_files = load_policy_csv_texts_from_dir(get_policy_root_dir() / "V2")
+    bad_files = dict(v2_files)
+    bad_files["fields.csv"] = "field_id,prompt,type,constraint\nf1,Bad,invalidtype,\n"
+    r_bad = client.post(
+        "/api/admin/policy/preview-files",
+        headers=admin_hdrs,
+        data={"version_name": "V2-BAD"},
+        files={
+            "department_directory": ("department_directory.csv", bad_files["department_directory.csv"].encode("utf-8"), "text/csv"),
+            "grievance_category_master": ("grievance_category_master.csv", bad_files["grievance_category_master.csv"].encode("utf-8"), "text/csv"),
+            "local_rules": ("local_rules.csv", bad_files["local_rules.csv"].encode("utf-8"), "text/csv"),
+            "fields": ("fields.csv", bad_files["fields.csv"].encode("utf-8"), "text/csv"),
+        },
+    )
+    assert r_bad.status_code == 400
+    assert r_bad.json()["file"] == "fields.csv"
+
+    # Valid V2 preview (All departments)
+    r_prev = client.post("/api/admin/policy/preview", headers=admin_hdrs, json={"version": "V2"})
+    assert r_prev.status_code == 200, r_prev.text
+    pv = r_prev.json()
+    assert pv["read_only"] is True
+    assert pv["active_version"] == "V1"
+    changed_ids = {c["grievance_id"] for c in pv["changed_cases"]}
+    assert open_gid in changed_ids
+    assert closed_gid not in changed_ids
+    item = next(c for c in pv["changed_cases"] if c["grievance_id"] == open_gid)
+    assert item["old_department_name"] == "Public Works Department"
+    assert item["new_department_name"] == "Road Inspection Cell"
+    assert item["old_sla_due_date"] == "2026-12-25 10:00:00"
+    assert item["new_sla_due_date"] == "2026-12-24 10:00:00"
+    assert any(q["field_id"] == "landmark" for q in item["new_questions"])
+
+    # Filter by current department: D001 includes open_gid, D002 excludes it
+    r_prev_d1 = client.post("/api/admin/policy/preview", headers=admin_hdrs, json={"version": "V2", "department_id": "D001"})
+    assert r_prev_d1.status_code == 200
+    assert open_gid in {c["grievance_id"] for c in r_prev_d1.json()["changed_cases"]}
+
+    r_prev_d2 = client.post("/api/admin/policy/preview", headers=admin_hdrs, json={"version": "V2", "department_id": "D002"})
+    assert r_prev_d2.status_code == 200
+    assert open_gid not in {c["grievance_id"] for c in r_prev_d2.json()["changed_cases"]}
+
+    # Multipart preview-files works for valid V2 CSVs too
+    r_prev_files = client.post(
+        "/api/admin/policy/preview-files",
+        headers=admin_hdrs,
+        data={"version_name": "V2-UPLOAD", "department_id": "D001"},
+        files={
+            "department_directory": ("department_directory.csv", v2_files["department_directory.csv"].encode("utf-8"), "text/csv"),
+            "grievance_category_master": ("grievance_category_master.csv", v2_files["grievance_category_master.csv"].encode("utf-8"), "text/csv"),
+            "local_rules": ("local_rules.csv", v2_files["local_rules.csv"].encode("utf-8"), "text/csv"),
+            "fields": ("fields.csv", v2_files["fields.csv"].encode("utf-8"), "text/csv"),
+        },
+    )
+    assert r_prev_files.status_code == 200, r_prev_files.text
+    assert open_gid in {c["grievance_id"] for c in r_prev_files.json()["changed_cases"]}
+
+    # Strictly zero DB writes occurred across all preview calls
+    db_session.expire_all()
+    t_still_v1 = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == open_gid).first()
+    assert t_still_v1.department_id == "D001"
+    assert t_still_v1.sla_due_date == "2026-12-25 10:00:00"
+    assert t_still_v1.policy_version == "V1"
+    assert get_active_version_name(db_session) == "V1"
+    assert db_session.query(PolicyVersion).count() == pv_before
+    assert db_session.query(PolicyWorkOrder).count() == wo_before
+    assert db_session.query(InfoRequest).count() == ir_before
+    assert db_session.query(AuditLog).count() == al_before

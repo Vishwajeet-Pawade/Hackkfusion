@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, Upload, CheckCircle2, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { RefreshCw, Upload, CheckCircle2, AlertTriangle, ShieldCheck, Eye } from 'lucide-react';
 import { useUi } from '../context/UiContext';
 import {
   fetchPolicyVersions,
+  fetchDepartments,
   activatePolicyVersion,
   activatePolicyFiles,
+  previewPolicyImpact,
+  previewPolicyFiles,
 } from '../api';
 
 const COPY = {
@@ -35,6 +38,21 @@ const COPY = {
     allFilesReq: 'Please select all 4 configuration CSV files (never upload policy_cases.csv).',
     activatedMsg: (v, n) => `Activated ${v}. Re-evaluated ${n} open case(s).`,
     refresh: 'Refresh',
+    previewBtn: 'Preview impact',
+    previewing: 'Previewing...',
+    previewTargetLbl: 'Candidate Version',
+    previewDeptFilterLbl: 'Filter by Current Department',
+    allDeptsOpt: 'All departments',
+    previewTitle: 'Impact Preview (Read-Only Dry Run)',
+    previewReadOnlyBadge: 'Read-only · No DB changes made',
+    previewSummary: (ver, changed, checked) => `Candidate ${ver}: ${changed} of ${checked} open case(s) would change upon activation.`,
+    previewNoChanges: 'No open cases in this filter would change under these rules.',
+    colCaseId: 'Case ID',
+    colDeptChange: 'Old -> New Department',
+    colDueChange: 'Old -> New Due Date',
+    colNewQuestions: 'New Questions',
+    noneWord: 'None',
+    unchangedBadge: 'Unchanged',
   },
   hi: {
     title: 'नीति संस्करण और लाइव नियम',
@@ -63,6 +81,21 @@ const COPY = {
     allFilesReq: 'कृपया सभी 4 नीति CSV फ़ाइलें चुनें (policy_cases.csv न चुनें)।',
     activatedMsg: (v, n) => `${v} सक्रिय हो गया। ${n} खुले मामलों का पुनः मूल्यांकन किया गया।`,
     refresh: 'रिफ्रेश',
+    previewBtn: 'प्रभाव पूर्वावलोकन',
+    previewing: 'जांच हो रही है...',
+    previewTargetLbl: 'प्रस्तावित संस्करण',
+    previewDeptFilterLbl: 'वर्तमान विभाग के अनुसार फ़िल्टर',
+    allDeptsOpt: 'सभी विभाग',
+    previewTitle: 'प्रभाव पूर्वावलोकन (केवल पठनीय — डेटाबेस में कोई बदलाव नहीं)',
+    previewReadOnlyBadge: 'केवल पठनीय · कोई बदलाव सहेजा नहीं गया',
+    previewSummary: (ver, changed, checked) => `संस्करण ${ver}: सक्रिय करने पर ${checked} में से ${changed} खुले मामले बदलेंगे।`,
+    previewNoChanges: 'इस फ़िल्टर में कोई खुला मामला नहीं बदलेगा।',
+    colCaseId: 'मामला ID',
+    colDeptChange: 'पुराना -> नया विभाग',
+    colDueChange: 'पुरानी -> नई समय-सीमा',
+    colNewQuestions: 'नए प्रश्न',
+    noneWord: 'कोई नहीं',
+    unchangedBadge: 'अपरिवर्तित',
   },
   mr: {
     title: 'धोरण आवृत्त्या आणि थेट नियम',
@@ -91,6 +124,21 @@ const COPY = {
     allFilesReq: 'कृपया चारही धोरण CSV फाइल्स निवडा (policy_cases.csv अपलोड करू नका).',
     activatedMsg: (v, n) => `${v} सक्रिय झाले. ${n} खुली प्रकरणे पुन्हा तपासली.`,
     refresh: 'रीफ्रेश',
+    previewBtn: 'प्रभाव पूर्वावलोकन',
+    previewing: 'तपासणी सुरू आहे...',
+    previewTargetLbl: 'प्रस्तावित आवृत्ती',
+    previewDeptFilterLbl: 'सध्याच्या विभागानुसार गाळा',
+    allDeptsOpt: 'सर्व विभाग',
+    previewTitle: 'प्रभाव पूर्वावलोकन (फक्त वाचनासाठी — कोणताही बदल जतन केलेला नाही)',
+    previewReadOnlyBadge: 'फक्त वाचनासाठी · डेटाबेसमध्ये बदल नाही',
+    previewSummary: (ver, changed, checked) => `आवृत्ती ${ver}: लागू केल्यास ${checked} पैकी ${changed} खुली प्रकरणे बदलतील.`,
+    previewNoChanges: 'या गाळणीत कोणतेही खुले प्रकरण बदलणार नाही.',
+    colCaseId: 'प्रकरण क्रमांक',
+    colDeptChange: 'जुना -> नवीन विभाग',
+    colDueChange: 'जुनी -> नवीन मुदत',
+    colNewQuestions: 'नवीन प्रश्न',
+    noneWord: 'काहीही नाही',
+    unchangedBadge: 'बदल नाही',
   },
 };
 
@@ -99,8 +147,14 @@ export default function PolicyManagerPanel({ onActivated }) {
   const c = COPY[lang] || COPY.en;
 
   const [data, setData] = useState({ active_version: 'V1', available_presets: ['V1'], versions: [] });
+  const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busyVersion, setBusyVersion] = useState('');
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewTargetVer, setPreviewTargetVer] = useState('');
+  const [filterDept, setFilterDept] = useState('ALL');
+  const [previewSource, setPreviewSource] = useState(null); // 'preset' | 'upload'
+  const [previewResult, setPreviewResult] = useState(null);
   const [validationErr, setValidationErr] = useState(null);
   const [verLabel, setVerLabel] = useState('V3-TEST');
   const [files, setFiles] = useState({
@@ -113,8 +167,15 @@ export default function PolicyManagerPanel({ onActivated }) {
   const load = async () => {
     setLoading(true);
     try {
-      const res = await fetchPolicyVersions();
-      setData(res || { active_version: 'V1', available_presets: ['V1'], versions: [] });
+      const [res, deptsRes] = await Promise.all([
+        fetchPolicyVersions(),
+        fetchDepartments().catch(() => []),
+      ]);
+      const policyData = res || { active_version: 'V1', available_presets: ['V1'], versions: [] };
+      setData(policyData);
+      setDepartments(Array.isArray(deptsRes) ? deptsRes : []);
+      const presets = policyData.available_presets || ['V1'];
+      setPreviewTargetVer((prev) => (prev && presets.includes(prev) ? prev : (presets.find((v) => v !== policyData.active_version) || presets[0] || 'V1')));
     } catch (err) {
       notify({ type: 'error', message: err?.message || 'Failed to load policy versions.' });
     } finally {
@@ -132,6 +193,7 @@ export default function PolicyManagerPanel({ onActivated }) {
     try {
       const res = await activatePolicyVersion(ver);
       notify({ type: 'success', message: c.activatedMsg(res.version_name, res.reevaluated_open_cases || 0) });
+      setPreviewResult(null);
       await load();
       if (onActivated) await onActivated();
     } catch (err) {
@@ -156,6 +218,7 @@ export default function PolicyManagerPanel({ onActivated }) {
         ...files,
       });
       notify({ type: 'success', message: c.activatedMsg(res.version_name, res.reevaluated_open_cases || 0) });
+      setPreviewResult(null);
       await load();
       if (onActivated) await onActivated();
     } catch (err) {
@@ -163,6 +226,53 @@ export default function PolicyManagerPanel({ onActivated }) {
       await load();
     } finally {
       setBusyVersion('');
+    }
+  };
+
+  const handlePreviewPreset = async (deptOverride = filterDept) => {
+    const targetVer = previewTargetVer || data.available_presets?.[0] || 'V1';
+    setValidationErr(null);
+    setPreviewBusy(true);
+    try {
+      const res = await previewPolicyImpact(targetVer, deptOverride);
+      setPreviewSource('preset');
+      setPreviewResult(res);
+    } catch (err) {
+      setPreviewResult(null);
+      setValidationErr(err?.policyError || { file: 'policy', row: '-', cause: err?.message || 'Validation failed' });
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
+  const handlePreviewUpload = async (deptOverride = filterDept) => {
+    setValidationErr(null);
+    if (!files.departmentDirectory || !files.grievanceCategoryMaster || !files.localRules || !files.fields) {
+      setValidationErr({ file: 'upload', row: '-', cause: c.allFilesReq });
+      return;
+    }
+    setPreviewBusy(true);
+    try {
+      const res = await previewPolicyFiles({
+        versionName: verLabel.trim() || 'CUSTOM',
+        departmentId: deptOverride,
+        ...files,
+      });
+      setPreviewSource('upload');
+      setPreviewResult(res);
+    } catch (err) {
+      setPreviewResult(null);
+      setValidationErr(err?.policyError || { file: 'upload', row: '-', cause: err?.message || 'Validation failed' });
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
+  const handleFilterChange = async (nextDept) => {
+    setFilterDept(nextDept);
+    if (previewResult) {
+      if (previewSource === 'upload') await handlePreviewUpload(nextDept);
+      else await handlePreviewPreset(nextDept);
     }
   };
 
@@ -211,8 +321,8 @@ export default function PolicyManagerPanel({ onActivated }) {
         </div>
       )}
 
-      {/* Quick preset activation */}
-      <div className="bg-white border border-[#DCE3E3] rounded-sm p-4 space-y-3">
+      {/* Quick preset activation + read-only Preview impact */}
+      <div className="bg-white border border-[#DCE3E3] rounded-sm p-4 space-y-4">
         <h2 className="text-sm font-bold text-[#073B3E]">{c.presetsTitle}</h2>
         <div className="flex flex-wrap gap-3">
           {(data.available_presets || []).map((ver) => {
@@ -221,7 +331,7 @@ export default function PolicyManagerPanel({ onActivated }) {
               <button
                 key={ver}
                 type="button"
-                disabled={Boolean(busyVersion)}
+                disabled={Boolean(busyVersion) || previewBusy}
                 onClick={() => handleActivatePreset(ver)}
                 className={`min-h-[44px] px-4 py-2 rounded-sm text-xs font-bold inline-flex items-center gap-2 cursor-pointer border transition ${
                   isCurrent
@@ -234,6 +344,45 @@ export default function PolicyManagerPanel({ onActivated }) {
               </button>
             );
           })}
+        </div>
+
+        <div className="pt-3 border-t border-[#E6ECEC] flex flex-wrap items-end gap-3 text-xs">
+          <div>
+            <label htmlFor="policy-preview-ver" className="block font-bold text-[#073B3E] mb-1">{c.previewTargetLbl}</label>
+            <select
+              id="policy-preview-ver"
+              value={previewTargetVer}
+              onChange={(e) => setPreviewTargetVer(e.target.value)}
+              className="min-h-[40px] px-3 py-1.5 border border-[#CBD5D7] rounded-sm bg-white font-bold text-[#073B3E]"
+            >
+              {(data.available_presets || []).map((v) => (
+                <option key={v} value={v}>{v}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="policy-preview-dept" className="block font-bold text-[#073B3E] mb-1">{c.previewDeptFilterLbl}</label>
+            <select
+              id="policy-preview-dept"
+              value={filterDept}
+              onChange={(e) => handleFilterChange(e.target.value)}
+              className="min-h-[40px] px-3 py-1.5 border border-[#CBD5D7] rounded-sm bg-white text-[#1A1A1A]"
+            >
+              <option value="ALL">{c.allDeptsOpt}</option>
+              {departments.map((d) => (
+                <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            disabled={Boolean(busyVersion) || previewBusy}
+            onClick={() => handlePreviewPreset(filterDept)}
+            className="min-h-[40px] px-4 py-2 bg-white hover:bg-[#F0F7F7] border border-[#073B3E] text-[#073B3E] font-bold rounded-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            <Eye size={14} />
+            <span>{previewBusy ? c.previewing : c.previewBtn}</span>
+          </button>
         </div>
       </div>
 
@@ -271,14 +420,103 @@ export default function PolicyManagerPanel({ onActivated }) {
             <input type="file" accept=".csv" onChange={(e) => setFiles((p) => ({ ...p, fields: e.target.files?.[0] || null }))} />
           </div>
         </div>
-        <button
-          type="submit"
-          disabled={Boolean(busyVersion)}
-          className="min-h-[42px] px-4 py-2 bg-[#073B3E] hover:bg-[#052a2c] text-white font-bold rounded-sm cursor-pointer disabled:opacity-60"
-        >
-          {busyVersion === 'UPLOAD' ? c.activating : c.uploadBtn}
-        </button>
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            disabled={Boolean(busyVersion) || previewBusy}
+            onClick={() => handlePreviewUpload(filterDept)}
+            className="min-h-[42px] px-4 py-2 bg-white hover:bg-[#F0F7F7] border border-[#073B3E] text-[#073B3E] font-bold rounded-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            <Eye size={14} />
+            <span>{previewBusy ? c.previewing : c.previewBtn}</span>
+          </button>
+          <button
+            type="submit"
+            disabled={Boolean(busyVersion) || previewBusy}
+            className="min-h-[42px] px-4 py-2 bg-[#073B3E] hover:bg-[#052a2c] text-white font-bold rounded-sm cursor-pointer disabled:opacity-60"
+          >
+            {busyVersion === 'UPLOAD' ? c.activating : c.uploadBtn}
+          </button>
+        </div>
       </form>
+
+      {/* Read-only Impact Preview results */}
+      {previewResult && (
+        <div className="bg-white border border-[#073B3E] rounded-sm overflow-hidden">
+          <div className="px-4 py-3 bg-[#F0F7F7] border-b border-[#DCE3E3] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-bold text-[#073B3E]">{c.previewTitle}</div>
+              <p className="text-xs text-[#334144] mt-0.5">
+                {c.previewSummary(
+                  previewResult.version_name,
+                  previewResult.changed_cases_count,
+                  previewResult.open_cases_checked
+                )}
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded bg-white border border-[#073B3E] text-[11px] font-bold text-[#073B3E]">
+              {c.previewReadOnlyBadge}
+            </span>
+          </div>
+
+          {(!previewResult.changed_cases || previewResult.changed_cases.length === 0) ? (
+            <p className="p-4 text-xs text-[#556466]">{c.previewNoChanges}</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-[#F2F6F6] text-[#073B3E] border-b border-[#DCE3E3]">
+                  <tr>
+                    <th className="py-2.5 px-4 font-bold">{c.colCaseId}</th>
+                    <th className="py-2.5 px-4 font-bold">{c.colDeptChange}</th>
+                    <th className="py-2.5 px-4 font-bold">{c.colDueChange}</th>
+                    <th className="py-2.5 px-4 font-bold">{c.colNewQuestions}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E6ECEC]">
+                  {previewResult.changed_cases.map((row) => (
+                    <tr key={row.grievance_id} className="hover:bg-[#F8FAFA] align-top">
+                      <td className="py-2.5 px-4 font-mono font-bold text-[#073B3E] whitespace-nowrap">{row.grievance_id}</td>
+                      <td className="py-2.5 px-4">
+                        {row.department_changed ? (
+                          <span>
+                            <span className="text-[#556466]">{row.old_department_name}</span>
+                            <span className="mx-1.5 font-bold text-[#073B3E]">→</span>
+                            <strong className="text-[#073B3E]">{row.new_department_name}</strong>
+                          </span>
+                        ) : (
+                          <span className="text-[#556466]">{row.new_department_name} ({c.unchangedBadge})</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono whitespace-nowrap">
+                        {row.due_date_changed ? (
+                          <span>
+                            <span className="text-[#556466]">{row.old_sla_due_date || '—'}</span>
+                            <span className="mx-1.5 font-bold text-[#073B3E]">→</span>
+                            <strong className="text-[#073B3E]">{row.new_sla_due_date || '—'}</strong>
+                          </span>
+                        ) : (
+                          <span className="text-[#556466]">{row.new_sla_due_date || '—'} ({c.unchangedBadge})</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        {Array.isArray(row.new_questions) && row.new_questions.length > 0 ? (
+                          <ul className="list-disc pl-4 space-y-0.5 text-[#1A1A1A]">
+                            {row.new_questions.map((q) => (
+                              <li key={q.field_id}>{q.prompt}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <span className="text-[#556466]">{c.noneWord}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Version history log */}
       <div className="bg-white border border-[#DCE3E3] rounded-sm overflow-x-auto">

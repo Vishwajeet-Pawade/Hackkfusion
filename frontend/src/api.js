@@ -694,19 +694,23 @@ export async function fetchPolicyVersions() {
   return parseJsonOrThrow(res, 'Failed to load policy versions');
 }
 
+async function parsePolicyJsonOrThrow(res, fallbackMsg) {
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data?.detail || data?.cause || fallbackMsg);
+    err.policyError = data;
+    throw err;
+  }
+  return data;
+}
+
 export async function activatePolicyVersion(versionName) {
   const res = await fetch(`${API_BASE}/admin/policy/activate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ version: versionName }),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data?.detail || data?.cause || 'Failed to activate policy version');
-    err.policyError = data;
-    throw err;
-  }
-  return data;
+  return parsePolicyJsonOrThrow(res, 'Failed to activate policy version');
 }
 
 export async function activatePolicyFiles({
@@ -728,13 +732,42 @@ export async function activatePolicyFiles({
     headers: authHeaders(),
     body: formData,
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data?.detail || data?.cause || 'Policy validation failed');
-    err.policyError = data;
-    throw err;
-  }
-  return data;
+  return parsePolicyJsonOrThrow(res, 'Policy validation failed');
+}
+
+export async function previewPolicyImpact(versionName, departmentId = '') {
+  const payload = { version: versionName };
+  if (departmentId && departmentId !== 'ALL') payload.department_id = departmentId;
+  const res = await fetch(`${API_BASE}/admin/policy/preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(payload),
+  });
+  return parsePolicyJsonOrThrow(res, 'Failed to preview policy impact');
+}
+
+export async function previewPolicyFiles({
+  versionName,
+  departmentId = '',
+  departmentDirectory,
+  grievanceCategoryMaster,
+  localRules,
+  fields,
+}) {
+  const formData = new FormData();
+  formData.append('version_name', versionName);
+  if (departmentId && departmentId !== 'ALL') formData.append('department_id', departmentId);
+  formData.append('department_directory', departmentDirectory);
+  formData.append('grievance_category_master', grievanceCategoryMaster);
+  formData.append('local_rules', localRules);
+  formData.append('fields', fields);
+
+  const res = await fetch(`${API_BASE}/admin/policy/preview-files`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: formData,
+  });
+  return parsePolicyJsonOrThrow(res, 'Failed to preview uploaded policy files');
 }
 
 export async function fetchCasePolicyFields(grievanceId) {
