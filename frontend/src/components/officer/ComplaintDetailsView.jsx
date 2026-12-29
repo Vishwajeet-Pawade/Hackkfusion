@@ -723,6 +723,19 @@ export default function ComplaintDetailsView({
                   <MetaField label="Routing Recommendation" value={deptDisplay} />
                   <MetaField label="Suggestion Confidence (Advisory)" value={confidencePct} mono />
                   <MetaField label="Review Decision" value={ticket.policy_gate_status || 'AUTO_ROUTED'} mono />
+                  <MetaField
+                    label={uiLang === 'mr' ? 'धोरण आवृत्ती / पुरावा' : uiLang === 'hi' ? 'नीति संस्करण / साक्ष्य' : 'Policy Version / Evidence'}
+                    value={`${ticket.policy_version || 'V1'} · ${ticket.evidence_mode || 'standard'} · ${ticket.escalation_hours || '24|12'}h`}
+                    mono
+                  />
+                  {ticket.answers_json && (
+                    <MetaField
+                      span2
+                      label={uiLang === 'mr' ? 'नागरिकांची अतिरिक्त उत्तरे' : uiLang === 'hi' ? 'नागरिक फ़ील्ड उत्तर' : 'Policy Field Answers'}
+                      value={ticket.answers_json}
+                      mono
+                    />
+                  )}
                   {ticket.policy_gate_reason && (
                     <MetaField
                       span2

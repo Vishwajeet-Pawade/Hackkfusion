@@ -1,4 +1,4 @@
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from pydantic import BaseModel
 
 class CategoryBase(BaseModel):
@@ -14,6 +14,10 @@ class CategoryBase(BaseModel):
     default_priority: str = "MEDIUM"
     auto_resolution_allowed: bool = True
     policy_note: Optional[str] = None
+    required_fields: Optional[str] = None
+    evidence_mode: Optional[str] = None
+    escalation_hours: Optional[str] = "24|12"
+    policy_version: Optional[str] = "V1"
 
     class Config:
         from_attributes = True
@@ -51,6 +55,7 @@ class GrievanceCreate(BaseModel):
     gps_longitude: Optional[float] = None
     gps_address: Optional[str] = None
     sms_whatsapp_opt_in: bool = True
+    answers_json: Optional[Any] = None
 
 class GrievanceOut(BaseModel):
     grievance_id: str
@@ -68,6 +73,7 @@ class GrievanceOut(BaseModel):
     gps_longitude: Optional[float] = None
     gps_address: Optional[str] = None
     sms_whatsapp_opt_in: bool = True
+    answers_json: Optional[Any] = None
     submission_date: Optional[str] = None
     resolution_date: Optional[str] = None
     status: str
@@ -143,6 +149,13 @@ class GrievanceOut(BaseModel):
     abusive_language_flag: bool = False
     sms_whatsapp_opt_in: bool = True
     status_note: Optional[str] = None
+    policy_version: Optional[str] = "V1"
+    required_fields: Optional[str] = None
+    answers_json: Optional[str] = None
+    missing_invalid_fields: Optional[str] = None
+    evidence_mode: Optional[str] = None
+    escalation_hours: Optional[str] = "24|12"
+    local_rule_applied: bool = False
 
     class Config:
         from_attributes = True
@@ -161,6 +174,7 @@ class InfoRequestRespond(BaseModel):
     gps_longitude: Optional[float] = None
     gps_address: Optional[str] = None
     sms_whatsapp_opt_in: bool = True
+    answers_json: Optional[Any] = None
     photo_url: Optional[str] = None
 
 
@@ -229,6 +243,7 @@ class StatusUpdateRequest(BaseModel):
     resolution_text: Optional[str] = None
     dispute_reason: Optional[str] = None
     citizen_feedback: Optional[str] = None
+    supporting_photo_url: Optional[str] = None
 
 class ConfirmGroupRequest(BaseModel):
     incident_group_id: Optional[str] = None
@@ -248,6 +263,7 @@ class CitizenEditReportRequest(BaseModel):
     gps_longitude: Optional[float] = None
     gps_address: Optional[str] = None
     sms_whatsapp_opt_in: bool = True
+    answers_json: Optional[Any] = None
 
 class WorkOrderRequest(BaseModel):
     grievance_id: str

@@ -178,15 +178,19 @@ class ActionAgent:
     ) -> Dict[str, Any]:
         """Tool 1: Updates SQLite state and assigns designated department assignee."""
         policy_status = ticket.policy_gate_status or "HUMAN_REVIEW_REQUIRED"
-        dept_id = (
-            (category_obj.responsible_department_id if category_obj else None)
-            or ticket.department_id
-            or "D001"
-        )
-        assignee = (
-            (category_obj.default_assignee if category_obj and category_obj.default_assignee else None)
-            or (f"{dept_obj.department_name} - Duty Officer" if dept_obj else "District Duty Officer")
-        )
+        if getattr(ticket, "local_rule_applied", False) and ticket.department_id:
+            dept_id = ticket.department_id
+            assignee = f"{dept_obj.department_name} - Duty Officer (Demo)" if dept_obj else f"{dept_id} - Duty Officer (Demo)"
+        else:
+            dept_id = (
+                (category_obj.responsible_department_id if category_obj else None)
+                or ticket.department_id
+                or "D001"
+            )
+            assignee = (
+                (category_obj.default_assignee if category_obj and category_obj.default_assignee else None)
+                or (f"{dept_obj.department_name} - Duty Officer" if dept_obj else "District Duty Officer")
+            )
 
         # Hard safety rule: never auto-close or auto-route sensitive / human-review cases
         if policy_status == "HUMAN_REVIEW_REQUIRED" or ticket.sensitive:
@@ -234,9 +238,58 @@ class ActionAgent:
         assignee: str = "Duty Officer",
     ) -> ActionWebhookLog:
         """Tool 2: Dispatches real HTTP webhook (if EXTERNAL_WEBHOOK_URL set) or internal mock."""
+        from policy_engine import ensure_work_order_recorded
+        from policy_models import PolicyWorkOrder
+
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        mock_webhook_id = (dept_obj.mock_webhook_id if dept_obj and dept_obj.mock_webhook_id else f"MOCK-WEBHOOK-{ticket.department_id or 'D001'}")
-        work_order_id = f"WO-{uuid.uuid4().hex[:8].upper()}"
+        dept_id = ticket.department_id or "D001"
+        wo_row = None
+        if action_type == "WORK_ORDER_DISPATCH":
+            existing_wo = (
+                db.query(PolicyWorkOrder)
+                .filter(
+                    PolicyWorkOrder.grievance_id == ticket.grievance_id,
+                    PolicyWorkOrder.department_id == dept_id,
+                    PolicyWorkOrder.action_type == action_type,
+                )
+                .first()
+            )
+            if existing_wo:
+                if existing_wo.webhook_log_id:
+                    existing_log = (
+                        db.query(ActionWebhookLog)
+                        .filter(ActionWebhookLog.webhook_log_id == existing_wo.webhook_log_id)
+                        .first()
+                    )
+                    if existing_log:
+                        return existing_log
+                existing_log = (
+                    db.query(ActionWebhookLog)
+                    .filter(
+                        ActionWebhookLog.grievance_id == ticket.grievance_id,
+                        ActionWebhookLog.department_id == dept_id,
+                        ActionWebhookLog.action_type == action_type,
+                    )
+                    .order_by(ActionWebhookLog.webhook_log_id.desc())
+                    .first()
+                )
+                if existing_log:
+                    return existing_log
+
+            mock_webhook_id = (dept_obj.mock_webhook_id if dept_obj and dept_obj.mock_webhook_id else f"MOCK-WEBHOOK-{dept_id}")
+            wo_row, _wo_created = ensure_work_order_recorded(
+                db,
+                grievance_id=ticket.grievance_id,
+                department_id=dept_id,
+                action_type=action_type,
+                policy_version=getattr(ticket, "policy_version", None) or "V1",
+                assignee=assignee,
+                now_str=now_str,
+            )
+            work_order_id = wo_row.work_order_id
+        else:
+            mock_webhook_id = (dept_obj.mock_webhook_id if dept_obj and dept_obj.mock_webhook_id else f"MOCK-WEBHOOK-{dept_id}")
+            work_order_id = f"WO-{uuid.uuid4().hex[:8].upper()}"
 
         is_protected = bool(ticket.sensitive or ticket.identity_hiding)
         safe_summary = (
@@ -250,7 +303,7 @@ class ActionAgent:
             "mock_webhook_id": mock_webhook_id,
             "action_type": action_type,
             "grievance_id": ticket.grievance_id,
-            "department_id": ticket.department_id,
+            "department_id": dept_id,
             "department_name": dept_obj.department_name if dept_obj else "District Department",
             "assigned_officer": assignee,
             "category_id": ticket.category_id,
@@ -270,7 +323,7 @@ class ActionAgent:
 
         log_row = ActionWebhookLog(
             grievance_id=ticket.grievance_id,
-            department_id=ticket.department_id,
+            department_id=dept_id,
             mock_webhook_id=mock_webhook_id,
             target_url=target_url,
             action_type=action_type,
@@ -281,6 +334,9 @@ class ActionAgent:
             created_at=now_str,
         )
         db.add(log_row)
+        db.flush()
+        if wo_row is not None:
+            wo_row.webhook_log_id = log_row.webhook_log_id
         db.commit()
         db.refresh(log_row)
 
@@ -615,7 +671,10 @@ class ActionAgent:
             raise ValueError(f"Live grievance {grievance_id} not found")
 
         cat_obj = db.query(Category).filter(Category.category_id == ticket.category_id).first()
-        dept_id = (cat_obj.responsible_department_id if cat_obj else None) or ticket.department_id
+        if getattr(ticket, "local_rule_applied", False) and ticket.department_id:
+            dept_id = ticket.department_id
+        else:
+            dept_id = (cat_obj.responsible_department_id if cat_obj else None) or ticket.department_id
         dept_obj = db.query(Department).filter(Department.department_id == dept_id).first()
 
         # Policy-enforced tool selection (non-blocking during intake)

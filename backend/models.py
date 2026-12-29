@@ -16,6 +16,10 @@ class Category(Base):
     default_priority = Column(String, nullable=False, default="MEDIUM")
     auto_resolution_allowed = Column(Boolean, nullable=False, default=True)
     policy_note = Column(Text, nullable=True)
+    required_fields = Column(Text, nullable=True)
+    evidence_mode = Column(String, nullable=True)
+    escalation_hours = Column(String, nullable=True, default="24|12")
+    policy_version = Column(String, nullable=True, default="V1")
 
 class Department(Base):
     __tablename__ = "departments"
@@ -140,6 +144,15 @@ class LiveGrievance(Base):
     assigned_officer_id = Column(String, nullable=True, index=True)
     assigned_officer_name = Column(String, nullable=True)
     reassignment_count = Column(Integer, nullable=False, default=0)
+
+    # E1 Live Policy Versioning & Dynamic Fields
+    policy_version = Column(String, nullable=True, default="V1")
+    required_fields = Column(Text, nullable=True)
+    answers_json = Column(Text, nullable=True)
+    missing_invalid_fields = Column(Text, nullable=True)
+    evidence_mode = Column(String, nullable=True)
+    escalation_hours = Column(String, nullable=True, default="24|12")
+    local_rule_applied = Column(Boolean, nullable=False, default=False)
 
 class Reminder(Base):
     __tablename__ = "reminders"

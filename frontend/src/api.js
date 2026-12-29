@@ -678,3 +678,86 @@ export async function editCitizenGrievance(id, payload) {
   });
   return parseJsonOrThrow(res, 'Failed to update grievance report');
 }
+
+// ── E1 Live Policy Versioning APIs ────────────────────────────────────────────
+export async function fetchActivePolicy() {
+  const res = await fetch(`${API_BASE}/policy/active`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to load active policy');
+}
+
+export async function fetchPolicyVersions() {
+  const res = await fetch(`${API_BASE}/policy/versions`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to load policy versions');
+}
+
+export async function activatePolicyVersion(versionName) {
+  const res = await fetch(`${API_BASE}/admin/policy/activate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ version: versionName }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data?.detail || data?.cause || 'Failed to activate policy version');
+    err.policyError = data;
+    throw err;
+  }
+  return data;
+}
+
+export async function activatePolicyFiles({
+  versionName,
+  departmentDirectory,
+  grievanceCategoryMaster,
+  localRules,
+  fields,
+}) {
+  const formData = new FormData();
+  formData.append('version_name', versionName);
+  formData.append('department_directory', departmentDirectory);
+  formData.append('grievance_category_master', grievanceCategoryMaster);
+  formData.append('local_rules', localRules);
+  formData.append('fields', fields);
+
+  const res = await fetch(`${API_BASE}/admin/policy/activate-files`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: formData,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data?.detail || data?.cause || 'Policy validation failed');
+    err.policyError = data;
+    throw err;
+  }
+  return data;
+}
+
+export async function fetchCasePolicyFields(grievanceId) {
+  const res = await fetch(`${API_BASE}/policy/grievances/${encodeURIComponent(grievanceId)}/fields`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch case policy fields');
+}
+
+export async function submitCasePolicyAnswers(grievanceId, answersJson) {
+  const res = await fetch(`${API_BASE}/policy/grievances/${encodeURIComponent(grievanceId)}/answers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ answers_json: answersJson }),
+  });
+  return parseJsonOrThrow(res, 'Failed to save field answers');
+}
+
+export async function fetchPolicyWorkOrders(grievanceId = '') {
+  const q = grievanceId ? `?grievance_id=${encodeURIComponent(grievanceId)}` : '';
+  const res = await fetch(`${API_BASE}/policy/work-orders${q}`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to load work orders');
+}
+

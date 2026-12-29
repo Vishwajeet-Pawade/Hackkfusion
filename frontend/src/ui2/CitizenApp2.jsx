@@ -16,7 +16,8 @@ import {
   fetchLiveGrievances, fetchGrievanceById, fetchComplaintTimeline, fetchInfoRequests,
   respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, submitGrievance,
   updateGrievanceStatus, resubmitFlaggedGrievance, editCitizenGrievance,
-  downloadComplaintReceiptPdf, trackGuestGrievance, fetchNotifications
+  downloadComplaintReceiptPdf, trackGuestGrievance, fetchNotifications,
+  fetchActivePolicy, fetchCasePolicyFields, submitCasePolicyAnswers
 } from '../api';
 import {
   getDeadlinePhrase, getDeadlineColorClass, getPlainStatusLabel,
@@ -218,6 +219,12 @@ const COPY = {
     cancelEdit: 'Cancel Edit',
     saveEditBtn: 'Save Updates',
     infoOpenTitle: 'Additional Information Requested by Officer',
+    policyFieldsTitle: 'Required Policy Details',
+    policyFollowupTitle: 'Additional Policy Details Needed',
+    saveFieldsBtn: 'Save Policy Details',
+    selectOpt: '-- Select --',
+    yesOpt: 'Yes',
+    noOpt: 'No',
     submitAns: 'Submit Answer',
     cantProvide: "I can't provide this",
     ansPh: 'Enter your answer details...',
@@ -361,6 +368,12 @@ const COPY = {
     cancelEdit: 'रद्द करा',
     saveEditBtn: 'बदल जतन करा',
     infoOpenTitle: 'अधिकाऱ्याने अतिरिक्त माहिती मागितली आहे',
+    policyFieldsTitle: 'आवश्यक धोरण तपशील',
+    policyFollowupTitle: 'अतिरिक्त धोरण तपशील आवश्यक',
+    saveFieldsBtn: 'तपशील जतन करा',
+    selectOpt: '-- निवडा --',
+    yesOpt: 'होय',
+    noOpt: 'नाही',
     submitAns: 'उत्तर पाठवा',
     cantProvide: 'मी ही माहिती देऊ शकत नाही',
     ansPh: 'आपले उत्तर लिहा...',
@@ -504,6 +517,12 @@ const COPY = {
     cancelEdit: 'रद्द करें',
     saveEditBtn: 'अपडेट सहेजें',
     infoOpenTitle: 'अधिकारी द्वारा अतिरिक्त जानकारी मांगी गई है',
+    policyFieldsTitle: 'आवश्यक नीति विवरण',
+    policyFollowupTitle: 'अतिरिक्त नीति विवरण आवश्यक',
+    saveFieldsBtn: 'विवरण सहेजें',
+    selectOpt: '-- चुनें --',
+    yesOpt: 'हाँ',
+    noOpt: 'नहीं',
     submitAns: 'जवाब भेजें',
     cantProvide: 'मैं यह जानकारी नहीं दे सकता',
     ansPh: 'अपना उत्तर लिखें...',
@@ -574,6 +593,11 @@ export default function CitizenApp2({
   const [gpsAddress, setGpsAddress] = useState('');
   const [gpsLoading, setGpsLoading] = useState(false);
   const [draft, setDraft] = useState(null);
+  const [policyMeta, setPolicyMeta] = useState(null);
+  const [draftAnswers, setDraftAnswers] = useState({});
+  const [trackedPolicyFields, setTrackedPolicyFields] = useState(null);
+  const [trackedFieldInputs, setTrackedFieldInputs] = useState({});
+  const [savingPolicyFields, setSavingPolicyFields] = useState(false);
   const [visionHint, setVisionHint] = useState(null);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -674,6 +698,7 @@ export default function CitizenApp2({
   };
 
   useEffect(() => {
+    fetchActivePolicy().then((p) => setPolicyMeta(p || null)).catch(() => {});
     if (!isGuest) refreshTickets();
   }, [isGuest]);
 
@@ -710,14 +735,17 @@ export default function CitizenApp2({
         setTrackedTimeline(Array.isArray(res?.timeline) ? res.timeline : []);
         setTrackedInfoReqs([]);
       } else {
-        const [fresh, tl, reqs] = await Promise.all([
+        const [fresh, tl, reqs, pf] = await Promise.all([
           fetchGrievanceById(gid).catch(() => tickets.find((t) => t.grievance_id === gid) || { grievance_id: gid }),
           fetchComplaintTimeline(gid, 'citizen').catch(() => []),
           fetchInfoRequests(gid).catch(() => []),
+          fetchCasePolicyFields(gid).catch(() => null),
         ]);
         setTrackedTicket(fresh);
         setTrackedTimeline(Array.isArray(tl) ? tl : []);
-        setTrackedInfoReqs(Array.isArray(reqs) ? reqs : []);
+        setTrackedInfoReqs((Array.isArray(reqs) ? reqs : []).filter((r) => !String(r.type || '').startsWith('FIELD:')));
+        setTrackedPolicyFields(pf || null);
+        if (pf?.answers) setTrackedFieldInputs(pf.answers);
         setEditText(fresh?.original_text || fresh?.complaint_text || '');
         setEditTaluka(fresh?.broad_location_taluka || '');
         setEditLocality(fresh?.broad_location_locality || '');
@@ -959,7 +987,9 @@ export default function CitizenApp2({
         gps_latitude: hideMedia || !gpsCoords ? null : gpsCoords.lat,
         gps_longitude: hideMedia || !gpsCoords ? null : gpsCoords.lng,
         gps_address: hideMedia ? '' : gpsAddress,
+        answers_json: Object.keys(draftAnswers).length > 0 ? draftAnswers : undefined,
       });
+      setDraftAnswers({});
       setSubmittedTicket(created);
       setStep(3);
       setNotice(`${created.grievance_id} · ${h.submittedTitle}`);
@@ -1731,6 +1761,87 @@ export default function CitizenApp2({
                     </div>
                   </div>
 
+                  {/* Active Policy Required Fields for Selected Category */}
+                  {(() => {
+                    const catObj = (policyMeta?.categories || []).find(
+                      (c) => c.category_id === draft.category_id || c.category === draft.category
+                    ) || (categories || []).find((c) => c.category_id === draft.category_id);
+                    const reqFids = Array.isArray(catObj?.required_fields)
+                      ? catObj.required_fields
+                      : String(catObj?.required_fields || '').split('|').map((x) => x.trim()).filter(Boolean);
+                    if (!reqFids.length) return null;
+                    const fieldMap = Object.fromEntries((policyMeta?.fields || []).map((f) => [f.field_id, f]));
+                    return (
+                      <div className="p-3 bg-[#F4F7F7] border border-[#CBD5D7] rounded-[4px] space-y-3">
+                        <div className="text-xs font-bold text-[#073B3E]">{h.policyFieldsTitle} ({policyMeta?.version_name || 'V1'})</div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          {reqFids.map((fid) => {
+                            const fdef = fieldMap[fid] || { field_id: fid, prompt: fid, type: 'text', choices: [] };
+                            const val = draftAnswers[fid];
+                            return (
+                              <div key={fid}>
+                                <label className="block font-bold text-[#1A1A1A] mb-1">
+                                  {fdef.prompt} {fdef.constraint ? <span className="text-slate-500 font-normal">({fdef.constraint})</span> : null}
+                                </label>
+                                {fdef.type === 'boolean' ? (
+                                  <select
+                                    value={val === true ? 'true' : val === false ? 'false' : ''}
+                                    onChange={(e) => setDraftAnswers((p) => {
+                                      const next = { ...p };
+                                      if (e.target.value === '') delete next[fid];
+                                      else next[fid] = e.target.value === 'true';
+                                      return next;
+                                    })}
+                                    className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                                  >
+                                    <option value="">{h.selectOpt}</option>
+                                    <option value="true">{h.yesOpt}</option>
+                                    <option value="false">{h.noOpt}</option>
+                                  </select>
+                                ) : fdef.type === 'enum' ? (
+                                  <select
+                                    value={val || ''}
+                                    onChange={(e) => setDraftAnswers((p) => {
+                                      const next = { ...p };
+                                      if (!e.target.value) delete next[fid];
+                                      else next[fid] = e.target.value;
+                                      return next;
+                                    })}
+                                    className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                                  >
+                                    <option value="">{h.selectOpt}</option>
+                                    {(fdef.choices || String(fdef.constraint || '').split('|').filter(Boolean)).map((ch) => (
+                                      <option key={ch} value={ch}>{ch}</option>
+                                    ))}
+                                  </select>
+                                ) : fdef.type === 'integer' ? (
+                                  <input
+                                    type="number"
+                                    value={val !== undefined && val !== null ? val : ''}
+                                    onChange={(e) => setDraftAnswers((p) => {
+                                      const next = { ...p };
+                                      if (e.target.value === '') delete next[fid];
+                                      else next[fid] = parseInt(e.target.value, 10);
+                                      return next;
+                                    })}
+                                    className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                                  />
+                                ) : (
+                                  <input
+                                    type="text"
+                                    value={val || ''}
+                                    onChange={(e) => setDraftAnswers((p) => ({ ...p, [fid]: e.target.value }))}
+                                    className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* Live GPS Tag + Remove Location */}
                   {!(fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag) && (
                     <div className="p-3 bg-white border border-slate-300 rounded-[4px] flex flex-wrap items-center gap-3">
@@ -2076,6 +2187,97 @@ export default function CitizenApp2({
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {/* Missing/Invalid Policy Fields Follow-up (E1) */}
+              {!isGuest && trackedPolicyFields?.missing_or_invalid?.length > 0 && (
+                <div className="p-4 bg-[#F0F7F7] border border-[#073B3E] rounded-sm space-y-3 text-xs">
+                  <div className="font-bold text-sm text-[#073B3E]">
+                    {h.policyFollowupTitle} ({trackedPolicyFields.policy_version})
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {trackedPolicyFields.missing_or_invalid.map((item) => {
+                      const fdef = (trackedPolicyFields.field_definitions || []).find((f) => f.field_id === item.field_id) || {
+                        field_id: item.field_id,
+                        prompt: item.prompt || item.field_id,
+                        type: 'text',
+                        constraint: '',
+                      };
+                      const val = trackedFieldInputs[item.field_id];
+                      return (
+                        <div key={item.field_id} className="p-2.5 bg-white border border-slate-200 rounded space-y-1.5">
+                          <label className="block font-bold text-[#073B3E]">
+                            {fdef.prompt} {fdef.constraint ? <span className="text-slate-500 font-normal">({fdef.constraint})</span> : null}
+                          </label>
+                          {item.status === 'invalid' && (
+                            <p className="text-rose-800 font-semibold">{item.error}</p>
+                          )}
+                          {fdef.type === 'boolean' ? (
+                            <select
+                              value={val === true ? 'true' : val === false ? 'false' : ''}
+                              onChange={(e) => setTrackedFieldInputs((p) => {
+                                const next = { ...p };
+                                if (e.target.value === '') delete next[item.field_id];
+                                else next[item.field_id] = e.target.value === 'true';
+                                return next;
+                              })}
+                              className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                            >
+                              <option value="">{h.selectOpt}</option>
+                              <option value="true">{h.yesOpt}</option>
+                              <option value="false">{h.noOpt}</option>
+                            </select>
+                          ) : fdef.type === 'enum' ? (
+                            <select
+                              value={val || ''}
+                              onChange={(e) => setTrackedFieldInputs((p) => ({ ...p, [item.field_id]: e.target.value }))}
+                              className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                            >
+                              <option value="">{h.selectOpt}</option>
+                              {String(fdef.constraint || '').split('|').filter(Boolean).map((ch) => (
+                                <option key={ch} value={ch}>{ch}</option>
+                              ))}
+                            </select>
+                          ) : fdef.type === 'integer' ? (
+                            <input
+                              type="number"
+                              value={val !== undefined && val !== null ? val : ''}
+                              onChange={(e) => setTrackedFieldInputs((p) => ({ ...p, [item.field_id]: e.target.value === '' ? null : parseInt(e.target.value, 10) }))}
+                              className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                            />
+                          ) : (
+                            <input
+                              type="text"
+                              value={val || ''}
+                              onChange={(e) => setTrackedFieldInputs((p) => ({ ...p, [item.field_id]: e.target.value }))}
+                              className="w-full min-h-[38px] px-2.5 border border-slate-300 rounded bg-white"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingPolicyFields}
+                    onClick={async () => {
+                      setSavingPolicyFields(true);
+                      setTrackError('');
+                      try {
+                        const updated = await submitCasePolicyAnswers(trackedTicket.grievance_id, trackedFieldInputs);
+                        setTrackedPolicyFields((prev) => ({ ...(prev || {}), ...updated }));
+                        await openTrackFor(trackedTicket.grievance_id);
+                      } catch (err) {
+                        setTrackError(err?.message || 'Unable to save details.');
+                      } finally {
+                        setSavingPolicyFields(false);
+                      }
+                    }}
+                    className="min-h-[40px] px-4 py-2 bg-[#073B3E] text-white rounded-sm font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    {h.saveFieldsBtn}
+                  </button>
                 </div>
               )}
 

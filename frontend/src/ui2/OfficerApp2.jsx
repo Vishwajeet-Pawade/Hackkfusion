@@ -1144,6 +1144,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
           status: 'Resolved',
           actor: 'HUMAN_OFFICER',
           resolution_text: finalText,
+          supporting_photo_url: afterFixPhoto || undefined,
         });
         if (afterFixPhoto && !isProtected) {
           await addTimelineMilestone(gid, {

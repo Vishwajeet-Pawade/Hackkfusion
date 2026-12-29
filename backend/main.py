@@ -29,6 +29,13 @@ from models import (
     AuditLog, Reminder, User, AuthSession, ComplaintStatusHistory, IdCounter, InfoRequest,
     CitizenOTP
 )
+import policy_models  # noqa: F401
+from policy_engine import (
+    build_snapshot_from_db,
+    evaluate_case_under_policy,
+    sync_case_field_answers_and_followups,
+    validate_resolution_evidence,
+)
 from action_models import ActionWebhookLog, ActionNotificationLog
 from schemas import (
     CategoryBase, DepartmentBase, GrievanceCreate, GrievanceOut,
@@ -267,6 +274,22 @@ def ensure_schema_migrations():
                 ("assigned_officer_id", "VARCHAR", "VARCHAR"),
                 ("assigned_officer_name", "VARCHAR", "VARCHAR"),
                 ("reassignment_count", "INTEGER DEFAULT 0", "INTEGER DEFAULT 0"),
+                ("policy_version", "VARCHAR DEFAULT 'V1'", "VARCHAR DEFAULT 'V1'"),
+                ("required_fields", "TEXT", "TEXT"),
+                ("answers_json", "TEXT", "TEXT"),
+                ("missing_invalid_fields", "TEXT", "TEXT"),
+                ("evidence_mode", "VARCHAR", "VARCHAR"),
+                ("escalation_hours", "VARCHAR DEFAULT '24|12'", "VARCHAR DEFAULT '24|12'"),
+                ("local_rule_applied", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
+            ],
+        )
+        _add_missing_columns(
+            "categories",
+            [
+                ("required_fields", "TEXT", "TEXT"),
+                ("evidence_mode", "VARCHAR", "VARCHAR"),
+                ("escalation_hours", "VARCHAR DEFAULT '24|12'", "VARCHAR DEFAULT '24|12'"),
+                ("policy_version", "VARCHAR DEFAULT 'V1'", "VARCHAR DEFAULT 'V1'"),
             ],
         )
         _add_missing_columns(
@@ -1821,14 +1844,39 @@ def create_grievance_internal(
 
         policy_status = policy_res["policy_gate_status"]
         policy_reason = policy_res["policy_gate_reason"]
+
+        # E1 Active Policy / Local Rule / Fields Evaluation
+        active_snapshot = build_snapshot_from_db(db)
+        raw_answers_in = getattr(payload, "answers_json", None)
+        ev_policy = evaluate_case_under_policy(
+            active_snapshot,
+            category_id=category_id,
+            taluka=taluka,
+            submission_date=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            answers_json=raw_answers_in,
+            extra_sensitive=bool(policy_res["sensitive"] or pre_sensitive),
+            extra_identity_hiding=bool(policy_res["identity_hiding"] or pre_identity_hiding),
+            ai_confidence=confidence,
+            guard_triggered=bool(guard_res.get("triggered")),
+            guard_signals=guard_res.get("signals"),
+            evidence_verdict=evidence_data.get("verdict"),
+        )
+        if ev_policy.get("local_rule_applied"):
+            dept_id = ev_policy["effective_department_id"]
+            sla_days = ev_policy["sla_days"]
+            if ev_policy["human_review_required"] and policy_status != "HUMAN_REVIEW_REQUIRED":
+                policy_status = "HUMAN_REVIEW_REQUIRED"
+                policy_reason = ev_policy["policy_gate_reason"]
+        else:
+            dept_id = policy_res["department_id"] or default_dept_id
+            sla_days = policy_res["sla_days"]
+
         if taluka_missing:
             policy_status = "HUMAN_REVIEW_REQUIRED"
             taluka_prompt = "Taluka was not specified; please ask the citizen which taluka this complaint belongs to instead of defaulting to Nanded."
             policy_reason = f"{policy_reason} | {taluka_prompt}" if policy_reason else taluka_prompt
-        sensitive = policy_res["sensitive"] or pre_sensitive
-        identity_hiding = policy_res["identity_hiding"] or pre_identity_hiding
-        sla_days = policy_res["sla_days"]
-        dept_id = policy_res["department_id"] or default_dept_id
+        sensitive = policy_res["sensitive"] or pre_sensitive or ev_policy["sensitive"]
+        identity_hiding = policy_res["identity_hiding"] or pre_identity_hiding or ev_policy["identity_hiding"]
         if sensitive or identity_hiding:
             pipeline_trace.mark_sensitive()
         pipeline_trace.add_metadata({
@@ -2052,6 +2100,17 @@ def create_grievance_internal(
             spam_rules=json.dumps(spam_res["rules_fired"]) if spam_res.get("rules_fired") else None,
             abusive_language_flag=bool(spam_res.get("abusive_flag")),
             sms_whatsapp_opt_in=bool(getattr(payload, "sms_whatsapp_opt_in", True)),
+            policy_version=ev_policy["policy_version"],
+            required_fields=ev_policy["required_fields_spec"] or None,
+            answers_json=(
+                raw_answers_in
+                if isinstance(raw_answers_in, str)
+                else (json.dumps(raw_answers_in, ensure_ascii=False) if isinstance(raw_answers_in, dict) else None)
+            ),
+            missing_invalid_fields=json.dumps(ev_policy["missing_or_invalid"], ensure_ascii=False),
+            evidence_mode=ev_policy["evidence_mode"],
+            escalation_hours=ev_policy["escalation_hours"],
+            local_rule_applied=bool(ev_policy["local_rule_applied"]),
         )
 
         routed_officer, routing_rule, routing_reason = (None, "AUTO_CLOSED", "")
@@ -2304,6 +2363,16 @@ def create_grievance_internal(
                 intake_data=intake_data,
                 action_agent=_InfoActionAgent(),
             )
+            sync_case_field_answers_and_followups(
+                db,
+                live_ticket,
+                eval_res=ev_policy,
+                updated_by="CITIZEN",
+                now_str=now_str,
+                emit_info_requests=True,
+            )
+            db.commit()
+            db.refresh(live_ticket)
         except Exception as info_err:
             print(f"[InfoRequest] Auto-request note for {new_id}: {info_err}")
 
@@ -2614,6 +2683,15 @@ def update_status(
     # Officer direct resolution ("Resolved") vs explicit "Proposed Resolved"
     eff_lang = (getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en").strip().lower()
     if payload.status.lower() == "resolved":
+        try:
+            stored_after_photo = validate_resolution_evidence(
+                db,
+                ticket,
+                resolution_text=payload.resolution_text,
+                supporting_photo_url=getattr(payload, "supporting_photo_url", None),
+            )
+        except ValueError as ev_err:
+            raise HTTPException(status_code=400, detail=str(ev_err))
         status_changed = (prev_st or "").strip().lower() != "resolved"
         from agents.action_agent import ActionAgent
         action_agent = ActionAgent()
@@ -2670,7 +2748,8 @@ def update_status(
                     updated_by_role="OFFICER",
                     department_id=ticket.department_id,
                     timestamp=now_str,
-                    is_public=True
+                    is_public=True,
+                    supporting_photo_url=stored_after_photo,
                 )
                 db.add(ev)
                 db.commit()
@@ -2690,6 +2769,15 @@ def update_status(
         return ticket
 
     if payload.status.lower() == "proposed resolved":
+        try:
+            stored_after_photo = validate_resolution_evidence(
+                db,
+                ticket,
+                resolution_text=payload.resolution_text,
+                supporting_photo_url=getattr(payload, "supporting_photo_url", None),
+            )
+        except ValueError as ev_err:
+            raise HTTPException(status_code=400, detail=str(ev_err))
         status_changed = (prev_st or "").strip().lower() != "proposed resolved"
         from agents.action_agent import ActionAgent
         action_agent = ActionAgent()
@@ -2747,7 +2835,8 @@ def update_status(
                     updated_by_role="OFFICER",
                     department_id=ticket.department_id,
                     timestamp=now_str,
-                    is_public=True
+                    is_public=True,
+                    supporting_photo_url=stored_after_photo,
                 )
                 db.add(ev)
                 db.commit()
@@ -5290,6 +5379,11 @@ print("[Startup] AI Citizen Chatbot router registered.")
 from timeline_routes import router as timeline_router
 app.include_router(timeline_router)
 print("[Startup] Complaint Timeline & Receipt router registered.")
+
+# E1: Live Policy Versioning Router
+from policy_router import router as policy_router
+app.include_router(policy_router)
+print("[Startup] Live Policy Versioning router registered.")
 
 # Mount static frontend build if present
 from pathlib import Path

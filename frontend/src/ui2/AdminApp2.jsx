@@ -6,6 +6,7 @@ import SLABacktestProof from '../components/SLABacktestProof';
 import LocationDetailsModal from '../components/LocationDetailsModal';
 import OfficerAccountModal from '../components/OfficerAccountModal';
 import ComplaintDetailsView from '../components/officer/ComplaintDetailsView';
+import PolicyManagerPanel from '../components/PolicyManagerPanel';
 import { useUi } from '../context/UiContext';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchAdminOfficers, fetchAuditLogs,
@@ -25,6 +26,7 @@ const ADMIN_NAV = [
   { id: 'complaints', label: 'Complaints' },
   { id: 'officers', label: 'Officers' },
   { id: 'departments', label: 'Departments and Performance' },
+  { id: 'policy', label: 'Policy Versions' },
   {
     id: 'reports-menu',
     label: 'Reports',
@@ -592,6 +594,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
         status: 'Resolved',
         actor: 'HUMAN_OFFICER',
         resolution_text: resolutionText.trim(),
+        supporting_photo_url: afterFixPhoto || undefined,
       });
       if (afterFixPhoto && !(resolveModal.sensitive || resolveModal.identity_hiding)) {
         await addTimelineMilestone(resolveModal.grievance_id, {
@@ -1031,6 +1034,10 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
           <PerformanceTracker />
         </div>
       );
+    }
+
+    if (nav === 'policy') {
+      return <PolicyManagerPanel onActivated={loadAll} />;
     }
 
     if (nav === 'actions') {
