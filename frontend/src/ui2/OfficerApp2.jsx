@@ -21,7 +21,8 @@ import {
   fetchClusterReport, fetchClusterMembers, downloadWeeklyReport, downloadAllDepartmentsWeeklyReport,
   downloadAuditLogExport, confirmIncidentGroup, releaseFlaggedGrievance, executeActions, fetchAuditLogs,
   fetchNotifications, fetchSLARisk, fetchSLAPreMortem,
-  fetchAdminOfficers, createOfficerAccount, updateOfficerAccount, resetOfficerPassword, toggleOfficerStatus
+  fetchAdminOfficers, createOfficerAccount, updateOfficerAccount, resetOfficerPassword, toggleOfficerStatus,
+  fetchDepartmentFieldWorkers, createDepartmentFieldWorker, dispatchToFieldWorker
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
@@ -147,7 +148,8 @@ const COPY = {
     citizenLbl: 'Citizen',
     contactLbl: 'Contact',
     priorityLbl: 'Priority & Repeat Stars',
-    aiConfLbl: 'AI Confidence',
+    aiConfLbl: 'Category Match',
+    evidenceCompLbl: 'Evidence Completeness',
     policyReasonLbl: 'Policy Gate Reason',
     groupLbl: 'Incident Group',
     englishLbl: 'Complaint Text (English)',
@@ -365,7 +367,8 @@ const COPY = {
     citizenLbl: 'नागरिक',
     contactLbl: 'संपर्क',
     priorityLbl: 'प्राधान्य व तारे',
-    aiConfLbl: 'AI विश्वासार्हता',
+    aiConfLbl: 'प्रवर्ग जुळणी',
+    evidenceCompLbl: 'पुरावा पूर्णता',
     policyReasonLbl: 'धोरण तपासणी कारण',
     groupLbl: 'घटना गट',
     englishLbl: 'तक्रार मजकूर (इंग्रजी)',
@@ -583,7 +586,8 @@ const COPY = {
     citizenLbl: 'नागरिक',
     contactLbl: 'संपर्क',
     priorityLbl: 'प्राथमिकता और तारे',
-    aiConfLbl: 'AI विश्वास स्कोर',
+    aiConfLbl: 'श्रेणी मिलान',
+    evidenceCompLbl: 'साक्ष्य पूर्णता',
     policyReasonLbl: 'नीति कारण',
     groupLbl: 'समान घटना समूह',
     englishLbl: 'शिकायत पाठ (अंग्रेज़ी)',
@@ -750,6 +754,10 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const [auditLogs, setAuditLogs] = useState([]);
   const [alerts, setAlerts] = useState([]);
   const [officersList, setOfficersList] = useState([]);
+  const [fieldWorkers, setFieldWorkers] = useState([]);
+  const [dispatchWorkerId, setDispatchWorkerId] = useState('');
+  const [showAddWorker, setShowAddWorker] = useState(false);
+  const [fwForm, setFwForm] = useState({ name: '', username: '', phone: '', temporary_password: '' });
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
   const [liveAlertMsg, setLiveAlertMsg] = useState('');
@@ -915,12 +923,13 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     if (!silent) setLoading(true);
     setError('');
     try {
-      const [list, cl, al, notif, offs] = await Promise.all([
+      const [list, cl, al, notif, offs, fws] = await Promise.all([
         fetchLiveGrievances(),
         isSupervisor ? Promise.resolve({ clusters: [] }) : fetchClusterReport(2).catch(() => ({ clusters: [] })),
         fetchAuditLogs({ limit: 120 }).catch(() => []),
         fetchNotifications().catch(() => ({ notifications: [] })),
         isSupervisor ? fetchAdminOfficers().catch(() => []) : Promise.resolve([]),
+        !isSupervisor ? fetchDepartmentFieldWorkers().catch(() => []) : Promise.resolve([]),
       ]);
       const safe = Array.isArray(list) ? list : [];
       const deptFiltered = !isAdmin && !isSupervisor && currentUser?.department_id
@@ -931,6 +940,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       setAuditLogs(Array.isArray(al) ? al : []);
       setAlerts(Array.isArray(notif?.notifications) ? notif.notifications : []);
       setOfficersList(Array.isArray(offs) ? offs : []);
+      setFieldWorkers(Array.isArray(fws) ? fws : []);
     } catch (err) {
       if (!silent) setError(err?.message || c.errLoad);
     } finally {
@@ -1207,6 +1217,12 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       } else if (actionType === 'execute_actions') {
         await executeActions(gid, { language: activeTicket.detected_language || lang || 'mr', force_webhook: true });
         setNotice(c.savedExecute(gid));
+      } else if (actionType === 'dispatch_worker') {
+        const res = await dispatchToFieldWorker(gid, {
+          field_worker_id: dispatchWorkerId || undefined,
+          note: actionNote.trim() || undefined,
+        });
+        setNotice(`Dispatched ${gid} to ${res.assigned_field_worker_name || 'Field Worker'}.`);
       }
       setActionNote('');
       setAfterFixPhoto('');
@@ -1739,6 +1755,19 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                               <div><dt className="text-[#556466]">{lang === 'mr' ? 'प्रवर्ग' : lang === 'hi' ? 'श्रेणी' : 'Category'}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.category || '—'}</dd></div>
                               <div><dt className="text-[#556466]">{c.colLoc}</dt><dd className="font-bold text-[#202B2C] mt-0.5 inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-[#D32F2F]" /> {isProtected ? c.hidden : ([activeTicket.broad_location_locality, activeTicket.broad_location_taluka, activeTicket.district].filter(Boolean).join(', ') || 'Nanded')}</dd></div>
                               <div><dt className="text-[#556466]">{c.aiConfLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.ai_confidence != null ? `${Math.round(Number(activeTicket.ai_confidence) * 100)}%` : '—'}</dd></div>
+                              <div>
+                                <dt className="text-[#556466]">{c.evidenceCompLbl || 'Evidence Completeness'}</dt>
+                                <dd className="font-bold text-[#202B2C] mt-0.5">
+                                  {(() => {
+                                    const hasText = String(activeTicket.complaint_text || '').trim().length >= 15;
+                                    const hasLoc = Boolean(activeTicket.broad_location_taluka);
+                                    const hasPhoto = Boolean(activeTicket.photo_url);
+                                    const hasGps = activeTicket.gps_latitude != null && activeTicket.gps_longitude != null;
+                                    const pts = [hasText, hasLoc, hasPhoto, hasGps].filter(Boolean).length;
+                                    return `${Math.round((pts / 4) * 100)}% (${pts}/4) · Text ${hasText ? '✓' : '—'} · Loc ${hasLoc ? '✓' : '—'} · Photo ${hasPhoto ? '✓' : '—'} · GPS ${hasGps ? '✓' : '—'}`;
+                                  })()}
+                                </dd>
+                              </div>
                               {(activeTicket.policy_gate_reason || activeTicket.policy_gate_status) && (
                                 <div className="sm:col-span-2"><dt className="text-[#556466]">{c.policyReasonLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.policy_gate_reason || activeTicket.policy_gate_status}</dd></div>
                               )}
@@ -1810,6 +1839,9 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                     className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-xs"
                                   >
                                     {canOfficerAct(activeTicket).canResolve && <option value="resolve">{c.actResolve}</option>}
+                                    <option value="dispatch_worker">
+                                      {lang === 'mr' ? 'फिल्ड वर्करकडे पाठवा' : lang === 'hi' ? 'फील्ड वर्कर को भेजें' : 'Dispatch to Field Worker'}
+                                    </option>
                                     <option value="progress">{c.actProgress}</option>
                                     <option value="note">{c.actNote}</option>
                                     <option value="info">{c.actInfo}</option>
@@ -1821,6 +1853,39 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                     <option value="reopen">{c.actReopen}</option>
                                   </select>
                                 </div>
+                                {actionType === 'dispatch_worker' && (
+                                  <div className="space-y-1.5">
+                                    <div className="flex items-center justify-between">
+                                      <label htmlFor="off2-fw" className="block text-xs font-bold text-[#202B2C]">
+                                        {lang === 'mr' ? 'फिल्ड वर्कर निवडा' : lang === 'hi' ? 'फील्ड वर्कर चुनें' : 'Field Worker'}
+                                      </label>
+                                      {!isSupervisor && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setShowAddWorker((v) => !v)}
+                                          className="text-[11px] font-bold text-[#073B3E] underline cursor-pointer"
+                                        >
+                                          {showAddWorker ? 'Cancel' : '+ Add Field Worker'}
+                                        </button>
+                                      )}
+                                    </div>
+                                    <select
+                                      id="off2-fw"
+                                      value={dispatchWorkerId}
+                                      onChange={(e) => setDispatchWorkerId(e.target.value)}
+                                      className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-xs"
+                                    >
+                                      <option value="">
+                                        {fieldWorkers.length === 0
+                                          ? 'No field workers yet (click + Add Field Worker)'
+                                          : 'Auto-assign least-loaded worker'}
+                                      </option>
+                                      {fieldWorkers.filter((w) => w.is_active).map((w) => (
+                                        <option key={w.user_id} value={w.user_id}>{w.name} (@{w.username})</option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                )}
                                 {actionType === 'reassign' && !isSupervisor && (
                                   <div>
                                     <label htmlFor="off2-dept" className="block text-xs font-bold text-[#202B2C] mb-1">{c.newDeptLbl}</label>
@@ -1916,6 +1981,78 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                 </div>
                               )}
                             </form>
+
+                            {showAddWorker && !isSupervisor && (
+                              <form
+                                onSubmit={async (e) => {
+                                  e.preventDefault();
+                                  setError('');
+                                  try {
+                                    const createdFw = await createDepartmentFieldWorker({
+                                      name: fwForm.name.trim(),
+                                      department_id: currentUser?.department_id || 'D001',
+                                      username: fwForm.username.trim() || undefined,
+                                      phone: fwForm.phone.trim() || undefined,
+                                      temporary_password: fwForm.temporary_password,
+                                      force_password_change: false,
+                                    });
+                                    setFieldWorkers((prev) => [createdFw, ...prev]);
+                                    setDispatchWorkerId(createdFw.user_id);
+                                    setFwForm({ name: '', username: '', phone: '', temporary_password: '' });
+                                    setShowAddWorker(false);
+                                    setNotice(`Field worker ${createdFw.name} (@${createdFw.username}) created.`);
+                                  } catch (err) {
+                                    setError(err?.message || 'Unable to create field worker.');
+                                  }
+                                }}
+                                className="p-4 border border-[#073B3E] rounded bg-white space-y-3"
+                              >
+                                <h3 className="text-xs font-bold text-[#073B3E] uppercase tracking-wide">
+                                  Add Department Field Worker
+                                </h3>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  <input
+                                    type="text"
+                                    required
+                                    placeholder="Full Name *"
+                                    value={fwForm.name}
+                                    onChange={(e) => setFwForm({ ...fwForm, name: e.target.value })}
+                                    className="h-9 px-3 border border-[#CBD5D7] rounded text-xs"
+                                  />
+                                  <input
+                                    type="text"
+                                    placeholder="Username (optional)"
+                                    value={fwForm.username}
+                                    onChange={(e) => setFwForm({ ...fwForm, username: e.target.value })}
+                                    className="h-9 px-3 border border-[#CBD5D7] rounded text-xs"
+                                  />
+                                  <input
+                                    type="tel"
+                                    placeholder="Mobile (optional)"
+                                    value={fwForm.phone}
+                                    onChange={(e) => setFwForm({ ...fwForm, phone: e.target.value })}
+                                    className="h-9 px-3 border border-[#CBD5D7] rounded text-xs"
+                                  />
+                                  <input
+                                    type="password"
+                                    required
+                                    minLength={6}
+                                    placeholder="Password (min 6 chars) *"
+                                    value={fwForm.temporary_password}
+                                    onChange={(e) => setFwForm({ ...fwForm, temporary_password: e.target.value })}
+                                    className="h-9 px-3 border border-[#CBD5D7] rounded text-xs"
+                                  />
+                                </div>
+                                <div className="flex justify-end gap-2">
+                                  <button type="button" onClick={() => setShowAddWorker(false)} className="h-9 px-3 rounded border border-[#D6DFDF] text-xs font-semibold cursor-pointer">
+                                    Cancel
+                                  </button>
+                                  <button type="submit" className="h-9 px-4 rounded bg-[#E8C15A] text-[#073B3E] text-xs font-bold cursor-pointer">
+                                    Create Field Worker
+                                  </button>
+                                </div>
+                              </form>
+                            )}
                           </>
                         )}
                         {detailTab === 'evidence' && <EvidenceCard grievanceId={activeTicket.grievance_id} />}
@@ -1923,8 +2060,17 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                           <div className="space-y-2.5">
                             {timeline.length === 0 ? <p className="text-xs text-[#556466]">{c.noTimeline}</p> : timeline.map((ev, i) => (
                               <div key={ev.id || i} className="p-3.5 border border-[#D6DFDF] rounded text-xs space-y-1 bg-[#FAFBFB]">
-                                <div className="font-bold text-[#073B3E]">{ev.stage_name || ev.new_status || 'Update'}</div>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="font-bold text-[#073B3E]">{ev.stage_name || ev.new_status || 'Update'}</div>
+                                  {ev.updated_by && <span className="text-[11px] font-semibold text-[#556466]">{ev.updated_by} ({ev.updated_by_role})</span>}
+                                </div>
                                 <div className="text-[#202B2C]">{ev.description || ev.note}</div>
+                                {ev.remarks && <div className="text-[#556466]">{ev.remarks}</div>}
+                                {!isProtected && ev.supporting_photo_url && (
+                                  <div className="pt-1.5">
+                                    <img src={ev.supporting_photo_url} alt="Field verification photo" className="max-h-56 rounded border border-[#D6DFDF] object-contain bg-white" />
+                                  </div>
+                                )}
                                 <div className="text-[#556466] font-mono">{ev.timestamp || ev.created_at}</div>
                               </div>
                             ))}

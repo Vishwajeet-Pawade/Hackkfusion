@@ -497,6 +497,31 @@ export async function fetchPerformanceLeaderboard() {
   return parseJsonOrThrow(res, 'Failed to fetch performance leaderboard');
 }
 
+export async function fetchDepartmentFieldWorkers() {
+  const res = await fetch(`${API_BASE}/officer/field-workers`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch field workers');
+}
+
+export async function createDepartmentFieldWorker(payload) {
+  const res = await fetch(`${API_BASE}/officer/field-workers`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to create field worker');
+}
+
+export async function dispatchToFieldWorker(grievanceId, payload = {}) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/dispatch-worker`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to dispatch to field worker');
+}
+
 export async function fetchSupervisorBottlenecks(limit = 30) {
   const res = await fetch(`${API_BASE}/performance/bottlenecks?limit=${limit}`, {
     headers: authHeaders(),

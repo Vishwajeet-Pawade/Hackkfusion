@@ -337,8 +337,9 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
   const [targetDept, setTargetDept] = useState('');
   const [reassignNotes, setReassignNotes] = useState('');
 
-  // Create officer form
+  // Create officer / field worker form
   const [offName, setOffName] = useState('');
+  const [offRole, setOffRole] = useState('officer');
   const [offDept, setOffDept] = useState(departments[0]?.department_id || 'D001');
   const [customDeptName, setCustomDeptName] = useState('');
   const [offUser, setOffUser] = useState('');
@@ -530,6 +531,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
     try {
       await createOfficerAccount({
         name: offName.trim(),
+        role: offRole,
         department_id: offDept,
         department_name: offDept === '__CUSTOM__' ? customDeptName.trim() : undefined,
         username: offUser.trim() || undefined,
@@ -537,7 +539,7 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
         temporary_password: offPw,
         force_password_change: true,
       });
-      setOffName(''); setOffUser(''); setOffPhone(''); setOffPw(''); setCustomDeptName('');
+      setOffName(''); setOffRole('officer'); setOffUser(''); setOffPhone(''); setOffPw(''); setCustomDeptName('');
       if (offDept === '__CUSTOM__') setOffDept(departments[0]?.department_id || 'D001');
       setNotice(c.officerCreated);
       await loadAll();
@@ -914,6 +916,15 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
               <input id="adm2-name" required value={offName} onChange={(e) => setOffName(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm" />
             </div>
             <div>
+              <label htmlFor="adm2-role" className="block text-xs font-bold text-[#073B3E] mb-1">
+                {lang === 'mr' ? 'भूमिका *' : lang === 'hi' ? 'भूमिका *' : 'Role *'}
+              </label>
+              <select id="adm2-role" value={offRole} onChange={(e) => setOffRole(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm">
+                <option value="officer">{lang === 'mr' ? 'विभाग अधिकारी (Officer)' : lang === 'hi' ? 'विभाग अधिकारी (Officer)' : 'Department Officer'}</option>
+                <option value="field_worker">{lang === 'mr' ? 'फिल्ड वर्कर (Field Worker)' : lang === 'hi' ? 'फील्ड वर्कर (Field Worker)' : 'Field Worker'}</option>
+              </select>
+            </div>
+            <div>
               <label htmlFor="adm2-dept" className="block text-xs font-bold text-[#073B3E] mb-1">{c.deptReq}</label>
               <select id="adm2-dept" value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm">
                 {departments.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
@@ -966,7 +977,12 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
               <tbody className="divide-y divide-[#E6ECEC]">
                 {officers.map((o) => (
                   <tr key={o.user_id}>
-                    <td className="py-2.5 px-4 font-semibold">{o.name}</td>
+                    <td className="py-2.5 px-4 font-semibold">
+                      {o.name}
+                      <span className={`ml-2 px-1.5 py-0.5 text-[10px] font-bold rounded-sm uppercase ${o.role === 'field_worker' ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-700'}`}>
+                        {o.role === 'field_worker' ? 'Field Worker' : 'Officer'}
+                      </span>
+                    </td>
                     <td className="py-2.5 px-4 font-mono">{o.username}</td>
                     <td className="py-2.5 px-4 font-mono">{o.phone || '—'}</td>
                     <td className="py-2.5 px-4 font-mono">{o.department_id}</td>
@@ -1092,6 +1108,30 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
           <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
           <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{c.auditTitle}</h1>
         </div>
+        {(() => {
+          const transferLogs = auditLogs.filter((l) => l.tool_action === 'OFFICER_REASSIGNED_CASE');
+          const bouncedTickets = tickets.filter((t) => Number(t.reassignment_count || 0) > 0);
+          if (transferLogs.length === 0 && bouncedTickets.length === 0) return null;
+          return (
+            <div className="p-4 bg-[#FFFBEB] border border-[#DCE3E3] border-l-4 border-l-[#D97706] rounded-sm space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-[#073B3E]">
+                  {lang === 'mr' ? 'अधिकारी हस्तांतरण व कामकाज तपासणी' : lang === 'hi' ? 'अधिकारी ट्रांसफर व कार्यभार ऑडिट' : 'Officer Reassignment / Transfer Audit'}
+                </h2>
+                <span className="text-xs font-bold text-[#92400E]">
+                  {transferLogs.length} officer transfers · {bouncedTickets.length} transferred tickets
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs">
+                {bouncedTickets.slice(0, 8).map((tk) => (
+                  <span key={tk.grievance_id} className="px-2 py-1 bg-white border border-[#DCE3E3] rounded-sm font-mono">
+                    {tk.grievance_id}: <strong>{tk.reassignment_count}x</strong> ({tk.assigned_officer_name || tk.department_id})
+                  </span>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
         <div className="flex flex-wrap items-center gap-3">
           <input
             type="text"

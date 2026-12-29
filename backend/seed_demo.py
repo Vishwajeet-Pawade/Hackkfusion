@@ -218,6 +218,33 @@ def seed_demo(db_path: Optional[str] = None) -> dict:
                 else:
                     print("[seed_demo] Created supervisor 'demo_supervisor' (using DEMO_OFFICER_PASSWORD).")
 
+            # Seed demo field worker account (D001)
+            fw_uname = normalize_contact("demo_worker_d001")
+            existing_fw = db.query(User).filter(User.username == fw_uname).first()
+            if existing_fw is not None:
+                summary["accounts"].append(("field_worker", "demo_worker_d001", "D001", "existing"))
+            else:
+                from auth import hash_password
+                from datetime import datetime
+                fw_user = User(
+                    user_id="USR-DEMO-WORKER-D001",
+                    role="field_worker",
+                    name="Demo Field Worker (D001)",
+                    username=fw_uname,
+                    department_id="D001",
+                    password_hash=hash_password(officer_pw),
+                    is_active=True,
+                    created_by="SEED_DEMO",
+                    created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                )
+                db.add(fw_user)
+                db.commit()
+                summary["accounts"].append(("field_worker", "demo_worker_d001", "D001", "created"))
+                if officer_pw_random:
+                    print(f"[seed_demo] Created field worker 'demo_worker_d001' with one-time password: {officer_pw}")
+                else:
+                    print("[seed_demo] Created field worker 'demo_worker_d001' (using DEMO_OFFICER_PASSWORD).")
+
             # 1. Routine Marathi pothole auto-routed (Nanded, Vazirabad)
             c1_marker = "वजिराबाद, नांदेड येथील मुख्य रस्त्यावर"
             c1_id = _ensure_complaint_absent(db, c1_marker)

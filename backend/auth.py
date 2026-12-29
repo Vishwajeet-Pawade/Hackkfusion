@@ -224,8 +224,8 @@ def authenticate_env_role(identifier: str, password: str) -> Optional[AuthPrinci
 def create_auth_session(db: Session, principal: AuthPrincipal) -> str:
     raw_token = secrets.token_urlsafe(32)
     now = datetime.now()
-    ttl_hours = _get_env_int("AUTH_TOKEN_TTL_HOURS", 24)
-    expires_at = (now + timedelta(hours=ttl_hours)).strftime("%Y-%m-%d %H:%M:%S")
+    ttl_minutes = _get_env_int("AUTH_TOKEN_TTL_MINUTES", 30)
+    expires_at = (now + timedelta(minutes=ttl_minutes)).strftime("%Y-%m-%d %H:%M:%S")
 
     session_row = AuthSession(
         token_hash=_hash_token(raw_token),
@@ -289,14 +289,21 @@ def get_current_user(
             detail="Session expired or revoked. Please log in again.",
         )
 
+    now = datetime.now()
     exp_dt = _parse_dt(sess.expires_at)
-    if exp_dt and datetime.now() > exp_dt:
+    if exp_dt and now > exp_dt:
         sess.revoked = True
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Session expired. Please log in again.",
+            detail="Session expired after 30 minutes of inactivity. Please log in again.",
         )
+
+    # Sliding 30-minute idle window: extend expires_at if >60s has elapsed since last extension
+    ttl_minutes = _get_env_int("AUTH_TOKEN_TTL_MINUTES", 30)
+    if exp_dt is None or (exp_dt - now) < timedelta(minutes=max(1, ttl_minutes - 1)):
+        sess.expires_at = (now + timedelta(minutes=ttl_minutes)).strftime("%Y-%m-%d %H:%M:%S")
+        db.commit()
 
     phone = None
     dept_id = sess.department_id

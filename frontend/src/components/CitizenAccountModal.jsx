@@ -123,7 +123,7 @@ const ACCOUNT_I18N = {
   },
 };
 
-export default function CitizenAccountModal({ isOpen, onClose, currentUser, onUserUpdated }) {
+export default function CitizenAccountModal({ isOpen, onClose, currentUser, onUserUpdated, customTitle, customScope }) {
   const { lang, notify } = useUi();
   const c = ACCOUNT_I18N[lang] || ACCOUNT_I18N.en;
 
@@ -222,7 +222,7 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser, onUs
             <div>
               <div className="flex items-center gap-2">
                 <h2 id="cit-acc-title" className="text-base font-bold text-white tracking-wide" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>
-                  {c.title}
+                  {customTitle || c.title}
                 </h2>
                 <span className="px-2 py-0.5 text-[10px] font-bold bg-white/15 border border-white/25 text-white rounded-sm">
                   {c.authBadge}
@@ -282,7 +282,7 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser, onUs
                 <span className="text-slate-600 block">{c.scopeLabel}</span>
                 <span className="font-medium text-slate-800 flex items-center gap-1">
                   <MapPin className="w-3.5 h-3.5 text-rose-600 flex-shrink-0" aria-hidden="true" />
-                  {c.scopeText}
+                  {customScope || c.scopeText}
                 </span>
               </div>
             </div>

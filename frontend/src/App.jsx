@@ -16,8 +16,11 @@ import ForcePasswordChangeModal from './components/ForcePasswordChangeModal';
 import { UiProvider, useUi } from './context/UiContext';
 import {
   fetchCategories, fetchDepartments, fetchLiveGrievances,
-  fetchCurrentUser, logoutUser
+  fetchCurrentUser, logoutUser, setAuthToken
 } from './api';
+
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const LAST_ACTIVITY_KEY = 'samadhan_last_activity_at';
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -169,6 +172,63 @@ function AppShell() {
     return () => window.removeEventListener('samadhan:android-back', onAndroidBack);
   }, [helpOpen, closeHelp, currentUser, showAuth]);
 
+  // 30-minute idle/background session expiry: expire on first interaction after 30m idle
+  useEffect(() => {
+    if (!currentUser) return;
+    const now = Date.now();
+    try {
+      const prev = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || 0);
+      if (!prev) localStorage.setItem(LAST_ACTIVITY_KEY, String(now));
+    } catch {}
+
+    let expiredTriggered = false;
+    const checkOrTouchActivity = () => {
+      if (expiredTriggered) return;
+      const ts = Date.now();
+      let last = ts;
+      try {
+        last = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || ts);
+      } catch {}
+      if (ts - last >= IDLE_TIMEOUT_MS) {
+        expiredTriggered = true;
+        setAuthToken('');
+        try { localStorage.removeItem(LAST_ACTIVITY_KEY); } catch {}
+        const msg =
+          lang === 'mr'
+            ? '३० मिनिटे निष्क्रिय राहिल्यामुळे तुमचे सत्र समाप्त झाले आहे. कृपया पुन्हा लॉगिन करा.'
+            : lang === 'hi'
+            ? '30 मिनट तक निष्क्रिय रहने के कारण आपका सत्र समाप्त हो गया है। कृपया फिर से साइन इन करें।'
+            : 'Your session expired after 30 minutes of inactivity. Please sign in again.';
+        window.dispatchEvent(new CustomEvent('samadhan:session-expired', { detail: { message: msg } }));
+        return;
+      }
+      try {
+        localStorage.setItem(LAST_ACTIVITY_KEY, String(ts));
+      } catch {}
+    };
+
+    const events = ['pointerdown', 'keydown', 'touchstart', 'focus'];
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') checkOrTouchActivity();
+    };
+    const keepAliveId = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const last = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || 0);
+        if (last && Date.now() - last < IDLE_TIMEOUT_MS) {
+          fetchCurrentUser().catch(() => {});
+        }
+      } catch {}
+    }, 10 * 60 * 1000);
+    events.forEach((ev) => window.addEventListener(ev, checkOrTouchActivity, { passive: true }));
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(keepAliveId);
+      events.forEach((ev) => window.removeEventListener(ev, checkOrTouchActivity));
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [currentUser, lang]);
+
   const useOldUi = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ui') === 'old';
 
   useEffect(() => {
@@ -191,6 +251,7 @@ function AppShell() {
     setSessionNotice('');
     setShowAuth(false);
     setCurrentUser(user);
+    try { localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now())); } catch {}
     if (pathname === '/officer/login' || pathname === '/admin/login') {
       navigate('/', { replace: true });
     }
@@ -213,6 +274,7 @@ function AppShell() {
 
   const handleLogout = async () => {
     await logoutUser();
+    try { localStorage.removeItem(LAST_ACTIVITY_KEY); } catch {}
     setCurrentUser(null);
     setShowAuth(false);
     setPendingCategory('');
@@ -359,6 +421,7 @@ function AppShell() {
         <FieldWorkerView
           currentUser={currentUser}
           departments={departments}
+          onUserUpdated={(updatedUser) => setCurrentUser(updatedUser)}
         />
       );
     }

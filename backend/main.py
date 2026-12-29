@@ -37,7 +37,7 @@ from schemas import (
     CitizenSignupRequest, LoginRequest, CitizenOTPRequest, CitizenOTPVerifyRequest,
     AuthUserOut, AuthSessionOut, ChangePasswordRequest, UpdateProfileRequest,
     OfficerCreateRequest, OfficerUpdateRequest, OfficerResetPasswordRequest,
-    OfficerStatusToggleRequest, OfficerAccountOut,
+    OfficerStatusToggleRequest, OfficerAccountOut, DispatchWorkerRequest,
     VoiceCleanupRequest, VoiceCleanupResponse,
     SLARiskOut, PreMortemResponse,
     InfoRequestCreate, InfoRequestRespond, InfoRequestOut,
@@ -266,6 +266,8 @@ def ensure_schema_migrations():
                 ("last_no_officer_alert_at", "VARCHAR", "VARCHAR"),
                 ("assigned_officer_id", "VARCHAR", "VARCHAR"),
                 ("assigned_officer_name", "VARCHAR", "VARCHAR"),
+                ("assigned_field_worker_id", "VARCHAR", "VARCHAR"),
+                ("assigned_field_worker_name", "VARCHAR", "VARCHAR"),
                 ("reassignment_count", "INTEGER DEFAULT 0", "INTEGER DEFAULT 0"),
             ],
         )
@@ -3415,6 +3417,38 @@ def get_role_notifications(
                 "is_unread": True,
             })
 
+    # Also surface recent field-worker updates (photos / site notes) to the connected officer
+    fw_events = (
+        db.query(ComplaintStatusHistory)
+        .filter(
+            ComplaintStatusHistory.grievance_id.in_(gids),
+            ComplaintStatusHistory.updated_by_role == "FIELD_WORKER",
+        )
+        .order_by(ComplaintStatusHistory.id.desc())
+        .limit(30)
+        .all()
+    )
+    for fe in fw_events:
+        t = by_gid.get(fe.grievance_id)
+        has_img = bool(getattr(fe, "supporting_photo_url", None))
+        items.append({
+            "id": f"fw-{fe.id}",
+            "kind": "FIELD_WORKER_UPDATE",
+            "action": "FIELD_WORKER_PHOTO_UPDATE" if has_img else "FIELD_WORKER_NOTE",
+            "grievance_id": fe.grievance_id,
+            "category": t.category if t else None,
+            "status": t.status if t else None,
+            "department_id": t.department_id if t else None,
+            "title": (
+                f"Field worker {fe.updated_by} uploaded site photo"
+                if has_img
+                else f"Field worker {fe.updated_by} posted update: {fe.stage_name}"
+            ),
+            "message": fe.description or fe.remarks or "",
+            "timestamp": fe.timestamp,
+            "is_unread": True,
+        })
+
     # Also surface recent new complaints in the officer's department
     recent_tickets = sorted(
         dept_tickets,
@@ -4861,7 +4895,167 @@ def list_officers(
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
-    return db.query(User).filter(User.role == "officer").order_by(desc(User.created_at)).all()
+    return db.query(User).filter(User.role.in_(["officer", "field_worker"])).order_by(desc(User.created_at)).all()
+
+
+@app.get("/api/officer/field-workers", response_model=List[OfficerAccountOut])
+def list_department_field_workers(
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin"))
+):
+    q = db.query(User).filter(User.role == "field_worker")
+    if current_user.role == "officer":
+        if not current_user.department_id:
+            return []
+        q = q.filter(User.department_id == current_user.department_id)
+    return q.order_by(desc(User.created_at)).all()
+
+
+@app.post("/api/officer/field-workers", response_model=OfficerAccountOut, status_code=status.HTTP_201_CREATED)
+def officer_create_field_worker(
+    payload: OfficerCreateRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin"))
+):
+    """Allows a Department Officer (or Admin/Supervisor) to create a field_worker in their own department."""
+    if current_user.role == "officer":
+        if not current_user.department_id:
+            raise HTTPException(status_code=403, detail="Officer has no assigned department.")
+        dept_id = current_user.department_id
+    else:
+        dept_id = (payload.department_id or "").strip()
+        if not dept_id:
+            raise HTTPException(status_code=400, detail="Department is required.")
+
+    name = (payload.name or "").strip()
+    temp_pw = payload.temporary_password or ""
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="Field worker name is required.")
+    if len(temp_pw) < 6:
+        raise HTTPException(status_code=400, detail="Temporary password must be at least 6 characters.")
+
+    raw_uname = (payload.username or "").strip().lower()
+    if not raw_uname:
+        base_slug = re.sub(r"[^a-z0-9]+", ".", name.lower()).strip(".") or "worker"
+        raw_uname = f"{base_slug}.{uuid.uuid4().hex[:4]}"
+    if db.query(User).filter(User.username == raw_uname).first():
+        raise HTTPException(status_code=409, detail=f"Username '{raw_uname}' already exists.")
+
+    phone_norm = None
+    if payload.phone and str(payload.phone).strip():
+        digits = re.sub(r"\D", "", str(payload.phone))
+        if len(digits) < 8:
+            raise HTTPException(status_code=400, detail="Valid phone number (at least 8 digits) is required.")
+        phone_norm = normalize_contact(payload.phone)
+        if db.query(User).filter((User.phone == phone_norm) | (User.username == phone_norm)).first():
+            raise HTTPException(status_code=409, detail="An account with this phone number already exists.")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    uid = f"USR-FW-{uuid.uuid4().hex[:8].upper()}"
+    fw_row = User(
+        user_id=uid,
+        role="field_worker",
+        name=name,
+        phone=phone_norm,
+        username=raw_uname,
+        department_id=dept_id,
+        password_hash=hash_password(temp_pw),
+        is_active=True,
+        must_change_password=bool(getattr(payload, "force_password_change", False)),
+        created_by=current_user.username,
+        created_at=now_str,
+    )
+    db.add(fw_row)
+    db.commit()
+    db.refresh(fw_row)
+
+    AuditLogger.log(
+        db=db,
+        actor=current_user.role.upper(),
+        grievance_id=None,
+        tool_action="OFFICER_CREATED_FIELD_WORKER",
+        policy_rule="DEPARTMENT_STAFF_PROVISIONING",
+        reasoning=f"{current_user.name} created field_worker {raw_uname} in department {dept_id}.",
+        confidence=None,
+    )
+    return fw_row
+
+
+@app.post("/api/grievances/{grievance_id}/dispatch-worker", response_model=GrievanceOut)
+def dispatch_ticket_to_field_worker(
+    grievance_id: str,
+    payload: DispatchWorkerRequest = DispatchWorkerRequest(),
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin"))
+):
+    """Officer/Supervisor/Admin dispatches a grievance to a department field worker for on-site verification/repair."""
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Live grievance not found")
+    ensure_ticket_access(current_user, ticket, write=True)
+
+    worker_q = db.query(User).filter(
+        User.role == "field_worker",
+        User.department_id == ticket.department_id,
+        User.is_active == True,  # noqa: E712
+    )
+    if payload.field_worker_id:
+        worker = worker_q.filter(User.user_id == payload.field_worker_id).first()
+        if not worker:
+            raise HTTPException(status_code=404, detail="Active field worker not found in this department.")
+    else:
+        workers = worker_q.all()
+        if not workers:
+            raise HTTPException(status_code=404, detail="No active field workers in this department. Create one first.")
+        from sqlalchemy import func as sa_func
+        loads = dict(
+            db.query(LiveGrievance.assigned_field_worker_id, sa_func.count(LiveGrievance.grievance_id))
+            .filter(
+                LiveGrievance.department_id == ticket.department_id,
+                LiveGrievance.assigned_field_worker_id.in_([w.user_id for w in workers]),
+                LiveGrievance.status.notin_(["Resolved", "Closed"]),
+            )
+            .group_by(LiveGrievance.assigned_field_worker_id)
+            .all()
+        )
+        worker = min(workers, key=lambda w: (loads.get(w.user_id, 0), w.created_at or "", w.user_id))
+
+    prev_st = ticket.status
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ticket.assigned_field_worker_id = worker.user_id
+    ticket.assigned_field_worker_name = worker.name
+    if ticket.status not in ("Resolved", "Closed"):
+        ticket.status = "In Progress"
+    if current_user.role == "officer" and not ticket.assigned_officer_id:
+        ticket.assigned_officer_id = current_user.user_id
+        ticket.assigned_officer_name = current_user.name
+
+    db.add(ComplaintStatusHistory(
+        grievance_id=grievance_id,
+        previous_status=prev_st,
+        new_status=ticket.status,
+        stage_name="Dispatched to Field Worker",
+        description=f"Dispatched by {current_user.name} to field worker {worker.name} ({worker.username}).",
+        remarks=(payload.note or "").strip() or "Please inspect on site and upload verification photo.",
+        updated_by=current_user.name,
+        updated_by_role=current_user.role.upper(),
+        department_id=ticket.department_id,
+        timestamp=now_str,
+        is_public=True,
+    ))
+    db.commit()
+    db.refresh(ticket)
+
+    AuditLogger.log(
+        db=db,
+        actor=current_user.role.upper(),
+        grievance_id=grievance_id,
+        tool_action="DISPATCH_FIELD_WORKER",
+        policy_rule="OFFICER_TO_FIELD_WORKER_HANDOFF",
+        reasoning=f"{current_user.name} dispatched {grievance_id} to field worker {worker.name} ({worker.username}). Note: {payload.note or 'None'}",
+        confidence=1.0,
+    )
+    return ticket
 
 
 @app.post("/api/admin/officers", response_model=OfficerAccountOut, status_code=status.HTTP_201_CREATED)
@@ -4932,11 +5126,15 @@ def create_officer(
         if db.query(User).filter((User.phone == phone_norm) | (User.username == phone_norm)).first():
             raise HTTPException(status_code=409, detail="An account with this phone number already exists.")
 
+    raw_role = (getattr(payload, "role", None) or "officer").strip().lower()
+    if raw_role not in ("officer", "field_worker"):
+        raise HTTPException(status_code=400, detail="Role must be 'officer' or 'field_worker'.")
+
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    uid = f"USR-OFF-{uuid.uuid4().hex[:8].upper()}"
+    uid = f"USR-{'FW' if raw_role == 'field_worker' else 'OFF'}-{uuid.uuid4().hex[:8].upper()}"
     officer_row = User(
         user_id=uid,
-        role="officer",
+        role=raw_role,
         name=name,
         phone=phone_norm,
         username=raw_uname,

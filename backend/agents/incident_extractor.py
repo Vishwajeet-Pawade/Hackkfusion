@@ -84,7 +84,7 @@ LANDMARK_SYNONYMS = {
     ],
     "bus_stand": [
         "bus stand", "bus stop", "bus depot", "st stand",
-        "बस स्टँड", "बस स्थानक", "बस थांबा", "बस अड्डा", "एसटी स्टँड", "डेपो", "आगार",
+        "बस स्टँड", "बस स्टैंड", "बस स्थानक", "बस थांबा", "बस अड्डा", "एसटी स्टँड", "डेपो", "आगार",
         "स्थानक", "स्टँड"
     ],
     "school": [
@@ -161,14 +161,14 @@ PROBLEM_DEFINITIONS = {
         "category": "Sanitation and Waste",
         "problem_type": "Garbage & Sanitation",
         "keywords": [
-            "कचरा", "कचऱ्याचा ढीग", "घाण", "कूड़ा", "कचरा पेटी", "गंदगी", "कचरे का ढेर", "सफाई",
+            "कचरा", "कचऱ्याचा ढीग", "घाण", "कूड़ा", "कूड़े", "कूड़े का ढेर", "कचरा पेटी", "गंदगी", "कचरे का ढेर", "सफाई",
             "garbage dump", "waste accumulation", "trash", "uncollected waste", "dustbin overflow",
             "garbage pile", "trash pile", "uncollected trash", "waste", "rubbish", "litter",
             "garbage mound", "dump", "garbage accumulated", "waste accumulated", "कचरा साचला",
             "कचरा जमा झाला", "कचरा जमा", "कूड़ा जमा", "garbage", "कचऱ्याची", "कचऱ्या", "ढीग", "साचला"
         ],
         "subtypes": {
-            "garbage_dump": ["कचरा", "कूड़ा", "कचरा ढीग", "garbage", "trash", "pile", "mound"],
+            "garbage_dump": ["कचरा", "कूड़ा", "कूड़े", "ढेर", "कचरा ढीग", "garbage", "trash", "pile", "mound"],
             "dead_animal": ["मेलेले जनावर", "मरा हुआ जानवर", "dead animal"]
         }
     },

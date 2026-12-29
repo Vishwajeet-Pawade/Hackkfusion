@@ -124,6 +124,35 @@ html[data-font-scale="lg"] {
   font-size: 125%;
 }
 
+@keyframes ux4gSlideDownBar {
+  0% {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ux4gProgressDrain {
+  0% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+.ux4g-session-bar {
+  animation: ux4gSlideDownBar 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ux4g-session-bar-progress {
+  transform-origin: left center;
+  animation: ux4gProgressDrain 8s linear forwards;
+}
+
 /* Unified Dark Mode (based on Citizen Dark Teal Contrast look — applies across ALL roles & pages) */
 html.dark,
 html.dark body {

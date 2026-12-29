@@ -139,6 +139,8 @@ class LiveGrievance(Base):
     last_no_officer_alert_at = Column(String, nullable=True)
     assigned_officer_id = Column(String, nullable=True, index=True)
     assigned_officer_name = Column(String, nullable=True)
+    assigned_field_worker_id = Column(String, nullable=True, index=True)
+    assigned_field_worker_name = Column(String, nullable=True)
     reassignment_count = Column(Integer, nullable=False, default=0)
 
 class Reminder(Base):
