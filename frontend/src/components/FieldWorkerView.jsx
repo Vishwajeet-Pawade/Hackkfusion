@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   ArrowLeft, Camera, CheckCircle2, ClipboardList, MapPin, MessageSquarePlus,
-  RefreshCw, Search, ShieldAlert, Wrench, Clock, X
+  RefreshCw, Search, ShieldAlert, Wrench, Clock, X, User
 } from 'lucide-react';
+import CitizenAccountModal from './CitizenAccountModal';
 import {
   fetchLiveGrievances,
   updateGrievanceStatus,
@@ -211,9 +212,10 @@ function getPriorityPillClass(priority = '') {
   return 'bg-slate-100 text-slate-600 border-slate-200';
 }
 
-export default function FieldWorkerView({ currentUser, departments = [] }) {
+export default function FieldWorkerView({ currentUser, departments = [], onUserUpdated }) {
   const { lang } = useUi();
   const c = COPY[lang] || COPY.en;
+  const [showProfile, setShowProfile] = useState(false);
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -428,6 +430,11 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-sm font-extrabold text-blue-900">{selectedTicket.grievance_id}</span>
+                {selectedTicket.assigned_field_worker_id === currentUser?.user_id && (
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-50 text-teal-900 border border-teal-200">
+                    Dispatched to You
+                  </span>
+                )}
                 {isProtected && (
                   <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-900 border border-amber-200">
                     {c.protectedTag}
@@ -437,6 +444,11 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
               <p className="text-xs font-semibold text-slate-700 mt-1">
                 {selectedTicket.category || 'General'}{selectedTicket.subcategory ? ` → ${selectedTicket.subcategory}` : ''}
               </p>
+              {selectedTicket.assigned_officer_name && (
+                <p className="text-[11px] font-semibold text-teal-800 mt-0.5">
+                  Connected Officer: {selectedTicket.assigned_officer_name}
+                </p>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${getStatusPillClass(selectedTicket.status)}`}>
@@ -668,15 +680,34 @@ export default function FieldWorkerView({ currentUser, departments = [] }) {
             {currentUser?.department_id ? c.deptSub(currentUser.department_id) : c.noDeptSub}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={loadTickets}
-          className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold cursor-pointer"
-        >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-          <span>{c.refresh}</span>
-        </button>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowProfile(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold cursor-pointer"
+          >
+            <User size={14} />
+            <span>{lang === 'mr' ? 'प्रोफाइल' : lang === 'hi' ? 'प्रोफाइल' : 'My Profile'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={loadTickets}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold cursor-pointer"
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            <span>{c.refresh}</span>
+          </button>
+        </div>
       </div>
+
+      <CitizenAccountModal
+        isOpen={showProfile}
+        onClose={() => setShowProfile(false)}
+        currentUser={currentUser}
+        onUserUpdated={onUserUpdated}
+        customTitle={lang === 'mr' ? 'फिल्ड वर्कर प्रोफाइल व खाते' : lang === 'hi' ? 'फील्ड वर्कर प्रोफाइल व खाता' : 'Field Worker Profile & Account'}
+        customScope={`${deptName || currentUser?.department_id || 'District'} · On-Site Field Verification`}
+      />
 
       {!currentUser?.department_id && (
         <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-start gap-2">

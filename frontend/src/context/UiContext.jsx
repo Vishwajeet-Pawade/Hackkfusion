@@ -695,6 +695,12 @@ export function UiProvider({ children, onSessionExpired }) {
   };
 
   useEffect(() => {
+    if (!sessionNotice) return;
+    const timer = setTimeout(() => setSessionNotice(''), 8000);
+    return () => clearTimeout(timer);
+  }, [sessionNotice]);
+
+  useEffect(() => {
     const onOnline = () => {
       setIsOffline(false);
       notify({ type: 'success', message: 'Internet connection restored.' });
@@ -761,24 +767,32 @@ export function UiProvider({ children, onSessionExpired }) {
         </div>
       )}
 
-      {/* Session Expiry Notice */}
+      {/* UX4G Animated Session Expiry Notification Bar */}
       {sessionNotice && (
         <div
           role="alert"
-          className="bg-amber-100 border-b-2 border-amber-400 text-amber-950 px-4 py-3 text-sm font-semibold flex items-center justify-between gap-3"
+          aria-live="assertive"
+          className="ux4g-session-bar sticky top-0 z-[110] relative overflow-hidden bg-[var(--ux4g-bg-warning-soft,#FEF3C7)] border-b border-l-4 border-amber-500 text-[var(--ux4g-text-warning-default,#78350F)] px-4 py-3 shadow-md"
         >
-          <div className="flex items-center gap-2 max-w-7xl mx-auto">
-            <AlertTriangle className="w-5 h-5 text-amber-800 flex-shrink-0" />
-            <span>{sessionNotice}</span>
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 text-sm font-semibold">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-600 animate-pulse flex-shrink-0" aria-hidden="true" />
+              <AlertTriangle className="w-5 h-5 text-amber-700 flex-shrink-0" aria-hidden="true" />
+              <span className="leading-snug">{sessionNotice}</span>
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss session warning"
+              onClick={() => setSessionNotice('')}
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-sm hover:bg-amber-200/60 text-amber-900 cursor-pointer flex-shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            aria-label="Dismiss session warning"
-            onClick={() => setSessionNotice('')}
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-amber-200 text-amber-900 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div
+            aria-hidden="true"
+            className="ux4g-session-bar-progress absolute bottom-0 left-0 right-0 h-1 bg-amber-600/80"
+          />
         </div>
       )}
 

@@ -21,7 +21,8 @@ import {
   fetchClusterReport, fetchClusterMembers, downloadWeeklyReport, downloadAllDepartmentsWeeklyReport,
   downloadAuditLogExport, confirmIncidentGroup, releaseFlaggedGrievance, executeActions, fetchAuditLogs,
   fetchNotifications, fetchSLARisk, fetchSLAPreMortem,
-  fetchAdminOfficers, createOfficerAccount, updateOfficerAccount, resetOfficerPassword, toggleOfficerStatus
+  fetchAdminOfficers, createOfficerAccount, updateOfficerAccount, resetOfficerPassword, toggleOfficerStatus,
+  fetchDepartmentFieldWorkers, createDepartmentFieldWorker, dispatchToFieldWorker
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
@@ -750,6 +751,10 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const [auditLogs, setAuditLogs] = useState([]);
   const [alerts, setAlerts] = useState([]);
   const [officersList, setOfficersList] = useState([]);
+  const [fieldWorkers, setFieldWorkers] = useState([]);
+  const [dispatchWorkerId, setDispatchWorkerId] = useState('');
+  const [showAddWorker, setShowAddWorker] = useState(false);
+  const [fwForm, setFwForm] = useState({ name: '', username: '', phone: '', temporary_password: '' });
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
   const [liveAlertMsg, setLiveAlertMsg] = useState('');
@@ -889,12 +894,13 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     if (!silent) setLoading(true);
     setError('');
     try {
-      const [list, cl, al, notif, offs] = await Promise.all([
+      const [list, cl, al, notif, offs, fws] = await Promise.all([
         fetchLiveGrievances(),
         isSupervisor ? Promise.resolve({ clusters: [] }) : fetchClusterReport(2).catch(() => ({ clusters: [] })),
         fetchAuditLogs({ limit: 120 }).catch(() => []),
         fetchNotifications().catch(() => ({ notifications: [] })),
         isSupervisor ? fetchAdminOfficers().catch(() => []) : Promise.resolve([]),
+        !isSupervisor ? fetchDepartmentFieldWorkers().catch(() => []) : Promise.resolve([]),
       ]);
       const safe = Array.isArray(list) ? list : [];
       const deptFiltered = !isAdmin && !isSupervisor && currentUser?.department_id
@@ -905,6 +911,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       setAuditLogs(Array.isArray(al) ? al : []);
       setAlerts(Array.isArray(notif?.notifications) ? notif.notifications : []);
       setOfficersList(Array.isArray(offs) ? offs : []);
+      setFieldWorkers(Array.isArray(fws) ? fws : []);
     } catch (err) {
       if (!silent) setError(err?.message || c.errLoad);
     } finally {
@@ -1181,6 +1188,12 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       } else if (actionType === 'execute_actions') {
         await executeActions(gid, { language: activeTicket.detected_language || lang || 'mr', force_webhook: true });
         setNotice(c.savedExecute(gid));
+      } else if (actionType === 'dispatch_worker') {
+        const res = await dispatchToFieldWorker(gid, {
+          field_worker_id: dispatchWorkerId || undefined,
+          note: actionNote.trim() || undefined,
+        });
+        setNotice(`Dispatched ${gid} to ${res.assigned_field_worker_name || 'Field Worker'}.`);
       }
       setActionNote('');
       setAfterFixPhoto('');
@@ -1784,6 +1797,9 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                     className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-xs"
                                   >
                                     {canOfficerAct(activeTicket).canResolve && <option value="resolve">{c.actResolve}</option>}
+                                    <option value="dispatch_worker">
+                                      {lang === 'mr' ? 'फिल्ड वर्करकडे पाठवा' : lang === 'hi' ? 'फील्ड वर्कर को भेजें' : 'Dispatch to Field Worker'}
+                                    </option>
                                     <option value="progress">{c.actProgress}</option>
                                     <option value="note">{c.actNote}</option>
                                     <option value="info">{c.actInfo}</option>
@@ -1795,6 +1811,39 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                     <option value="reopen">{c.actReopen}</option>
                                   </select>
                                 </div>
+                                {actionType === 'dispatch_worker' && (
+                                  <div className="space-y-1.5">
+                                    <div className="flex items-center justify-between">
+                                      <label htmlFor="off2-fw" className="block text-xs font-bold text-[#202B2C]">
+                                        {lang === 'mr' ? 'फिल्ड वर्कर निवडा' : lang === 'hi' ? 'फील्ड वर्कर चुनें' : 'Field Worker'}
+                                      </label>
+                                      {!isSupervisor && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setShowAddWorker((v) => !v)}
+                                          className="text-[11px] font-bold text-[#073B3E] underline cursor-pointer"
+                                        >
+                                          {showAddWorker ? 'Cancel' : '+ Add Field Worker'}
+                                        </button>
+                                      )}
+                                    </div>
+                                    <select
+                                      id="off2-fw"
+                                      value={dispatchWorkerId}
+                                      onChange={(e) => setDispatchWorkerId(e.target.value)}
+                                      className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-xs"
+                                    >
+                                      <option value="">
+                                        {fieldWorkers.length === 0
+                                          ? 'No field workers yet (click + Add Field Worker)'
+                                          : 'Auto-assign least-loaded worker'}
+                                      </option>
+                                      {fieldWorkers.filter((w) => w.is_active).map((w) => (
+                                        <option key={w.user_id} value={w.user_id}>{w.name} (@{w.username})</option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                )}
                                 {actionType === 'reassign' && !isSupervisor && (
                                   <div>
                                     <label htmlFor="off2-dept" className="block text-xs font-bold text-[#202B2C] mb-1">{c.newDeptLbl}</label>
@@ -1890,6 +1939,78 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                 </div>
                               )}
                             </form>
+
+                            {showAddWorker && !isSupervisor && (
+                              <form
+                                onSubmit={async (e) => {
+                                  e.preventDefault();
+                                  setError('');
+                                  try {
+                                    const createdFw = await createDepartmentFieldWorker({
+                                      name: fwForm.name.trim(),
+                                      department_id: currentUser?.department_id || 'D001',
+                                      username: fwForm.username.trim() || undefined,
+                                      phone: fwForm.phone.trim() || undefined,
+                                      temporary_password: fwForm.temporary_password,
+                                      force_password_change: false,
+                                    });
+                                    setFieldWorkers((prev) => [createdFw, ...prev]);
+                                    setDispatchWorkerId(createdFw.user_id);
+                                    setFwForm({ name: '', username: '', phone: '', temporary_password: '' });
+                                    setShowAddWorker(false);
+                                    setNotice(`Field worker ${createdFw.name} (@${createdFw.username}) created.`);
+                                  } catch (err) {
+                                    setError(err?.message || 'Unable to create field worker.');
+                                  }
+                                }}
+                                className="p-4 border border-[#073B3E] rounded bg-white space-y-3"
+                              >
+                                <h3 className="text-xs font-bold text-[#073B3E] uppercase tracking-wide">
+                                  Add Department Field Worker
+                                </h3>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  <input
+                                    type="text"
+                                    required
+                                    placeholder="Full Name *"
+                                    value={fwForm.name}
+                                    onChange={(e) => setFwForm({ ...fwForm, name: e.target.value })}
+                                    className="h-9 px-3 border border-[#CBD5D7] rounded text-xs"
+                                  />
+                                  <input
+                                    type="text"
+                                    placeholder="Username (optional)"
+                                    value={fwForm.username}
+                                    onChange={(e) => setFwForm({ ...fwForm, username: e.target.value })}
+                                    className="h-9 px-3 border border-[#CBD5D7] rounded text-xs"
+                                  />
+                                  <input
+                                    type="tel"
+                                    placeholder="Mobile (optional)"
+                                    value={fwForm.phone}
+                                    onChange={(e) => setFwForm({ ...fwForm, phone: e.target.value })}
+                                    className="h-9 px-3 border border-[#CBD5D7] rounded text-xs"
+                                  />
+                                  <input
+                                    type="password"
+                                    required
+                                    minLength={6}
+                                    placeholder="Password (min 6 chars) *"
+                                    value={fwForm.temporary_password}
+                                    onChange={(e) => setFwForm({ ...fwForm, temporary_password: e.target.value })}
+                                    className="h-9 px-3 border border-[#CBD5D7] rounded text-xs"
+                                  />
+                                </div>
+                                <div className="flex justify-end gap-2">
+                                  <button type="button" onClick={() => setShowAddWorker(false)} className="h-9 px-3 rounded border border-[#D6DFDF] text-xs font-semibold cursor-pointer">
+                                    Cancel
+                                  </button>
+                                  <button type="submit" className="h-9 px-4 rounded bg-[#E8C15A] text-[#073B3E] text-xs font-bold cursor-pointer">
+                                    Create Field Worker
+                                  </button>
+                                </div>
+                              </form>
+                            )}
                           </>
                         )}
                         {detailTab === 'evidence' && <EvidenceCard grievanceId={activeTicket.grievance_id} />}
@@ -1897,8 +2018,17 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                           <div className="space-y-2.5">
                             {timeline.length === 0 ? <p className="text-xs text-[#556466]">{c.noTimeline}</p> : timeline.map((ev, i) => (
                               <div key={ev.id || i} className="p-3.5 border border-[#D6DFDF] rounded text-xs space-y-1 bg-[#FAFBFB]">
-                                <div className="font-bold text-[#073B3E]">{ev.stage_name || ev.new_status || 'Update'}</div>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="font-bold text-[#073B3E]">{ev.stage_name || ev.new_status || 'Update'}</div>
+                                  {ev.updated_by && <span className="text-[11px] font-semibold text-[#556466]">{ev.updated_by} ({ev.updated_by_role})</span>}
+                                </div>
                                 <div className="text-[#202B2C]">{ev.description || ev.note}</div>
+                                {ev.remarks && <div className="text-[#556466]">{ev.remarks}</div>}
+                                {!isProtected && ev.supporting_photo_url && (
+                                  <div className="pt-1.5">
+                                    <img src={ev.supporting_photo_url} alt="Field verification photo" className="max-h-56 rounded border border-[#D6DFDF] object-contain bg-white" />
+                                  </div>
+                                )}
                                 <div className="text-[#556466] font-mono">{ev.timestamp || ev.created_at}</div>
                               </div>
                             ))}
