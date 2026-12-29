@@ -54,6 +54,7 @@ def restore_v1_after_e7(db_session):
         activated_by="TEST_CLEANUP",
         csv_contents=_load_v1_csv_contents(),
         reevaluate_open=False,
+        ensure_duty_officers=False,
     )
     main.sla_predictor.load_and_precompute()
 

@@ -22,7 +22,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from models import AuditLog, Category, ComplaintStatusHistory, Department, InfoRequest, LiveGrievance
+from models import AuditLog, Category, ComplaintStatusHistory, Department, InfoRequest, LiveGrievance, User
 from policy_models import (
     CaseFieldAnswer,
     PolicyFieldDefinition,
@@ -1023,6 +1023,7 @@ def _reevaluate_open_cases_in_tx(
         old_gate = t.policy_gate_status
         old_sla_days = t.sla_days
         old_missing = t.missing_invalid_fields
+        old_assigned_id = t.assigned_officer_id
 
         was_protected = bool(t.sensitive or t.identity_hiding)
         ev_res = evaluate_case_under_policy(
@@ -1077,18 +1078,33 @@ def _reevaluate_open_cases_in_tx(
         t.policy_gate_status = ev_res["policy_gate_status"]
         t.policy_gate_reason = ev_res["policy_gate_reason"]
 
-        # Recompute owner if department changed or no active officer was assigned
+        # Recompute owner if department changed or no active valid officer is assigned in target department
         dept_changed = old_dept != t.department_id
-        if dept_changed or not t.assigned_officer_id:
+        curr_officer = (
+            db.query(User)
+            .filter(
+                User.user_id == t.assigned_officer_id,
+                User.role == "officer",
+                User.is_active == True,  # noqa: E712
+                User.department_id == t.department_id,
+            )
+            .first()
+            if t.assigned_officer_id
+            else None
+        )
+        if dept_changed or not curr_officer:
             routed_off, _rrule, _rreason = select_officer_for_ticket(
                 db, t.department_id, incident_group_id=t.incident_group_id
             )
             if routed_off:
                 t.assigned_officer_id = routed_off.user_id
                 t.assigned_officer_name = routed_off.name
+                if t.status_note and "No officer is currently assigned" in t.status_note:
+                    t.status_note = None
             elif dept_changed:
                 t.assigned_officer_id = None
                 t.assigned_officer_name = None
+        assigned_changed = t.assigned_officer_id != old_assigned_id
 
         if t.policy_gate_status == "HUMAN_REVIEW_REQUIRED" or t.sensitive:
             if t.status in ("In Progress", "Assigned"):
@@ -1141,6 +1157,7 @@ def _reevaluate_open_cases_in_tx(
 
         if (
             dept_changed
+            or assigned_changed
             or old_due != t.sla_due_date
             or old_gate != t.policy_gate_status
             or old_sla_days != t.sla_days
@@ -1190,6 +1207,72 @@ def _reevaluate_open_cases_in_tx(
     }
 
 
+def _ensure_department_duty_officers(
+    db: Session,
+    snapshot: Dict[str, Any],
+    *,
+    now_str: str,
+) -> int:
+    """
+    Ensures every department in the active policy snapshot (including specialist cells D021..D028)
+    has at least one active duty officer account in `users` so re-routed open cases always
+    resolve an `assigned_officer_id`.
+    """
+    import secrets
+    from auth import hash_password
+
+    active_depts = {
+        row[0]
+        for row in db.query(User.department_id)
+        .filter(User.role == "officer", User.is_active == True, User.department_id.isnot(None))  # noqa: E712
+        .all()
+    }
+    raw_pw = (os.getenv("DEMO_OFFICER_PASSWORD") or "").strip() or secrets.token_urlsafe(16)
+    pw_hash = hash_password(raw_pw)
+
+    created_or_activated = 0
+    for dept_id, dept_dict in snapshot["departments"].items():
+        if dept_id in active_depts:
+            continue
+        dept_name = (dept_dict.get("department_name") or dept_id).strip()
+        target_uid = f"USR-POLICY-OFF-{dept_id}"
+        target_uname = f"officer_{dept_id.lower()}"
+
+        existing_uid = db.query(User).filter(User.user_id == target_uid).first()
+        if existing_uid:
+            existing_uid.role = "officer"
+            existing_uid.department_id = dept_id
+            existing_uid.name = f"{dept_name} - Duty Officer"
+            existing_uid.is_active = True
+            created_or_activated += 1
+            active_depts.add(dept_id)
+            continue
+
+        uname_taken = db.query(User).filter(User.username == target_uname).first()
+        eff_uname = target_uname if not uname_taken else f"{target_uname}_{uuid.uuid4().hex[:4]}"
+
+        db.add(
+            User(
+                user_id=target_uid,
+                role="officer",
+                name=f"{dept_name} - Duty Officer",
+                username=eff_uname,
+                department_id=dept_id,
+                password_hash=pw_hash,
+                is_active=True,
+                must_change_password=False,
+                created_by="POLICY_ENGINE",
+                created_at=now_str,
+            )
+        )
+        created_or_activated += 1
+        active_depts.add(dept_id)
+
+    if created_or_activated:
+        db.flush()
+    return created_or_activated
+
+
 def activate_policy_version(
     db: Session,
     *,
@@ -1199,6 +1282,7 @@ def activate_policy_version(
     csv_contents: Optional[Dict[str, str]] = None,
     source_path: Optional[str] = None,
     reevaluate_open: bool = True,
+    ensure_duty_officers: bool = True,
 ) -> Dict[str, Any]:
     """
     All-or-nothing policy snapshot validation & transactional DB activation.
@@ -1257,6 +1341,9 @@ def activate_policy_version(
             db.add(PolicyLocalRule(policy_version=ver, **lrdict))
 
         db.flush()
+
+        if ensure_duty_officers:
+            _ensure_department_duty_officers(db, snapshot, now_str=now_str)
 
         reeval_stats = (
             _reevaluate_open_cases_in_tx(db, snapshot, activated_by=activated_by, now_str=now_str)

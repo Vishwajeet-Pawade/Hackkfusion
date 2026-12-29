@@ -69,6 +69,7 @@ def restore_v1_after_test(db_session):
         activated_by="TEST_CLEANUP",
         csv_contents=_load_v1_csv_contents(),
         reevaluate_open=False,
+        ensure_duty_officers=False,
     )
     main.sla_predictor.load_and_precompute()
 
@@ -230,10 +231,44 @@ def test_open_case_reevaluation_v1_v2_v3_v4_no_duplicate_work_orders_and_closed_
     assert t_open.grievance_id == gid
     assert t_open.submission_date == orig_sub_date
     assert t_open.department_id == "D021"
+    assert t_open.assigned_officer_id is not None
+    assert t_open.assigned_officer_name and "Road Inspection Cell" in t_open.assigned_officer_name
     assert t_open.sla_days == 4
     expected_v2_due = (datetime.strptime(orig_sub_date, "%Y-%m-%d %H:%M:%S") + timedelta(days=4)).strftime("%Y-%m-%d %H:%M:%S")
     assert t_open.sla_due_date == expected_v2_due
     assert json.loads(t_open.missing_invalid_fields)[0]["field_id"] == "landmark"
+
+    # Every active department (including specialist D021..D028) must have an active duty officer
+    from models import Department
+    all_depts = {d.department_id for d in db_session.query(Department).all()}
+    staffed_depts = {
+        u.department_id
+        for u in db_session.query(User).filter(User.role == "officer", User.is_active == True).all()  # noqa: E712
+    }
+    assert all_depts.issubset(staffed_depts)
+
+    # Simulate an already-unassigned open case in D021 (e.g. from an earlier activation before fix)
+    unassigned_gid = f"TEST-UNASSIGNED-{uuid.uuid4().hex[:6]}"
+    db_session.add(
+        LiveGrievance(
+            grievance_id=unassigned_gid,
+            complaint_text="Unassigned pothole already in D021",
+            category_id="C001",
+            category="Roads and Infrastructure",
+            department_id="D021",
+            broad_location_taluka="Nanded",
+            broad_location_locality="Shivaji Nagar",
+            submission_date="2026-12-21 10:00:00",
+            sla_due_date="2026-12-25 10:00:00",
+            sla_days=4,
+            status="In Progress",
+            policy_gate_status="AUTO_ROUTED",
+            policy_version="V2",
+            assigned_officer_id=None,
+            assigned_officer_name=None,
+        )
+    )
+    db_session.commit()
 
     t_had = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == hadgaon_gid).first()
     assert t_had.department_id == "D001"
@@ -251,11 +286,15 @@ def test_open_case_reevaluation_v1_v2_v3_v4_no_duplicate_work_orders_and_closed_
     wo_count_v2 = db_session.query(PolicyWorkOrder).filter(PolicyWorkOrder.grievance_id == gid).count()
     case_count_after_v2 = db_session.query(LiveGrievance).count()
 
-    # Re-activating V2 again must create ZERO duplicate cases or work orders
+    # Re-activating V2 again must create ZERO duplicate cases or work orders, AND must repair unassigned D021 case
     r_v2_again = client.post("/api/admin/policy/activate", headers=admin_hdrs, json={"version": "V2"})
     assert r_v2_again.status_code == 200
     assert db_session.query(LiveGrievance).count() == case_count_after_v2
     assert db_session.query(PolicyWorkOrder).filter(PolicyWorkOrder.grievance_id == gid).count() == wo_count_v2
+    db_session.expire_all()
+    t_repaired = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == unassigned_gid).first()
+    assert t_repaired.assigned_officer_id is not None
+    assert t_repaired.assigned_officer_name and "Road Inspection Cell" in t_repaired.assigned_officer_name
 
     # 3. Citizen answers V2 `landmark` field; now missing_fields == []
     r_ans = client.post(
