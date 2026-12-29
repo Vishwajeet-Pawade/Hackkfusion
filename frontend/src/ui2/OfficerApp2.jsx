@@ -720,6 +720,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const isSupervisor = currentUser?.role === 'supervisor';
   const rolePrefix = isAdmin ? 'admin' : 'officer';
   const seenKey = `samadhan_seen_reopens_${currentUser?.user_id || 'anon'}`;
+  const seenAlertsKey = `samadhan_seen_alerts_${currentUser?.user_id || 'anon'}`;
 
   // Navigation: queue | groups | officers | map | reports | alerts
   const [section, setSection] = useState('queue');
@@ -777,6 +778,10 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   // Seen reopen tracker (per officer user_id)
   const [seenMap, setSeenMap] = useState(() => {
     try { return JSON.parse(window.localStorage.getItem(seenKey) || '{}') || {}; } catch { return {}; }
+  });
+  // Seen general alerts tracker (per officer user_id)
+  const [seenAlertsMap, setSeenAlertsMap] = useState(() => {
+    try { return JSON.parse(window.localStorage.getItem(seenAlertsKey) || '{}') || {}; } catch { return {}; }
   });
 
   // Modals & Detail Deep State
@@ -853,11 +858,39 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     try { window.localStorage.setItem(seenKey, JSON.stringify(next)); } catch {}
   };
 
+  const getAlertKey = (n) => `${n?.grievance_id || ''}|${n?.action || n?.kind || ''}|${n?.status || ''}`;
+
+  const saveSeenAlerts = (next) => {
+    setSeenAlertsMap(next);
+    try { window.localStorage.setItem(seenAlertsKey, JSON.stringify(next)); } catch {}
+  };
+
+  const markAlertSeen = (n) => {
+    const key = getAlertKey(n);
+    if (!key) return;
+    saveSeenAlerts({ ...seenAlertsMap, [key]: true });
+  };
+
+  const markAllAlertsSeen = () => {
+    const nextReopens = { ...seenMap };
+    reopenAlerts.forEach((t) => { nextReopens[t.grievance_id] = t.dispute_count || 1; });
+    saveSeen(nextReopens);
+    const nextAlerts = { ...seenAlertsMap };
+    filteredAlerts.forEach((n) => { nextAlerts[getAlertKey(n)] = true; });
+    saveSeenAlerts(nextAlerts);
+  };
+
   const openComplaint = (id) => {
     if (!id) return;
     const t = tickets.find((x) => x.grievance_id === id);
     if (t && getTicketState(t) === 'reopened') {
       saveSeen({ ...seenMap, [id]: t.dispute_count || 1 });
+    }
+    const matchingAlerts = alerts.filter((n) => n.grievance_id === id);
+    if (matchingAlerts.length > 0) {
+      const nextAlerts = { ...seenAlertsMap };
+      matchingAlerts.forEach((n) => { nextAlerts[getAlertKey(n)] = true; });
+      saveSeenAlerts(nextAlerts);
     }
     setDetailTab('overview');
     setActionType('resolve');
@@ -1318,12 +1351,13 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     const seen = new Set();
     return alerts.filter((n) => {
       if (n.action === 'CITIZEN_DISPUTE_REOPEN' && reopenGids.has(n.grievance_id)) return false;
-      const key = `${n.grievance_id || ''}|${n.action || n.kind || ''}|${n.status || ''}`;
+      const key = getAlertKey(n);
+      if (seenAlertsMap[key]) return false;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
-  }, [alerts, reopenAlerts]);
+  }, [alerts, reopenAlerts, seenAlertsMap]);
 
   const navItems = useMemo(() => {
     const base = [
@@ -2399,7 +2433,9 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                   </td>
                                   <td className="py-3.5 px-4 max-w-sm">
                                     <p className="text-[13px] text-[#202B2C] font-medium line-clamp-1">
-                                      {item.english_translation || item.ai_summary || item.complaint_text}
+                                      {((item.sensitive || item.identity_hiding) && String(item.ai_summary || '').startsWith('Confidential '))
+                                        ? (item.original_text || item.complaint_text || item.ai_summary)
+                                        : (item.english_translation || item.ai_summary || item.complaint_text)}
                                     </p>
                                   </td>
                                   {isSupervisor && <td className="py-3.5 px-4 font-mono text-xs whitespace-nowrap">{item.department_id || '—'}</td>}
@@ -2477,7 +2513,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                               </a>
                               <div className="flex items-center gap-2">{renderPriorityBadge(item.priority)}{renderStatusBadge(item)}</div>
                             </div>
-                            <p className="text-[13px] font-medium text-[#202B2C] leading-snug line-clamp-2">{item.english_translation || item.ai_summary || item.complaint_text}</p>
+                            <p className="text-[13px] font-medium text-[#202B2C] leading-snug line-clamp-2">{((item.sensitive || item.identity_hiding) && String(item.ai_summary || '').startsWith('Confidential ')) ? (item.original_text || item.complaint_text || item.ai_summary) : (item.english_translation || item.ai_summary || item.complaint_text)}</p>
                             <div className="flex items-center justify-between text-xs text-[#556466] pt-2 border-t border-[#EDF1F1]">
                               <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-[#D32F2F]" /> {isProt ? c.hidden : (item.broad_location_taluka || 'Nanded')}</span>
                               <button type="button" onClick={(e) => { e.stopPropagation(); openComplaint(item.grievance_id); }} className="h-7 px-3 rounded-full bg-[#F4C542] text-[#073B3E] text-xs font-bold inline-flex items-center gap-1 cursor-pointer">
@@ -2909,6 +2945,15 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                     <p className="p-4 bg-white border border-[#DCE3E3] rounded text-sm text-[#556466]">{c.noAlerts}</p>
                   ) : (
                     <>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={markAllAlertsSeen}
+                          className="h-9 px-3 rounded border border-[#D6DFDF] bg-white hover:bg-slate-50 text-xs font-semibold text-[#073B3E] cursor-pointer"
+                        >
+                          {c.markSeen} (All)
+                        </button>
+                      </div>
                       {reopenAlerts.map((t) => (
                         <div key={`r-${t.grievance_id}`} className="p-4 bg-white border border-[#DCE3E3] border-l-4 border-l-[#D32F2F] rounded flex flex-wrap items-center justify-between gap-3">
                           <div className="space-y-1">
@@ -2927,9 +2972,12 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                             <div className="font-bold text-sm text-[#073B3E]">{n.title}</div>
                             <div className="text-xs text-[#556466]">{n.message}</div>
                           </div>
-                          {n.grievance_id && (
-                            <button type="button" onClick={() => openComplaint(n.grievance_id)} className="h-9 px-3 rounded bg-[#073B3E] text-white text-xs font-bold cursor-pointer">{n.grievance_id}</button>
-                          )}
+                          <div className="flex gap-2">
+                            {n.grievance_id && (
+                              <button type="button" onClick={() => openComplaint(n.grievance_id)} className="h-9 px-3 rounded bg-[#073B3E] text-white text-xs font-bold cursor-pointer">{n.grievance_id}</button>
+                            )}
+                            <button type="button" onClick={() => markAlertSeen(n)} className="h-9 px-3 rounded border border-[#D6DFDF] bg-white text-xs font-semibold cursor-pointer">{c.markSeen}</button>
+                          </div>
                         </div>
                       ))}
                     </>

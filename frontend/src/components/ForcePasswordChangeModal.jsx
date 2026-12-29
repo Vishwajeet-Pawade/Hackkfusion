@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { KeyRound, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { KeyRound, ShieldCheck, AlertTriangle, Eye, EyeOff } from 'lucide-react';
 import { changeOwnPassword } from '../api';
 import { useUi } from '../context/UiContext';
 
@@ -57,6 +57,9 @@ export default function ForcePasswordChangeModal({ currentUser, onPasswordChange
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurPw, setShowCurPw] = useState(false);
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -125,45 +128,75 @@ export default function ForcePasswordChangeModal({ currentUser, onPasswordChange
             <label htmlFor="force-cur-pw" className="block font-bold text-slate-700 mb-1">
               {c.curPwLbl}
             </label>
-            <input
-              id="force-cur-pw"
-              type="password"
-              required
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-civic-700"
-            />
+            <div className="relative">
+              <input
+                id="force-cur-pw"
+                type={showCurPw ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="w-full min-h-[44px] px-3 pr-11 py-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-civic-700"
+              />
+              <button
+                type="button"
+                onClick={() => setShowCurPw((v) => !v)}
+                aria-label={showCurPw ? 'Hide password' : 'Show password'}
+                className="absolute right-0 top-0 h-[44px] w-[44px] flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                {showCurPw ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+              </button>
+            </div>
           </div>
           <div>
             <label htmlFor="force-new-pw" className="block font-bold text-slate-700 mb-1">
               {c.newPwLbl}
             </label>
-            <input
-              id="force-new-pw"
-              type="password"
-              required
-              minLength={6}
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-civic-700"
-            />
+            <div className="relative">
+              <input
+                id="force-new-pw"
+                type={showNewPw ? 'text' : 'password'}
+                required
+                minLength={6}
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full min-h-[44px] px-3 pr-11 py-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-civic-700"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPw((v) => !v)}
+                aria-label={showNewPw ? 'Hide password' : 'Show password'}
+                className="absolute right-0 top-0 h-[44px] w-[44px] flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                {showNewPw ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+              </button>
+            </div>
           </div>
           <div>
             <label htmlFor="force-confirm-pw" className="block font-bold text-slate-700 mb-1">
               {c.confirmPwLbl}
             </label>
-            <input
-              id="force-confirm-pw"
-              type="password"
-              required
-              minLength={6}
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-civic-700"
-            />
+            <div className="relative">
+              <input
+                id="force-confirm-pw"
+                type={showConfirmPw ? 'text' : 'password'}
+                required
+                minLength={6}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="w-full min-h-[44px] px-3 pr-11 py-2 rounded-lg border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-civic-700"
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPw((v) => !v)}
+                aria-label={showConfirmPw ? 'Hide password' : 'Show password'}
+                className="absolute right-0 top-0 h-[44px] w-[44px] flex items-center justify-center text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                {showConfirmPw ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+              </button>
+            </div>
           </div>
           <div className="flex items-center justify-between gap-2 pt-2">
             {onLogout && (
