@@ -885,6 +885,32 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  useEffect(() => {
+    const onAndroidBack = (e) => {
+      if (showLocationFor) {
+        setShowLocationFor(null);
+        e.preventDefault();
+      } else if (showReceiptFor) {
+        setShowReceiptFor(null);
+        e.preventDefault();
+      } else if (showProfile) {
+        setShowProfile(false);
+        e.preventDefault();
+      } else if (drawerOpen) {
+        setDrawerOpen(false);
+        e.preventDefault();
+      } else if (routeTicketId) {
+        backToQueue();
+        e.preventDefault();
+      } else if (section !== 'queue') {
+        setSection('queue');
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('samadhan:android-back', onAndroidBack);
+    return () => window.removeEventListener('samadhan:android-back', onAndroidBack);
+  }, [showLocationFor, showReceiptFor, showProfile, drawerOpen, routeTicketId, section]);
+
   const toggleSidebar = () => {
     setCollapsed((prev) => {
       const next = !prev;

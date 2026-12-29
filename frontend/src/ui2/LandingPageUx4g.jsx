@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Route, Droplets, Zap, Lightbulb, Trash2, HeartPulse, GraduationCap,
   MoreHorizontal, ArrowRight, X, Globe, Search,
@@ -379,6 +379,23 @@ export default function LandingPageUx4g({
   const [typePage, setTypePage] = useState(1);
   const [showAboutBar, setShowAboutBar] = useState(false);
   const [activeInfo, setActiveInfo] = useState(null);
+
+  useEffect(() => {
+    const onAndroidBack = (e) => {
+      if (activeInfo) {
+        setActiveInfo(null);
+        e.preventDefault();
+      } else if (page === 'type-detail') {
+        setPage('types');
+        e.preventDefault();
+      } else if (page !== 'home') {
+        setPage('home');
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('samadhan:android-back', onAndroidBack);
+    return () => window.removeEventListener('samadhan:android-back', onAndroidBack);
+  }, [activeInfo, page]);
 
   // Contact form
   const [contactName, setContactName] = useState('');

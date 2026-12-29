@@ -378,6 +378,39 @@ export default function AdminApp2({ currentUser, departments = [], onLogout }) {
     loadAll();
   }, []);
 
+  useEffect(() => {
+    const onAndroidBack = (e) => {
+      if (resolveModal) {
+        setResolveModal(null);
+        e.preventDefault();
+      } else if (reassignModal) {
+        setReassignModal(null);
+        e.preventDefault();
+      } else if (editingOfficer) {
+        setEditingOfficer(null);
+        e.preventDefault();
+      } else if (resetPwOfficer) {
+        setResetPwOfficer(null);
+        e.preventDefault();
+      } else if (locationTicket) {
+        setLocationTicket(null);
+        e.preventDefault();
+      } else if (showProfile) {
+        setShowProfile(false);
+        e.preventDefault();
+      } else if (nav === 'detail') {
+        setSelectedTicket(null);
+        setNav('complaints');
+        e.preventDefault();
+      } else if (nav !== 'home') {
+        setNav('home');
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('samadhan:android-back', onAndroidBack);
+    return () => window.removeEventListener('samadhan:android-back', onAndroidBack);
+  }, [resolveModal, reassignModal, editingOfficer, resetPwOfficer, locationTicket, showProfile, nav]);
+
   const matchesFilterKind = (t, kind) => {
     if (kind === 'unassigned') return !t.department_id || t.status === 'Pending Assignment';
     if (kind === 'open') return !isTicketResolved(t) && !isAwaitingConfirmation(t);

@@ -23,6 +23,7 @@ import {
   getStatusColorClass, getProgressStepIndex, isAwaitingConfirmation
 } from './ui2Helpers';
 import { resolveNearestLandmark } from '../utils/locationResolver';
+import { startAudioFallbackRecorder } from '../utils/audioRecorder';
 
 const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024;
 
@@ -583,6 +584,27 @@ export default function CitizenApp2({
   const [micNote, setMicNote] = useState('');
   const speechRef = useRef(null);
   const rawVoiceRef = useRef('');
+  const audioFallbackRef = useRef(null);
+
+  useEffect(() => {
+    const onAndroidBack = (e) => {
+      if (showReceiptFor) {
+        setShowReceiptFor(null);
+        e.preventDefault();
+      } else if (showProfile) {
+        setShowProfile(false);
+        e.preventDefault();
+      } else if (nav === 'lodge' && step > 1) {
+        setStep((prev) => Math.max(1, prev - 1));
+        e.preventDefault();
+      } else if (nav !== 'home') {
+        setNav('home');
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('samadhan:android-back', onAndroidBack);
+    return () => window.removeEventListener('samadhan:android-back', onAndroidBack);
+  }, [showReceiptFor, showProfile, nav, step]);
 
   // Track & InfoRequest & Edit state
   const [trackQuery, setTrackQuery] = useState('');
@@ -784,21 +806,38 @@ export default function CitizenApp2({
     );
   };
 
-  const startVoice = () => {
+  const startVoice = async () => {
     setMicNote('');
+    if (listening && audioFallbackRef.current) {
+      audioFallbackRef.current.stop();
+      audioFallbackRef.current = null;
+      return;
+    }
     if (listening && speechRef.current) {
       try { speechRef.current.stop(); } catch {}
       return;
     }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
-      setMicNote(
-        lang === 'mr'
-          ? 'या ब्राउझरमध्ये आवाज टायपिंग उपलब्ध नाही. कृपया लिहा.'
-          : lang === 'hi'
-            ? 'इस ब्राउज़र में वॉइस टाइपिंग उपलब्ध नहीं है। कृपया लिखें।'
-            : 'Speech recognition is not supported in this browser. Please type your complaint.'
-      );
+      setCleaningVoice(false);
+      const handle = await startAudioFallbackRecorder({
+        language: lang,
+        onStart: () => setListening(true),
+        onStop: () => {
+          setListening(false);
+          setCleaningVoice(true);
+        },
+        onTranscript: (transcript) => {
+          setCleaningVoice(false);
+          setComplaintText((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        },
+        onError: (msg) => {
+          setCleaningVoice(false);
+          setListening(false);
+          setMicNote(msg);
+        },
+      });
+      audioFallbackRef.current = handle;
       return;
     }
     try {

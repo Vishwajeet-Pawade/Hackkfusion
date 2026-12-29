@@ -37,6 +37,22 @@ npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
 
+# Android / Capacitor build outputs & local secrets
+*.apk
+*.aab
+*.ap_
+*.jks
+*.keystore
+keystore.properties
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
+frontend/android/local.properties
+frontend/android/captures/
+frontend/android/.cxx/
+frontend/android/app/src/main/assets/public/
+frontend/android/capacitor-cordova-android-plugins/
+
 # OS / Editor
 .DS_Store
 Thumbs.db

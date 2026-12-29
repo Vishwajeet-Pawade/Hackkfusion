@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { saveAndShareNativeDownload } from './native/capacitorBridge';
+
 function resolveApiBase() {
   const raw = (
     (typeof import.meta !== 'undefined' && import.meta.env && (import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL)) ||
@@ -612,6 +615,9 @@ async function downloadAuthenticatedFile(url, filename, fallbackMsg) {
     throw new Error(formatFriendlyApiError(err, res.status, fallbackMsg));
   }
   const blob = await res.blob();
+  if (Capacitor.isNativePlatform()) {
+    return saveAndShareNativeDownload(blob, filename);
+  }
   const downloadUrl = window.URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = downloadUrl;

@@ -212,6 +212,23 @@ function AppShell() {
     };
   }, [currentUser, lang]);
 
+  useEffect(() => {
+    const onAndroidBack = (e) => {
+      if (helpOpen) {
+        closeHelp();
+        e.preventDefault();
+        return;
+      }
+      if (!currentUser && showAuth) {
+        setShowAuth(false);
+        navigate('/', { replace: true });
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('samadhan:android-back', onAndroidBack);
+    return () => window.removeEventListener('samadhan:android-back', onAndroidBack);
+  }, [helpOpen, closeHelp, currentUser, showAuth]);
+
   const useOldUi = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ui') === 'old';
 
   useEffect(() => {
