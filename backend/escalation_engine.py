@@ -10,6 +10,7 @@ E7 Escalation Ladder Engine:
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -385,6 +386,50 @@ def evaluate_escalation_ladder(db: Session, *, as_of: Optional[datetime] = None)
     }
 
 
+_REEVAL_DUE_RE = re.compile(r"\bdue\s+(.+?)\s*->")
+_HISTORY_SLA_RE = re.compile(r"Target SLA:\s*([0-9]{4}-[0-9]{2}-[0-9]{2}(?:\s+[0-9]{2}:[0-9]{2}:[0-9]{2})?)")
+
+
+def resolve_original_sla_due_date(db: Session, ticket: LiveGrievance) -> Optional[str]:
+    """
+    Returns the ticket's original SLA due date preserved across policy re-evaluations.
+    Falls back (read-only) to earliest audit/history logs for legacy rows updated before column backfill.
+    """
+    explicit = getattr(ticket, "original_sla_due_date", None)
+    if explicit:
+        return explicit
+
+    first_reeval = (
+        db.query(AuditLog.reasoning)
+        .filter(
+            AuditLog.grievance_id == ticket.grievance_id,
+            AuditLog.tool_action == "POLICY_VERSION_REEVALUATION",
+        )
+        .order_by(AuditLog.log_id.asc())
+        .first()
+    )
+    if first_reeval and first_reeval[0]:
+        m = _REEVAL_DUE_RE.search(first_reeval[0])
+        if m and m.group(1).strip() and m.group(1).strip().lower() != "none":
+            return m.group(1).strip()
+
+    first_hist = (
+        db.query(ComplaintStatusHistory.remarks)
+        .filter(
+            ComplaintStatusHistory.grievance_id == ticket.grievance_id,
+            ComplaintStatusHistory.remarks.isnot(None),
+        )
+        .order_by(ComplaintStatusHistory.id.asc())
+        .first()
+    )
+    if first_hist and first_hist[0]:
+        m2 = _HISTORY_SLA_RE.search(first_hist[0])
+        if m2 and m2.group(1).strip():
+            return m2.group(1).strip()
+
+    return ticket.sla_due_date
+
+
 def get_escalation_timeline(db: Session, ticket: LiveGrievance, mask_sensitive: bool = False) -> Dict[str, Any]:
     sup_h, sen_h = get_ticket_escalation_windows(db, ticket)
     rows = (
@@ -393,6 +438,13 @@ def get_escalation_timeline(db: Session, ticket: LiveGrievance, mask_sensitive: 
         .order_by(EscalationHistory.id.asc())
         .all()
     )
+    orig_sla_due = resolve_original_sla_due_date(db, ticket)
+    current_sla_due = ticket.sla_due_date
+    revised_sla_due = (
+        current_sla_due
+        if (current_sla_due and orig_sla_due and current_sla_due != orig_sla_due)
+        else None
+    )
     return {
         "grievance_id": ticket.grievance_id,
         "escalation_level": getattr(ticket, "escalation_level", None) or "OFFICER",
@@ -400,7 +452,10 @@ def get_escalation_timeline(db: Session, ticket: LiveGrievance, mask_sensitive: 
         "escalation_owner_id": None if mask_sensitive else getattr(ticket, "escalation_owner_id", None),
         "escalation_owner_name": getattr(ticket, "escalation_owner_name", None) or getattr(ticket, "assigned_officer_name", None) or "Department Duty Officer",
         "original_submission_date": ticket.submission_date,
-        "original_sla_due_date": ticket.sla_due_date,
+        "original_sla_due_date": orig_sla_due,
+        "revised_sla_due_date": revised_sla_due,
+        "current_sla_due_date": current_sla_due,
+        "policy_version": getattr(ticket, "policy_version", None) or "V1",
         "level_due_at": getattr(ticket, "level_due_at", None),
         "human_intervention_flagged": bool(getattr(ticket, "human_intervention_flagged", False)),
         "escalation_hours": getattr(ticket, "escalation_hours", None) or f"{sup_h}|{sen_h}",

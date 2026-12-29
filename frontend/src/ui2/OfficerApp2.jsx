@@ -1755,6 +1755,19 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                               <div><dt className="text-[#556466]">{c.citizenLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{isProtected ? c.hidden : (activeTicket.citizen_name || '—')}</dd></div>
                               <div><dt className="text-[#556466]">{c.contactLbl}</dt><dd className="font-bold font-mono text-[#202B2C] mt-0.5">{isProtected ? c.hidden : (activeTicket.citizen_contact || activeTicket.citizen_phone || '—')}</dd></div>
                               <div><dt className="text-[#556466]">{c.colDept}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeDeptName}</dd></div>
+                              <div>
+                                <dt className="text-[#556466]">{c.colDeadline}</dt>
+                                <dd className="font-bold text-[#202B2C] mt-0.5">
+                                  <span>{getDeadlinePhrase(activeTicket, lang)}{activeDueDate ? ` (${activeDueDate})` : ''}</span>
+                                  {activeTicket.original_sla_due_date && activeTicket.sla_due_date && activeTicket.original_sla_due_date !== activeTicket.sla_due_date && (
+                                    <div className="text-[11px] font-mono font-normal text-[#556466] mt-0.5">
+                                      {lang === 'mr' ? 'मूळ:' : lang === 'hi' ? 'मूल:' : 'Original:'} {String(activeTicket.original_sla_due_date).slice(0, 10)}
+                                      {' · '}
+                                      {lang === 'mr' ? 'सुधारित:' : lang === 'hi' ? 'संशोधित:' : 'Revised:'} {activeDueDate}
+                                    </div>
+                                  )}
+                                </dd>
+                              </div>
                               <div><dt className="text-[#556466]">{lang === 'mr' ? 'प्रवर्ग' : lang === 'hi' ? 'श्रेणी' : 'Category'}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.category || '—'}</dd></div>
                               <div><dt className="text-[#556466]">{c.colLoc}</dt><dd className="font-bold text-[#202B2C] mt-0.5 inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-[#D32F2F]" /> {isProtected ? c.hidden : ([activeTicket.broad_location_locality, activeTicket.broad_location_taluka, activeTicket.district].filter(Boolean).join(', ') || 'Nanded')}</dd></div>
                               <div><dt className="text-[#556466]">{c.aiConfLbl}</dt><dd className="font-bold text-[#202B2C] mt-0.5">{activeTicket.ai_confidence != null ? `${Math.round(Number(activeTicket.ai_confidence) * 100)}%` : '—'}</dd></div>

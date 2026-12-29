@@ -180,6 +180,8 @@ def test_open_case_reevaluation_v1_v2_v3_v4_no_duplicate_work_orders_and_closed_
     open_ticket = r_open.json()
     gid = open_ticket["grievance_id"]
     orig_sub_date = open_ticket["submission_date"]
+    orig_v1_due = open_ticket["sla_due_date"]
+    assert open_ticket["original_sla_due_date"] == orig_v1_due
     assert open_ticket["department_id"] == "D001"
     assert open_ticket["sla_days"] == 5
 
@@ -236,6 +238,8 @@ def test_open_case_reevaluation_v1_v2_v3_v4_no_duplicate_work_orders_and_closed_
     assert t_open.sla_days == 4
     expected_v2_due = (datetime.strptime(orig_sub_date, "%Y-%m-%d %H:%M:%S") + timedelta(days=4)).strftime("%Y-%m-%d %H:%M:%S")
     assert t_open.sla_due_date == expected_v2_due
+    assert t_open.original_sla_due_date == orig_v1_due
+    assert t_open.original_sla_due_date != t_open.sla_due_date
     assert json.loads(t_open.missing_invalid_fields)[0]["field_id"] == "landmark"
 
     # Every active department (including specialist D021..D028) must have an active duty officer
@@ -302,6 +306,13 @@ def test_open_case_reevaluation_v1_v2_v3_v4_no_duplicate_work_orders_and_closed_
         assert payload["sla_due_date"] == expected_v2_due
         assert payload["sla_days"] == 4
     assert cit_track["sla_deadline"] == expected_v2_due
+    for p in (cit_list_item, cit_detail, off_list_item, off_detail, adm_list_item, adm_detail):
+        assert p["original_sla_due_date"] == orig_v1_due
+
+    esc_v2 = client.get(f"/api/grievances/{gid}/escalation", headers=cit_hdrs).json()
+    assert esc_v2["original_sla_due_date"] == orig_v1_due
+    assert esc_v2["revised_sla_due_date"] == expected_v2_due
+    assert esc_v2["current_sla_due_date"] == expected_v2_due
 
     t_had = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == hadgaon_gid).first()
     assert t_had.department_id == "D001"
@@ -359,7 +370,18 @@ def test_open_case_reevaluation_v1_v2_v3_v4_no_duplicate_work_orders_and_closed_
     t_v4 = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == gid).first()
     expected_v4_due = (datetime.strptime(orig_sub_date, "%Y-%m-%d %H:%M:%S") + timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S")
     assert t_v4.sla_due_date == expected_v4_due
+    assert t_v4.original_sla_due_date == orig_v1_due
     assert t_v4.submission_date == orig_sub_date
+    esc_v4 = client.get(f"/api/grievances/{gid}/escalation", headers=cit_hdrs).json()
+    assert esc_v4["original_sla_due_date"] == orig_v1_due
+    assert esc_v4["revised_sla_due_date"] == expected_v4_due
+
+    # Legacy DB row fallback: even if original_sla_due_date was NULL before migration, AuditLog recovers V1 deadline
+    t_v4.original_sla_due_date = None
+    db_session.commit()
+    esc_legacy = client.get(f"/api/grievances/{gid}/escalation", headers=cit_hdrs).json()
+    assert esc_legacy["original_sla_due_date"] == orig_v1_due
+    assert esc_legacy["revised_sla_due_date"] == expected_v4_due
     assert db_session.query(GrievanceHistory).count() == 800
 
     # Policy versions log recorded V1 + V2 + V2 + V3 + V4

@@ -1020,6 +1020,8 @@ def _reevaluate_open_cases_in_tx(
     for t in open_tickets:
         old_dept = t.department_id
         old_due = t.sla_due_date
+        if not getattr(t, "original_sla_due_date", None) and old_due:
+            t.original_sla_due_date = old_due
         old_gate = t.policy_gate_status
         old_sla_days = t.sla_days
         old_missing = t.missing_invalid_fields

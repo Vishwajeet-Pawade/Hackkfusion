@@ -95,6 +95,7 @@ class LiveGrievance(Base):
     incident_group_id = Column(String, nullable=True, index=True)
     suggested_incident_id = Column(String, nullable=True)
     sla_due_date = Column(String, nullable=True)
+    original_sla_due_date = Column(String, nullable=True)
     sla_breach_risk = Column(Boolean, nullable=False, default=False)
     sla_risk_score = Column(Float, nullable=True)
     sla_alert_tier = Column(String, nullable=True, default="GREEN")

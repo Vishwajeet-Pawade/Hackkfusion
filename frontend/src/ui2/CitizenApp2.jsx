@@ -2246,6 +2246,13 @@ export default function CitizenApp2({
                         {getFormattedDueDate(trackedTicket) && (
                           <span className="ml-2 text-xs font-mono font-normal text-[#556466]">({getFormattedDueDate(trackedTicket)})</span>
                         )}
+                        {trackedTicket.original_sla_due_date && trackedTicket.sla_due_date && trackedTicket.original_sla_due_date !== trackedTicket.sla_due_date && (
+                          <div className="text-[11px] font-mono text-[#556466] mt-0.5">
+                            {lang === 'mr' ? 'मूळ मुदत:' : lang === 'hi' ? 'मूल समयसीमा:' : 'Original SLA:'} {String(trackedTicket.original_sla_due_date).slice(0, 10)}
+                            {' · '}
+                            {lang === 'mr' ? 'सुधारित:' : lang === 'hi' ? 'संशोधित:' : 'Revised:'} {getFormattedDueDate(trackedTicket)}
+                          </div>
+                        )}
                       </td>
                     </tr>
                     {(trackedTicket.original_text || trackedTicket.complaint_text) && (
@@ -2261,7 +2268,7 @@ export default function CitizenApp2({
               {!isGuest && (
                 <EscalationTimelineCard
                   grievanceId={trackedTicket.grievance_id}
-                  refreshKey={`${trackedTicket.dispute_count || 0}|${trackedTicket.escalation_level || ''}|${trackedTicket.level_due_at || ''}`}
+                  refreshKey={`${trackedTicket.dispute_count || 0}|${trackedTicket.escalation_level || ''}|${trackedTicket.level_due_at || ''}|${trackedTicket.sla_due_date || ''}|${trackedTicket.policy_version || ''}`}
                 />
               )}
 

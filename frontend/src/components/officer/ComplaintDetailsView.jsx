@@ -772,9 +772,11 @@ export default function ComplaintDetailsView({
                   <MetaField
                     label={cd.slaTargetLbl}
                     value={
-                      getFormattedDueDate(ticket)
-                        ? `${getDeadlinePhrase(ticket, uiLang)} (${getFormattedDueDate(ticket)})`
-                        : getDeadlinePhrase(ticket, uiLang)
+                      ticket.original_sla_due_date && ticket.sla_due_date && ticket.original_sla_due_date !== ticket.sla_due_date
+                        ? `${getDeadlinePhrase(ticket, uiLang)} (${getFormattedDueDate(ticket)}) · Original: ${String(ticket.original_sla_due_date).slice(0, 10)}`
+                        : (getFormattedDueDate(ticket)
+                            ? `${getDeadlinePhrase(ticket, uiLang)} (${getFormattedDueDate(ticket)})`
+                            : getDeadlinePhrase(ticket, uiLang))
                     }
                   />
                   <MetaField
@@ -805,7 +807,7 @@ export default function ComplaintDetailsView({
 
               <EscalationTimelineCard
                 grievanceId={ticket.grievance_id}
-                refreshKey={`${ticket.dispute_count || 0}|${ticket.escalation_level || ''}|${ticket.level_due_at || ''}`}
+                refreshKey={`${ticket.dispute_count || 0}|${ticket.escalation_level || ''}|${ticket.level_due_at || ''}|${ticket.sla_due_date || ''}|${ticket.policy_version || ''}`}
               />
 
               {/* Open / Historical Information Requests */}

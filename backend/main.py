@@ -37,7 +37,7 @@ from policy_engine import (
     sync_case_field_answers_and_followups,
     validate_resolution_evidence,
 )
-from escalation_engine import advance_escalation_level, parse_as_of_datetime
+from escalation_engine import advance_escalation_level, parse_as_of_datetime, resolve_original_sla_due_date
 from action_models import ActionWebhookLog, ActionNotificationLog
 from schemas import (
     CategoryBase, DepartmentBase, GrievanceCreate, GrievanceOut,
@@ -289,6 +289,7 @@ def ensure_schema_migrations():
                 ("escalation_owner_name", "VARCHAR", "VARCHAR"),
                 ("level_due_at", "VARCHAR", "VARCHAR"),
                 ("human_intervention_flagged", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
+                ("original_sla_due_date", "VARCHAR", "VARCHAR"),
             ],
         )
         _add_missing_columns(
@@ -495,6 +496,15 @@ def get_grievance_history(
         "items": items
     }
 
+def _attach_original_sla_dates(db: Session, records: List[Any]) -> None:
+    """Populate transient `original_sla_due_date` read-only for rows missing it after prior policy updates."""
+    missing = [r for r in records if r is not None and not getattr(r, "original_sla_due_date", None)]
+    for r in missing:
+        resolved = resolve_original_sla_due_date(db, r)
+        if resolved:
+            setattr(r, "original_sla_due_date", resolved)
+
+
 def _load_protected_user_names(db: Session, records: List[Any]) -> Dict[str, str]:
     """Batch-load real User.name values for protected tickets (read-only, single IN query)."""
     user_ids = {
@@ -665,6 +675,7 @@ def get_live_grievances(
     _attach_open_info_request_counts(db, records)
     _attach_other_reporters_counts(db, records, current_user)
     _attach_citizen_update_hints(db, records)
+    _attach_original_sla_dates(db, records)
     user_name_map = _load_protected_user_names(db, records)
     dept_name_map = _load_department_name_map(db)
     sanitized = [_sanitize_protected_ticket_for_display(r, user_name_map, dept_name_map) for r in records]
@@ -817,6 +828,7 @@ def get_grievance_by_id(
     _attach_open_info_request_counts(db, [record])
     _attach_other_reporters_counts(db, [record], current_user)
     _attach_citizen_update_hints(db, [record])
+    _attach_original_sla_dates(db, [record])
     user_name_map = _load_protected_user_names(db, [record])
     dept_name_map = _load_department_name_map(db)
     sanitized = _sanitize_protected_ticket_for_display(record, user_name_map, dept_name_map)
@@ -1615,6 +1627,7 @@ def create_grievance_internal(
             policy_gate_status="HUMAN_REVIEW_REQUIRED",
             policy_gate_reason=f"Flagged - Spam Review: {spam_res['reason']}",
             sla_due_date=spam_due,
+            original_sla_due_date=spam_due,
             sla_breach_risk=False,
             spam_flagged=True,
             spam_reason=spam_res["reason"],
@@ -2274,6 +2287,7 @@ def create_grievance_internal(
             incident_group_id=auto_group_id,
             suggested_incident_id=suggested_group_id,
             sla_due_date=sla_calc["sla_due_date"],
+            original_sla_due_date=sla_calc["sla_due_date"],
             sla_breach_risk=sla_calc["sla_breach_risk"],
             sla_risk_score=sla_calc["risk"],
             sla_alert_tier=sla_calc["alert_tier"],
@@ -3221,6 +3235,8 @@ def _reprocess_released_ticket(db: Session, ticket: LiveGrievance) -> LiveGrieva
     ticket.priority = prio_res["label"]
     ticket.sla_days = policy_res["sla_days"]
     ticket.sla_due_date = sla_calc["sla_due_date"]
+    if not getattr(ticket, "original_sla_due_date", None):
+        ticket.original_sla_due_date = sla_calc["sla_due_date"]
     ticket.sla_breach_risk = sla_calc["sla_breach_risk"]
     ticket.sla_risk_score = sla_calc["risk"]
     ticket.sla_alert_tier = sla_calc["alert_tier"]

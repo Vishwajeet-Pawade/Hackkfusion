@@ -11,6 +11,7 @@ const COPY = {
     windowsLbl: 'Escalation Windows (Supervisor | Senior)',
     origAgeLbl: 'Original Submission Date',
     origDueLbl: 'Original SLA Deadline',
+    revisedDueLbl: 'Revised SLA Deadline',
     activeTimerLbl: 'Active Level Timer',
     humanFlag: 'Flagged for Mandatory Human Intervention',
     levels: {
@@ -34,6 +35,7 @@ const COPY = {
     windowsLbl: 'एस्केलेशन अवधि (पर्यवेक्षक | वरिष्ठ)',
     origAgeLbl: 'मूल शिकायत तिथि',
     origDueLbl: 'मूल SLA समय-सीमा',
+    revisedDueLbl: 'संशोधित SLA समय-सीमा',
     activeTimerLbl: 'सक्रिय स्तर टाइमर',
     humanFlag: 'अनिवार्य मानवीय हस्तक्षेप के लिए चिह्नित',
     levels: {
@@ -57,6 +59,7 @@ const COPY = {
     windowsLbl: 'एस्केलेशन कालावधी (पर्यवेक्षक | वरिष्ठ)',
     origAgeLbl: 'मूळ तक्रार दिनांक',
     origDueLbl: 'मूळ SLA मुदत',
+    revisedDueLbl: 'सुधारित SLA मुदत',
     activeTimerLbl: 'सक्रिय स्तर टाइमर',
     humanFlag: 'अनिवार्य मानवी हस्तक्षेपासाठी चिन्हांकित',
     levels: {
@@ -144,11 +147,19 @@ export default function EscalationTimelineCard({ grievanceId, refreshKey = '' })
           <div className="text-slate-500 font-semibold">{c.origDueLbl}</div>
           <div className="font-mono font-bold text-slate-900 mt-0.5">{data.original_sla_due_date || '—'}</div>
         </div>
+        {data.revised_sla_due_date && data.revised_sla_due_date !== data.original_sla_due_date && (
+          <div>
+            <div className="text-slate-500 font-semibold">
+              {c.revisedDueLbl} {data.policy_version ? `(${data.policy_version})` : ''}
+            </div>
+            <div className="font-mono font-bold text-[#073B3E] mt-0.5">{data.revised_sla_due_date}</div>
+          </div>
+        )}
         <div>
           <div className="text-slate-500 font-semibold">{c.activeTimerLbl}</div>
           <div className="font-mono font-bold text-[#073B3E] mt-0.5 flex items-center gap-1">
             <Clock size={12} />
-            <span>{data.level_due_at || data.original_sla_due_date || '—'}</span>
+            <span>{data.level_due_at || data.revised_sla_due_date || data.original_sla_due_date || '—'}</span>
           </div>
         </div>
         <div className="sm:col-span-2">

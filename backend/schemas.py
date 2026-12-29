@@ -109,6 +109,7 @@ class GrievanceOut(BaseModel):
     incident_group_id: Optional[str] = None
     suggested_incident_id: Optional[str] = None
     sla_due_date: Optional[str] = None
+    original_sla_due_date: Optional[str] = None
     sla_breach_risk: bool = False
     sla_risk_score: Optional[float] = None
     sla_alert_tier: Optional[str] = "GREEN"
