@@ -270,6 +270,39 @@ def test_open_case_reevaluation_v1_v2_v3_v4_no_duplicate_work_orders_and_closed_
     )
     db_session.commit()
 
+    # Citizen My Complaints, Citizen Track, Officer Queue/Detail, and Admin views must all match current V2 dept name & deadline
+    duty_off = db_session.query(User).filter(User.user_id == t_open.assigned_officer_id).first()
+    assert duty_off is not None
+    off_token = create_auth_session(
+        db_session,
+        AuthPrincipal(
+            user_id=duty_off.user_id,
+            role=duty_off.role,
+            name=duty_off.name,
+            username=duty_off.username,
+            department_id=duty_off.department_id,
+        ),
+    )
+    off_hdrs = {"Authorization": f"Bearer {off_token}"}
+
+    cit_list_item = next(x for x in client.get("/api/grievances", headers=cit_hdrs).json() if x["grievance_id"] == gid)
+    cit_detail = client.get(f"/api/grievances/{gid}", headers=cit_hdrs).json()
+    cit_track = client.get(f"/api/grievances/track/{gid}", headers=cit_hdrs).json()
+    off_list_item = next(x for x in client.get("/api/grievances", headers=off_hdrs).json() if x["grievance_id"] == gid)
+    off_detail = client.get(f"/api/grievances/{gid}", headers=off_hdrs).json()
+    adm_list_item = next(x for x in client.get("/api/grievances", headers=admin_hdrs).json() if x["grievance_id"] == gid)
+    adm_detail = client.get(f"/api/grievances/{gid}", headers=admin_hdrs).json()
+    adm_officers = client.get("/api/admin/officers", headers=admin_hdrs).json()
+    d021_off_row = next(o for o in adm_officers if o["user_id"] == duty_off.user_id)
+    assert d021_off_row["department_name"] == "Road Inspection Cell"
+
+    for payload in (cit_list_item, cit_detail, cit_track, off_list_item, off_detail, adm_list_item, adm_detail):
+        assert payload["department_id"] == "D021"
+        assert payload["department_name"] == "Road Inspection Cell"
+        assert payload["sla_due_date"] == expected_v2_due
+        assert payload["sla_days"] == 4
+    assert cit_track["sla_deadline"] == expected_v2_due
+
     t_had = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == hadgaon_gid).first()
     assert t_had.department_id == "D001"
     assert t_had.sla_days == 3

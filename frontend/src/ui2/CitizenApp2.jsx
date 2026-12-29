@@ -15,14 +15,15 @@ import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
 import EscalationTimelineCard from '../components/EscalationTimelineCard';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchComplaintTimeline, fetchInfoRequests,
-  respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, submitGrievance,
+  fetchDepartments, respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, submitGrievance,
   updateGrievanceStatus, resubmitFlaggedGrievance, editCitizenGrievance,
   downloadComplaintReceiptPdf, trackGuestGrievance, fetchNotifications,
   fetchActivePolicy, fetchCasePolicyFields, submitCasePolicyAnswers
 } from '../api';
 import {
   getDeadlinePhrase, getDeadlineColorClass, getPlainStatusLabel,
-  getStatusColorClass, getProgressStepIndex, isAwaitingConfirmation
+  getStatusColorClass, getProgressStepIndex, isAwaitingConfirmation,
+  getDepartmentName, getFormattedDueDate
 } from './ui2Helpers';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 import { startAudioFallbackRecorder } from '../utils/audioRecorder';
@@ -556,9 +557,11 @@ const COPY = {
 export default function CitizenApp2({
   currentUser,
   categories = [],
+  departments = [],
   liveTickets = [],
   initialCategory = '',
   onTicketSubmitted,
+  onRefreshMasterData,
   onUserUpdated,
   onLogout,
 }) {
@@ -569,6 +572,7 @@ export default function CitizenApp2({
   const isGuest = currentUser?.role === 'guest';
   const [nav, setNav] = useState(initialCategory ? 'lodge' : 'home');
   const [tickets, setTickets] = useState(Array.isArray(liveTickets) ? liveTickets : []);
+  const [deptList, setDeptList] = useState(Array.isArray(departments) ? departments : []);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
   const [infoMap, setInfoMap] = useState({});
@@ -669,14 +673,27 @@ export default function CitizenApp2({
     } catch {}
   };
 
+  useEffect(() => {
+    if (Array.isArray(departments) && departments.length > 0) {
+      setDeptList(departments);
+    }
+  }, [departments]);
+
   const refreshTickets = async () => {
-    if (isGuest) return;
+    const deptsPromise = fetchDepartments().catch(() => null);
+    if (isGuest) {
+      const deptsRes = await deptsPromise;
+      if (Array.isArray(deptsRes)) setDeptList(deptsRes);
+      return;
+    }
     setLoading(true);
     try {
-      const [data, notifRes] = await Promise.all([
+      const [data, notifRes, deptsRes] = await Promise.all([
         fetchLiveGrievances(),
         fetchNotifications().catch(() => ({ notifications: [] })),
+        deptsPromise,
       ]);
+      if (Array.isArray(deptsRes)) setDeptList(deptsRes);
       const list = Array.isArray(data) ? data : [];
       setTickets(list);
       setNotifications(Array.isArray(notifRes?.notifications) ? notifRes.notifications : []);
@@ -700,7 +717,28 @@ export default function CitizenApp2({
 
   useEffect(() => {
     fetchActivePolicy().then((p) => setPolicyMeta(p || null)).catch(() => {});
-    if (!isGuest) refreshTickets();
+    refreshTickets();
+  }, [isGuest]);
+
+  useEffect(() => {
+    if (!isGuest && (nav === 'home' || nav === 'mine')) {
+      refreshTickets();
+    }
+  }, [nav, isGuest]);
+
+  useEffect(() => {
+    if (isGuest) return;
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshTickets();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [isGuest]);
 
   const actionNeededItem = useMemo(() => {
@@ -736,13 +774,24 @@ export default function CitizenApp2({
         setTrackedTimeline(Array.isArray(res?.timeline) ? res.timeline : []);
         setTrackedInfoReqs([]);
       } else {
-        const [fresh, tl, reqs, pf] = await Promise.all([
+        const [fresh, tl, reqs, pf, deptsRes] = await Promise.all([
           fetchGrievanceById(gid).catch(() => tickets.find((t) => t.grievance_id === gid) || { grievance_id: gid }),
           fetchComplaintTimeline(gid, 'citizen').catch(() => []),
           fetchInfoRequests(gid).catch(() => []),
           fetchCasePolicyFields(gid).catch(() => null),
+          fetchDepartments().catch(() => null),
         ]);
+        if (Array.isArray(deptsRes)) setDeptList(deptsRes);
         setTrackedTicket(fresh);
+        if (fresh && fresh.grievance_id) {
+          setTickets((prev) => {
+            const idx = prev.findIndex((t) => t.grievance_id === fresh.grievance_id);
+            if (idx === -1) return prev;
+            const next = [...prev];
+            next[idx] = { ...next[idx], ...fresh };
+            return next;
+          });
+        }
         setTrackedTimeline(Array.isArray(tl) ? tl : []);
         setTrackedInfoReqs((Array.isArray(reqs) ? reqs : []).filter((r) => !String(r.type || '').startsWith('FIELD:')));
         setTrackedPolicyFields(pf || null);
@@ -1296,24 +1345,30 @@ export default function CitizenApp2({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#E6ECEC]">
-                          {recent.map((item) => (
-                            <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
-                              <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
-                              <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
-                              <td className="py-3 px-4">{item.department_id || h.pending}</td>
-                              <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>{getDeadlinePhrase(item, lang)}</td>
-                              <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</td>
-                              <td className="py-3 px-4 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => openTrackFor(item.grievance_id)}
-                                  className="px-3.5 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
-                                >
-                                  {h.view}
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
+                          {recent.map((item) => {
+                            const dueDate = getFormattedDueDate(item);
+                            return (
+                              <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
+                                <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
+                                <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
+                                <td className="py-3 px-4">{getDepartmentName(item, deptList, h.pending)}</td>
+                                <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>
+                                  <div>{getDeadlinePhrase(item, lang)}</div>
+                                  {dueDate && <div className="text-[11px] font-mono font-normal text-[#556466]">{dueDate}</div>}
+                                </td>
+                                <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</td>
+                                <td className="py-3 px-4 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => openTrackFor(item.grievance_id)}
+                                    className="px-3.5 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
+                                  >
+                                    {h.view}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1328,26 +1383,33 @@ export default function CitizenApp2({
                     )}
 
                     <div className="md:hidden space-y-3">
-                      {recent.map((item) => (
-                        <div key={item.grievance_id} className="p-4 border border-[#DCE3E3] rounded-sm space-y-2 bg-white">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-sm font-bold text-[#073B3E]">{item.grievance_id}</span>
-                            <span className={`text-xs ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</span>
+                      {recent.map((item) => {
+                        const dueDate = getFormattedDueDate(item);
+                        return (
+                          <div key={item.grievance_id} className="p-4 border border-[#DCE3E3] rounded-sm space-y-2 bg-white">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-sm font-bold text-[#073B3E]">{item.grievance_id}</span>
+                              <span className={`text-xs ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</span>
+                            </div>
+                            <p className="text-sm text-[#1A1A1A] line-clamp-2">{item.ai_summary || item.complaint_text}</p>
+                            <div className="text-xs text-[#556466]">
+                              {h.deptLabel}: <strong className="text-[#1A1A1A]">{getDepartmentName(item, deptList, h.pending)}</strong>
+                            </div>
+                            <div className="text-xs text-[#556466]">
+                              {h.expectedBy} <span className={getDeadlineColorClass(item)}>{getDeadlinePhrase(item, lang)}</span>
+                              {dueDate && <span className="ml-1.5 font-mono text-[11px]">({dueDate})</span>}
+                            </div>
+                            <ProgressSteps activeIndex={getProgressStepIndex(item)} />
+                            <button
+                              type="button"
+                              onClick={() => openTrackFor(item.grievance_id)}
+                              className="min-h-[40px] px-4 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
+                            >
+                              {h.view}
+                            </button>
                           </div>
-                          <p className="text-sm text-[#1A1A1A] line-clamp-2">{item.ai_summary || item.complaint_text}</p>
-                          <div className="text-xs text-[#556466]">
-                            {h.expectedBy} <span className={getDeadlineColorClass(item)}>{getDeadlinePhrase(item, lang)}</span>
-                          </div>
-                          <ProgressSteps activeIndex={getProgressStepIndex(item)} />
-                          <button
-                            type="button"
-                            onClick={() => openTrackFor(item.grievance_id)}
-                            className="min-h-[40px] px-4 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
-                          >
-                            {h.view}
-                          </button>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </>
                 )}
@@ -2067,9 +2129,17 @@ export default function CitizenApp2({
                         </span>
                       </td>
                     </tr>
-                    <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">{h.deptLabel}</th><td className="py-3 px-4 text-[#202B2C]">{trackedTicket.department_id || h.pending}</td></tr>
+                    <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">{h.deptLabel}</th><td className="py-3 px-4 text-[#202B2C]">{getDepartmentName(trackedTicket, deptList, h.pending)}</td></tr>
                     <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">{h.statusLabel}</th><td className={`py-3 px-4 font-semibold ${getStatusColorClass(trackedTicket.status)}`}>{getPlainStatusLabel(trackedTicket.status, lang)}</td></tr>
-                    <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">{h.deadlineLabel}</th><td className={`py-3 px-4 font-medium ${getDeadlineColorClass(trackedTicket)}`}>{getDeadlinePhrase(trackedTicket, lang)}</td></tr>
+                    <tr>
+                      <th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">{h.deadlineLabel}</th>
+                      <td className={`py-3 px-4 font-medium ${getDeadlineColorClass(trackedTicket)}`}>
+                        <span>{getDeadlinePhrase(trackedTicket, lang)}</span>
+                        {getFormattedDueDate(trackedTicket) && (
+                          <span className="ml-2 text-xs font-mono font-normal text-[#556466]">({getFormattedDueDate(trackedTicket)})</span>
+                        )}
+                      </td>
+                    </tr>
                     {(trackedTicket.original_text || trackedTicket.complaint_text) && (
                       <tr><th className="py-3 px-4 bg-[#F4F7F7] font-semibold text-[#05333A]">{h.origTextLabel}</th><td className="py-3 px-4 text-[#202B2C]">{trackedTicket.original_text || trackedTicket.complaint_text}</td></tr>
                     )}
@@ -2427,24 +2497,30 @@ export default function CitizenApp2({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E6ECEC]">
-                  {tickets.map((item) => (
-                    <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
-                      <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
-                      <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
-                      <td className="py-3 px-4">{item.department_id || h.pending}</td>
-                      <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>{getDeadlinePhrase(item, lang)}</td>
-                      <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</td>
-                      <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => openTrackFor(item.grievance_id)}
-                          className="px-3.5 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
-                        >
-                          {h.view}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {tickets.map((item) => {
+                    const dueDate = getFormattedDueDate(item);
+                    return (
+                      <tr key={item.grievance_id} className="hover:bg-[#F8FAFA]">
+                        <td className="py-3 px-4 font-mono font-bold text-[#073B3E]">{item.grievance_id}</td>
+                        <td className="py-3 px-4 max-w-xs truncate">{item.ai_summary || item.complaint_text}</td>
+                        <td className="py-3 px-4">{getDepartmentName(item, deptList, h.pending)}</td>
+                        <td className={`py-3 px-4 tabular-nums ${getDeadlineColorClass(item)}`}>
+                          <div>{getDeadlinePhrase(item, lang)}</div>
+                          {dueDate && <div className="text-[11px] font-mono font-normal text-[#556466]">{dueDate}</div>}
+                        </td>
+                        <td className={`py-3 px-4 ${getStatusColorClass(item.status)}`}>{getPlainStatusLabel(item.status, lang)}</td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openTrackFor(item.grievance_id)}
+                            className="px-3.5 py-1.5 rounded-sm bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer transition"
+                          >
+                            {h.view}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

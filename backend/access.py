@@ -170,6 +170,7 @@ def verify_guest_ticket_access(
 def format_guest_tracking_view(
     ticket: LiveGrievance,
     timeline_events: Iterable[Any] = (),
+    department_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Return strictly public status & timeline metadata for guest tracking.
@@ -187,15 +188,19 @@ def format_guest_tracking_view(
             }
         )
 
+    due_val = getattr(ticket, "sla_deadline", None) or getattr(ticket, "sla_due_date", None)
     return {
         "grievance_id": ticket.grievance_id,
         "status": ticket.status,
         "category_id": ticket.category_id,
         "department_id": ticket.department_id,
+        "department_name": department_name or getattr(ticket, "department_name", None),
         "priority": ticket.priority,
         "broad_location_taluka": ticket.broad_location_taluka,
         "submission_date": getattr(ticket, "submission_date", None),
-        "sla_deadline": getattr(ticket, "sla_deadline", None) or getattr(ticket, "sla_due_date", None),
+        "sla_deadline": due_val,
+        "sla_due_date": getattr(ticket, "sla_due_date", None) or due_val,
+        "sla_days": getattr(ticket, "sla_days", None),
         "incident_group_id": ticket.incident_group_id,
         "timeline": safe_timeline,
     }

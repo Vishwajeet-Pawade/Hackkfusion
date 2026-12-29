@@ -22,10 +22,11 @@ import ComplaintReceiptModal from './ComplaintReceiptModal';
 import StatusBadge from './StatusBadge';
 import ProgressStepper from './ProgressStepper';
 import { HELPLINE_CONTACT, getHelpFaqItems } from '../data/helpFaq';
+import { getDepartmentName } from '../ui2/ui2Helpers';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 import { captureVoiceSelection, spliceVoiceSegment, setCaretPosition } from '../utils/voiceInsert';
 
-export default function CitizenPortal({ categories, currentUser, liveTickets = [], onTicketSubmitted }) {
+export default function CitizenPortal({ categories, departments = [], currentUser, liveTickets = [], onTicketSubmitted }) {
   const { lang: uiLang, setLang: setUiLang, notify, confirmAction, t } = useUi();
   const isGuest = currentUser?.role === 'guest';
   const [portalTab, setPortalTab] = useState(() => (
@@ -1849,6 +1850,7 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                         {t.original_text || t.original_complaint_text || t.complaint_text}
                       </p>
                       <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+                        <span>Department: <strong>{getDepartmentName(t, departments, 'Pending')}</strong></span>
                         <span>Submitted: <strong>{t.submission_date}</strong></span>
                         <span>Priority: <strong>{t.priority}</strong></span>
                         {t.sla_due_date && <span>Target SLA: <strong>{t.sla_due_date}</strong></span>}
@@ -1917,8 +1919,8 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
               <div className="grid grid-cols-2 gap-3">
                 <div><span className="text-slate-500 block">Taluka</span><strong>{guestTrackResult.broad_location_taluka || 'District Area'}</strong></div>
                 <div><span className="text-slate-500 block">Priority</span><strong>{guestTrackResult.priority}</strong></div>
-                <div><span className="text-slate-500 block">Department</span><strong>{guestTrackResult.department_id || 'Assigned'}</strong></div>
-                <div><span className="text-slate-500 block">Target SLA</span><strong>{guestTrackResult.sla_deadline || 'Standard Target'}</strong></div>
+                <div><span className="text-slate-500 block">Department</span><strong>{getDepartmentName(guestTrackResult, departments, 'Assigned')}</strong></div>
+                <div><span className="text-slate-500 block">Target SLA</span><strong>{guestTrackResult.sla_due_date || guestTrackResult.sla_deadline || 'Standard Target'}</strong></div>
               </div>
               {Array.isArray(guestTrackResult.timeline) && guestTrackResult.timeline.length > 0 && (
                 <div className="pt-2 border-t border-slate-200 space-y-1.5">
@@ -3012,6 +3014,10 @@ export default function CitizenPortal({ categories, currentUser, liveTickets = [
                 <div>
                   <span className="text-slate-500 font-medium block">Location:</span>
                   <p className="font-bold text-slate-900">{trackedTicket.broad_location_taluka}, {trackedTicket.broad_location_locality}</p>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-medium block">Department:</span>
+                  <p className="font-bold text-slate-900">{getDepartmentName(trackedTicket, departments, 'Pending')}</p>
                 </div>
                 <div>
                   <span className="text-slate-500 font-medium block">Target SLA Due Date (Demo):</span>

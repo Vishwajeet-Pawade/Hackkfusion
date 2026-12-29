@@ -510,9 +510,79 @@ def _load_protected_user_names(db: Session, records: List[Any]) -> Dict[str, str
     return {uid: name for uid, name in rows if uid and name}
 
 
-def _sanitize_protected_ticket_for_display(record: Any, user_name_map: Dict[str, str]) -> Dict[str, Any]:
+def _load_department_name_map(db: Session) -> Dict[str, str]:
+    rows = db.query(Department.department_id, Department.department_name).all()
+    return {did: dname for did, dname in rows if did and dname}
+
+
+def _attach_department_names(db: Session, records: List[Any]) -> None:
+    rows = [r for r in records if r is not None]
+    dept_ids = {getattr(r, "department_id", None) for r in rows if getattr(r, "department_id", None)}
+    if not dept_ids:
+        return
+    dmap = {
+        did: dname
+        for did, dname in (
+            db.query(Department.department_id, Department.department_name)
+            .filter(Department.department_id.in_(dept_ids))
+            .all()
+        )
+        if did and dname
+    }
+    for r in rows:
+        did = getattr(r, "department_id", None)
+        if did and did in dmap:
+            setattr(r, "department_name", dmap[did])
+
+
+def _with_department_name(
+    data: Dict[str, Any],
+    dept_name_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    did = data.get("department_id")
+    if dept_name_map and did:
+        data["department_name"] = dept_name_map.get(did)
+    elif did and not data.get("department_name"):
+        data["department_name"] = None
+    return data
+
+
+def _serialize_grievance_out(
+    db: Session,
+    record: Any,
+    *,
+    dept_name_map: Optional[Dict[str, str]] = None,
+    apply_developer_mask: bool = False,
+) -> Dict[str, Any]:
+    dmap = dept_name_map if dept_name_map is not None else _load_department_name_map(db)
+    data = GrievanceOut.model_validate(record).model_dump()
+    _with_department_name(data, dmap)
+    if apply_developer_mask:
+        return mask_ticket_for_developer(data)
+    return data
+
+
+def _serialize_officer_out(
+    db: Session,
+    officer: User,
+    *,
+    dept_name_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    dmap = dept_name_map if dept_name_map is not None else _load_department_name_map(db)
+    data = OfficerAccountOut.model_validate(officer).model_dump()
+    if data.get("department_id"):
+        data["department_name"] = dmap.get(data["department_id"])
+    return data
+
+
+def _sanitize_protected_ticket_for_display(
+    record: Any,
+    user_name_map: Dict[str, str],
+    dept_name_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
     """Return a GrievanceOut dict with cross-script name masking applied for sensitive/anonymous tickets (no DB write)."""
     data = GrievanceOut.model_validate(record).model_dump()
+    _with_department_name(data, dept_name_map)
     if not (data.get("sensitive") or data.get("identity_hiding")):
         return data
 
@@ -596,7 +666,8 @@ def get_live_grievances(
     _attach_other_reporters_counts(db, records, current_user)
     _attach_citizen_update_hints(db, records)
     user_name_map = _load_protected_user_names(db, records)
-    sanitized = [_sanitize_protected_ticket_for_display(r, user_name_map) for r in records]
+    dept_name_map = _load_department_name_map(db)
+    sanitized = [_sanitize_protected_ticket_for_display(r, user_name_map, dept_name_map) for r in records]
     if current_user.role == "developer":
         return [mask_ticket_for_developer(d) for d in sanitized]
     return sanitized
@@ -620,9 +691,11 @@ def get_community_feed(
         query = query.filter(LiveGrievance.broad_location_taluka.ilike(f"%{taluka}%"))
 
     rows = query.order_by(desc(LiveGrievance.vote_count), desc(LiveGrievance.submission_date)).limit(limit).all()
+    dept_name_map = _load_department_name_map(db)
     sanitized = []
     for r in rows:
         item = GrievanceOut.model_validate(r).model_dump()
+        _with_department_name(item, dept_name_map)
         item["photo_url"] = None
         item["gps_latitude"] = None
         item["gps_longitude"] = None
@@ -665,7 +738,14 @@ def guest_track_grievance(
         .order_by(ComplaintStatusHistory.id.asc())
         .all()
     )
-    return format_guest_tracking_view(record, timeline_events)
+    dept_name = (
+        db.query(Department.department_name)
+        .filter(Department.department_id == record.department_id)
+        .scalar()
+        if record.department_id
+        else None
+    )
+    return format_guest_tracking_view(record, timeline_events, department_name=dept_name)
 
 
 @app.get("/api/grievances/track/{grievance_id}")
@@ -697,7 +777,14 @@ def track_grievance_by_id(
         .order_by(ComplaintStatusHistory.id.asc())
         .all()
     )
-    return format_guest_tracking_view(record, events)
+    dept_name = (
+        db.query(Department.department_name)
+        .filter(Department.department_id == record.department_id)
+        .scalar()
+        if record.department_id
+        else None
+    )
+    return format_guest_tracking_view(record, events, department_name=dept_name)
 
 @app.get("/api/grievances/{grievance_id}", response_model=GrievanceOut)
 def get_grievance_by_id(
@@ -731,7 +818,8 @@ def get_grievance_by_id(
     _attach_other_reporters_counts(db, [record], current_user)
     _attach_citizen_update_hints(db, [record])
     user_name_map = _load_protected_user_names(db, [record])
-    sanitized = _sanitize_protected_ticket_for_display(record, user_name_map)
+    dept_name_map = _load_department_name_map(db)
+    sanitized = _sanitize_protected_ticket_for_display(record, user_name_map, dept_name_map)
     if current_user.role == "developer":
         return mask_ticket_for_developer(sanitized)
     return sanitized
@@ -1479,8 +1567,8 @@ def create_grievance_internal(
         except Exception:
             db.rollback()
 
-        out_obj = GrievanceOut.model_validate(spam_ticket)
-        out_obj.message = f"Your submission was flagged for spam review: {spam_res['reason']} You can edit and resubmit it."
+        out_obj = _serialize_grievance_out(db, spam_ticket)
+        out_obj["message"] = f"Your submission was flagged for spam review: {spam_res['reason']} You can edit and resubmit it."
         return out_obj
 
     tracer = get_tracer()
@@ -1751,8 +1839,9 @@ def create_grievance_internal(
                         break
 
         if repeat_orig:
+            dmap = _load_department_name_map(db)
             if not _is_sla_passed(repeat_orig.sla_due_date):
-                out_data = GrievanceOut.model_validate(repeat_orig).model_dump()
+                out_data = _serialize_grievance_out(db, repeat_orig, dept_name_map=dmap)
                 out_data.update({
                     "repeat_detected": True,
                     "new_ticket_created": False,
@@ -1764,7 +1853,7 @@ def create_grievance_internal(
             # SLA deadline HAS passed: max 1 reminder per 24h
             last_rem_dt = _parse_dt(repeat_orig.last_reminder_at)
             if last_rem_dt and (datetime.now() - last_rem_dt).total_seconds() < 24 * 3600:
-                out_data = GrievanceOut.model_validate(repeat_orig).model_dump()
+                out_data = _serialize_grievance_out(db, repeat_orig, dept_name_map=dmap)
                 out_data.update({
                     "repeat_detected": True,
                     "new_ticket_created": False,
@@ -1821,7 +1910,7 @@ def create_grievance_internal(
             if repeat_orig.stars >= 5:
                 _notify_supervisor_five_stars(db, repeat_orig)
 
-            out_data = GrievanceOut.model_validate(repeat_orig).model_dump()
+            out_data = _serialize_grievance_out(db, repeat_orig, dept_name_map=dmap)
             out_data.update({
                 "repeat_detected": True,
                 "new_ticket_created": False,
@@ -2386,6 +2475,7 @@ def create_grievance_internal(
 
         _attach_open_info_request_counts(db, [live_ticket])
         _attach_other_reporters_counts(db, [live_ticket], current_user)
+        _attach_department_names(db, [live_ticket])
 
         pipeline_trace.set_outputs(
             {
@@ -2567,7 +2657,7 @@ def assign_grievance(
     except Exception as notif_err:
         print(f"[Main] Reassignment notification note: {notif_err}")
 
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 @app.patch("/api/grievances/{grievance_id}/status", response_model=GrievanceOut)
 def update_status(
@@ -2671,7 +2761,7 @@ def update_status(
         )
         if ticket.stars >= 5:
             _notify_supervisor_five_stars(db, ticket)
-        return ticket
+        return _serialize_grievance_out(db, ticket)
 
     # Citizen confirmation closes awaiting-confirmation / Proposed Resolved ticket
     if "CITIZEN" in actor and payload.status.lower() in ["resolved", "confirmed", "confirm", "closed"]:
@@ -2693,7 +2783,7 @@ def update_status(
             confidence=1.0
         )
         rag_agent.index_resolved_ticket(ticket, db=db)
-        return ticket
+        return _serialize_grievance_out(db, ticket)
 
     # Officer direct resolution ("Resolved") vs explicit "Proposed Resolved"
     eff_lang = (getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en").strip().lower()
@@ -2781,7 +2871,7 @@ def update_status(
                 confidence=1.0
             )
         rag_agent.index_resolved_ticket(ticket, db=db)
-        return ticket
+        return _serialize_grievance_out(db, ticket)
 
     if payload.status.lower() == "proposed resolved":
         try:
@@ -2867,7 +2957,7 @@ def update_status(
                 reasoning=f"Officer marked as Proposed Resolved (awaiting citizen confirmation / 72h auto-close). Resolution: {ticket.resolution_text}.",
                 confidence=1.0
             )
-        return ticket
+        return _serialize_grievance_out(db, ticket)
 
     # Other status update
     status_changed = (prev_st or "").strip().lower() != (payload.status or "").strip().lower()
@@ -2933,7 +3023,7 @@ def update_status(
     if ticket.status in ("Resolved", "Closed", "AUTO_RESOLVED"):
         rag_agent.index_resolved_ticket(ticket, db=db)
 
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 
 def _reprocess_released_ticket(db: Session, ticket: LiveGrievance) -> LiveGrievance:
@@ -3114,8 +3204,8 @@ def resubmit_flagged_grievance(
             confidence=1.0,
             model=None,
         )
-        out_obj = GrievanceOut.model_validate(ticket)
-        out_obj.message = f"Edited submission is still flagged: {spam_res['reason']}"
+        out_obj = _serialize_grievance_out(db, ticket)
+        out_obj["message"] = f"Edited submission is still flagged: {spam_res['reason']}"
         return out_obj
 
     ticket.complaint_text = new_text
@@ -3154,7 +3244,7 @@ def resubmit_flagged_grievance(
     _attach_open_info_request_counts(db, [ticket])
     _attach_other_reporters_counts(db, [ticket], current_user)
     _attach_citizen_update_hints(db, [ticket])
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 
 @app.patch("/api/grievances/{grievance_id}/edit", response_model=GrievanceOut)
@@ -3331,7 +3421,7 @@ def citizen_edit_grievance(
     _attach_open_info_request_counts(db, [ticket])
     _attach_other_reporters_counts(db, [ticket], current_user)
     _attach_citizen_update_hints(db, [ticket])
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 
 @app.get("/api/notifications")
@@ -3599,7 +3689,7 @@ def release_flagged_spam(
         db.rollback()
     _attach_open_info_request_counts(db, [ticket])
     _attach_other_reporters_counts(db, [ticket], current_user)
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 
 @app.post("/api/grievances/{grievance_id}/expire-sla", response_model=GrievanceOut)
@@ -3628,8 +3718,8 @@ def expire_sla_for_demo(
         confidence=1.0
     )
     if current_user.role == "developer":
-        return mask_ticket_for_developer(GrievanceOut.model_validate(ticket).model_dump())
-    return ticket
+        return _serialize_grievance_out(db, ticket, apply_developer_mask=True)
+    return _serialize_grievance_out(db, ticket)
 
 @app.post("/api/grievances/{grievance_id}/confirm-group", response_model=GrievanceOut)
 def confirm_incident_group(
@@ -3686,7 +3776,7 @@ def confirm_incident_group(
         confidence=1.0
     )
 
-    return ticket
+    return _serialize_grievance_out(db, ticket)
 
 
 @app.get("/api/grievances/{grievance_id}/info-requests", response_model=List[InfoRequestOut])
@@ -3852,7 +3942,7 @@ def respond_to_info_request(
         _attach_citizen_update_hints(db, [ticket])
         return {
             "info_request": InfoRequestOut.model_validate(info_req).model_dump(),
-            "ticket": GrievanceOut.model_validate(ticket).model_dump(),
+            "ticket": _serialize_grievance_out(db, ticket),
         }
 
     if action != "ANSWER":
@@ -4034,7 +4124,7 @@ def respond_to_info_request(
     _attach_citizen_update_hints(db, [ticket])
     return {
         "info_request": InfoRequestOut.model_validate(info_req).model_dump(),
-        "ticket": GrievanceOut.model_validate(ticket).model_dump(),
+        "ticket": _serialize_grievance_out(db, ticket),
     }
 
 @app.post("/api/work-orders")
@@ -4980,7 +5070,9 @@ def list_officers(
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
-    return db.query(User).filter(User.role == "officer").order_by(desc(User.created_at)).all()
+    rows = db.query(User).filter(User.role == "officer").order_by(desc(User.created_at)).all()
+    dmap = _load_department_name_map(db)
+    return [_serialize_officer_out(db, u, dept_name_map=dmap) for u in rows]
 
 
 @app.post("/api/admin/officers", response_model=OfficerAccountOut, status_code=status.HTTP_201_CREATED)
@@ -5079,7 +5171,7 @@ def create_officer(
         reasoning=f"Created officer account {uid} ({raw_uname}) for department {dept_id}.",
         confidence=None,
     )
-    return officer_row
+    return _serialize_officer_out(db, officer_row)
 
 
 def _get_manageable_officer(db: Session, current_user: AuthPrincipal, user_id: str) -> User:
@@ -5180,7 +5272,7 @@ def update_officer(
         reasoning=f"Updated officer {officer.user_id} ({officer.username}): {', '.join(changed_fields) if changed_fields else 'no field changes'}.",
         confidence=None,
     )
-    return officer
+    return _serialize_officer_out(db, officer)
 
 
 @app.post("/api/admin/officers/{user_id}/reset-password")
@@ -5245,7 +5337,7 @@ def toggle_officer_status(
         reasoning=f"Officer {officer.user_id} ({officer.username}) is_active set to {officer.is_active}.",
         confidence=None,
     )
-    return officer
+    return _serialize_officer_out(db, officer)
 
 
 @app.get("/api/dev/system")

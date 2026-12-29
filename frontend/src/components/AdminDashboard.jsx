@@ -14,6 +14,7 @@ import { useUi } from '../context/UiContext';
 import { TicketReportCard } from './OfficerDashboard';
 import LocationDetailsModal from './LocationDetailsModal';
 import StatusBadge from './StatusBadge';
+import { getDepartmentName } from '../ui2/ui2Helpers';
 
 export default function AdminDashboard({ departments = [] }) {
   const { notify, confirmAction, t } = useUi();
@@ -856,7 +857,7 @@ export default function AdminDashboard({ departments = [] }) {
                         </td>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-800">{t.category}</div>
-                          <div className="text-[11px] text-slate-500">{t.department_id}</div>
+                          <div className="text-[11px] text-slate-500">{getDepartmentName(t, departments, 'Unassigned')}</div>
                         </td>
                         <td className="px-4 py-3 font-bold">{t.priority}</td>
                         <td className="px-4 py-3">
@@ -1029,8 +1030,7 @@ export default function AdminDashboard({ departments = [] }) {
                               <div className="text-[11px] text-slate-500">{o.phone || 'No phone'}</div>
                             </td>
                             <td className="px-4 py-3">
-                              <div className="font-semibold text-slate-800">{o.department_id || 'Unassigned'}</div>
-                              {deptObj && <div className="text-[11px] text-slate-500">{deptObj.department_name}</div>}
+                              <div className="font-semibold text-slate-800">{getDepartmentName(o, departments, 'Unassigned')}</div>
                             </td>
                             <td className="px-4 py-3">
                               <div className="flex flex-wrap items-center gap-1">

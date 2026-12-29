@@ -78,14 +78,38 @@ export function isAwaitingConfirmation(ticket) {
   return st.includes('awaiting') || st === 'proposed resolved';
 }
 
+export function getDepartmentName(itemOrDeptId, departments = [], fallback = '—') {
+  if (!itemOrDeptId) return fallback;
+  if (typeof itemOrDeptId === 'object') {
+    const directName = String(itemOrDeptId.department_name || '').trim();
+    if (directName) return directName;
+    const deptId = String(itemOrDeptId.department_id || '').trim();
+    if (!deptId) return fallback;
+    const matched = (Array.isArray(departments) ? departments : []).find((d) => d.department_id === deptId);
+    return matched?.department_name || deptId || fallback;
+  }
+  const deptId = String(itemOrDeptId || '').trim();
+  if (!deptId) return fallback;
+  const matched = (Array.isArray(departments) ? departments : []).find((d) => d.department_id === deptId);
+  return matched?.department_name || deptId || fallback;
+}
+
+export function getFormattedDueDate(ticket) {
+  const raw = ticket?.sla_due_date || ticket?.sla_deadline;
+  if (!raw) return '';
+  return String(raw).trim().slice(0, 10);
+}
+
 export function getDeadlineMetrics(ticket) {
-  if (!ticket) return { kind: 'none', days: null };
-  if (isTicketResolved(ticket)) return { kind: 'met', days: 0 };
-  if (isAwaitingConfirmation(ticket)) return { kind: 'awaiting', days: 0 };
+  if (!ticket) return { kind: 'none', days: null, dueDate: '' };
+  const dueDate = getFormattedDueDate(ticket);
+  if (isTicketResolved(ticket)) return { kind: 'met', days: 0, dueDate };
+  if (isAwaitingConfirmation(ticket)) return { kind: 'awaiting', days: 0, dueDate };
 
   let daysLeft = null;
-  if (ticket.sla_due_date) {
-    const dueMs = new Date(String(ticket.sla_due_date).replace(' ', 'T')).getTime();
+  const dueStr = ticket.sla_due_date || ticket.sla_deadline;
+  if (dueStr) {
+    const dueMs = new Date(String(dueStr).replace(' ', 'T')).getTime();
     if (!Number.isNaN(dueMs)) {
       daysLeft = Math.ceil((dueMs - Date.now()) / (1000 * 60 * 60 * 24));
     }
@@ -99,12 +123,12 @@ export function getDeadlineMetrics(ticket) {
 
   if (ticket.is_overdue || (daysLeft !== null && daysLeft < 0)) {
     const past = daysLeft !== null && daysLeft < 0 ? Math.abs(daysLeft) : 1;
-    return { kind: 'overdue', days: past };
+    return { kind: 'overdue', days: past, dueDate };
   }
-  if (daysLeft === 0) return { kind: 'due_today', days: 0 };
-  if (daysLeft !== null) return { kind: 'days_left', days: daysLeft };
-  if (ticket.sla_days) return { kind: 'days', days: Number(ticket.sla_days) };
-  return { kind: 'on_track', days: null };
+  if (daysLeft === 0) return { kind: 'due_today', days: 0, dueDate };
+  if (daysLeft !== null) return { kind: 'days_left', days: daysLeft, dueDate };
+  if (ticket.sla_days) return { kind: 'days', days: Number(ticket.sla_days), dueDate };
+  return { kind: 'on_track', days: null, dueDate };
 }
 
 export function getDeadlinePhrase(ticket, lang = 'en') {
@@ -172,10 +196,10 @@ export function getTicketState(ticket) {
   if (isTicketResolved(ticket)) return 'resolved';
   if (isAwaitingConfirmation(ticket)) return 'awaiting_citizen_confirmation';
   if (raw.includes('reopen') || (Number(ticket.dispute_count || 0) > 0 && !raw.includes('resolved'))) return 'reopened';
-  if (String(ticket.policy_status || '').toUpperCase() === 'HUMAN_REVIEW_REQUIRED') return 'needs_review';
+  if (String(ticket.policy_gate_status || ticket.policy_status || '').toUpperCase() === 'HUMAN_REVIEW_REQUIRED') return 'needs_review';
   const metrics = getDeadlineMetrics(ticket);
-  if (metrics?.isOverdue || raw.includes('overdue')) return 'overdue';
-  if (typeof metrics?.daysLeft === 'number' && metrics.daysLeft <= 2) return 'due_soon';
+  if (metrics?.kind === 'overdue' || raw.includes('overdue')) return 'overdue';
+  if (metrics?.kind === 'due_today' || (metrics?.kind === 'days_left' && typeof metrics.days === 'number' && metrics.days <= 2)) return 'due_soon';
   return 'in_progress';
 }
 

@@ -64,6 +64,7 @@ class GrievanceOut(BaseModel):
     category: Optional[str] = None
     subcategory: Optional[str] = None
     department_id: Optional[str] = None
+    department_name: Optional[str] = None
     district: Optional[str] = None
     broad_location_taluka: Optional[str] = None
     broad_location_locality: Optional[str] = None
@@ -413,6 +414,7 @@ class OfficerAccountOut(BaseModel):
     username: str
     phone: Optional[str] = None
     department_id: Optional[str] = None
+    department_name: Optional[str] = None
     is_active: bool
     must_change_password: bool = False
     created_by: Optional[str] = None

@@ -20,6 +20,7 @@ import {
   LangTag, PriorityTag, StatusTag, SlaTag,
   SectionPanel, MetaField, ErrorState, LoadingState
 } from './OfficerUi';
+import { getDepartmentName, getDeadlinePhrase, getFormattedDueDate } from '../../ui2/ui2Helpers';
 
 export default function ComplaintDetailsView({
   ticket,
@@ -268,10 +269,7 @@ export default function ComplaintDetailsView({
   const originalSubmission = origText || engText || 'No complaint text recorded.';
   const hasValidTranslation = Boolean(engText && !hasDevanagariEng && engText !== origText);
 
-  const deptObj = departments.find((d) => d.department_id === ticket.department_id);
-  const deptDisplay = deptObj
-    ? `${deptObj.department_name} (${ticket.department_id})`
-    : (ticket.department_id || 'Unassigned Department');
+  const deptDisplay = getDepartmentName(ticket, departments, 'Unassigned Department');
 
   const assignedOfficerDisplay = (() => {
     if (currentUser?.role === 'officer' && currentUser?.department_id === ticket.department_id && currentUser?.name) {
@@ -280,7 +278,7 @@ export default function ComplaintDetailsView({
     if (ticket.resolution_actor && ticket.resolution_actor !== 'SYSTEM') {
       return ticket.resolution_actor;
     }
-    return `Department Desk (${ticket.department_id || 'General'})`;
+    return `Department Desk (${deptDisplay})`;
   })();
 
   const citizenDisplayName = isProtected
@@ -771,7 +769,14 @@ export default function ComplaintDetailsView({
               {/* SLA Summary Grid */}
               <div className="bg-slate-50 border border-slate-200 rounded-md p-4">
                 <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <MetaField label={cd.slaTargetLbl} value={ticket.sla_due_date || 'Standard Target SLA'} mono />
+                  <MetaField
+                    label={cd.slaTargetLbl}
+                    value={
+                      getFormattedDueDate(ticket)
+                        ? `${getDeadlinePhrase(ticket, uiLang)} (${getFormattedDueDate(ticket)})`
+                        : getDeadlinePhrase(ticket, uiLang)
+                    }
+                  />
                   <MetaField
                     label={cd.slaTierLbl}
                     value={
