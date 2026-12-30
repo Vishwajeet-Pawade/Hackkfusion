@@ -12,6 +12,7 @@ import PerformanceTracker from '../components/PerformanceTracker';
 import ActionCenter from '../components/ActionCenter';
 import EvidenceCard from '../components/EvidenceCard';
 import EscalationTimelineCard from '../components/EscalationTimelineCard';
+import UnmaskQuorumCard from '../components/UnmaskQuorumCard';
 import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
 import OfficerAccountModal from '../components/OfficerAccountModal';
 import LocationDetailsModal from '../components/LocationDetailsModal';
@@ -2388,6 +2389,14 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                           grievanceId={activeTicket.grievance_id}
                           lang={lang}
                           refreshKey={`${activeTicket.dispute_count || 0}|${activeTicket.escalation_level || ''}|${activeTicket.level_due_at || ''}|${activeTicket.sla_due_date || ''}|${activeTicket.policy_version || ''}`}
+                        />
+
+                        {/* Whistleblower Identity Quorum (All-Dept Supervisor / Senior Only) */}
+                        <UnmaskQuorumCard
+                          grievanceId={activeTicket.grievance_id}
+                          isProtected={Boolean(activeTicket.sensitive || activeTicket.identity_hiding)}
+                          currentUser={currentUser}
+                          onUnmasked={() => loadDetailForId(activeTicket.grievance_id)}
                         />
 
                         {/* SLA Risk & Pre-Mortem */}

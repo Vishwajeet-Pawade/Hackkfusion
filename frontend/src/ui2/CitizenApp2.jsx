@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Route, Droplets, Zap, Lightbulb, Trash2, HeartPulse, GraduationCap,
   MoreHorizontal, Mic, Square, Copy, Check, Download, Camera, Navigation,
-  Users, Bell, Edit3, ShieldAlert, FileText
+  Users, Bell, Edit3, ShieldAlert, FileText, Scan
 } from 'lucide-react';
 import { useUi } from '../context/UiContext';
 import GovShell from './GovShell';
@@ -10,6 +10,8 @@ import Greeting from './Greeting';
 import ProgressSteps from './ProgressSteps';
 import CommunityFeed from '../components/CommunityFeed';
 import CitizenChatbot from '../components/CitizenChatbot';
+import AiPipelineVisualizer from '../components/AiPipelineVisualizer';
+import AiCameraScannerModal from '../components/AiCameraScannerModal';
 import CitizenAccountModal from '../components/CitizenAccountModal';
 import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
 import EscalationTimelineCard from '../components/EscalationTimelineCard';
@@ -616,6 +618,8 @@ export default function CitizenApp2({
   const [voiceConfirmEnabled, setVoiceConfirmEnabled] = useState(true);
   const [voiceVolume, setVoiceVolume] = useState(100);
   const [photoPreview, setPhotoPreview] = useState(null);
+  const [aiScannerOpen, setAiScannerOpen] = useState(false);
+  const [aiVisionScan, setAiVisionScan] = useState(null);
   const [gpsCoords, setGpsCoords] = useState(null);
   const [gpsAddress, setGpsAddress] = useState('');
   const [gpsLoading, setGpsLoading] = useState(false);
@@ -1615,7 +1619,7 @@ export default function CitizenApp2({
 
     if (nav === 'lodge') {
       return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
+        <div className={`max-w-[1200px] mx-auto px-4 sm:px-6 ${lodgeMode === 'chat' ? 'pt-8 pb-2' : 'py-8'} space-y-6`}>
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCE3E3] pb-4">
             <div className="flex items-center gap-3">
               <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
@@ -1645,29 +1649,7 @@ export default function CitizenApp2({
             </div>
           </div>
 
-          {lodgeMode === 'chat' ? (
-            <CitizenChatbot
-              currentUser={currentUser}
-              categories={categories}
-              managedTicket={managedChatbotTicket}
-              onClearManagedTicket={() => setManagedChatbotTicket(null)}
-              onTrackTicket={(t) => openTrackFor(t)}
-              onTicketUpdated={(t) => {
-                if (t && onTicketSubmitted) onTicketSubmitted(t);
-                refreshTickets();
-              }}
-              onComplaintSubmitted={(t) => {
-                setSubmittedTicket(t);
-                if (onTicketSubmitted) onTicketSubmitted(t);
-                refreshTickets();
-              }}
-              onTicketCreated={(t) => {
-                setSubmittedTicket(t);
-                if (onTicketSubmitted) onTicketSubmitted(t);
-                refreshTickets();
-              }}
-            />
-          ) : (
+          {lodgeMode === 'chat' ? null : (
             <div className="max-w-3xl bg-white border border-slate-200 rounded-sm shadow-sm p-5 sm:p-8 space-y-6">
               {/* Connected 3-step progress stepper */}
               <ol className="flex items-center justify-between gap-2 pb-4 border-b border-slate-200">
@@ -1868,6 +1850,23 @@ export default function CitizenApp2({
                         : h.evidenceHint}
                     </p>
                     <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormError('');
+                          setAiScannerOpen(true);
+                        }}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-[#05333A] bg-[#05333A] hover:bg-[#074852] text-xs font-bold text-[#E8C15A] cursor-pointer shadow-sm"
+                      >
+                        <Scan className="w-4 h-4" aria-hidden="true" />
+                        <span>
+                          {lang === 'mr'
+                            ? 'AI कॅमेरा / व्हिडिओ स्कॅन'
+                            : lang === 'hi'
+                              ? 'AI कैमरा / वीडियो स्कैन'
+                              : 'AI Camera / Video Scan'}
+                        </span>
+                      </button>
                       <label className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-slate-300 bg-[#F4F7F7] hover:bg-slate-200 text-xs font-bold text-[#05333A] cursor-pointer">
                         <Camera className="w-4 h-4" aria-hidden="true" />
                         <span>{photoPreview ? h.photoChange : h.photoBtn}</span>
@@ -1892,7 +1891,10 @@ export default function CitizenApp2({
                           )}
                           <button
                             type="button"
-                            onClick={() => setPhotoPreview(null)}
+                            onClick={() => {
+                              setPhotoPreview(null);
+                              setAiVisionScan(null);
+                            }}
                             className="min-h-[40px] px-2 text-xs font-bold text-[#991b1b] underline cursor-pointer"
                           >
                             {h.photoRemove}
@@ -1900,6 +1902,31 @@ export default function CitizenApp2({
                         </div>
                       )}
                     </div>
+                    {aiVisionScan?.hazard_detected && (
+                      <div className="mt-2 p-2.5 rounded border border-amber-300 bg-amber-50 text-xs text-slate-800 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-[#05333A]">
+                            AI Vision: {aiVisionScan.hazard_title || 'Hazard Detected'}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              aiVisionScan.overall_severity === 'CRITICAL'
+                                ? 'bg-red-600 text-white'
+                                : aiVisionScan.overall_severity === 'HIGH'
+                                  ? 'bg-amber-500 text-slate-950'
+                                  : 'bg-sky-600 text-white'
+                            }`}
+                          >
+                            {aiVisionScan.overall_severity} · {aiVisionScan.severity_score}/100
+                          </span>
+                        </div>
+                        {aiVisionScan.safety_warning && (
+                          <p className="text-[11px] font-semibold text-red-800">
+                            ⚠ {aiVisionScan.safety_warning}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
@@ -2131,11 +2158,14 @@ export default function CitizenApp2({
                     </div>
                   )}
 
+                  <AiPipelineVisualizer active={submitting} lang={lang} />
+
                   <div className="flex flex-wrap gap-3">
                     <button
                       type="button"
+                      disabled={submitting}
                       onClick={() => setStep(1)}
-                      className="min-h-[44px] px-5 py-2 border border-[#DCE3E3] text-[#073B3E] bg-white hover:bg-[#F4F7F7] rounded-sm text-sm font-semibold cursor-pointer"
+                      className="min-h-[44px] px-5 py-2 border border-[#DCE3E3] text-[#073B3E] bg-white hover:bg-[#F4F7F7] rounded-sm text-sm font-semibold cursor-pointer disabled:opacity-50"
                     >
                       {h.back}
                     </button>
@@ -2804,6 +2834,31 @@ export default function CitizenApp2({
       onLogout={onLogout}
     >
       {renderContent()}
+      {!isGuest && (
+        <div className={nav === 'lodge' && lodgeMode === 'chat' ? 'max-w-[1200px] mx-auto px-4 sm:px-6 pb-8 pt-4' : 'hidden'}>
+          <CitizenChatbot
+            currentUser={currentUser}
+            categories={categories}
+            managedTicket={managedChatbotTicket}
+            onClearManagedTicket={() => setManagedChatbotTicket(null)}
+            onTrackTicket={(t) => openTrackFor(t)}
+            onTicketUpdated={(t) => {
+              if (t && onTicketSubmitted) onTicketSubmitted(t);
+              refreshTickets();
+            }}
+            onComplaintSubmitted={(t) => {
+              setSubmittedTicket(t);
+              if (onTicketSubmitted) onTicketSubmitted(t);
+              refreshTickets();
+            }}
+            onTicketCreated={(t) => {
+              setSubmittedTicket(t);
+              if (onTicketSubmitted) onTicketSubmitted(t);
+              refreshTickets();
+            }}
+          />
+        </div>
+      )}
       <CitizenAccountModal
         isOpen={showProfile}
         onClose={() => setShowProfile(false)}
@@ -2811,6 +2866,30 @@ export default function CitizenApp2({
         onUserUpdated={onUserUpdated}
       />
       <ComplaintReceiptModal grievanceId={showReceiptFor} isOpen={Boolean(showReceiptFor)} onClose={() => setShowReceiptFor(null)} />
+      <AiCameraScannerModal
+        open={aiScannerOpen}
+        lang={lang}
+        onClose={() => setAiScannerOpen(false)}
+        onApplyCapture={({ photoDataUrl, detection }) => {
+          if (photoDataUrl) {
+            setPhotoPreview(photoDataUrl);
+          }
+          if (detection?.ok) {
+            setAiVisionScan(detection);
+            if (detection.recommended_category_id) {
+              setSelectedCategory(detection.recommended_category_id);
+            }
+            if (detection.citizen_summary) {
+              setComplaintText((prev) =>
+                prev && prev.trim().length > 0
+                  ? `${prev.trim()}\n[AI Vision]: ${detection.citizen_summary}`
+                  : detection.citizen_summary
+              );
+            }
+          }
+          setAiScannerOpen(false);
+        }}
+      />
     </GovShell>
   );
 }

@@ -260,6 +260,8 @@ def ensure_schema_migrations():
             ],
         )
         SlaExtensionRequest.__table__.create(bind=active_engine, checkfirst=True)
+        from unmask_quorum import IdentityUnmaskVote
+        IdentityUnmaskVote.__table__.create(bind=active_engine, checkfirst=True)
     except Exception as e:
         print(f"[Migration] Note: {e}")
 
@@ -782,6 +784,11 @@ def get_grievance_by_id(
     sanitized = _sanitize_protected_ticket_for_display(record, user_name_map, dept_name_map)
     if current_user.role == "developer":
         return mask_ticket_for_developer(sanitized)
+    from unmask_quorum import is_quorum_voter, is_ticket_unmasked
+    if (sanitized.get("sensitive") or sanitized.get("identity_hiding")) and is_quorum_voter(current_user.role, current_user.department_id) and is_ticket_unmasked(db, record.grievance_id):
+        u_row = db.query(User).filter(User.user_id == record.citizen_user_id).first() if record.citizen_user_id else None
+        sanitized["citizen_name"] = (u_row.name if u_row and u_row.name else None) or (None if record.citizen_name in (None, "", "Anonymous", "[ANONYMOUS_CITIZEN]") else record.citizen_name) or "[UNMASKED_BY_QUORUM]"
+        sanitized["citizen_contact"] = (u_row.phone if u_row and u_row.phone else None) or record.citizen_contact or "[UNAVAILABLE]"
     return sanitized
 
 @app.get("/api/grievances/{grievance_id}/evidence")
@@ -5561,6 +5568,136 @@ def register_push_token(
     return {"status": "registered", "user_id": current_user.user_id}
 
 
+from pydantic import BaseModel as _PydanticBaseModel
+
+
+class UnmaskVoteRequest(_PydanticBaseModel):
+    vote: str  # APPROVE | REJECT
+    legal_basis: str
+    case_reference: str
+    justification: str
+
+
+@app.get("/api/grievances/{grievance_id}/unmask-quorum")
+def get_unmask_quorum(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("supervisor", "senior", "admin")),
+):
+    from unmask_quorum import ALLOWED_LEGAL_BASES, get_quorum_status, is_quorum_voter
+    if not is_quorum_voter(current_user.role, current_user.department_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Only All-Department Supervisors, Senior Officers, and Admin can access whistleblower identity quorum.",
+        )
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Grievance not found")
+    status_data = get_quorum_status(db, grievance_id)
+    status_data["allowed_legal_bases"] = ALLOWED_LEGAL_BASES
+    status_data["has_voted"] = any(v["voter_id"] == current_user.user_id for v in status_data["votes"])
+    if status_data["unmasked"]:
+        u_row = db.query(User).filter(User.user_id == ticket.citizen_user_id).first() if ticket.citizen_user_id else None
+        status_data["revealed_citizen_name"] = (u_row.name if u_row and u_row.name else None) or ticket.citizen_name
+        status_data["revealed_citizen_contact"] = (u_row.phone if u_row and u_row.phone else None) or ticket.citizen_contact
+        status_data["revealed_citizen_email"] = u_row.email if u_row else None
+    return status_data
+
+
+@app.post("/api/grievances/{grievance_id}/unmask-vote")
+def submit_unmask_vote(
+    grievance_id: str,
+    payload: UnmaskVoteRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("supervisor", "senior", "admin")),
+):
+    from unmask_quorum import ALLOWED_LEGAL_BASES, IdentityUnmaskVote, get_quorum_status, is_quorum_voter
+    if not is_quorum_voter(current_user.role, current_user.department_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Only All-Department Supervisors, Senior Officers, and Admin can vote to reveal whistleblower identity.",
+        )
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Grievance not found")
+    if not (ticket.sensitive or ticket.identity_hiding):
+        raise HTTPException(status_code=400, detail="This complaint is not identity-protected.")
+
+    vote_val = (payload.vote or "").strip().upper()
+    if vote_val not in ("APPROVE", "REJECT"):
+        raise HTTPException(status_code=400, detail="Vote must be 'APPROVE' or 'REJECT'.")
+
+    basis = (payload.legal_basis or "").strip().upper()
+    if basis not in ALLOWED_LEGAL_BASES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Mandatory legal_basis must be one of: {', '.join(ALLOWED_LEGAL_BASES.keys())}",
+        )
+    ref = (payload.case_reference or "").strip()
+    if len(ref) < 4:
+        raise HTTPException(status_code=400, detail="Mandatory case_reference (min 4 chars, e.g. FIR/Order/Vigilance ID) is required.")
+    just = (payload.justification or "").strip()
+    if len(just) < 15:
+        raise HTTPException(status_code=400, detail="Mandatory legal justification (min 15 chars) is required.")
+
+    # Conflict-of-interest guard: accused person cannot vote on their own complaint
+    text_blob = " ".join(filter(None, [ticket.original_text, ticket.complaint_text, ticket.ai_summary])).lower()
+    voter_name_tok = (current_user.name or "").strip().lower()
+    if voter_name_tok and len(voter_name_tok) >= 4 and voter_name_tok in text_blob:
+        raise HTTPException(status_code=403, detail="Conflict of interest: named official cannot vote on this unmasking request.")
+
+    existing = (
+        db.query(IdentityUnmaskVote)
+        .filter(IdentityUnmaskVote.grievance_id == grievance_id, IdentityUnmaskVote.voter_id == current_user.user_id)
+        .first()
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail="You have already recorded your vote for this grievance.")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    row = IdentityUnmaskVote(
+        grievance_id=grievance_id,
+        voter_id=current_user.user_id,
+        voter_name=current_user.name,
+        voter_role=current_user.role,
+        vote=vote_val,
+        legal_basis=basis,
+        case_reference=ref,
+        justification=just,
+        created_at=now_str,
+    )
+    db.add(row)
+    db.commit()
+
+    status_data = get_quorum_status(db, grievance_id)
+    AuditLogger.log(
+        db=db,
+        actor=current_user.role.upper(),
+        grievance_id=grievance_id,
+        tool_action="IDENTITY_UNMASK_VOTE",
+        policy_rule=basis,
+        reasoning=f"{current_user.name} ({current_user.role}) voted {vote_val} under {basis} (Ref: {ref}): {just}",
+        confidence=None,
+    )
+    if status_data["unmasked"]:
+        AuditLogger.log(
+            db=db,
+            actor="QUORUM_SYSTEM",
+            grievance_id=grievance_id,
+            tool_action="IDENTITY_UNMASK_APPROVED",
+            policy_rule="MAJORITY_LEGAL_QUORUM",
+            reasoning=f"Majority quorum reached ({status_data['approve_count']}/{status_data['eligible_voters']}); whistleblower identity unmasked for senior/admin inquiry.",
+            confidence=1.0,
+        )
+        u_row = db.query(User).filter(User.user_id == ticket.citizen_user_id).first() if ticket.citizen_user_id else None
+        status_data["revealed_citizen_name"] = (u_row.name if u_row and u_row.name else None) or ticket.citizen_name
+        status_data["revealed_citizen_contact"] = (u_row.phone if u_row and u_row.phone else None) or ticket.citizen_contact
+        status_data["revealed_citizen_email"] = u_row.email if u_row else None
+    status_data["allowed_legal_bases"] = ALLOWED_LEGAL_BASES
+    status_data["has_voted"] = True
+    return status_data
+
+
 @app.post("/api/grievances/{grievance_id}/sla-extension")
 def request_sla_extension(
     grievance_id: str,
@@ -6458,6 +6595,11 @@ print("[Startup] Live Policy Versioning router registered.")
 from escalation_router import router as escalation_router
 app.include_router(escalation_router)
 print("[Startup] Escalation Ladder router registered.")
+
+# Live AI Camera & Video Hazard Detection Router
+from vision_routes import router as vision_router
+app.include_router(vision_router)
+print("[Startup] AI Vision Hazard Scanner router registered.")
 
 # Mount static frontend build if present
 from pathlib import Path

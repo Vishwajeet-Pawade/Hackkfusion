@@ -13,6 +13,7 @@ import ComplaintTimeline from '../ComplaintTimeline';
 import ComplaintReceiptModal from '../ComplaintReceiptModal';
 import EvidenceCard from '../EvidenceCard';
 import EscalationTimelineCard from '../EscalationTimelineCard';
+import UnmaskQuorumCard from '../UnmaskQuorumCard';
 import StatusBadge from '../StatusBadge';
 import ProgressStepper from '../ProgressStepper';
 import {
@@ -808,6 +809,11 @@ export default function ComplaintDetailsView({
               <EscalationTimelineCard
                 grievanceId={ticket.grievance_id}
                 refreshKey={`${ticket.dispute_count || 0}|${ticket.escalation_level || ''}|${ticket.level_due_at || ''}|${ticket.sla_due_date || ''}|${ticket.policy_version || ''}`}
+              />
+
+              <UnmaskQuorumCard
+                grievanceId={ticket.grievance_id}
+                isProtected={Boolean(ticket.sensitive || ticket.identity_hiding)}
               />
 
               {/* Open / Historical Information Requests */}

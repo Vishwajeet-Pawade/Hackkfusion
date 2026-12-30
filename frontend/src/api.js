@@ -298,6 +298,15 @@ export async function analyzeIntake(data) {
   return parseJsonOrThrow(res, 'Intake analysis failed');
 }
 
+export async function analyzeVisionFrame(payload) {
+  const res = await fetch(`${API_BASE}/vision/analyze-frame`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'AI Vision scan failed');
+}
+
 export async function cleanupVoiceTranscript(transcript, language = 'mr') {
   const res = await fetch(`${API_BASE}/voice/cleanup`, {
     method: 'POST',
@@ -957,4 +966,20 @@ export async function fetchResolutionPhoto(grievanceId) {
     headers: authHeaders(),
   });
   return parseJsonOrThrow(res, 'Failed to fetch resolution photo');
+}
+
+export async function fetchUnmaskQuorum(grievanceId) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/unmask-quorum`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch unmask quorum');
+}
+
+export async function submitUnmaskVote(grievanceId, payload) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/unmask-vote`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to submit unmask vote');
 }
