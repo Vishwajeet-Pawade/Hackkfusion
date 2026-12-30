@@ -6679,6 +6679,14 @@ from sms_webhook_routes import router as sms_webhook_router
 app.include_router(sms_webhook_router)
 print("[Startup] Offline SMS Webhook router registered.")
 
+# WhatsApp Cloud API Webhook Router (disabled unless WHATSAPP_* env vars are set)
+try:
+    from whatsapp_router import router as whatsapp_router
+    app.include_router(whatsapp_router)
+    print("[Startup] WhatsApp Webhook router registered.")
+except Exception as wa_err:
+    print(f"[Startup] WhatsApp Webhook router skipped: {wa_err}")
+
 # Mount static frontend build if present
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles

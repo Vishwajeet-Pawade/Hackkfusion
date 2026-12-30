@@ -222,15 +222,58 @@ def api_fw_upload_photo(req_id: int, body: FieldWorkerUploadIn, db: Session = De
             },
         )
 
+    # Compress and store ONLY after E4 + EXIF/GPS verification + original hashing pass
+    from storage import store_media_with_hashes
+    try:
+        stored = store_media_with_hashes(
+            body.image_b64,
+            grievance_id=gid,
+            sensitive=False,
+            strip_exif=False,
+            scope="fw_after",
+            compress=True,
+        )
+    except Exception:
+        stored = {
+            "url": body.image_b64,
+            "original_sha256": pe["original_sha256"],
+            "stored_sha256": pe["original_sha256"],
+            "compressed": False,
+        }
+
+    stored_url = stored["url"]
+    orig_hash = pe["original_sha256"]
+    stored_hash = stored["stored_sha256"] or orig_hash
+    pe["stored_sha256"] = stored_hash
+    pe["stored_url"] = stored_url if stored_url and not stored_url.startswith("data:") else None
+
+    if pe.get("record_id"):
+        db.execute(
+            text(
+                "UPDATE photo_evidence_records SET stored_sha256 = :ss, stored_url = :su WHERE id = :rid"
+            ),
+            {"ss": stored_hash, "su": pe["stored_url"], "rid": pe["record_id"]},
+        )
+
     db.execute(
         text(
             """
             UPDATE field_worker_photo_requests
-            SET photo_b64 = :p, verdict = :v, reasons_json = :r, status = 'UPLOADED', updated_at = :u
+            SET photo_b64 = :p, verdict = :v, reasons_json = :r,
+                original_sha256 = :os, stored_sha256 = :ss,
+                status = 'UPLOADED', updated_at = :u
             WHERE id = :id
             """
         ),
-        {"p": body.image_b64, "v": pe["verdict"], "r": json.dumps(pe["reasons"]), "u": now_str, "id": req_id},
+        {
+            "p": stored_url,
+            "v": pe["verdict"],
+            "r": json.dumps(pe["reasons"]),
+            "os": orig_hash,
+            "ss": stored_hash,
+            "u": now_str,
+            "id": req_id,
+        },
     )
     db.commit()
     return {
@@ -240,6 +283,9 @@ def api_fw_upload_photo(req_id: int, body: FieldWorkerUploadIn, db: Session = De
         "warning": None,
         "status": "UPLOADED",
         "photo_stored": True,
+        "original_sha256": orig_hash,
+        "stored_sha256": stored_hash,
+        "compressed": bool(stored.get("compressed")),
     }
 
 

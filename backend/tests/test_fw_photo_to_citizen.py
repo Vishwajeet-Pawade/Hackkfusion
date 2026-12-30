@@ -137,12 +137,13 @@ def test_field_worker_photo_officer_preview_and_send_to_citizen(client, db_sessi
     assert up_res.json()["status"] == "UPLOADED"
     assert up_res.json()["photo_stored"] is True
 
-    # 3. Officer views the uploaded photo
+    # 3. Officer views the uploaded (compressed) photo
     list_res = client.get(f"/api/grievances/{gid}/field-worker-photo-requests", headers=off_headers)
     assert list_res.status_code == 200, list_res.text
     reqs = list_res.json()["requests"]
     assert len(reqs) == 1
-    assert reqs[0]["photo_b64"] == sample_b64
+    stored_photo = reqs[0]["photo_b64"]
+    assert stored_photo and stored_photo.startswith("data:image/")
     assert reqs[0]["status"] == "UPLOADED"
 
     # 4. Before officer approves, citizen does NOT see unverified photo
@@ -163,5 +164,5 @@ def test_field_worker_photo_officer_preview_and_send_to_citizen(client, db_sessi
     # 6. Citizen now sees the verified after-fix photo
     post_cit = client.get(f"/api/grievances/{gid}/resolution-photo", headers=cit_headers)
     assert post_cit.status_code == 200, post_cit.text
-    assert post_cit.json()["photo_b64"] == sample_b64
+    assert post_cit.json()["photo_b64"] == stored_photo
     assert post_cit.json()["source"] == "FIELD_WORKER_VERIFIED"

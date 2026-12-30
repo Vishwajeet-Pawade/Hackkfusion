@@ -95,6 +95,21 @@ def ensure_photo_evidence_table(db: Session) -> None:
             """
         )
     )
+    # Idempotent migrations for original vs stored image hashes
+    for tbl, col_def in (
+        ("photo_evidence_records", "original_sha256 TEXT"),
+        ("photo_evidence_records", "stored_sha256 TEXT"),
+        ("photo_evidence_records", "stored_url TEXT"),
+        ("field_worker_photo_requests", "original_sha256 TEXT"),
+        ("field_worker_photo_requests", "stored_sha256 TEXT"),
+    ):
+        col_name = col_def.split()[0]
+        try:
+            cols = [r[1] for r in db.execute(text(f"PRAGMA table_info({tbl})")).fetchall()]
+            if cols and col_name not in cols:
+                db.execute(text(f"ALTER TABLE {tbl} ADD COLUMN {col_def}"))
+        except Exception:
+            pass
     db.commit()
 
 
@@ -280,10 +295,13 @@ def verify_and_record_photo(
     expected_lat: Optional[float] = None,
     expected_lon: Optional[float] = None,
     submitted_at: Optional[str] = None,
+    stored_sha256: Optional[str] = None,
+    stored_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     ensure_photo_evidence_table(db)
     img_bytes = _decode_image_bytes(image_b64)
-    sha256 = hashlib.sha256(img_bytes).hexdigest()
+    original_sha256 = hashlib.sha256(img_bytes).hexdigest()
+    sha256 = original_sha256
     dhash = _compute_dhash(img_bytes)
 
     # Read EXIF before stripping; caller-supplied metadata used as fallback in tests
@@ -296,19 +314,19 @@ def verify_and_record_photo(
     suspicious = False
     uncertain = False
 
-    # 1. Reused photo check (exact SHA-256 or perceptual dHash across other grievances)
+    # 1. Reused photo check (exact original SHA-256 or perceptual dHash across other grievances)
     existing = db.execute(
         text(
             """
-            SELECT grievance_id, sha256, dhash
+            SELECT grievance_id, sha256, dhash, original_sha256
             FROM photo_evidence_records
             WHERE grievance_id != :g
             """
         ),
         {"g": grievance_id},
     ).fetchall()
-    for other_gid, other_sha, other_dhash in existing:
-        if other_sha == sha256:
+    for other_gid, other_sha, other_dhash, other_orig_sha in existing:
+        if other_sha == original_sha256 or (other_orig_sha and other_orig_sha == original_sha256):
             suspicious = True
             reasons.append(f"REUSED_PHOTO: identical image previously used in {other_gid}")
             break
@@ -353,18 +371,22 @@ def verify_and_record_photo(
 
     needs_human_review = verdict != "MATCHED"
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    db.execute(
+    final_stored_sha = stored_sha256 or original_sha256
+    cur = db.execute(
         text(
             """
             INSERT INTO photo_evidence_records
-              (grievance_id, role, sha256, dhash, exif_lat, exif_lon, exif_time, verdict, reasons_json, needs_human_review, created_at)
-            VALUES (:g, :r, :s, :d, :lat, :lon, :tm, :v, :rj, :hr, :c)
+              (grievance_id, role, sha256, original_sha256, stored_sha256, stored_url, dhash, exif_lat, exif_lon, exif_time, verdict, reasons_json, needs_human_review, created_at)
+            VALUES (:g, :r, :s, :os, :ss, :su, :d, :lat, :lon, :tm, :v, :rj, :hr, :c)
             """
         ),
         {
             "g": grievance_id,
             "r": role,
             "s": sha256,
+            "os": original_sha256,
+            "ss": final_stored_sha,
+            "su": stored_url,
             "d": dhash,
             "lat": lat,
             "lon": lon,
@@ -378,9 +400,13 @@ def verify_and_record_photo(
     db.commit()
 
     return {
+        "record_id": cur.lastrowid,
         "grievance_id": grievance_id,
         "role": role,
         "sha256": sha256,
+        "original_sha256": original_sha256,
+        "stored_sha256": final_stored_sha,
+        "stored_url": stored_url,
         "dhash": dhash,
         "verdict": verdict,
         "reasons": reasons,
