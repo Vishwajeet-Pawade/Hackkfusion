@@ -13,6 +13,7 @@ import CitizenChatbot from '../components/CitizenChatbot';
 import CitizenAccountModal from '../components/CitizenAccountModal';
 import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
 import EscalationTimelineCard from '../components/EscalationTimelineCard';
+import DeptProgressCard from '../components/DeptProgressCard';
 import {
   saveDraft, loadDraft, clearDraft, makeIdempotencyKey,
   enqueueOfflineSubmission, flushPendingSubmissions,
@@ -2353,6 +2354,14 @@ export default function CitizenApp2({
                   </tbody>
                 </table>
               </div>
+
+              {!isGuest && (
+                <DeptProgressCard
+                  grievanceId={trackedTicket.grievance_id}
+                  sensitive={Boolean(trackedTicket.sensitive || trackedTicket.identity_hiding)}
+                  lang={lang}
+                />
+              )}
 
               {!isGuest && (
                 <EscalationTimelineCard

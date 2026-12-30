@@ -4,7 +4,7 @@ import re
 from typing import Any, Dict, Iterable, List, Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import or_
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Query, Session
 
 from auth import AuthPrincipal, hash_contact
@@ -28,6 +28,74 @@ def is_ticket_owner(user: AuthPrincipal, ticket: LiveGrievance) -> bool:
         c_hash = hash_contact(candidate)
         if c_hash and ticket.citizen_contact_hash and c_hash == ticket.citizen_contact_hash:
             return True
+    return False
+
+
+def linked_grievance_ids_for_user(db: Optional[Session], user: AuthPrincipal) -> set:
+    """Return grievance_ids where user's department or user_id owns or previously held a task."""
+    if db is None:
+        return set()
+    dept = (getattr(user, "department_id", None) or "").strip()
+    uid = (getattr(user, "user_id", None) or "").strip()
+    gids = set()
+    try:
+        cols = {r[1] for r in db.execute(text("PRAGMA table_info(grievance_tasks)")).fetchall()}
+    except Exception:
+        cols = set()
+    if not cols:
+        return gids
+    dept_col = "department_id" if "department_id" in cols else "owner_dept"
+    try:
+        if dept:
+            for (g,) in db.execute(
+                text(f"SELECT DISTINCT grievance_id FROM grievance_tasks WHERE {dept_col} = :d"),
+                {"d": dept},
+            ).fetchall():
+                if g:
+                    gids.add(g)
+        if uid and "owner_user_id" in cols:
+            for (g,) in db.execute(
+                text("SELECT DISTINCT grievance_id FROM grievance_tasks WHERE owner_user_id = :u"),
+                {"u": uid},
+            ).fetchall():
+                if g:
+                    gids.add(g)
+    except Exception:
+        pass
+    # Also include grievances where user's department previously held a transferred task
+    try:
+        tcols = {r[1] for r in db.execute(text("PRAGMA table_info(task_transfers)")).fetchall()}
+        if dept and tcols:
+            id_col = "task_id" if "task_id" in cols else "id"
+            for (g,) in db.execute(
+                text(
+                    f"SELECT DISTINCT gt.grievance_id FROM task_transfers tt "
+                    f"JOIN grievance_tasks gt ON gt.{id_col} = tt.task_id "
+                    f"WHERE tt.from_department_id = :d OR tt.to_department_id = :d"
+                ),
+                {"d": dept},
+            ).fetchall():
+                if g:
+                    gids.add(g)
+    except Exception:
+        pass
+    return gids
+
+
+def officer_can_see(ticket: LiveGrievance, user: AuthPrincipal, db: Optional[Session] = None) -> bool:
+    """Centralized visibility helper: own department OR owns/held a task on the grievance."""
+    if user.role in ("admin", "developer", "mcp_service", "senior"):
+        return True
+    if user.role == "supervisor":
+        if not user.department_id:
+            return True
+        return ticket.department_id == user.department_id
+    if user.role in DEPARTMENT_SCOPED_ROLES:
+        if user.department_id and ticket.department_id == user.department_id:
+            return True
+        return ticket.grievance_id in linked_grievance_ids_for_user(db, user)
+    if user.role == "citizen":
+        return is_ticket_owner(user, ticket)
     return False
 
 
@@ -77,10 +145,23 @@ def ensure_ticket_access(
 
     if user.role in DEPARTMENT_SCOPED_ROLES:
         if not user.department_id or ticket.department_id != user.department_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied: ticket belongs to another department.",
-            )
+            # E3: Also allow access when this department owns a linked task on the grievance
+            has_linked = False
+            if user.department_id and getattr(ticket, "grievance_id", None):
+                try:
+                    import database
+                    _db = database.SessionLocal()
+                    try:
+                        has_linked = ticket.grievance_id in linked_grievance_ids_for_user(_db, user)
+                    finally:
+                        _db.close()
+                except Exception:
+                    has_linked = False
+            if not has_linked:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access denied: ticket belongs to another department.",
+                )
         return
 
     if user.role == "citizen":
@@ -169,7 +250,14 @@ def filter_tickets_for_user(query: Query, user: AuthPrincipal) -> Query:
     if user.role in DEPARTMENT_SCOPED_ROLES:
         if not user.department_id:
             return query.filter(False)
-        base = LiveGrievance.department_id == user.department_id
+        linked_gids = linked_grievance_ids_for_user(getattr(query, "session", None), user)
+        if linked_gids:
+            base = or_(
+                LiveGrievance.department_id == user.department_id,
+                LiveGrievance.grievance_id.in_(linked_gids),
+            )
+        else:
+            base = LiveGrievance.department_id == user.department_id
         if user.role == "officer":
             return query.filter(
                 base,

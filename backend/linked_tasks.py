@@ -202,7 +202,38 @@ def update_task_status(db: Session, task_id: int, new_status: str) -> Dict[str, 
         {"s": norm, "id": task_id},
     )
     db.commit()
-    return get_task(db, task_id)
+    updated = get_task(db, task_id)
+    if norm == "DONE":
+        # Notify the next dependent department officer that their part is now READY
+        next_rows = db.execute(
+            text(
+                """
+                SELECT id, owner_dept, title, deadline
+                FROM grievance_tasks
+                WHERE depends_on_id = :dep AND status != 'DONE'
+                """
+            ),
+            {"dep": task_id},
+        ).fetchall()
+        for nr in next_rows:
+            next_id, next_dept, next_title, next_deadline = nr[0], nr[1], nr[2], nr[3]
+            AuditLogger.log(
+                db=db,
+                actor="AI_SYSTEM",
+                grievance_id=task["grievance_id"],
+                tool_action="MIX_TASK_NEXT_OFFICER_READY",
+                policy_rule="E3_SEQUENTIAL_HANDOFF_NOTIFICATION",
+                reasoning=(
+                    f"Task #{task_id} ({task['owner_dept']}) marked DONE. "
+                    f"Next task #{next_id} for {next_dept} ('{next_title}') is now READY "
+                    f"(due {next_deadline or 'TBD'}). Officer {next_dept} notified."
+                ),
+                confidence=None,
+                model="linked-task-handoff-v1",
+            )
+            if updated is not None:
+                updated["next_notified_dept"] = next_dept
+    return updated
 
 
 def can_close_grievance(db: Session, grievance_id: str) -> Tuple[bool, List[int]]:

@@ -1064,9 +1064,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       ]);
       if (Array.isArray(deptsRes)) setDeptList(deptsRes);
       const safe = Array.isArray(list) ? list : [];
-      const deptFiltered = !isAdmin && !isEscalationReviewer && currentUser?.department_id
-        ? safe.filter((t) => t.department_id === currentUser.department_id)
-        : safe;
+      const deptFiltered = safe;
       setTickets(deptFiltered);
       setClusters(Array.isArray(cl?.clusters) ? cl.clusters : []);
       setAuditLogs(Array.isArray(al) ? al : []);
@@ -2679,43 +2677,6 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
 
               {section === 'queue' && (
                 <div className="space-y-4">
-                  {/* E3: Linked Tasks assigned to this department */}
-                  {deptTasks.length > 0 && (
-                    <div className="bg-white border border-[#DCE3E3] rounded-lg p-3.5 space-y-2">
-                      <div className="text-xs font-bold text-[#073B3E] uppercase tracking-wider">
-                        {lang === 'mr' ? 'संलग्न विभाग कार्ये (Linked Tasks)' : lang === 'hi' ? 'संबद्ध विभाग कार्य (Linked Tasks)' : 'Linked Tasks for Your Department'}
-                      </div>
-                      <div className="space-y-2">
-                        {deptTasks.map((tk) => (
-                          <div key={tk.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded border border-[#E5ECEC] bg-[#F8FAFA] text-xs">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono font-bold text-[#073B3E]">{tk.grievance_id}</span>
-                              <span className="text-[#334144]">{tk.title}</span>
-                              <span className={`px-2 py-0.5 rounded font-bold text-[11px] ${
-                                tk.readiness === 'DONE'
-                                  ? 'bg-[#E6F4EF] text-[#13805C]'
-                                  : tk.readiness === 'BLOCKED'
-                                    ? 'bg-[#FDECEC] text-[#B71C1C]'
-                                    : 'bg-[#FFF3CD] text-[#8A5A00]'
-                              }`}>
-                                {tk.readiness}
-                              </span>
-                            </div>
-                            {tk.readiness !== 'DONE' && (
-                              <button
-                                type="button"
-                                disabled={tk.readiness === 'BLOCKED'}
-                                onClick={() => handleMarkTaskDone(tk.id)}
-                                className="h-8 px-3 rounded bg-[#073B3E] hover:bg-[#0A4D51] disabled:bg-slate-300 text-white font-semibold cursor-pointer disabled:cursor-not-allowed"
-                              >
-                                {lang === 'mr' ? 'पूर्ण करा' : lang === 'hi' ? 'पूर्ण करें' : 'Mark Done'}
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                   {/* 6 Status Filter Pills */}
                   <div className="flex flex-wrap items-center gap-2">
                     {statCards.map((card) => {
@@ -2870,6 +2831,19 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                     >
                                       {item.grievance_id}
                                     </a>
+                                    {(() => {
+                                      const mixTask = deptTasks.find((tk) => tk.grievance_id === item.grievance_id);
+                                      if (!mixTask) return null;
+                                      const label = mixTask.readiness === 'BLOCKED' ? 'UPCOMING' : mixTask.readiness;
+                                      return (
+                                        <span
+                                          title={`${mixTask.title}${mixTask.deadline ? ` · Due ${String(mixTask.deadline).slice(0, 10)}` : ''}${mixTask.depends_on_id ? ` · Waiting on task #${mixTask.depends_on_id}` : ''}`}
+                                          className="ml-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#073B3E] text-[#E8C15A] text-[10px] font-bold tracking-wide"
+                                        >
+                                          MIX · {label}
+                                        </span>
+                                      );
+                                    })()}
                                     {(item.stars || 1) > 1 && <span className="ml-1.5 text-xs font-bold text-amber-800">★×{item.stars}</span>}
                                     {(item.open_info_requests_count || 0) > 0 && (
                                       <span className="block text-[10px] font-bold text-amber-800 mt-0.5">{c.awaitingCitizen}</span>

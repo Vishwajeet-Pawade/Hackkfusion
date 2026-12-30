@@ -591,6 +591,17 @@ def get_live_grievances(
 ):
     """Retrieves live grievances scoped strictly by role with pagination (read-only; citizen sees all own tickets; developer/protected masked)."""
     query = filter_tickets_for_user(db.query(LiveGrievance), current_user)
+    if getattr(current_user, "role", None) in ("officer", "field_worker") and getattr(current_user, "department_id", None):
+        try:
+            from linked_tasks import list_tasks_for_department
+            linked_gids = {t["grievance_id"] for t in list_tasks_for_department(db, current_user.department_id)}
+            if linked_gids:
+                query = db.query(LiveGrievance).filter(
+                    (LiveGrievance.department_id == current_user.department_id)
+                    | (LiveGrievance.grievance_id.in_(linked_gids))
+                )
+        except Exception as _lt_err:
+            print(f"[E3] list_tasks_for_department error: {_lt_err}")
     if status:
         st_clean = status.strip()
         if st_clean.lower() == "reopened":
@@ -2807,15 +2818,28 @@ def update_status(
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     prev_st = ticket.status
 
-    # E3: Enforce linked-task close gate before allowing Resolved/Closed
+    # E3: Complete this department's READY linked task on resolve; block closing parent until all tasks are DONE
     if (payload.status or "").strip().lower() in {"resolved", "closed", "fixed", "confirmed", "confirm", "proposed resolved", "resolved - awaiting citizen confirmation"}:
-        from linked_tasks import can_close_grievance
+        from linked_tasks import can_close_grievance, list_tasks_for_grievance, update_task_status
+        if actor == "HUMAN_OFFICER" and getattr(current_user, "department_id", None):
+            dept_tasks = [
+                tk for tk in list_tasks_for_grievance(db, grievance_id)
+                if tk.get("owner_dept") == current_user.department_id and tk.get("status") != "DONE"
+            ]
+            for tk in dept_tasks:
+                if tk.get("readiness") == "BLOCKED":
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Your department task (#{tk['id']}: {tk['title']}) is BLOCKED until task #{tk['depends_on_id']} is DONE.",
+                    )
+                update_task_status(db, tk["id"], "DONE")
         ok_close, blocking_ids = can_close_grievance(db, grievance_id)
         if not ok_close:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Cannot close {grievance_id}: required linked task(s) {blocking_ids} are not DONE yet.",
-            )
+            ticket.status = "In Progress"
+            ticket.resolution_text = payload.resolution_text or f"Department {getattr(current_user, 'department_id', '')} completed its part. Waiting on remaining task(s) {blocking_ids}."
+            db.commit()
+            db.refresh(ticket)
+            return ticket
 
     # E4: Verify any uploaded after-fix photo; enforce mandatory upload when policy sets evidence_mode='before_after'
     is_resolving = (payload.status or "").strip().lower() in {"resolved", "closed", "fixed", "confirmed", "confirm", "proposed resolved", "resolved - awaiting citizen confirmation"}
@@ -5748,8 +5772,8 @@ def decide_sla_extension(
                 language=eff_lang,
                 data={"type": "SLA_EXTENSION_APPROVED", "new_due_date": new_date_short},
             )
-        except Exception:
-            pass
+        except Exception as _lt_err:
+            print(f"[E3] list_tasks_for_department error: {_lt_err}")
 
     db.commit()
     db.refresh(ext)
