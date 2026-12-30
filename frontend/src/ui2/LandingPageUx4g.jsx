@@ -370,7 +370,7 @@ export default function LandingPageUx4g({
   onTrackComplaint,
   onOfficerLogin,
 }) {
-  const { lang, setLang, theme, toggleTheme } = useUi();
+  const { lang, setLang, fontScale, setFontScale, theme, toggleTheme } = useUi();
   const c = LANDING_COPY[lang] || LANDING_COPY.en;
   const [page, setPage] = useState('home'); // 'home' | 'types' | 'type-detail' | 'contact' | 'sitemap'
   const [selectedType, setSelectedType] = useState(null);
@@ -503,6 +503,22 @@ export default function LandingPageUx4g({
               <Search size={13} aria-hidden="true" />
               <span>{c.search}</span>
             </button>
+
+            <div className="inline-flex items-center border border-white/30 rounded-sm overflow-hidden" role="group" aria-label="Text size">
+              {[{ id: 'sm', label: 'A-' }, { id: 'md', label: 'A' }, { id: 'lg', label: 'A+' }].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={fontScale === opt.id}
+                  onClick={() => setFontScale(opt.id)}
+                  className={`px-2 py-0.5 text-xs font-bold cursor-pointer ${
+                    fontScale === opt.id ? 'bg-[#E8C15A] text-[#073B3E]' : 'text-white hover:bg-white/10'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
 
             <button
               type="button"

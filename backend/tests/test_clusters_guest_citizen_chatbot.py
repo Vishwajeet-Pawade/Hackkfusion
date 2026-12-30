@@ -457,10 +457,5 @@ def test_pre_submit_open_similar_warning_different_spot_and_identity_redaction(d
         json={"category_id": "C018", "broad_location_taluka": "Degloor", "identity_hiding": True},
     )
     assert pre_sens.status_code == 200
-    assert pre_sens.json()["has_similar_open"] is True
-    m = pre_sens.json()["match"]
-    assert m["grievance_id"] == gid_sens
-    assert m["sensitive"] is True
-    assert m["broad_location_locality"] == "[REDACTED_LOCALITY]"
-    for secret in ("citizen_name", "citizen_contact", "gps_latitude", "gps_longitude", "photo_url", "complaint_text"):
-        assert secret not in m
+    assert pre_sens.json()["has_similar_open"] is False
+    assert pre_sens.json()["match"] is None

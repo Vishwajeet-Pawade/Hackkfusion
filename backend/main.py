@@ -595,15 +595,20 @@ def get_live_grievances(
     query = filter_tickets_for_user(db.query(LiveGrievance), current_user)
     if getattr(current_user, "role", None) in ("officer", "field_worker") and getattr(current_user, "department_id", None):
         try:
-            from linked_tasks import list_tasks_for_department
-            linked_gids = {t["grievance_id"] for t in list_tasks_for_department(db, current_user.department_id)}
+            from sqlalchemy import text as _sa_text
+            _dept = current_user.department_id.strip()
+            _rows = db.execute(
+                _sa_text("SELECT DISTINCT grievance_id FROM grievance_tasks WHERE owner_dept = :o"),
+                {"o": _dept},
+            ).fetchall()
+            linked_gids = {r[0] for r in _rows if r[0]}
             if linked_gids:
                 query = db.query(LiveGrievance).filter(
                     (LiveGrievance.department_id == current_user.department_id)
                     | (LiveGrievance.grievance_id.in_(linked_gids))
                 )
         except Exception as _lt_err:
-            print(f"[E3] list_tasks_for_department error: {_lt_err}")
+            print(f"[E3] read-only linked task lookup skipped: {_lt_err}")
     if status:
         st_clean = status.strip()
         if st_clean.lower() == "reopened":

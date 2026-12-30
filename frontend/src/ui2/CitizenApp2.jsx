@@ -865,8 +865,23 @@ export default function CitizenApp2({
         setTrackedTimeline(Array.isArray(res?.timeline) ? res.timeline : []);
         setTrackedInfoReqs([]);
       } else {
-        const [fresh, tl, reqs, pf, deptsRes, resPhoto] = await Promise.all([
-          fetchGrievanceById(gid).catch(() => tickets.find((t) => t.grievance_id === gid) || { grievance_id: gid }),
+        let fresh = null;
+        try {
+          fresh = await fetchGrievanceById(gid);
+        } catch (primaryErr) {
+          const msg = String(primaryErr?.message || '');
+          const isDenied = msg.includes('403') || /access denied|forbidden/i.test(msg);
+          if (isDenied) {
+            setTrackedTicket(null);
+            setTrackedTimeline([]);
+            setTrackedInfoReqs([]);
+            setResolutionPhoto(null);
+            setTrackError(msg || 'Access denied: you can only track your own complaints.');
+            return;
+          }
+          fresh = tickets.find((t) => t.grievance_id === gid) || { grievance_id: gid };
+        }
+        const [tl, reqs, pf, deptsRes, resPhoto] = await Promise.all([
           fetchComplaintTimeline(gid, 'citizen').catch(() => []),
           fetchInfoRequests(gid).catch(() => []),
           fetchCasePolicyFields(gid).catch(() => null),

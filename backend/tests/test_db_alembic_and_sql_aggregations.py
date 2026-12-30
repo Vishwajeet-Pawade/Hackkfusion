@@ -28,7 +28,7 @@ def test_alembic_upgrade_head_on_fresh_temp_sqlite(tmp_path):
     env.pop("DATABASE_URL", None)
 
     proc = subprocess.run(
-        [str(alembic_exe), "upgrade", "head"],
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
         cwd=str(backend_dir),
         env=env,
         capture_output=True,

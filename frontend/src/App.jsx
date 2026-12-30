@@ -20,6 +20,18 @@ import {
   fetchCurrentUser, logoutUser, setAuthToken
 } from './api';
 
+const KNOWN_HASH_PREFIXES = [
+  '', '#', '#/', '#/login', '#/track', '#/lodge',
+  '#/officer', '#/citizen', '#/admin', '#/developer', '#/worker', '#/field-worker',
+  '#/departments', '#/complaint-types', '#/guides', '#/notices', '#/contact', '#/sitemap',
+];
+
+function isUnknownHashRoute(hashStr) {
+  const h = String(hashStr || '').split('?')[0].trim();
+  if (!h.startsWith('#/') || h === '#/') return false;
+  return !KNOWN_HASH_PREFIXES.some((p) => p.length > 2 && (h === p || h.startsWith(`${p}/`)));
+}
+
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const LAST_ACTIVITY_KEY = 'samadhan_last_activity_at';
 
@@ -504,6 +516,24 @@ function AppShell() {
                 className="min-h-[44px] px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-sm font-bold cursor-pointer"
               >
                 {t('retry')}
+              </button>
+            </div>
+          ) : isUnknownHashRoute(typeof window !== 'undefined' ? window.location.hash : '') ? (
+            <div className="max-w-lg mx-auto my-16 p-8 bg-white border border-[#D6DFDF] rounded-xl shadow-sm text-center space-y-4">
+              <div className="text-4xl font-bold font-mono text-[#073B3E]">404</div>
+              <h1 className="text-xl font-bold text-[#073B3E]">Page not found</h1>
+              <p className="text-sm text-[#4A5B5E]">
+                The page you requested (<code className="font-mono text-xs bg-[#F4F7F7] px-1.5 py-0.5 rounded">{window.location.hash}</code>) does not exist.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.hash = '#/';
+                  window.dispatchEvent(new HashChangeEvent('hashchange'));
+                }}
+                className="min-h-[40px] px-5 py-2 bg-[#073B3E] hover:bg-[#0A4D51] text-white rounded text-sm font-semibold cursor-pointer"
+              >
+                Go to Home
               </button>
             </div>
           ) : (
