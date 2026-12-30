@@ -189,10 +189,12 @@ def test_field_worker_fake_gps_and_reused_photos_are_rejected_and_warned(db_sess
     assert r3.status_code == 200, r3.text
     assert r3.json()["status"] == "UPLOADED"
     assert r3.json()["photo_stored"] is True
+    assert r3.json()["original_sha256"]
+    assert r3.json()["stored_sha256"]
 
     lst3 = client.get(f"/api/grievances/{gid}/field-worker-photo-requests", headers=off_headers)
     assert lst3.status_code == 200
-    assert lst3.json()["requests"][0]["photo_b64"] == good_b64
+    assert lst3.json()["requests"][0]["photo_b64"].startswith("data:image/")
 
     # 4. Reusing that exact photo on another ticket -> REJECTED (400), NOT stored, Warning 3/5
     gid2 = f"TEST-E4B-{suffix.upper()}"
