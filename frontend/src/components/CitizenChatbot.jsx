@@ -776,6 +776,7 @@ export default function CitizenChatbot({
           isSuccess: true,
           ticketId: result.grievance_id,
           slaDueDate: ticketPayload.sla_due_date || result.receipt?.sla_due_date || null,
+          pipelineTimings: result.pipeline_timings || null,
         }
       ]);
       speakBotReply(finalSuccessText, language);
@@ -1101,6 +1102,13 @@ export default function CitizenChatbot({
                       <p className="text-xs font-bold text-emerald-900">
                         Expected resolution by: <span className="font-mono">{msg.slaDueDate}</span>
                       </p>
+                    )}
+                    {msg.pipelineTimings?.measured && (
+                      <AiPipelineVisualizer
+                        active={false}
+                        timings={msg.pipelineTimings}
+                        lang={language}
+                      />
                     )}
                     <div className="flex flex-wrap gap-2">
                       <button

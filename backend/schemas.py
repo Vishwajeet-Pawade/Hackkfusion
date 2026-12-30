@@ -133,6 +133,7 @@ class GrievanceOut(BaseModel):
     assigned_officer_name: Optional[str] = None
     assigned_field_worker_id: Optional[str] = None
     assigned_field_worker_name: Optional[str] = None
+    pipeline_timings: Optional[Dict[str, Any]] = None
     reassignment_count: int = 0
 
     # Repeat stars, confirmation loop & original text

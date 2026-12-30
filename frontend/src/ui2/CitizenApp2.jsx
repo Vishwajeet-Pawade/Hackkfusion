@@ -2308,6 +2308,13 @@ export default function CitizenApp2({
                       </span>
                     </div>
                   )}
+                  {submittedTicket.pipeline_timings?.measured && (
+                    <AiPipelineVisualizer
+                      active={false}
+                      timings={submittedTicket.pipeline_timings}
+                      lang={lang}
+                    />
+                  )}
                   <div className="flex flex-wrap gap-3">
                     <button
                       type="button"

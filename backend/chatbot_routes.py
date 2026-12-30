@@ -255,6 +255,7 @@ def confirm_complaint(
         "repeat_detected": False,
         "grievance_id": gid,
         "other_reporters_count": other_cnt,
+        "pipeline_timings": _tget(live_ticket, "pipeline_timings"),
         "message": f"Your complaint has been officially registered with ID {gid}.",
         "receipt": receipt_data,
         "ticket": {

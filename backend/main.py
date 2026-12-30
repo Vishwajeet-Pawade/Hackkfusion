@@ -1087,6 +1087,7 @@ def create_grievance(
                 {"grievance_id": gid},
             )
     # E2: Detect & audit prompt injection without blocking the genuine complaint or granting permissions
+    _inj_t0 = time.perf_counter()
     try:
         from injection_guard import detect_prompt_injection, log_injection_attempt
         gid = getattr(created, "grievance_id", None) or (created.get("grievance_id") if isinstance(created, dict) else None)
@@ -1095,6 +1096,11 @@ def create_grievance(
             log_injection_attempt(db, gid, inj, source="INTAKE")
     except Exception:
         pass
+    _inj_ms = round((time.perf_counter() - _inj_t0) * 1000.0, 2)
+    if created is not None:
+        _pt = getattr(created, "pipeline_timings", None)
+        if isinstance(_pt, dict):
+            _pt["injection_guard_ms"] = _inj_ms
     # E3: Auto-create linked tasks when a complaint spans dependent departments (e.g. pipe + road)
     try:
         from linked_tasks import auto_create_linked_tasks
@@ -1543,6 +1549,17 @@ def create_grievance_internal(
     10. Audit logs + Autonomous ActionAgent + ComplaintStatusHistory
     """
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    _pipeline_t0 = time.perf_counter()
+    _stage_timings: Dict[str, Any] = {
+        "spam_guard_ms": 0.0,
+        "injection_guard_ms": 0.0,
+        "policy_pii_ms": 0.0,
+        "rag_cluster_ms": 0.0,
+        "sla_premortem_ms": 0.0,
+        "webhook_alerts_ms": 0.0,
+        "total_ms": 0.0,
+        "measured": True,
+    }
     # Photo evidence size limit check (max ~6 MB decoded)
     _validate_photo_size_or_400(payload.photo_url)
 
@@ -1561,6 +1578,7 @@ def create_grievance_internal(
 
     # Step 0 (BEFORE Gemini): Layered deterministic spam & abuse detection
     # Skip pre-intake spam check only if raw text is empty AND audio_base64 was supplied for transcription.
+    _spam_t0 = time.perf_counter()
     spam_res = {"is_spam": False, "rules_fired": [], "reason": "", "abusive_flag": False, "abusive_terms": [], "sensitivity_protected": False}
     if not (has_audio_payload and not complaint_raw):
         cat_hint_row = (
@@ -1575,6 +1593,7 @@ def create_grievance_internal(
             citizen_contact_hash=contact_hash,
             category_sensitive=cat_sensitive_hint,
         )
+    _stage_timings["spam_guard_ms"] = round((time.perf_counter() - _spam_t0) * 1000.0, 2)
 
     if spam_res["is_spam"]:
         # Spam is NEVER deleted: create ticket with status="Flagged - Spam Review" and skip Gemini
@@ -1784,13 +1803,16 @@ def create_grievance_internal(
             })
 
         # Step 2: RAG Retrieval (stay in English) & Evidence Score
+        _rag_t0 = time.perf_counter()
         similar_cases = rag_agent.retrieve_similar_cases(english_text, n_results=3, db=db)
         retrieved_case_ids = [c["grievance_id"] for c in similar_cases]
         with tracer.step("evidence_score", run_type="chain", inputs={"category_id": category_id, "num_cases": len(similar_cases)}) as ev_span:
             evidence_data = rag_agent.compute_evidence(similar_cases, category_id)
             ev_span.set_outputs({"verdict": evidence_data.get("verdict"), "score": evidence_data.get("score")})
+        _stage_timings["rag_cluster_ms"] = round((time.perf_counter() - _rag_t0) * 1000.0, 2)
 
         # Sensitivity Safety Net (before priority & incident matching; only ADDS caution)
+        _pol_t0 = time.perf_counter()
         with tracer.step("sensitivity_guard", run_type="chain", inputs={"category_id": category_id, "category_sensitive": is_sensitive_cat}) as guard_span:
             guard_res = assess_sensitivity(
                 text=complaint_raw,
@@ -1808,6 +1830,7 @@ def create_grievance_internal(
                 "triggered": guard_res.get("triggered"),
                 "signals": guard_res.get("signals"),
             })
+        _stage_timings["policy_pii_ms"] = round((time.perf_counter() - _pol_t0) * 1000.0, 2)
 
         # Priority Scoring: explainable multi-factor priority (rule-based urgency for vague/nonsense text)
         cat_default_priority = cat_obj.default_priority if cat_obj else "MEDIUM"
@@ -2141,6 +2164,7 @@ def create_grievance_internal(
                 )
 
         # Step 5: SLA Prediction with empirical fallback + STRONG-evidence early alarm
+        _sla_t0 = time.perf_counter()
         with tracer.step("sla_prediction", run_type="chain", inputs={"category_id": category_id, "sla_days": sla_days}) as sla_span:
             delay_pred = sla_predictor.predict_delay(category_id, sla_days, db, taluka=taluka, department_id=dept_id)
             eff_pred_risk = delay_pred.get("risk") if evidence_data.get("verdict") == "STRONG" else None
@@ -2155,6 +2179,7 @@ def create_grievance_internal(
                 predicted_risk=eff_pred_risk
             )
             sla_span.set_outputs({"sla_alert_tier": sla_calc.get("alert_tier"), "sla_days": sla_days})
+        _stage_timings["sla_premortem_ms"] = round((time.perf_counter() - _sla_t0) * 1000.0, 2)
 
         # Phase 4: Pre-Mortem Explanation Engine for Orange/Red/Overdue at ticket creation
         pm_explanation = None
@@ -2496,6 +2521,7 @@ def create_grievance_internal(
             except Exception as _pm_q_err:
                 print(f"[PreMortemQueue] Note for {new_id}: {_pm_q_err}")
 
+        _wh_t0 = time.perf_counter()
         try:
             from agents.action_agent import ActionAgent
             action_agent = ActionAgent()
@@ -2526,6 +2552,7 @@ def create_grievance_internal(
                 print(f"[ActionAgent] No-officer check non-fatal note for {new_id}: {no_off_err}")
         except Exception as e:
             print(f"[ActionAgent] Execution note for {new_id}: {e}")
+        _stage_timings["webhook_alerts_ms"] = round((time.perf_counter() - _wh_t0) * 1000.0, 2)
 
         # Initial Complaint Lifecycle History (refresh status/dept after ActionAgent executes)
         db.refresh(live_ticket)
@@ -2622,6 +2649,8 @@ def create_grievance_internal(
                 "policy_rule": policy_status,
             },
         )
+        _stage_timings["total_ms"] = round((time.perf_counter() - _pipeline_t0) * 1000.0, 2)
+        live_ticket.pipeline_timings = _stage_timings
         return live_ticket
     finally:
         trace_stack.close()
