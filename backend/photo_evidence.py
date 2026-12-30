@@ -105,7 +105,7 @@ def record_officer_photo_warning(
     verdict: str,
     reasons: List[str],
 ) -> Dict[str, Any]:
-    """Track suspicious/uncertain photo attempts per officer; escalate to Admin after > 3 strikes."""
+    """Track suspicious/uncertain photo attempts per officer; escalate to Admin after > 5 strikes."""
     ensure_photo_evidence_table(db)
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     prev_count = db.execute(
@@ -211,6 +211,22 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
+def _dms_to_decimal(dms: Any, ref: Any) -> Optional[float]:
+    try:
+        def _val(x: Any) -> float:
+            if isinstance(x, tuple) and len(x) == 2 and x[1]:
+                return float(x[0]) / float(x[1])
+            return float(x)
+        deg, mins, secs = dms[0], dms[1], dms[2]
+        dec = _val(deg) + _val(mins) / 60.0 + _val(secs) / 3600.0
+        ref_str = str(ref or "").strip().upper()
+        if ref_str in ("S", "W"):
+            dec = -dec
+        return dec
+    except Exception:
+        return None
+
+
 def _extract_exif_gps_and_time(img_bytes: bytes) -> Tuple[Optional[float], Optional[float], Optional[str]]:
     """Read GPS coordinates and DateTimeOriginal BEFORE EXIF is stripped."""
     try:
@@ -225,6 +241,29 @@ def _extract_exif_gps_and_time(img_bytes: bytes) -> Tuple[Optional[float], Optio
             tag = ExifTags.TAGS.get(tag_id, tag_id)
             if tag in ("DateTimeOriginal", "DateTime") and val and not dt_str:
                 dt_str = str(val).replace(":", "-", 2)
+        gps_ifd = None
+        try:
+            gps_ifd = exif.get_ifd(0x8825)
+        except Exception:
+            gps_ifd = exif.get(34853)
+        if gps_ifd and isinstance(gps_ifd, dict):
+            gps_tags = {ExifTags.GPSTAGS.get(k, k): v for k, v in gps_ifd.items()}
+            if "GPSLatitude" in gps_tags and "GPSLatitudeRef" in gps_tags:
+                lat = _dms_to_decimal(gps_tags["GPSLatitude"], gps_tags["GPSLatitudeRef"])
+            if "GPSLongitude" in gps_tags and "GPSLongitudeRef" in gps_tags:
+                lon = _dms_to_decimal(gps_tags["GPSLongitude"], gps_tags["GPSLongitudeRef"])
+        # DateTimeOriginal may live in the Exif sub-IFD (0x8769)
+        if not dt_str:
+            try:
+                exif_ifd = exif.get_ifd(0x8769)
+                if exif_ifd and isinstance(exif_ifd, dict):
+                    for k, v in exif_ifd.items():
+                        tag = ExifTags.TAGS.get(k, k)
+                        if tag in ("DateTimeOriginal", "DateTimeDigitized", "DateTime") and v:
+                            dt_str = str(v).replace(":", "-", 2)
+                            break
+            except Exception:
+                pass
         return lat, lon, dt_str
     except Exception:
         return None, None, None

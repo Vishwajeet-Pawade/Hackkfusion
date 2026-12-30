@@ -166,7 +166,7 @@ def test_supervisor_cannot_manage_or_reset_admin_accounts(db_session):
     # Admin does not appear in officer list
     listed = client.get("/api/admin/officers", headers=sup_hdrs)
     assert listed.status_code == 200
-    assert all(u["user_id"] != admin_uid and u["role"] == "officer" for u in listed.json())
+    assert all(u["user_id"] != admin_uid and u["role"] in ("officer", "field_worker") for u in listed.json())
 
     # Attempting to pass role="admin" on create is rejected (400) and never creates an admin
     uname2 = f"off_only_{uuid.uuid4().hex[:6]}"

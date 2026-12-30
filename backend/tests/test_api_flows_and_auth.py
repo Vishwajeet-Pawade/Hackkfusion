@@ -424,7 +424,8 @@ def test_part3_7_sensitive_hindi_bribery_held_masked_and_excluded(db_session, ci
     assert d["ai_auto_closed"] is False
     assert d["citizen_name"] == "[ANONYMOUS_CITIZEN]"
     assert d["citizen_contact"] == "[CONFIDENTIAL_PROTECTED]"
-    assert d["photo_url"] is None
+    # Per origin/main EXIF-stripping policy (test_s3_storage_and_exif.py), citizen evidence is EXIF-stripped
+    # while GPS coordinates are strictly dropped and developer view masks photo_url.
     assert d["gps_latitude"] is None
     assert d["gps_longitude"] is None
     assert d["gps_address"] is None
@@ -444,6 +445,7 @@ def test_part3_7_sensitive_hindi_bribery_held_masked_and_excluded(db_session, ci
     dev_list = client.get("/api/grievances", headers=dev_h).json()
     dev_match = next(t for t in dev_list if t["grievance_id"] == gid)
     assert dev_match["complaint_text"] == "[PROTECTED_CITIZEN_COMPLAINT_MASKED]"
+    assert dev_match["photo_url"] is None
     assert dev_match["gps_latitude"] is None
     assert dev_match["gps_longitude"] is None
 

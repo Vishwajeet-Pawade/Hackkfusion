@@ -577,6 +577,8 @@ def _sanitize_protected_ticket_for_display(
 @app.get("/api/grievances", response_model=List[GrievanceOut])
 def get_live_grievances(
     status: Optional[str] = None,
+    department_id: Optional[str] = None,
+    priority: Optional[str] = None,
     taluka: Optional[str] = None,
     district: Optional[str] = None,
     location: Optional[str] = None,
@@ -589,7 +591,15 @@ def get_live_grievances(
     """Retrieves live grievances scoped strictly by role with pagination (read-only; citizen sees all own tickets; developer/protected masked)."""
     query = filter_tickets_for_user(db.query(LiveGrievance), current_user)
     if status:
-        query = query.filter(LiveGrievance.status.ilike(status))
+        st_clean = status.strip()
+        if st_clean.lower() == "reopened":
+            query = query.filter(LiveGrievance.status.ilike("Reopened%"))
+        else:
+            query = query.filter(LiveGrievance.status.ilike(st_clean))
+    if department_id:
+        query = query.filter(LiveGrievance.department_id == department_id.strip().upper())
+    if priority:
+        query = query.filter(LiveGrievance.priority.ilike(priority.strip()))
     if taluka:
         query = query.filter(LiveGrievance.broad_location_taluka.ilike(f"%{taluka}%"))
     if district:

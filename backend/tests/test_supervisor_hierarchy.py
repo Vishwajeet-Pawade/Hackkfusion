@@ -9,13 +9,8 @@ def client():
     return TestClient(app_main.app)
 
 
-def test_departmental_vs_all_dept_supervisor_and_officer_password_change(client, db_session):
-    admin_login = client.post(
-        "/api/auth/login",
-        json={"identifier": app_main.os.getenv("ADMIN_USERNAME", "admin"), "password": "admin123"},
-    )
-    assert admin_login.status_code == 200, admin_login.text
-    adm_headers = {"Authorization": f"Bearer {admin_login.json()['token']}"}
+def test_departmental_vs_all_dept_supervisor_and_officer_password_change(client, db_session, admin_headers):
+    adm_headers = admin_headers
 
     # 1. Admin creates Departmental Supervisor (D001) and All-Department Supervisor
     dept_sup_res = client.post(

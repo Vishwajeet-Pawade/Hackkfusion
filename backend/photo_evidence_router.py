@@ -2,6 +2,7 @@
 
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -163,22 +164,64 @@ def api_fw_upload_photo(req_id: int, body: FieldWorkerUploadIn, db: Session = De
     if not row:
         raise HTTPException(status_code=404, detail="Photo request not found")
     gid, fw_id = row[0], row[1]
-    pe = verify_and_record_photo(
-        db,
-        grievance_id=gid,
-        image_b64=body.image_b64,
-        role="after",
-        exif_lat=body.exif_lat,
-        exif_lon=body.exif_lon,
-        exif_time=body.exif_time,
-        expected_lat=body.expected_lat,
-        expected_lon=body.expected_lon,
-        submitted_at=body.submitted_at,
-    )
-    warning = None
+
+    # Always pull ticket's real GPS location & submission date from DB when omitted by client
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == gid).first()
+    exp_lat = body.expected_lat if body.expected_lat is not None else (getattr(ticket, "gps_latitude", None) if ticket else None)
+    exp_lon = body.expected_lon if body.expected_lon is not None else (getattr(ticket, "gps_longitude", None) if ticket else None)
+    sub_at = body.submitted_at if body.submitted_at is not None else (getattr(ticket, "submission_date", None) if ticket else None)
+
+    try:
+        pe = verify_and_record_photo(
+            db,
+            grievance_id=gid,
+            image_b64=body.image_b64,
+            role="after",
+            exif_lat=body.exif_lat,
+            exif_lon=body.exif_lon,
+            exif_time=body.exif_time,
+            expected_lat=exp_lat,
+            expected_lon=exp_lon,
+            submitted_at=sub_at,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid image payload: {e}")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if pe["verdict"] != "MATCHED":
         warning = record_officer_photo_warning(db, fw_id, gid, pe["verdict"], pe["reasons"])
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        db.execute(
+            text(
+                """
+                UPDATE field_worker_photo_requests
+                SET photo_b64 = NULL, verdict = :v, reasons_json = :r, status = 'REJECTED', updated_at = :u
+                WHERE id = :id
+                """
+            ),
+            {"v": pe["verdict"], "r": json.dumps(pe["reasons"]), "u": now_str, "id": req_id},
+        )
+        db.commit()
+        status_code = 400 if pe["verdict"] == "SUSPICIOUS" else 409
+        reason_summary = "; ".join(pe["reasons"])
+        detail_msg = (
+            f"Photo rejected ({pe['verdict']}) and NOT stored: {reason_summary}. "
+            f"{warning['warning_message']}"
+        )
+        return JSONResponse(
+            status_code=status_code,
+            content={
+                "detail": detail_msg,
+                "request_id": req_id,
+                "grievance_id": gid,
+                "verdict": pe["verdict"],
+                "reasons": pe["reasons"],
+                "evidence": pe,
+                "warning": warning,
+                "status": "REJECTED",
+                "photo_stored": False,
+            },
+        )
+
     db.execute(
         text(
             """
@@ -190,7 +233,14 @@ def api_fw_upload_photo(req_id: int, body: FieldWorkerUploadIn, db: Session = De
         {"p": body.image_b64, "v": pe["verdict"], "r": json.dumps(pe["reasons"]), "u": now_str, "id": req_id},
     )
     db.commit()
-    return {"request_id": req_id, "grievance_id": gid, "evidence": pe, "warning": warning, "status": "UPLOADED"}
+    return {
+        "request_id": req_id,
+        "grievance_id": gid,
+        "evidence": pe,
+        "warning": None,
+        "status": "UPLOADED",
+        "photo_stored": True,
+    }
 
 
 @router.post("/field-worker/photo-requests/{req_id}/verify")
@@ -205,15 +255,20 @@ def api_officer_verify_fw_photo(
     from photo_evidence import ensure_photo_evidence_table
     ensure_photo_evidence_table(db)
     row = db.execute(
-        text("SELECT grievance_id, photo_b64 FROM field_worker_photo_requests WHERE id = :id"),
+        text("SELECT grievance_id, photo_b64, status FROM field_worker_photo_requests WHERE id = :id"),
         {"id": req_id},
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Photo request not found")
-    gid, photo_b64 = row[0], row[1]
+    gid, photo_b64, current_status = row[0], row[1], row[2]
     ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == gid).first()
     if ticket:
         ensure_ticket_access(current_user, ticket, write=True)
+    if body.approve and (not photo_b64 or current_status != "UPLOADED"):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot approve or share a rejected or missing photo. Ask the field worker to upload a verified site photo.",
+        )
 
     new_status = "VERIFIED" if body.approve else "REJECTED"
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -296,7 +351,7 @@ def api_list_grievance_fw_photo_requests(
                 "field_worker_id": r[4],
                 "field_worker_name": fw_names.get(r[4], r[4]),
                 "instruction": r[5],
-                "photo_b64": r[6],
+                "photo_b64": r[6] if r[9] in ("UPLOADED", "VERIFIED") else None,
                 "verdict": r[7],
                 "reasons": json.loads(r[8] or "[]"),
                 "status": r[9],

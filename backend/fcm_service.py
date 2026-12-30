@@ -62,5 +62,7 @@ def send_fcm_push(
         created_at=now_str,
     )
     db.add(row)
+    db.flush()
+    notif_id = row.notification_id
     db.commit()
-    return {"status": delivery_status, "notification_id": row.notification_id}
+    return {"status": delivery_status, "notification_id": notif_id}

@@ -180,6 +180,32 @@ def officer_headers():
 
 
 @pytest.fixture
+def admin_headers(db_session):
+    """Creates an isolated admin AuthSession in the temp DB without assuming any password."""
+    from datetime import timedelta
+    from models import AuthSession
+    from auth import _hash_token
+
+    token = secrets.token_urlsafe(32)
+    now = datetime.now()
+    db_session.add(
+        AuthSession(
+            token_hash=_hash_token(token),
+            user_id="USR-TEST-ADMIN",
+            role="admin",
+            username="test_admin",
+            display_name="Test Admin",
+            department_id=None,
+            expires_at=(now + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S"),
+            revoked=False,
+            created_at=now.strftime("%Y-%m-%d %H:%M:%S"),
+        )
+    )
+    db_session.commit()
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
 def citizen_session():
     """Signs up an isolated citizen account via /api/auth/signup and returns headers + user."""
     from fastapi.testclient import TestClient

@@ -12,21 +12,21 @@ def client():
     return TestClient(app_main.app)
 
 
-def _sample_png_data_url() -> str:
-    img = Image.new("RGB", (32, 32), color=(24, 120, 96))
+def _sample_png_data_url(seed: int = 11) -> str:
+    img = Image.new("RGB", (64, 64), color=(15, 25, 35))
+    px = img.load()
+    for y in range(64):
+        for x in range(64):
+            v = ((x * (seed + 5) + y * (seed + 11)) ^ (x * y + seed * 19)) % 256
+            px[x, y] = (v, (v + seed * 29) % 256, (v * 5 + seed * 7) % 256)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
     return f"data:image/png;base64,{b64}"
 
 
-def test_field_worker_photo_officer_preview_and_send_to_citizen(client, db_session):
-    admin_login = client.post(
-        "/api/auth/login",
-        json={"identifier": app_main.os.getenv("ADMIN_USERNAME", "admin"), "password": "admin123"},
-    )
-    assert admin_login.status_code == 200
-    adm_headers = {"Authorization": f"Bearer {admin_login.json()['token']}"}
+def test_field_worker_photo_officer_preview_and_send_to_citizen(client, db_session, admin_headers):
+    adm_headers = admin_headers
 
     off_res = client.post(
         "/api/admin/officers",
@@ -96,14 +96,46 @@ def test_field_worker_photo_officer_preview_and_send_to_citizen(client, db_sessi
     assert req_res.status_code == 200, req_res.text
     req_id = req_res.json()["id"]
 
-    # 2. Field Worker uploads after-fix photo
-    sample_b64 = _sample_png_data_url()
+    # 2a. Fake / Google image with NO EXIF GPS or time metadata MUST be rejected, NOT stored, and warn the worker
+    fake_b64 = _sample_png_data_url()
+    bad_res = client.post(
+        f"/api/field-worker/photo-requests/{req_id}/upload",
+        json={"image_b64": fake_b64},
+    )
+    assert bad_res.status_code == 409, bad_res.text
+    assert bad_res.json()["status"] == "REJECTED"
+    assert bad_res.json()["photo_stored"] is False
+    assert bad_res.json()["warning"]["warning_count"] == 1
+    assert "Warning 1/5" in bad_res.json()["warning"]["warning_message"]
+
+    # Officer MUST NOT be able to view or approve the rejected fake photo
+    rej_list = client.get(f"/api/grievances/{gid}/field-worker-photo-requests", headers=off_headers)
+    assert rej_list.status_code == 200, rej_list.text
+    assert rej_list.json()["requests"][0]["photo_b64"] is None
+    assert rej_list.json()["requests"][0]["status"] == "REJECTED"
+    bad_ver = client.post(
+        f"/api/field-worker/photo-requests/{req_id}/verify",
+        json={"approve": True, "note": "Should be blocked"},
+        headers=off_headers,
+    )
+    assert bad_ver.status_code == 400
+
+    # 2b. Genuine site photo WITH matching GPS & valid timestamp after submission is ACCEPTED
+    sample_b64 = _sample_png_data_url(seed=29)
     up_res = client.post(
         f"/api/field-worker/photo-requests/{req_id}/upload",
-        json={"image_b64": sample_b64},
+        json={
+            "image_b64": sample_b64,
+            "exif_lat": 19.1383,
+            "exif_lon": 77.3210,
+            "exif_time": "2099-01-01T12:00:00",
+            "expected_lat": 19.1384,
+            "expected_lon": 77.3211,
+        },
     )
     assert up_res.status_code == 200, up_res.text
     assert up_res.json()["status"] == "UPLOADED"
+    assert up_res.json()["photo_stored"] is True
 
     # 3. Officer views the uploaded photo
     list_res = client.get(f"/api/grievances/{gid}/field-worker-photo-requests", headers=off_headers)

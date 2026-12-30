@@ -227,9 +227,38 @@ export default function FieldWorkerApp2({ currentUser, onLogout }) {
                           <td className="px-4 py-3 font-mono font-bold text-[#073B3E]">{r.grievance_id}</td>
                           <td className="px-4 py-3 text-[#334144]">{r.instruction}</td>
                           <td className="px-4 py-3">
-                            <span className="px-2 py-0.5 rounded bg-[#EEF2F2] text-[#073B3E] font-bold">{r.status}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded font-bold ${
+                                r.status === 'REJECTED'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : r.status === 'VERIFIED' || r.status === 'UPLOADED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-[#EEF2F2] text-[#073B3E]'
+                              }`}
+                            >
+                              {r.status}
+                            </span>
                           </td>
-                          <td className="px-4 py-3 font-bold">{r.verdict || '-'}</td>
+                          <td className="px-4 py-3">
+                            <div
+                              className={`font-bold ${
+                                r.verdict === 'MATCHED'
+                                  ? 'text-emerald-700'
+                                  : r.verdict === 'SUSPICIOUS'
+                                  ? 'text-rose-700'
+                                  : r.verdict === 'UNCERTAIN'
+                                  ? 'text-amber-700'
+                                  : 'text-[#556466]'
+                              }`}
+                            >
+                              {r.verdict || '-'}
+                            </div>
+                            {r.status === 'REJECTED' && Array.isArray(r.reasons) && r.reasons.length > 0 && (
+                              <div className="text-[11px] text-rose-700 mt-0.5 max-w-xs">
+                                {r.reasons.join('; ')}
+                              </div>
+                            )}
+                          </td>
                           <td className="px-4 py-3">
                             <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded bg-[#073B3E] hover:bg-[#0A4D51] text-white font-semibold cursor-pointer">
                               <UploadCloud size={14} />
@@ -239,7 +268,11 @@ export default function FieldWorkerApp2({ currentUser, onLogout }) {
                                 accept="image/*"
                                 className="hidden"
                                 disabled={uploadingId === r.id}
-                                onChange={(e) => handlePhotoUpload(r, e.target.files?.[0])}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  handlePhotoUpload(r, f);
+                                }}
                               />
                             </label>
                           </td>

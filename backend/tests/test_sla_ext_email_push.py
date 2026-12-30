@@ -12,13 +12,8 @@ def client():
     return TestClient(app_main.app)
 
 
-def test_sla_extension_email_push_and_department_name(client, db_session):
-    admin_login = client.post(
-        "/api/auth/login",
-        json={"identifier": app_main.os.getenv("ADMIN_USERNAME", "admin"), "password": "admin123"},
-    )
-    assert admin_login.status_code == 200, admin_login.text
-    adm_headers = {"Authorization": f"Bearer {admin_login.json()['token']}"}
+def test_sla_extension_email_push_and_department_name(client, db_session, admin_headers):
+    adm_headers = admin_headers
 
     off_res = client.post(
         "/api/admin/officers",
