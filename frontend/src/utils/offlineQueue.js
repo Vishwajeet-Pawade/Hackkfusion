@@ -91,3 +91,39 @@ export async function flushPendingSubmissions(submitFn) {
   }
   return { succeeded, failed };
 }
+
+function cleanSmsField(val, maxLen = 40) {
+  return String(val || '')
+    .replace(/\|/g, '/')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+/**
+ * Pack all non-image grievance fields into a compact SMD1|... SMS packet
+ * using the same idempotencyKey as offlineQueue so auto-sync never duplicates.
+ */
+export function buildOfflineSmsPacket(payload = {}, idempotencyKey = makeIdempotencyKey()) {
+  const idem = cleanSmsField(idempotencyKey, 48);
+  const catId = cleanSmsField(payload.category_id || 'AUTO', 16) || 'AUTO';
+  const taluka = cleanSmsField(payload.broad_location_taluka || 'Nanded', 24) || 'Nanded';
+  const locality = cleanSmsField(payload.broad_location_locality || 'District Area', 32) || 'District Area';
+  const hasGps =
+    !payload.identity_hiding &&
+    typeof payload.gps_latitude === 'number' &&
+    typeof payload.gps_longitude === 'number';
+  const gpsStr = hasGps
+    ? `${payload.gps_latitude.toFixed(4)},${payload.gps_longitude.toFixed(4)}`
+    : '';
+  const anonStr = payload.identity_hiding ? 'ANON=1' : 'ANON=0';
+  const textBody = cleanSmsField(payload.original_text || payload.complaint_text || '', 180);
+
+  return `SMD1|${idem}|${catId}|${taluka}|${locality}|${gpsStr}|${anonStr}|${textBody}`;
+}
+
+export function buildOfflineSmsUri(gatewayNumber, packet) {
+  const num = String(gatewayNumber || '').replace(/[^\d+]/g, '');
+  const encoded = encodeURIComponent(packet || '');
+  return num ? `sms:${num}?body=${encoded}` : `sms:?body=${encoded}`;
+}

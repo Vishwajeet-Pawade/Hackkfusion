@@ -57,6 +57,7 @@ class GrievanceCreate(BaseModel):
     sms_whatsapp_opt_in: bool = True
     answers_json: Optional[Any] = None
     different_spot: bool = False
+    idempotency_key: Optional[str] = None
 
 
 class SimilarOpenPrecheckRequest(BaseModel):
@@ -132,6 +133,7 @@ class GrievanceOut(BaseModel):
     assigned_officer_name: Optional[str] = None
     assigned_field_worker_id: Optional[str] = None
     assigned_field_worker_name: Optional[str] = None
+    pipeline_timings: Optional[Dict[str, Any]] = None
     reassignment_count: int = 0
 
     # Repeat stars, confirmation loop & original text
@@ -289,6 +291,7 @@ class CitizenEditReportRequest(BaseModel):
     sms_whatsapp_opt_in: bool = True
     answers_json: Optional[Any] = None
     different_spot: bool = False
+    idempotency_key: Optional[str] = None
 
 
 class SimilarOpenPrecheckRequest(BaseModel):

@@ -260,6 +260,8 @@ def ensure_schema_migrations():
             ],
         )
         SlaExtensionRequest.__table__.create(bind=active_engine, checkfirst=True)
+        from unmask_quorum import IdentityUnmaskVote
+        IdentityUnmaskVote.__table__.create(bind=active_engine, checkfirst=True)
     except Exception as e:
         print(f"[Migration] Note: {e}")
 
@@ -782,8 +784,7 @@ def get_grievance_by_id(
         if not owns:
             raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
     elif current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
-        if isinstance(record, LiveGrievance) and (not current_user.department_id or record.department_id != current_user.department_id):
-            raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
+        ensure_ticket_access(current_user, record, write=False)
     _attach_open_info_request_counts(db, [record])
     _attach_other_reporters_counts(db, [record], current_user)
     _attach_citizen_update_hints(db, [record])
@@ -793,6 +794,11 @@ def get_grievance_by_id(
     sanitized = _sanitize_protected_ticket_for_display(record, user_name_map, dept_name_map)
     if current_user.role == "developer":
         return mask_ticket_for_developer(sanitized)
+    from unmask_quorum import is_quorum_voter, is_ticket_unmasked
+    if (sanitized.get("sensitive") or sanitized.get("identity_hiding")) and is_quorum_voter(current_user.role, current_user.department_id) and is_ticket_unmasked(db, record.grievance_id):
+        u_row = db.query(User).filter(User.user_id == record.citizen_user_id).first() if record.citizen_user_id else None
+        sanitized["citizen_name"] = (u_row.name if u_row and u_row.name else None) or (None if record.citizen_name in (None, "", "Anonymous", "[ANONYMOUS_CITIZEN]") else record.citizen_name) or "[UNMASKED_BY_QUORUM]"
+        sanitized["citizen_contact"] = (u_row.phone if u_row and u_row.phone else None) or record.citizen_contact or "[UNAVAILABLE]"
     return sanitized
 
 @app.get("/api/grievances/{grievance_id}/evidence")
@@ -1062,7 +1068,11 @@ def create_grievance(
 ):
     """Full Agent Pipeline Execution (authenticated citizen). Supports Idempotency-Key."""
     from silence_service import get_idempotent_submission, save_idempotent_submission
-    idem_key = (request.headers.get("Idempotency-Key") or "").strip()
+    idem_key = (
+        getattr(payload, "idempotency_key", None)
+        or request.headers.get("Idempotency-Key")
+        or ""
+    ).strip()
     if idem_key:
         cached = get_idempotent_submission(db, idem_key, getattr(current_user, "user_id", None))
         if cached and cached.get("grievance_id"):
@@ -1087,23 +1097,20 @@ def create_grievance(
                 {"grievance_id": gid},
             )
     # E2: Detect & audit prompt injection without blocking the genuine complaint or granting permissions
+    _inj_t0 = time.perf_counter()
     try:
         from injection_guard import detect_prompt_injection, log_injection_attempt
         gid = getattr(created, "grievance_id", None) or (created.get("grievance_id") if isinstance(created, dict) else None)
-        inj = detect_prompt_injection(f"{payload.complaint_text or ''} {payload.original_text or ''}")
+        inj = detect_prompt_injection(f"{payload.complaint_text or ''} {getattr(payload, 'original_text', None) or ''}")
         if gid and inj.get("detected"):
             log_injection_attempt(db, gid, inj, source="INTAKE")
     except Exception:
         pass
-    # E3: Auto-create linked tasks when a complaint spans dependent departments (e.g. pipe + road)
-    try:
-        from linked_tasks import auto_create_linked_tasks
-        gid = getattr(created, "grievance_id", None) or (created.get("grievance_id") if isinstance(created, dict) else None)
-        pdept = getattr(created, "department_id", None) or "D002"
-        if gid:
-            auto_create_linked_tasks(db, gid, f"{payload.complaint_text or ''} {payload.original_text or ''}", primary_dept=pdept)
-    except Exception:
-        pass
+    _inj_ms = round((time.perf_counter() - _inj_t0) * 1000.0, 2)
+    if created is not None:
+        _pt = getattr(created, "pipeline_timings", None)
+        if isinstance(_pt, dict):
+            _pt["injection_guard_ms"] = _inj_ms
     return created
 
 
@@ -1543,6 +1550,17 @@ def create_grievance_internal(
     10. Audit logs + Autonomous ActionAgent + ComplaintStatusHistory
     """
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    _pipeline_t0 = time.perf_counter()
+    _stage_timings: Dict[str, Any] = {
+        "spam_guard_ms": 0.0,
+        "injection_guard_ms": 0.0,
+        "policy_pii_ms": 0.0,
+        "rag_cluster_ms": 0.0,
+        "sla_premortem_ms": 0.0,
+        "webhook_alerts_ms": 0.0,
+        "total_ms": 0.0,
+        "measured": True,
+    }
     # Photo evidence size limit check (max ~6 MB decoded)
     _validate_photo_size_or_400(payload.photo_url)
 
@@ -1561,6 +1579,7 @@ def create_grievance_internal(
 
     # Step 0 (BEFORE Gemini): Layered deterministic spam & abuse detection
     # Skip pre-intake spam check only if raw text is empty AND audio_base64 was supplied for transcription.
+    _spam_t0 = time.perf_counter()
     spam_res = {"is_spam": False, "rules_fired": [], "reason": "", "abusive_flag": False, "abusive_terms": [], "sensitivity_protected": False}
     if not (has_audio_payload and not complaint_raw):
         cat_hint_row = (
@@ -1575,6 +1594,7 @@ def create_grievance_internal(
             citizen_contact_hash=contact_hash,
             category_sensitive=cat_sensitive_hint,
         )
+    _stage_timings["spam_guard_ms"] = round((time.perf_counter() - _spam_t0) * 1000.0, 2)
 
     if spam_res["is_spam"]:
         # Spam is NEVER deleted: create ticket with status="Flagged - Spam Review" and skip Gemini
@@ -1784,13 +1804,16 @@ def create_grievance_internal(
             })
 
         # Step 2: RAG Retrieval (stay in English) & Evidence Score
+        _rag_t0 = time.perf_counter()
         similar_cases = rag_agent.retrieve_similar_cases(english_text, n_results=3, db=db)
         retrieved_case_ids = [c["grievance_id"] for c in similar_cases]
         with tracer.step("evidence_score", run_type="chain", inputs={"category_id": category_id, "num_cases": len(similar_cases)}) as ev_span:
             evidence_data = rag_agent.compute_evidence(similar_cases, category_id)
             ev_span.set_outputs({"verdict": evidence_data.get("verdict"), "score": evidence_data.get("score")})
+        _stage_timings["rag_cluster_ms"] = round((time.perf_counter() - _rag_t0) * 1000.0, 2)
 
         # Sensitivity Safety Net (before priority & incident matching; only ADDS caution)
+        _pol_t0 = time.perf_counter()
         with tracer.step("sensitivity_guard", run_type="chain", inputs={"category_id": category_id, "category_sensitive": is_sensitive_cat}) as guard_span:
             guard_res = assess_sensitivity(
                 text=complaint_raw,
@@ -1808,6 +1831,7 @@ def create_grievance_internal(
                 "triggered": guard_res.get("triggered"),
                 "signals": guard_res.get("signals"),
             })
+        _stage_timings["policy_pii_ms"] = round((time.perf_counter() - _pol_t0) * 1000.0, 2)
 
         # Priority Scoring: explainable multi-factor priority (rule-based urgency for vague/nonsense text)
         cat_default_priority = cat_obj.default_priority if cat_obj else "MEDIUM"
@@ -2141,6 +2165,7 @@ def create_grievance_internal(
                 )
 
         # Step 5: SLA Prediction with empirical fallback + STRONG-evidence early alarm
+        _sla_t0 = time.perf_counter()
         with tracer.step("sla_prediction", run_type="chain", inputs={"category_id": category_id, "sla_days": sla_days}) as sla_span:
             delay_pred = sla_predictor.predict_delay(category_id, sla_days, db, taluka=taluka, department_id=dept_id)
             eff_pred_risk = delay_pred.get("risk") if evidence_data.get("verdict") == "STRONG" else None
@@ -2155,6 +2180,7 @@ def create_grievance_internal(
                 predicted_risk=eff_pred_risk
             )
             sla_span.set_outputs({"sla_alert_tier": sla_calc.get("alert_tier"), "sla_days": sla_days})
+        _stage_timings["sla_premortem_ms"] = round((time.perf_counter() - _sla_t0) * 1000.0, 2)
 
         # Phase 4: Pre-Mortem Explanation Engine for Orange/Red/Overdue at ticket creation
         pm_explanation = None
@@ -2496,6 +2522,7 @@ def create_grievance_internal(
             except Exception as _pm_q_err:
                 print(f"[PreMortemQueue] Note for {new_id}: {_pm_q_err}")
 
+        _wh_t0 = time.perf_counter()
         try:
             from agents.action_agent import ActionAgent
             action_agent = ActionAgent()
@@ -2526,6 +2553,7 @@ def create_grievance_internal(
                 print(f"[ActionAgent] No-officer check non-fatal note for {new_id}: {no_off_err}")
         except Exception as e:
             print(f"[ActionAgent] Execution note for {new_id}: {e}")
+        _stage_timings["webhook_alerts_ms"] = round((time.perf_counter() - _wh_t0) * 1000.0, 2)
 
         # Initial Complaint Lifecycle History (refresh status/dept after ActionAgent executes)
         db.refresh(live_ticket)
@@ -2622,6 +2650,19 @@ def create_grievance_internal(
                 "policy_rule": policy_status,
             },
         )
+        # E3: Auto-create linked tasks inside shared pipeline (covers Form, Chatbot, and Offline SMS)
+        try:
+            from linked_tasks import auto_create_linked_tasks
+            auto_create_linked_tasks(
+                db,
+                new_id,
+                f"{complaint_raw or ''} {english_text or ''} {original_text_override or ''}",
+                primary_dept=live_ticket.department_id or "D002",
+            )
+        except Exception as _e3_err:
+            print(f"[E3] auto_create_linked_tasks error for {new_id}: {_e3_err}")
+        _stage_timings["total_ms"] = round((time.perf_counter() - _pipeline_t0) * 1000.0, 2)
+        live_ticket.pipeline_timings = _stage_timings
         return live_ticket
     finally:
         trace_stack.close()
@@ -2818,21 +2859,34 @@ def update_status(
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     prev_st = ticket.status
 
-    # E3: Complete this department's READY linked task on resolve; block closing parent until all tasks are DONE
+    # E3: Inter-department auto-handoff + linked-task close gate
     if (payload.status or "").strip().lower() in {"resolved", "closed", "fixed", "confirmed", "confirm", "proposed resolved", "resolved - awaiting citizen confirmation"}:
-        from linked_tasks import can_close_grievance, list_tasks_for_grievance, update_task_status
-        if actor == "HUMAN_OFFICER" and getattr(current_user, "department_id", None):
-            dept_tasks = [
-                tk for tk in list_tasks_for_grievance(db, grievance_id)
-                if tk.get("owner_dept") == current_user.department_id and tk.get("status") != "DONE"
-            ]
-            for tk in dept_tasks:
-                if tk.get("readiness") == "BLOCKED":
-                    raise HTTPException(
-                        status_code=409,
-                        detail=f"Your department task (#{tk['id']}: {tk['title']}) is BLOCKED until task #{tk['depends_on_id']} is DONE.",
-                    )
-                update_task_status(db, tk["id"], "DONE")
+        from linked_tasks import (
+            can_close_grievance,
+            complete_stage_and_handoff,
+            get_chain_of_custody,
+        )
+        chain = get_chain_of_custody(db, grievance_id)
+        if actor == "HUMAN_OFFICER" and chain.get("is_inter_dept") and chain.get("current_active_stage"):
+            active_st = chain["current_active_stage"]
+            actor_dept = getattr(current_user, "department_id", None) if isinstance(current_user, AuthPrincipal) else ticket.department_id
+            if (
+                actor_dept == active_st["owner_dept"]
+                or (isinstance(current_user, AuthPrincipal) and current_user.role in ("admin", "supervisor") and (not actor_dept or actor_dept == "ALL"))
+            ):
+                handoff_res = complete_stage_and_handoff(
+                    db,
+                    task_id=active_st["id"],
+                    actor_user_id=getattr(current_user, "user_id", None) if isinstance(current_user, AuthPrincipal) else None,
+                    actor_name=(getattr(current_user, "name", None) or getattr(current_user, "username", None) or "Duty Officer") if isinstance(current_user, AuthPrincipal) else "Duty Officer",
+                    actor_dept=actor_dept,
+                    note=(getattr(payload, "resolution_text", None) or "").strip(),
+                    photo_url=getattr(payload, "after_fix_photo_url", None) or getattr(payload, "supporting_photo_url", None),
+                )
+                db.refresh(ticket)
+                _attach_open_info_request_counts(db, [ticket])
+                _attach_department_names(db, [ticket])
+                return ticket
         ok_close, blocking_ids = can_close_grievance(db, grievance_id)
         if not ok_close:
             ticket.status = "In Progress"
@@ -5585,6 +5639,136 @@ def register_push_token(
     return {"status": "registered", "user_id": current_user.user_id}
 
 
+from pydantic import BaseModel as _PydanticBaseModel
+
+
+class UnmaskVoteRequest(_PydanticBaseModel):
+    vote: str  # APPROVE | REJECT
+    legal_basis: str
+    case_reference: str
+    justification: str
+
+
+@app.get("/api/grievances/{grievance_id}/unmask-quorum")
+def get_unmask_quorum(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("supervisor", "senior", "admin")),
+):
+    from unmask_quorum import ALLOWED_LEGAL_BASES, get_quorum_status, is_quorum_voter
+    if not is_quorum_voter(current_user.role, current_user.department_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Only All-Department Supervisors, Senior Officers, and Admin can access whistleblower identity quorum.",
+        )
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Grievance not found")
+    status_data = get_quorum_status(db, grievance_id)
+    status_data["allowed_legal_bases"] = ALLOWED_LEGAL_BASES
+    status_data["has_voted"] = any(v["voter_id"] == current_user.user_id for v in status_data["votes"])
+    if status_data["unmasked"]:
+        u_row = db.query(User).filter(User.user_id == ticket.citizen_user_id).first() if ticket.citizen_user_id else None
+        status_data["revealed_citizen_name"] = (u_row.name if u_row and u_row.name else None) or ticket.citizen_name
+        status_data["revealed_citizen_contact"] = (u_row.phone if u_row and u_row.phone else None) or ticket.citizen_contact
+        status_data["revealed_citizen_email"] = u_row.email if u_row else None
+    return status_data
+
+
+@app.post("/api/grievances/{grievance_id}/unmask-vote")
+def submit_unmask_vote(
+    grievance_id: str,
+    payload: UnmaskVoteRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("supervisor", "senior", "admin")),
+):
+    from unmask_quorum import ALLOWED_LEGAL_BASES, IdentityUnmaskVote, get_quorum_status, is_quorum_voter
+    if not is_quorum_voter(current_user.role, current_user.department_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Only All-Department Supervisors, Senior Officers, and Admin can vote to reveal whistleblower identity.",
+        )
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Grievance not found")
+    if not (ticket.sensitive or ticket.identity_hiding):
+        raise HTTPException(status_code=400, detail="This complaint is not identity-protected.")
+
+    vote_val = (payload.vote or "").strip().upper()
+    if vote_val not in ("APPROVE", "REJECT"):
+        raise HTTPException(status_code=400, detail="Vote must be 'APPROVE' or 'REJECT'.")
+
+    basis = (payload.legal_basis or "").strip().upper()
+    if basis not in ALLOWED_LEGAL_BASES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Mandatory legal_basis must be one of: {', '.join(ALLOWED_LEGAL_BASES.keys())}",
+        )
+    ref = (payload.case_reference or "").strip()
+    if len(ref) < 4:
+        raise HTTPException(status_code=400, detail="Mandatory case_reference (min 4 chars, e.g. FIR/Order/Vigilance ID) is required.")
+    just = (payload.justification or "").strip()
+    if len(just) < 15:
+        raise HTTPException(status_code=400, detail="Mandatory legal justification (min 15 chars) is required.")
+
+    # Conflict-of-interest guard: accused person cannot vote on their own complaint
+    text_blob = " ".join(filter(None, [ticket.original_text, ticket.complaint_text, ticket.ai_summary])).lower()
+    voter_name_tok = (current_user.name or "").strip().lower()
+    if voter_name_tok and len(voter_name_tok) >= 4 and voter_name_tok in text_blob:
+        raise HTTPException(status_code=403, detail="Conflict of interest: named official cannot vote on this unmasking request.")
+
+    existing = (
+        db.query(IdentityUnmaskVote)
+        .filter(IdentityUnmaskVote.grievance_id == grievance_id, IdentityUnmaskVote.voter_id == current_user.user_id)
+        .first()
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail="You have already recorded your vote for this grievance.")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    row = IdentityUnmaskVote(
+        grievance_id=grievance_id,
+        voter_id=current_user.user_id,
+        voter_name=current_user.name,
+        voter_role=current_user.role,
+        vote=vote_val,
+        legal_basis=basis,
+        case_reference=ref,
+        justification=just,
+        created_at=now_str,
+    )
+    db.add(row)
+    db.commit()
+
+    status_data = get_quorum_status(db, grievance_id)
+    AuditLogger.log(
+        db=db,
+        actor=current_user.role.upper(),
+        grievance_id=grievance_id,
+        tool_action="IDENTITY_UNMASK_VOTE",
+        policy_rule=basis,
+        reasoning=f"{current_user.name} ({current_user.role}) voted {vote_val} under {basis} (Ref: {ref}): {just}",
+        confidence=None,
+    )
+    if status_data["unmasked"]:
+        AuditLogger.log(
+            db=db,
+            actor="QUORUM_SYSTEM",
+            grievance_id=grievance_id,
+            tool_action="IDENTITY_UNMASK_APPROVED",
+            policy_rule="MAJORITY_LEGAL_QUORUM",
+            reasoning=f"Majority quorum reached ({status_data['approve_count']}/{status_data['eligible_voters']}); whistleblower identity unmasked for senior/admin inquiry.",
+            confidence=1.0,
+        )
+        u_row = db.query(User).filter(User.user_id == ticket.citizen_user_id).first() if ticket.citizen_user_id else None
+        status_data["revealed_citizen_name"] = (u_row.name if u_row and u_row.name else None) or ticket.citizen_name
+        status_data["revealed_citizen_contact"] = (u_row.phone if u_row and u_row.phone else None) or ticket.citizen_contact
+        status_data["revealed_citizen_email"] = u_row.email if u_row else None
+    status_data["allowed_legal_bases"] = ALLOWED_LEGAL_BASES
+    status_data["has_voted"] = True
+    return status_data
+
+
 @app.post("/api/grievances/{grievance_id}/sla-extension")
 def request_sla_extension(
     grievance_id: str,
@@ -6482,6 +6666,16 @@ print("[Startup] Live Policy Versioning router registered.")
 from escalation_router import router as escalation_router
 app.include_router(escalation_router)
 print("[Startup] Escalation Ladder router registered.")
+
+# Live AI Camera & Video Hazard Detection Router
+from vision_routes import router as vision_router
+app.include_router(vision_router)
+print("[Startup] AI Vision Hazard Scanner router registered.")
+
+# Offline SMS Inbound Webhook Router
+from sms_webhook_routes import router as sms_webhook_router
+app.include_router(sms_webhook_router)
+print("[Startup] Offline SMS Webhook router registered.")
 
 # Mount static frontend build if present
 from pathlib import Path

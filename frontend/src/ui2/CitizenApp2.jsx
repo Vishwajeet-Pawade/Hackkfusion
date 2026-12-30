@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Route, Droplets, Zap, Lightbulb, Trash2, HeartPulse, GraduationCap,
   MoreHorizontal, Mic, Square, Copy, Check, Download, Camera, Navigation,
-  Users, Bell, Edit3, ShieldAlert, FileText
+  Users, Bell, Edit3, ShieldAlert, FileText, Scan, MessageSquare
 } from 'lucide-react';
 import { useUi } from '../context/UiContext';
 import GovShell from './GovShell';
@@ -10,20 +10,24 @@ import Greeting from './Greeting';
 import ProgressSteps from './ProgressSteps';
 import CommunityFeed from '../components/CommunityFeed';
 import CitizenChatbot from '../components/CitizenChatbot';
+import AiPipelineVisualizer from '../components/AiPipelineVisualizer';
+import AiCameraScannerModal from '../components/AiCameraScannerModal';
 import CitizenAccountModal from '../components/CitizenAccountModal';
 import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
 import EscalationTimelineCard from '../components/EscalationTimelineCard';
-import DeptProgressCard from '../components/DeptProgressCard';
+import InterDeptCustodyCard from '../components/InterDeptCustodyCard';
 import {
   saveDraft, loadDraft, clearDraft, makeIdempotencyKey,
   enqueueOfflineSubmission, flushPendingSubmissions,
+  buildOfflineSmsPacket, buildOfflineSmsUri,
 } from '../utils/offlineQueue';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchComplaintTimeline, fetchInfoRequests,
   fetchDepartments, respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, precheckSimilarOpenComplaint, submitGrievance,
   updateGrievanceStatus, resubmitFlaggedGrievance, editCitizenGrievance,
   downloadComplaintReceiptPdf, trackGuestGrievance, fetchNotifications,
-  fetchActivePolicy, fetchCasePolicyFields, submitCasePolicyAnswers, fetchResolutionPhoto
+  fetchActivePolicy, fetchCasePolicyFields, submitCasePolicyAnswers, fetchResolutionPhoto,
+  fetchSmsGatewayConfig
 } from '../api';
 import {
   getDeadlinePhrase, getDeadlineColorClass, getPlainStatusLabel,
@@ -617,6 +621,8 @@ export default function CitizenApp2({
   const [voiceConfirmEnabled, setVoiceConfirmEnabled] = useState(true);
   const [voiceVolume, setVoiceVolume] = useState(100);
   const [photoPreview, setPhotoPreview] = useState(null);
+  const [aiScannerOpen, setAiScannerOpen] = useState(false);
+  const [aiVisionScan, setAiVisionScan] = useState(null);
   const [gpsCoords, setGpsCoords] = useState(null);
   const [gpsAddress, setGpsAddress] = useState('');
   const [gpsLoading, setGpsLoading] = useState(false);
@@ -632,6 +638,30 @@ export default function CitizenApp2({
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState(null);
+  const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
+  const [smsGatewayNumber, setSmsGatewayNumber] = useState(() => {
+    try { return localStorage.getItem('samadhan_sms_gateway') || ''; } catch { return ''; }
+  });
+  const [offlineSmsInfo, setOfflineSmsInfo] = useState(null);
+
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    fetchSmsGatewayConfig()
+      .then((cfg) => {
+        if (cfg?.gateway_number) {
+          setSmsGatewayNumber(cfg.gateway_number);
+          try { localStorage.setItem('samadhan_sms_gateway', cfg.gateway_number); } catch {}
+        }
+      })
+      .catch(() => {});
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   // E5: Restore saved draft on mount & auto-flush offline queue when back online
   useEffect(() => {
@@ -1154,17 +1184,24 @@ export default function CitizenApp2({
       const idemKey = makeIdempotencyKey();
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         enqueueOfflineSubmission(submitPayload, idemKey);
+        const packet = buildOfflineSmsPacket(submitPayload, idemKey);
+        setOfflineSmsInfo({
+          packet,
+          uri: buildOfflineSmsUri(smsGatewayNumber, packet),
+          idemKey,
+        });
         clearDraft('citizen_lodge');
         setNotice(
           lang === 'mr'
-            ? 'ऑफलाइन सेव्ह केले. नेटवर्क येताच एकच तक्रार आपोआप पाठवली जाईल.'
+            ? 'ऑफलाइन सेव्ह केले. तुम्ही खालील SMS बटणाने त्वरित पाठवू शकता किंवा नेटवर्क येताच आपोआप सिंक होईल.'
             : lang === 'hi'
-              ? 'ऑफ़लाइन सहेजा गया। नेटवर्क आते ही एक ही शिकायत अपने-आप भेजी जाएगी।'
-              : 'Saved offline. It will auto-submit once reconnected (one case only).'
+              ? 'ऑफ़लाइन सहेजा गया। आप नीचे दिए SMS बटन से तुरंत भेज सकते हैं या नेटवर्क आने पर अपने-आप सिंक होगा।'
+              : 'Saved offline. Send immediately via Offline SMS below, or wait for auto-sync when online.'
         );
         return;
       }
       const created = await submitGrievance(submitPayload, idemKey);
+      setOfflineSmsInfo(null);
       clearDraft('citizen_lodge');
       setDraftAnswers({});
       setSimilarOpenMatch(null);
@@ -1176,9 +1213,9 @@ export default function CitizenApp2({
       if (onTicketSubmitted) onTicketSubmitted(created);
       await refreshTickets();
     } catch (err) {
-      if (/offline|unable to reach the server/i.test(String(err?.message || ''))) {
+      if (/offline|unable to reach the server|failed to fetch|network/i.test(String(err?.message || ''))) {
         const hideMedia = fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag;
-        enqueueOfflineSubmission({
+        const offlinePayload = {
           complaint_text: draft.complaint_text,
           original_text: complaintText.trim(),
           category_id: draft.category_id || undefined,
@@ -1192,13 +1229,21 @@ export default function CitizenApp2({
           gps_latitude: hideMedia || !gpsCoords ? null : gpsCoords.lat,
           gps_longitude: hideMedia || !gpsCoords ? null : gpsCoords.lng,
           gps_address: hideMedia ? '' : gpsAddress,
-        }, makeIdempotencyKey());
+        };
+        const offlineIdem = makeIdempotencyKey();
+        enqueueOfflineSubmission(offlinePayload, offlineIdem);
+        const packet = buildOfflineSmsPacket(offlinePayload, offlineIdem);
+        setOfflineSmsInfo({
+          packet,
+          uri: buildOfflineSmsUri(smsGatewayNumber, packet),
+          idemKey: offlineIdem,
+        });
         setNotice(
           lang === 'mr'
-            ? 'ऑफलाइन सेव्ह केले. नेटवर्क येताच एकच तक्रार आपोआप पाठवली जाईल.'
+            ? 'ऑफलाइन सेव्ह केले. तुम्ही खालील SMS बटणाने त्वरित पाठवू शकता किंवा नेटवर्क येताच आपोआप सिंक होईल.'
             : lang === 'hi'
-              ? 'ऑफ़लाइन सहेजा गया। नेटवर्क आते ही एक ही शिकायत अपने-आप भेजी जाएगी।'
-              : 'Saved offline. It will auto-submit once reconnected (one case only).'
+              ? 'ऑफ़लाइन सहेजा गया। आप नीचे दिए SMS बटन से तुरंत भेज सकते हैं या नेटवर्क आने पर अपने-आप सिंक होगा।'
+              : 'Saved offline. Send immediately via Offline SMS below, or wait for auto-sync when online.'
         );
       } else {
         setFormError(err?.message || 'Unable to submit complaint.');
@@ -1616,7 +1661,7 @@ export default function CitizenApp2({
 
     if (nav === 'lodge') {
       return (
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-6">
+        <div className={`max-w-[1200px] mx-auto px-4 sm:px-6 ${lodgeMode === 'chat' ? 'pt-8 pb-2' : 'py-8'} space-y-6`}>
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCE3E3] pb-4">
             <div className="flex items-center gap-3">
               <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
@@ -1646,29 +1691,7 @@ export default function CitizenApp2({
             </div>
           </div>
 
-          {lodgeMode === 'chat' ? (
-            <CitizenChatbot
-              currentUser={currentUser}
-              categories={categories}
-              managedTicket={managedChatbotTicket}
-              onClearManagedTicket={() => setManagedChatbotTicket(null)}
-              onTrackTicket={(t) => openTrackFor(t)}
-              onTicketUpdated={(t) => {
-                if (t && onTicketSubmitted) onTicketSubmitted(t);
-                refreshTickets();
-              }}
-              onComplaintSubmitted={(t) => {
-                setSubmittedTicket(t);
-                if (onTicketSubmitted) onTicketSubmitted(t);
-                refreshTickets();
-              }}
-              onTicketCreated={(t) => {
-                setSubmittedTicket(t);
-                if (onTicketSubmitted) onTicketSubmitted(t);
-                refreshTickets();
-              }}
-            />
-          ) : (
+          {lodgeMode === 'chat' ? null : (
             <div className="max-w-3xl bg-white border border-slate-200 rounded-sm shadow-sm p-5 sm:p-8 space-y-6">
               {/* Connected 3-step progress stepper */}
               <ol className="flex items-center justify-between gap-2 pb-4 border-b border-slate-200">
@@ -1869,6 +1892,23 @@ export default function CitizenApp2({
                         : h.evidenceHint}
                     </p>
                     <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormError('');
+                          setAiScannerOpen(true);
+                        }}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-[#05333A] bg-[#05333A] hover:bg-[#074852] text-xs font-bold text-[#E8C15A] cursor-pointer shadow-sm"
+                      >
+                        <Scan className="w-4 h-4" aria-hidden="true" />
+                        <span>
+                          {lang === 'mr'
+                            ? 'AI कॅमेरा / व्हिडिओ स्कॅन'
+                            : lang === 'hi'
+                              ? 'AI कैमरा / वीडियो स्कैन'
+                              : 'AI Camera / Video Scan'}
+                        </span>
+                      </button>
                       <label className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-slate-300 bg-[#F4F7F7] hover:bg-slate-200 text-xs font-bold text-[#05333A] cursor-pointer">
                         <Camera className="w-4 h-4" aria-hidden="true" />
                         <span>{photoPreview ? h.photoChange : h.photoBtn}</span>
@@ -1893,7 +1933,10 @@ export default function CitizenApp2({
                           )}
                           <button
                             type="button"
-                            onClick={() => setPhotoPreview(null)}
+                            onClick={() => {
+                              setPhotoPreview(null);
+                              setAiVisionScan(null);
+                            }}
                             className="min-h-[40px] px-2 text-xs font-bold text-[#991b1b] underline cursor-pointer"
                           >
                             {h.photoRemove}
@@ -1901,6 +1944,31 @@ export default function CitizenApp2({
                         </div>
                       )}
                     </div>
+                    {aiVisionScan?.hazard_detected && (
+                      <div className="mt-2 p-2.5 rounded border border-amber-300 bg-amber-50 text-xs text-slate-800 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-[#05333A]">
+                            AI Vision: {aiVisionScan.hazard_title || 'Hazard Detected'}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              aiVisionScan.overall_severity === 'CRITICAL'
+                                ? 'bg-red-600 text-white'
+                                : aiVisionScan.overall_severity === 'HIGH'
+                                  ? 'bg-amber-500 text-slate-950'
+                                  : 'bg-sky-600 text-white'
+                            }`}
+                          >
+                            {aiVisionScan.overall_severity} · {aiVisionScan.severity_score}/100
+                          </span>
+                        </div>
+                        {aiVisionScan.safety_warning && (
+                          <p className="text-[11px] font-semibold text-red-800">
+                            ⚠ {aiVisionScan.safety_warning}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
@@ -2132,11 +2200,75 @@ export default function CitizenApp2({
                     </div>
                   )}
 
+                  {(isOffline || offlineSmsInfo) && (() => {
+                    const livePayload = {
+                      complaint_text: draft.complaint_text,
+                      original_text: complaintText.trim(),
+                      category_id: draft.category_id || undefined,
+                      broad_location_taluka: draft.taluka.trim(),
+                      broad_location_locality: draft.locality?.trim() || 'District Area',
+                      identity_hiding: fileAnonymously,
+                      gps_latitude: fileAnonymously || !gpsCoords ? null : gpsCoords.lat,
+                      gps_longitude: fileAnonymously || !gpsCoords ? null : gpsCoords.lng,
+                    };
+                    const activeSms = offlineSmsInfo || (() => {
+                      const k = makeIdempotencyKey();
+                      const pkt = buildOfflineSmsPacket(livePayload, k);
+                      return { packet: pkt, uri: buildOfflineSmsUri(smsGatewayNumber, pkt), idemKey: k };
+                    })();
+                    return (
+                      <div className="p-3.5 rounded-[4px] border border-amber-400 bg-amber-50 space-y-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-[#05333A] flex items-center gap-1.5">
+                            <MessageSquare className="w-4 h-4 text-amber-700" />
+                            {lang === 'mr'
+                              ? 'इंटरनेट नाही? ऑफलाइन SMS द्वारे तक्रार पाठवा'
+                              : lang === 'hi'
+                                ? 'इंटरनेट नहीं है? ऑफ़लाइन SMS से शिकायत भेजें'
+                                : 'No Internet? Send Complaint via Offline SMS'}
+                          </span>
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white border border-amber-300 text-amber-900">
+                            {activeSms.packet.length} chars · Photo omitted
+                          </span>
+                        </div>
+                        <p className="text-slate-700">
+                          {lang === 'mr'
+                            ? 'सर्व माहिती (फोटो वगळून) एका SMS मध्ये पॅक केली आहे. नेटवर्क येताच ऑटो-सिंक झाल्यास दुहेरी तक्रार तयार होणार नाही.'
+                            : lang === 'hi'
+                              ? 'सभी विवरण (फ़ोटो छोड़कर) एक SMS में पैक हैं। नेटवर्क आने पर ऑटो-सिंक होने से डुप्लिकेट शिकायत नहीं बनेगी।'
+                              : 'All details (except photo) are packed into a compact SMS. Auto-sync later will deduplicate automatically.'}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a
+                            href={activeSms.uri}
+                            className="min-h-[40px] px-3.5 py-2 rounded-sm bg-[#05333A] hover:bg-[#074852] text-[#E8C15A] font-bold inline-flex items-center gap-1.5"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            {lang === 'mr' ? 'SMS अॅप उघडा व पाठवा' : lang === 'hi' ? 'SMS ऐप खोलें व भेजें' : 'Open SMS App & Send'}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(activeSms.packet);
+                              setNotice('Offline SMS packet copied to clipboard.');
+                            }}
+                            className="min-h-[40px] px-3 py-2 rounded-sm border border-slate-300 bg-white hover:bg-slate-100 text-[#05333A] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" /> Copy SMS Text
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  <AiPipelineVisualizer active={submitting} lang={lang} />
+
                   <div className="flex flex-wrap gap-3">
                     <button
                       type="button"
+                      disabled={submitting}
                       onClick={() => setStep(1)}
-                      className="min-h-[44px] px-5 py-2 border border-[#DCE3E3] text-[#073B3E] bg-white hover:bg-[#F4F7F7] rounded-sm text-sm font-semibold cursor-pointer"
+                      className="min-h-[44px] px-5 py-2 border border-[#DCE3E3] text-[#073B3E] bg-white hover:bg-[#F4F7F7] rounded-sm text-sm font-semibold cursor-pointer disabled:opacity-50"
                     >
                       {h.back}
                     </button>
@@ -2176,6 +2308,13 @@ export default function CitizenApp2({
                         )}
                       </span>
                     </div>
+                  )}
+                  {submittedTicket.pipeline_timings?.measured && (
+                    <AiPipelineVisualizer
+                      active={false}
+                      timings={submittedTicket.pipeline_timings}
+                      lang={lang}
+                    />
                   )}
                   <div className="flex flex-wrap gap-3">
                     <button
@@ -2356,10 +2495,11 @@ export default function CitizenApp2({
               </div>
 
               {!isGuest && (
-                <DeptProgressCard
+                <InterDeptCustodyCard
                   grievanceId={trackedTicket.grievance_id}
-                  sensitive={Boolean(trackedTicket.sensitive || trackedTicket.identity_hiding)}
-                  lang={lang}
+                  currentUser={currentUser}
+                  mode="citizen"
+                  refreshKey={`${trackedTicket.status || ''}|${trackedTicket.department_id || ''}|${trackedTicket.sla_due_date || ''}`}
                 />
               )}
 
@@ -2813,6 +2953,31 @@ export default function CitizenApp2({
       onLogout={onLogout}
     >
       {renderContent()}
+      {!isGuest && (
+        <div className={nav === 'lodge' && lodgeMode === 'chat' ? 'max-w-[1200px] mx-auto px-4 sm:px-6 pb-8 pt-4' : 'hidden'}>
+          <CitizenChatbot
+            currentUser={currentUser}
+            categories={categories}
+            managedTicket={managedChatbotTicket}
+            onClearManagedTicket={() => setManagedChatbotTicket(null)}
+            onTrackTicket={(t) => openTrackFor(t)}
+            onTicketUpdated={(t) => {
+              if (t && onTicketSubmitted) onTicketSubmitted(t);
+              refreshTickets();
+            }}
+            onComplaintSubmitted={(t) => {
+              setSubmittedTicket(t);
+              if (onTicketSubmitted) onTicketSubmitted(t);
+              refreshTickets();
+            }}
+            onTicketCreated={(t) => {
+              setSubmittedTicket(t);
+              if (onTicketSubmitted) onTicketSubmitted(t);
+              refreshTickets();
+            }}
+          />
+        </div>
+      )}
       <CitizenAccountModal
         isOpen={showProfile}
         onClose={() => setShowProfile(false)}
@@ -2820,6 +2985,30 @@ export default function CitizenApp2({
         onUserUpdated={onUserUpdated}
       />
       <ComplaintReceiptModal grievanceId={showReceiptFor} isOpen={Boolean(showReceiptFor)} onClose={() => setShowReceiptFor(null)} />
+      <AiCameraScannerModal
+        open={aiScannerOpen}
+        lang={lang}
+        onClose={() => setAiScannerOpen(false)}
+        onApplyCapture={({ photoDataUrl, detection }) => {
+          if (photoDataUrl) {
+            setPhotoPreview(photoDataUrl);
+          }
+          if (detection?.ok) {
+            setAiVisionScan(detection);
+            if (detection.recommended_category_id) {
+              setSelectedCategory(detection.recommended_category_id);
+            }
+            if (detection.citizen_summary) {
+              setComplaintText((prev) =>
+                prev && prev.trim().length > 0
+                  ? `${prev.trim()}\n[AI Vision]: ${detection.citizen_summary}`
+                  : detection.citizen_summary
+              );
+            }
+          }
+          setAiScannerOpen(false);
+        }}
+      />
     </GovShell>
   );
 }

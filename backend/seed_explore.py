@@ -297,6 +297,70 @@ def run_seed():
                 future_as_of = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S")
                 client.post("/api/sla/run-scheduler", json={"as_of": future_as_of}, headers=adm_h)
 
+        # Scenario H: E3 Inter-Department Chain-of-Custody (3-Dept: D003 -> D002 -> D001, Stage 1 Active)
+        with database.SessionLocal() as db:
+            from linked_tasks import ensure_task_tables, auto_create_linked_tasks, complete_stage_and_handoff
+            ensure_task_tables(db)
+            e3_active_gid = _exists_marker(db, "SEED-E3-CHAIN-ACTIVE")
+            if not e3_active_gid:
+                r = client.post("/api/grievances", json={
+                    "complaint_text": "Fallen electric pole with live wire near burst water pipeline and large road pothole at Vazirabad Chowk [SEED-E3-CHAIN-ACTIVE].",
+                    "broad_location_taluka": "Nanded",
+                    "broad_location_locality": "Vazirabad Chowk",
+                }, headers=c1_h)
+                if r.status_code == 201:
+                    e3_active_gid = r.json()["grievance_id"]
+                    created.append(e3_active_gid)
+            if e3_active_gid:
+                auto_create_linked_tasks(
+                    db,
+                    e3_active_gid,
+                    "Fallen electric pole with live wire near burst water pipeline and large road pothole",
+                    primary_dept="D003",
+                )
+
+        # Scenario I: E3 Inter-Department Mid-Handoff (D002 Completed -> D001 Active)
+        with database.SessionLocal() as db:
+            from linked_tasks import ensure_task_tables, auto_create_linked_tasks, list_tasks_for_grievance, complete_stage_and_handoff
+            ensure_task_tables(db)
+            e3_mid_gid = _exists_marker(db, "SEED-E3-CHAIN-MID")
+            if not e3_mid_gid:
+                r = client.post("/api/grievances", json={
+                    "complaint_text": "Burst water pipeline leaking onto Station Road causing deep pothole [SEED-E3-CHAIN-MID].",
+                    "broad_location_taluka": "Nanded",
+                    "broad_location_locality": "Station Road",
+                }, headers=c2_h)
+                if r.status_code == 201:
+                    e3_mid_gid = r.json()["grievance_id"]
+                    created.append(e3_mid_gid)
+            if e3_mid_gid:
+                auto_create_linked_tasks(
+                    db,
+                    e3_mid_gid,
+                    "Burst water pipeline leaking onto Station Road causing deep pothole",
+                    primary_dept="D002",
+                )
+                stages = list_tasks_for_grievance(db, e3_mid_gid)
+                if stages and stages[0]["status"] != "DONE":
+                    complete_stage_and_handoff(
+                        db,
+                        task_id=stages[0]["id"],
+                        actor_user_id=off_d2_id,
+                        actor_name="Water Officer (Seed)",
+                        actor_dept="D002",
+                        note="Pipeline welded and water leakage stopped; handed over to PWD Roads for resurfacing.",
+                    )
+
+        # Scenario J: Offline SMS Webhook Intake (SMD1| protocol, idempotent key)
+        with database.SessionLocal() as db:
+            if not _exists_marker(db, "SEED-OFFLINE-SMS"):
+                r_sms = client.post("/api/webhooks/inbound-sms", json={
+                    "from": "+919823001199",
+                    "body": "SMD1|idem-seed-sms-001|C002|Nanded|Degloor Naka|19.1601,77.3112|ANON=0|Water supply line leak reported via offline SMS [SEED-OFFLINE-SMS]",
+                })
+                if r_sms.status_code == 200 and r_sms.json().get("grievance_id"):
+                    created.append(r_sms.json()["grievance_id"])
+
     print(f"Seeded {len(created)} new demo grievances: {created}")
 
 

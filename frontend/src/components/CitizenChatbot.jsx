@@ -3,11 +3,13 @@ import {
   Send, Mic, MicOff, RefreshCw, CheckCircle2, AlertTriangle, ShieldCheck,
   User, Bot, Globe, MapPin, Building2, Calendar, FileText, Check, ArrowRight,
   Sparkles, Camera, Eye, Upload, ThumbsUp, Users, ExternalLink, HelpCircle, Navigation, Trash2,
-  Volume2, VolumeX, Copy
+  Volume2, VolumeX, Copy, Scan
 } from 'lucide-react';
 import { sendChatMessage, confirmChatbotComplaint, analyzeIntake, cleanupVoiceTranscript, precheckSimilarOpenComplaint, fetchChatbotTts, fetchInfoRequests, respondToInfoRequest, editCitizenGrievance, resubmitFlaggedGrievance, updateGrievanceStatus, downloadComplaintReceiptPdf } from '../api';
 import { useUi } from '../context/UiContext';
 import ComplaintReceiptModal from './ComplaintReceiptModal';
+import AiPipelineVisualizer from './AiPipelineVisualizer';
+import AiCameraScannerModal from './AiCameraScannerModal';
 import ComplaintTimeline from './ComplaintTimeline';
 import { resolveNearestLandmark } from '../utils/locationResolver';
 import { captureVoiceSelection, spliceVoiceSegment, setCaretPosition } from '../utils/voiceInsert';
@@ -41,6 +43,7 @@ export default function CitizenChatbot({
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
+  const [aiScannerOpen, setAiScannerOpen] = useState(false);
   const [collectedDraft, setCollectedDraft] = useState(null);
   const [readyForConfirmation, setReadyForConfirmation] = useState(false);
   const [showConfirmationCard, setShowConfirmationCard] = useState(false);
@@ -773,6 +776,7 @@ export default function CitizenChatbot({
           isSuccess: true,
           ticketId: result.grievance_id,
           slaDueDate: ticketPayload.sla_due_date || result.receipt?.sla_due_date || null,
+          pipelineTimings: result.pipeline_timings || null,
         }
       ]);
       speakBotReply(finalSuccessText, language);
@@ -1098,6 +1102,13 @@ export default function CitizenChatbot({
                       <p className="text-xs font-bold text-emerald-900">
                         Expected resolution by: <span className="font-mono">{msg.slaDueDate}</span>
                       </p>
+                    )}
+                    {msg.pipelineTimings?.measured && (
+                      <AiPipelineVisualizer
+                        active={false}
+                        timings={msg.pipelineTimings}
+                        lang={language}
+                      />
                     )}
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -1435,6 +1446,17 @@ export default function CitizenChatbot({
                 <button
                   type="button"
                   disabled={fileAnonymously}
+                  onClick={() => setAiScannerOpen(true)}
+                  className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-[#05333A] bg-[#05333A] hover:bg-[#074852] rounded-sm font-bold text-xs text-[#E8C15A] cursor-pointer disabled:opacity-50"
+                >
+                  <Scan size={15} />
+                  <span>
+                    {language === 'mr' ? 'AI कॅमेरा स्कॅन' : language === 'hi' ? 'AI कैमरा स्कैन' : 'AI Camera Scan'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={fileAnonymously}
                   onClick={() => fileInputRef.current?.click()}
                   className="min-h-[44px] flex items-center gap-1.5 px-3 py-2 border border-slate-300 rounded-sm hover:bg-slate-50 font-semibold text-xs text-slate-800 cursor-pointer disabled:opacity-50"
                 >
@@ -1540,6 +1562,8 @@ export default function CitizenChatbot({
                 </div>
               )}
 
+              <AiPipelineVisualizer active={loading} lang={language} />
+
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -1602,6 +1626,16 @@ export default function CitizenChatbot({
           }}
           className="flex items-center gap-2"
         >
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setAiScannerOpen(true)}
+            aria-label="AI Camera or Video Hazard Scan"
+            title={language === 'mr' ? 'AI कॅमेरा / व्हिडिओ स्कॅन' : language === 'hi' ? 'AI कैमरा / वीडियो स्कैन' : 'AI Camera / Video Hazard Scan'}
+            className="min-w-[44px] min-h-[44px] p-2.5 rounded-xl border border-[#05333A] bg-[#05333A] hover:bg-[#074852] text-[#E8C15A] transition cursor-pointer flex-shrink-0 flex items-center justify-center"
+          >
+            <Scan size={18} />
+          </button>
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
@@ -1724,6 +1758,35 @@ export default function CitizenChatbot({
           </div>
         </div>
       )}
+
+      <AiCameraScannerModal
+        open={aiScannerOpen}
+        lang={language}
+        onClose={() => setAiScannerOpen(false)}
+        onApplyCapture={({ photoDataUrl, detection }) => {
+          if (photoDataUrl && !fileAnonymously) {
+            setPhotoPreview(photoDataUrl);
+          }
+          if (detection?.ok) {
+            if (detection.recommended_category_id) {
+              setPhotoCategoryHint({
+                id: detection.recommended_category_id,
+                name: detection.recommended_category_name || detection.recommended_category_id,
+                reason: `${detection.hazard_title || 'AI Vision'} · ${detection.overall_severity} (${detection.severity_score}/100)`,
+                confirmed: false,
+              });
+            }
+            if (detection.citizen_summary && !showConfirmationCard) {
+              setInputText((prev) =>
+                prev && prev.trim().length > 0
+                  ? `${prev.trim()} — ${detection.citizen_summary}`
+                  : detection.citizen_summary
+              );
+            }
+          }
+          setAiScannerOpen(false);
+        }}
+      />
 
     </div>
   );

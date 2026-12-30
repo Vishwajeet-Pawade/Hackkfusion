@@ -298,6 +298,15 @@ export async function analyzeIntake(data) {
   return parseJsonOrThrow(res, 'Intake analysis failed');
 }
 
+export async function analyzeVisionFrame(payload) {
+  const res = await fetch(`${API_BASE}/vision/analyze-frame`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'AI Vision scan failed');
+}
+
 export async function cleanupVoiceTranscript(transcript, language = 'mr') {
   const res = await fetch(`${API_BASE}/voice/cleanup`, {
     method: 'POST',
@@ -317,14 +326,20 @@ export async function precheckSimilarOpenComplaint(payload) {
 }
 
 export async function submitGrievance(payload, idempotencyKey = '') {
-  const headers = { 'Content-Type': 'application/json' };
-  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+  const bodyPayload = idempotencyKey
+    ? { ...payload, idempotency_key: payload?.idempotency_key || idempotencyKey }
+    : payload;
   const res = await fetch(`${API_BASE}/grievances`, {
     method: 'POST',
-    headers: authHeaders(headers),
-    body: JSON.stringify(payload),
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(bodyPayload),
   });
   return parseJsonOrThrow(res, 'Grievance submission failed');
+}
+
+export async function fetchSmsGatewayConfig() {
+  const res = await fetch(`${API_BASE}/webhooks/sms-config`);
+  return parseJsonOrThrow(res, 'Failed to load SMS gateway config');
 }
 
 export async function assignGrievance(id, payload) {
@@ -918,6 +933,22 @@ export async function fetchDepartmentTasks(deptId) {
   return parseJsonOrThrow(res, 'Failed to fetch department tasks');
 }
 
+export async function fetchChainOfCustody(grievanceId) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/chain-of-custody`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch chain of custody');
+}
+
+export async function completeStageAndHandoff(taskId, payload = {}) {
+  const res = await fetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/complete-and-handoff`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to complete stage and hand off');
+}
+
 export async function updateLinkedTaskStatus(taskId, status) {
   const res = await fetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/status`, {
     method: 'PATCH',
@@ -957,4 +988,20 @@ export async function fetchResolutionPhoto(grievanceId) {
     headers: authHeaders(),
   });
   return parseJsonOrThrow(res, 'Failed to fetch resolution photo');
+}
+
+export async function fetchUnmaskQuorum(grievanceId) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/unmask-quorum`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch unmask quorum');
+}
+
+export async function submitUnmaskVote(grievanceId, payload) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/unmask-vote`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to submit unmask vote');
 }

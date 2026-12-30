@@ -134,6 +134,22 @@ def ensure_ticket_access(
 
     if user.role == "supervisor":
         if user.department_id and ticket.department_id != user.department_id:
+            from sqlalchemy.orm import object_session
+            sess = object_session(ticket)
+            if sess is not None:
+                try:
+                    from linked_tasks import is_department_involved_in_grievance, is_department_active_custodian
+                    if is_department_involved_in_grievance(sess, ticket.grievance_id, user.department_id):
+                        if not write or is_department_active_custodian(sess, ticket.grievance_id, user.department_id):
+                            return
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Read-only: this inter-department case is currently in another department's custody.",
+                        )
+                except HTTPException:
+                    raise
+                except Exception:
+                    pass
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied: departmental supervisor can only access tickets in their department.",
@@ -145,23 +161,27 @@ def ensure_ticket_access(
 
     if user.role in DEPARTMENT_SCOPED_ROLES:
         if not user.department_id or ticket.department_id != user.department_id:
-            # E3: Also allow access when this department owns a linked task on the grievance
-            has_linked = False
-            if user.department_id and getattr(ticket, "grievance_id", None):
-                try:
-                    import database
-                    _db = database.SessionLocal()
+            if user.department_id:
+                from sqlalchemy.orm import object_session
+                sess = object_session(ticket)
+                if sess is not None:
                     try:
-                        has_linked = ticket.grievance_id in linked_grievance_ids_for_user(_db, user)
-                    finally:
-                        _db.close()
-                except Exception:
-                    has_linked = False
-            if not has_linked:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Access denied: ticket belongs to another department.",
-                )
+                        from linked_tasks import is_department_involved_in_grievance, is_department_active_custodian
+                        if is_department_involved_in_grievance(sess, ticket.grievance_id, user.department_id):
+                            if not write or is_department_active_custodian(sess, ticket.grievance_id, user.department_id):
+                                return
+                            raise HTTPException(
+                                status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Read-only: this inter-department case is currently in another department's custody.",
+                            )
+                    except HTTPException:
+                        raise
+                    except Exception:
+                        pass
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: ticket belongs to another department.",
+            )
         return
 
     if user.role == "citizen":
