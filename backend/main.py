@@ -46,7 +46,8 @@ from schemas import (
     CitizenSignupRequest, LoginRequest, CitizenOTPRequest, CitizenOTPVerifyRequest,
     AuthUserOut, AuthSessionOut, ChangePasswordRequest, UpdateProfileRequest,
     OfficerCreateRequest, OfficerUpdateRequest, OfficerResetPasswordRequest,
-    OfficerStatusToggleRequest, OfficerAccountOut, DispatchWorkerRequest,
+    OfficerStatusToggleRequest, OfficerAccountOut, DispatchWorkerRequest, ClusterBulkUpdateRequest,
+    SlaExtensionCreateRequest, SlaExtensionDecisionRequest, PushTokenRequest,
     VoiceCleanupRequest, VoiceCleanupResponse,
     SLARiskOut, PreMortemResponse,
     InfoRequestCreate, InfoRequestRespond, InfoRequestOut,
@@ -68,6 +69,8 @@ from access import (
     format_guest_tracking_view,
 )
 from routing import select_officer_for_ticket
+from sla_extensions import SlaExtensionRequest, parse_due_date_input, serialize_extension_row
+from fcm_service import send_fcm_push
 from rate_limit import rate_limit_ip, rate_limit_user_and_ip
 from ingestion import ingest_csv_data
 from agents import (
@@ -86,6 +89,8 @@ from access import (
     format_guest_tracking_view,
 )
 from routing import select_officer_for_ticket
+from sla_extensions import SlaExtensionRequest, parse_due_date_input, serialize_extension_row
+from fcm_service import send_fcm_push
 from agents.tracer import get_tracer
 from agents.gemini_config import get_gemini_model
 from llm_gateway import get_llm_gateway, FALLBACK_MODEL_TAG
@@ -250,8 +255,11 @@ def ensure_schema_migrations():
             [
                 ("must_change_password", f"BOOLEAN DEFAULT {bool_default_false}", f"BOOLEAN DEFAULT {bool_default_false}"),
                 ("last_assigned_at", "VARCHAR", "VARCHAR"),
+                ("email", "VARCHAR", "VARCHAR"),
+                ("fcm_token", "VARCHAR", "VARCHAR"),
             ],
         )
+        SlaExtensionRequest.__table__.create(bind=active_engine, checkfirst=True)
     except Exception as e:
         print(f"[Migration] Note: {e}")
 
@@ -741,7 +749,7 @@ def get_grievance_by_id(
         # Check history table as fallback for officer/admin/developer
         hist = db.query(GrievanceHistory).filter(GrievanceHistory.grievance_id == grievance_id).first()
         if hist:
-            if current_user.role == "officer" and (not current_user.department_id or hist.department_id != current_user.department_id):
+            if (current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id)) and (not current_user.department_id or hist.department_id != current_user.department_id):
                 raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
             return hist
         raise HTTPException(status_code=404, detail="Grievance not found")
@@ -751,7 +759,7 @@ def get_grievance_by_id(
         owns = (record.citizen_user_id == current_user.user_id) or (ch and record.citizen_contact_hash == ch)
         if not owns:
             raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
-    elif current_user.role == "officer":
+    elif current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
         if isinstance(record, LiveGrievance) and (not current_user.department_id or record.department_id != current_user.department_id):
             raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
     _attach_open_info_request_counts(db, [record])
@@ -2183,21 +2191,21 @@ def create_grievance_internal(
             initial_status = "Pending Review"
             resolution_actor = "HUMAN_OFFICER_QUEUED"
 
-        # Privacy enforcement: if sensitive or identity_hiding, store NULL for photo and GPS
-        if sensitive or identity_hiding:
-            final_photo_url = None
+        # Privacy enforcement: if sensitive or identity_hiding, drop GPS coordinates and strip EXIF from uploaded evidence
+        from storage import store_photo_url
+        is_protected_case = bool(sensitive or identity_hiding)
+        final_photo_url = store_photo_url(
+            payload.photo_url,
+            grievance_id=new_id,
+            sensitive=is_protected_case,
+            strip_exif=is_protected_case,
+            scope="citizen",
+        )
+        if is_protected_case:
             final_gps_lat = None
             final_gps_lon = None
             final_gps_addr = None
         else:
-            from storage import store_photo_url
-            final_photo_url = store_photo_url(
-                payload.photo_url,
-                grievance_id=new_id,
-                sensitive=False,
-                strip_exif=False,
-                scope="citizen",
-            )
             final_gps_lat = payload.gps_latitude
             final_gps_lon = payload.gps_longitude
             final_gps_addr = payload.gps_address
@@ -2820,6 +2828,35 @@ def update_status(
                 raise HTTPException(
                     status_code=409,
                     detail=f"Photo metadata missing (UNCERTAIN). Held for human review. {w['warning_message']}",
+                )
+            if not bool(getattr(ticket, "sensitive", False)) and not bool(getattr(ticket, "identity_hiding", False)):
+                db.execute(
+                    text(
+                        """
+                        CREATE TABLE IF NOT EXISTS resolution_photos (
+                            grievance_id TEXT PRIMARY KEY,
+                            photo_b64 TEXT NOT NULL,
+                            source TEXT NOT NULL,
+                            verified_by TEXT,
+                            note TEXT,
+                            updated_at TEXT NOT NULL
+                        )
+                        """
+                    )
+                )
+                db.execute(
+                    text(
+                        """
+                        INSERT INTO resolution_photos (grievance_id, photo_b64, source, verified_by, note, updated_at)
+                        VALUES (:g, :p, 'OFFICER_UPLOADED', :vb, '', :u)
+                        ON CONFLICT(grievance_id) DO UPDATE SET
+                            photo_b64 = excluded.photo_b64,
+                            source = excluded.source,
+                            verified_by = excluded.verified_by,
+                            updated_at = excluded.updated_at
+                        """
+                    ),
+                    {"g": grievance_id, "p": photo_data, "vb": getattr(current_user, "name", "Officer"), "u": now_str},
                 )
 
     if payload.status.lower() in ["reopened", "disputed", "not fixed", "not_fixed"] or payload.dispute_reason:
@@ -3813,7 +3850,11 @@ def get_role_notifications(
             "title": (
                 f"Escalated case ({rt.escalation_level or current_user.role.upper()}): {rt.category or rt.grievance_id}"
                 if is_elevated
-                else f"New {rt.priority or 'MEDIUM'} complaint: {rt.category or rt.grievance_id}"
+                else (
+                    f"New {rt.priority or 'MEDIUM'} complaint [Cluster {rt.incident_group_id}]: {rt.category or rt.grievance_id}"
+                    if rt.incident_group_id
+                    else f"New {rt.priority or 'MEDIUM'} complaint: {rt.category or rt.grievance_id}"
+                )
             ),
             "message": (
                 f"Confidential grievance queued in {rt.department_id} ({rt.broad_location_taluka or 'Nanded'})."
@@ -3964,6 +4005,156 @@ def confirm_incident_group(
     )
 
     return _serialize_grievance_out(db, ticket)
+
+
+@app.post("/api/clusters/{incident_group_id}/bulk-update")
+def bulk_update_cluster(
+    incident_group_id: str,
+    payload: ClusterBulkUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin")),
+):
+    """
+    Officer/Supervisor/Admin updates all open non-sensitive tickets in an incident cluster at once,
+    while preserving every individual ticket ID and sending each citizen an individual localized update.
+    """
+    q = db.query(LiveGrievance).filter(
+        LiveGrievance.incident_group_id == incident_group_id,
+        LiveGrievance.sensitive.isnot(True),
+        LiveGrievance.identity_hiding.isnot(True),
+        LiveGrievance.status.notin_(["Resolved", "Closed"]),
+    )
+    if current_user.role == "officer":
+        if not current_user.department_id:
+            raise HTTPException(status_code=403, detail="Officer has no assigned department.")
+        q = q.filter(LiveGrievance.department_id == current_user.department_id)
+
+    tickets = q.all()
+    if not tickets:
+        raise HTTPException(status_code=404, detail="No open non-sensitive tickets found in this cluster for your scope.")
+
+    target_status = (payload.status or "In Progress").strip()
+    is_resolving = target_status.lower() in ("resolved", "closed", "fixed")
+    if is_resolving:
+        target_status = "Resolved"
+
+    if is_resolving:
+        from photo_evidence import requires_photo_proof, verify_and_record_photo, record_officer_photo_warning
+        needs_photo = any(
+            str(getattr(t, "evidence_mode", "") or "").strip().lower() == "before_after" and requires_photo_proof(t)
+            for t in tickets
+        )
+        if needs_photo and not payload.after_fix_photo_url:
+            raise HTTPException(
+                status_code=400,
+                detail="After-fix photo proof is required to resolve tickets in this cluster.",
+            )
+        if payload.after_fix_photo_url:
+            rep = tickets[0]
+            pe_res = verify_and_record_photo(
+                db,
+                grievance_id=rep.grievance_id,
+                image_b64=payload.after_fix_photo_url,
+                role="after",
+                expected_lat=getattr(rep, "gps_latitude", None),
+                expected_lon=getattr(rep, "gps_longitude", None),
+                complaint_created_at=getattr(rep, "submission_date", None),
+            )
+            if pe_res.get("verdict") == "SUSPICIOUS":
+                w = record_officer_photo_warning(db, getattr(current_user, "user_id", "unknown"), rep.grievance_id, "SUSPICIOUS", pe_res.get("reasons", []))
+                raise HTTPException(status_code=400, detail=f"Photo proof rejected (SUSPICIOUS): {'; '.join(pe_res.get('reasons', []))}. {w['warning_message']}")
+            if needs_photo and pe_res.get("verdict") == "UNCERTAIN":
+                w = record_officer_photo_warning(db, getattr(current_user, "user_id", "unknown"), rep.grievance_id, "UNCERTAIN", pe_res.get("reasons", []))
+                raise HTTPException(status_code=409, detail=f"Photo metadata missing (UNCERTAIN). Held for human review. {w['warning_message']}")
+
+    from agents.action_agent import ActionAgent
+    from linked_tasks import can_close_grievance
+    action_agent = ActionAgent()
+    action_agent.ensure_tables()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    updated_ids: List[str] = []
+    skipped: List[Dict[str, Any]] = []
+
+    for tk in tickets:
+        if is_resolving:
+            ok_close, blocking = can_close_grievance(db, tk.grievance_id)
+            if not ok_close:
+                skipped.append({"grievance_id": tk.grievance_id, "reason": f"Blocked by linked tasks {blocking}"})
+                continue
+
+        prev_st = tk.status
+        eff_lang = (getattr(tk, "detected_language", None) or getattr(tk, "original_language", None) or "en").strip().lower()
+        raw_msg = (payload.resolution_text or "").strip() or (
+            "Resolved via cluster-wide action by duty officer." if is_resolving else "Cluster inspection & work in progress."
+        )
+        loc_msg = action_agent.localize_message(raw_msg, eff_lang)
+
+        tk.status = target_status
+        tk.resolution_text = loc_msg
+        if is_resolving:
+            tk.resolution_date = now_str
+            tk.awaiting_confirmation_since = None
+            tk.resolution_actor = current_user.role.upper()
+            open_reqs = db.query(InfoRequest).filter(InfoRequest.grievance_id == tk.grievance_id, InfoRequest.status == "OPEN").all()
+            for req in open_reqs:
+                req.status = "RESOLVED"
+                req.answered_at = now_str
+
+        db.add(ComplaintStatusHistory(
+            grievance_id=tk.grievance_id,
+            previous_status=prev_st,
+            new_status=target_status,
+            stage_name="Cluster Resolved by Department" if is_resolving else "Cluster Progress Update",
+            description=action_agent.localize_message(
+                f"Updated as part of cluster {incident_group_id}: {raw_msg}",
+                eff_lang,
+            ),
+            remarks=loc_msg,
+            updated_by=current_user.name,
+            updated_by_role=current_user.role.upper(),
+            department_id=tk.department_id,
+            timestamp=now_str,
+            is_public=True,
+            supporting_photo_url=payload.after_fix_photo_url if payload.after_fix_photo_url else None,
+        ))
+        db.commit()
+        db.refresh(tk)
+
+        try:
+            dept_obj = db.query(Department).filter(Department.department_id == tk.department_id).first()
+            action_agent.send_status_notifications(
+                db=db,
+                ticket=tk,
+                dept_obj=dept_obj,
+                assignee=current_user.name,
+                event_type="RESOLVED" if is_resolving else "STATUS_UPDATE",
+                language=eff_lang,
+            )
+        except Exception as notif_err:
+            print(f"[ClusterBulkUpdate] Notification note for {tk.grievance_id}: {notif_err}")
+
+        AuditLogger.log(
+            db=db,
+            actor=current_user.role.upper(),
+            grievance_id=tk.grievance_id,
+            tool_action="BULK_CLUSTER_UPDATE",
+            policy_rule="NO_SILENT_DROPS_INDIVIDUAL_NOTIFY",
+            reasoning=f"Updated {tk.grievance_id} to '{target_status}' via cluster {incident_group_id} by {current_user.name}. Individual citizen notified in '{eff_lang}'.",
+            confidence=1.0,
+        )
+        if is_resolving:
+            rag_agent.index_resolved_ticket(tk, db=db)
+
+        updated_ids.append(tk.grievance_id)
+
+    return {
+        "incident_group_id": incident_group_id,
+        "status": target_status,
+        "updated_count": len(updated_ids),
+        "updated_ids": updated_ids,
+        "skipped": skipped,
+    }
 
 
 @app.get("/api/grievances/{grievance_id}/info-requests", response_model=List[InfoRequestOut])
@@ -4667,22 +4858,46 @@ def get_sla_backtest(
     train_ratio: float = Query(0.75, ge=0.5, le=0.9),
     enable_smoothing: bool = Query(False),
     force_recompute: bool = Query(False),
-    current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "developer"))
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("developer"))
 ):
     """
     Phase 3 Proof Page Endpoint:
-    Returns the time-split backtest validation results:
-    - 75% Train (oldest 372 cases) / 25% Test (newest 124 cases)
-    - Zero data leakage (train percentiles & lookup tables only)
-    - Day-0 evaluation at ticket creation (u = 0)
-    - Precision, recall, F1, warning lead time, alerts/week, confusion matrix
-    - Comparative benchmarks against Naive '1-day-left' and 'Always-Breach' baselines
+    Returns the time-split backtest validation results across historical + newly resolved live cases.
     """
+    resolved_rows = (
+        db.query(LiveGrievance)
+        .filter(LiveGrievance.status.in_(["Resolved", "Closed", "AUTO_RESOLVED", "Auto-Closed"]))
+        .all()
+    )
+    cat_sla_map = {c.category_id: int(c.sla_days or 7) for c in db.query(Category).all()}
+    live_resolved_records = []
+    for t in resolved_rows:
+        sub_dt = sla_predictor._parse_date(t.submission_date)
+        res_dt = sla_predictor._parse_date(t.resolution_date) or datetime.now()
+        if not sub_dt:
+            continue
+        days_taken = max(0, (res_dt - sub_dt).days)
+        cat_sla = cat_sla_map.get(t.category_id or "", 7)
+        due_dt = sla_predictor._parse_date(t.sla_due_date)
+        is_breached = bool(res_dt > due_dt) if due_dt else bool(days_taken > cat_sla)
+        live_resolved_records.append({
+            "grievance_id": t.grievance_id,
+            "category_id": t.category_id or "UNKNOWN",
+            "taluka": t.broad_location_taluka or "Unknown",
+            "department_id": t.department_id or "UNKNOWN",
+            "submission_date": t.submission_date,
+            "resolution_date": t.resolution_date or res_dt.strftime("%Y-%m-%d %H:%M:%S"),
+            "days_taken": days_taken,
+            "sla_days": cat_sla,
+            "breached": is_breached,
+        })
     return sla_predictor.run_backtest(
         train_ratio=train_ratio,
         enable_smoothing=enable_smoothing,
         save_results=True,
         force_recompute=force_recompute,
+        live_resolved_records=live_resolved_records,
     )
 
 @app.get("/api/audit-logs", response_model=List[AuditLogOut])
@@ -4696,15 +4911,22 @@ def get_audit_logs(
 ):
     """Returns chronological audit trail (dept-scoped for officers; protected references redacted for developer)."""
     query = db.query(AuditLog)
-    if isinstance(current_user, AuthPrincipal) and current_user.role == "officer":
+    if isinstance(current_user, AuthPrincipal) and (
+        current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id)
+    ):
         if not current_user.department_id:
             return []
-        dept_ids = {
-            t.grievance_id
-            for t in db.query(LiveGrievance.grievance_id)
-            .filter(LiveGrievance.department_id == current_user.department_id)
-            .all()
-        }
+        ticket_q = db.query(LiveGrievance.grievance_id).filter(
+            LiveGrievance.department_id == current_user.department_id
+        )
+        if current_user.role == "officer":
+            ticket_q = ticket_q.filter(
+                LiveGrievance.assigned_officer_id == current_user.user_id,
+                (LiveGrievance.escalation_level.is_(None))
+                | (LiveGrievance.escalation_level == "")
+                | (LiveGrievance.escalation_level == "OFFICER"),
+            )
+        dept_ids = {t.grievance_id for t in ticket_q.all()}
         query = query.filter(AuditLog.grievance_id.in_(dept_ids))
     if grievance_id:
         query = query.filter(AuditLog.grievance_id == grievance_id)
@@ -4746,16 +4968,23 @@ def export_audit_logs(
 
     query = db.query(AuditLog)
     scope_label = "All Departments"
-    if isinstance(current_user, AuthPrincipal) and current_user.role == "officer":
+    if isinstance(current_user, AuthPrincipal) and (
+        current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id)
+    ):
         if not current_user.department_id:
-            raise HTTPException(status_code=403, detail="Officer has no assigned department.")
+            raise HTTPException(status_code=403, detail="Account has no assigned department.")
         scope_label = f"Department {current_user.department_id}"
-        dept_ids = {
-            t.grievance_id
-            for t in db.query(LiveGrievance.grievance_id)
-            .filter(LiveGrievance.department_id == current_user.department_id)
-            .all()
-        }
+        ticket_q = db.query(LiveGrievance.grievance_id).filter(
+            LiveGrievance.department_id == current_user.department_id
+        )
+        if current_user.role == "officer":
+            ticket_q = ticket_q.filter(
+                LiveGrievance.assigned_officer_id == current_user.user_id,
+                (LiveGrievance.escalation_level.is_(None))
+                | (LiveGrievance.escalation_level == "")
+                | (LiveGrievance.escalation_level == "OFFICER"),
+            )
+        dept_ids = {t.grievance_id for t in ticket_q.all()}
         query = query.filter(AuditLog.grievance_id.in_(dept_ids))
 
     if grievance_id:
@@ -4810,6 +5039,7 @@ def citizen_signup(payload: CitizenSignupRequest, db: Session = Depends(get_db))
     name = (payload.name or "").strip()
     phone_norm = normalize_contact(payload.phone)
     password = payload.password or ""
+    clean_email = (getattr(payload, "email", None) or "").strip().lower() or None
 
     if len(name) < 2:
         raise HTTPException(status_code=400, detail="Full name is required.")
@@ -4817,6 +5047,8 @@ def citizen_signup(payload: CitizenSignupRequest, db: Session = Depends(get_db))
         raise HTTPException(status_code=400, detail="Valid phone number (at least 8 digits) is required.")
     if len(password) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+    if clean_email and ("@" not in clean_email or "." not in clean_email.split("@")[-1]):
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
 
     candidates = contact_lookup_candidates(payload.phone)
     existing = db.query(User).filter(
@@ -4832,6 +5064,7 @@ def citizen_signup(payload: CitizenSignupRequest, db: Session = Depends(get_db))
         role="citizen",
         name=name,
         phone=phone_norm,
+        email=clean_email,
         username=phone_norm,
         department_id=None,
         password_hash=hash_password(password),
@@ -4848,6 +5081,7 @@ def citizen_signup(payload: CitizenSignupRequest, db: Session = Depends(get_db))
         name=name,
         username=phone_norm,
         phone=phone_norm,
+        email=clean_email,
     )
     token = create_auth_session(db, principal)
 
@@ -4911,13 +5145,19 @@ def login(
         raise HTTPException(status_code=403, detail="Account has been disabled by administrator.")
 
     clear_login_failures(db, identifier, request)
+    dept_name = None
+    if user_row.department_id:
+        dept_row = db.query(Department).filter(Department.department_id == user_row.department_id).first()
+        dept_name = dept_row.department_name if dept_row else None
     principal = AuthPrincipal(
         user_id=user_row.user_id,
         role=user_row.role,
         name=user_row.name,
         username=user_row.username,
         phone=user_row.phone,
+        email=getattr(user_row, "email", None),
         department_id=user_row.department_id,
+        department_name=dept_name,
         must_change_password=bool(getattr(user_row, "must_change_password", False)),
     )
     token = create_auth_session(db, principal)
@@ -5171,13 +5411,19 @@ def change_own_password(
         reasoning=f"User {user_row.user_id} ({user_row.username}) changed password.",
         confidence=None,
     )
+    dept_name = None
+    if user_row.department_id:
+        dept_row = db.query(Department).filter(Department.department_id == user_row.department_id).first()
+        dept_name = dept_row.department_name if dept_row else None
     return AuthUserOut(
         user_id=user_row.user_id,
         role=user_row.role,
         name=user_row.name,
         username=user_row.username,
         phone=user_row.phone,
+        email=getattr(user_row, "email", None),
         department_id=user_row.department_id,
+        department_name=dept_name,
         must_change_password=False,
     )
 
@@ -5221,6 +5467,15 @@ def update_own_profile(
             user_row.username = phone_norm
         user_row.phone = phone_norm
 
+    if getattr(payload, "email", None) is not None:
+        raw_email = payload.email.strip().lower()
+        if raw_email:
+            if "@" not in raw_email or "." not in raw_email.split("@")[-1]:
+                raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+            user_row.email = raw_email
+        else:
+            user_row.email = None
+
     db.query(AuthSession).filter(
         AuthSession.user_id == user_row.user_id,
         AuthSession.revoked == False,
@@ -5241,15 +5496,246 @@ def update_own_profile(
         reasoning=f"User {user_row.user_id} updated profile details.",
         confidence=None,
     )
+    dept_name = None
+    if user_row.department_id:
+        d_obj = db.query(Department).filter(Department.department_id == user_row.department_id).first()
+        if d_obj:
+            dept_name = d_obj.department_name
+
     return AuthUserOut(
         user_id=user_row.user_id,
         role=user_row.role,
         name=user_row.name,
         username=user_row.username,
         phone=user_row.phone,
+        email=getattr(user_row, "email", None),
         department_id=user_row.department_id,
+        department_name=dept_name,
         must_change_password=bool(user_row.must_change_password),
     )
+
+
+@app.post("/api/auth/push-token")
+def register_push_token(
+    payload: PushTokenRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(get_current_user),
+):
+    """Stores a Firebase Cloud Messaging (FCM) device token for the signed-in user."""
+    tok = (payload.fcm_token or "").strip()
+    if len(tok) < 8:
+        raise HTTPException(status_code=400, detail="Valid fcm_token is required.")
+    user_row = db.query(User).filter(User.user_id == current_user.user_id).first()
+    if not user_row:
+        raise HTTPException(status_code=403, detail="Push tokens are supported for registered accounts.")
+    user_row.fcm_token = tok
+    db.commit()
+    return {"status": "registered", "user_id": current_user.user_id}
+
+
+@app.post("/api/grievances/{grievance_id}/sla-extension")
+def request_sla_extension(
+    grievance_id: str,
+    payload: SlaExtensionCreateRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin")),
+):
+    """Officer requests an SLA deadline extension (e.g. material/steel unavailability) for Admin approval."""
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Grievance not found")
+    ensure_ticket_access(current_user, ticket, write=True)
+
+    if ticket.status in ("Resolved", "Closed"):
+        raise HTTPException(status_code=400, detail="Cannot extend SLA on an already resolved/closed ticket.")
+
+    reason = (payload.reason or "").strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=400, detail="Please provide a clear reason (at least 5 characters).")
+
+    prop_dt = parse_due_date_input(payload.proposed_due_date)
+    if not prop_dt:
+        raise HTTPException(status_code=400, detail="Invalid proposed_due_date. Use YYYY-MM-DD.")
+
+    cur_dt = parse_due_date_input(ticket.sla_due_date)
+    if cur_dt and prop_dt <= cur_dt:
+        raise HTTPException(status_code=400, detail="Proposed due date must be later than the current SLA deadline.")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    req_row = SlaExtensionRequest(
+        grievance_id=grievance_id,
+        department_id=ticket.department_id,
+        requested_by_id=current_user.user_id,
+        requested_by_name=current_user.name,
+        current_due_date=ticket.sla_due_date,
+        proposed_due_date=prop_dt.strftime("%Y-%m-%d %H:%M:%S"),
+        reason=reason,
+        status="PENDING",
+        created_at=now_str,
+    )
+    db.add(req_row)
+    db.commit()
+    db.refresh(req_row)
+
+    AuditLogger.log(
+        db=db,
+        actor=current_user.role.upper(),
+        grievance_id=grievance_id,
+        tool_action="SLA_EXTENSION_REQUESTED",
+        policy_rule="OFFICER_SLA_EXTENSION_PENDING_ADMIN",
+        reasoning=f"{current_user.name} requested SLA extension to {req_row.proposed_due_date}. Reason: {reason}",
+        confidence=None,
+    )
+    dmap = _load_department_name_map(db)
+    return serialize_extension_row(req_row, dmap)
+
+
+@app.get("/api/sla-extensions")
+def list_sla_extensions(
+    grievance_id: Optional[str] = None,
+    status_filter: Optional[str] = Query(None, alias="status"),
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin")),
+):
+    q = db.query(SlaExtensionRequest)
+    if current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
+        if not current_user.department_id:
+            return []
+        q = q.filter(SlaExtensionRequest.department_id == current_user.department_id)
+    if grievance_id:
+        q = q.filter(SlaExtensionRequest.grievance_id == grievance_id)
+    if status_filter:
+        q = q.filter(SlaExtensionRequest.status == status_filter.strip().upper())
+    rows = q.order_by(desc(SlaExtensionRequest.id)).limit(100).all()
+    dmap = _load_department_name_map(db)
+    return [serialize_extension_row(r, dmap) for r in rows]
+
+
+@app.post("/api/sla-extensions/{request_id}/decision")
+def decide_sla_extension(
+    request_id: int,
+    payload: SlaExtensionDecisionRequest,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("admin", "supervisor")),
+):
+    """Admin/Supervisor approves or rejects an officer's SLA extension request; notifies ONLY the concerned citizen on approval."""
+    ext = db.query(SlaExtensionRequest).filter(SlaExtensionRequest.id == request_id).first()
+    if not ext:
+        raise HTTPException(status_code=404, detail="SLA extension request not found.")
+    if ext.status != "PENDING":
+        raise HTTPException(status_code=400, detail=f"Request is already {ext.status}.")
+
+    decision = (payload.decision or "").strip().upper()
+    if decision not in ("APPROVED", "REJECTED"):
+        raise HTTPException(status_code=400, detail="Decision must be 'APPROVED' or 'REJECTED'.")
+
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == ext.grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Associated grievance not found.")
+    ensure_ticket_access(current_user, ticket, write=True)
+    if ext.requested_by_id == current_user.user_id and current_user.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot approve your own SLA extension request; it must be approved by Admin or a higher supervisor.",
+        )
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    ext.status = decision
+    ext.reviewed_by = current_user.name
+    ext.review_note = (payload.note or "").strip() or None
+    ext.reviewed_at = now_str
+
+    if decision == "APPROVED":
+        if not getattr(ticket, "original_sla_due_date", None):
+            ticket.original_sla_due_date = ticket.sla_due_date
+        ticket.sla_due_date = ext.proposed_due_date
+        new_dt = parse_due_date_input(ext.proposed_due_date)
+        if new_dt and new_dt > datetime.now():
+            ticket.is_overdue = False
+            ticket.sla_breach_risk = False
+
+        db.add(ComplaintStatusHistory(
+            grievance_id=ticket.grievance_id,
+            previous_status=ticket.status,
+            new_status=ticket.status,
+            stage_name="SLA Deadline Extended (Admin Approved)",
+            description=f"Deadline extended to {ext.proposed_due_date[:10]} (approved by {current_user.name}). Reason: {ext.reason}",
+            remarks=ext.review_note,
+            updated_by=current_user.name,
+            updated_by_role=current_user.role.upper(),
+            department_id=ticket.department_id,
+            timestamp=now_str,
+            is_public=True,
+        ))
+
+        # Notify ONLY the concerned citizen (IN_APP + optional EMAIL + FCM PUSH)
+        from action_models import ActionNotificationLog
+        from agents.action_agent import ActionAgent
+        action_agent = ActionAgent()
+        action_agent.ensure_tables()
+        eff_lang = (getattr(ticket, "detected_language", None) or getattr(ticket, "original_language", None) or "en").strip().lower()
+        new_date_short = ext.proposed_due_date[:10]
+        if eff_lang == "mr":
+            subj = f"तक्रार {ticket.grievance_id}: अपेक्षित निवारण तारीख वाढवली ({new_date_short})"
+            msg_body = f"तुमच्या तक्रारीची ({ticket.grievance_id}) नवीन अपेक्षित निवारण तारीख {new_date_short} आहे. कारण: {ext.reason}"
+        elif eff_lang == "hi":
+            subj = f"शिकायत {ticket.grievance_id}: अपेक्षित समाधान तिथि बढ़ाई गई ({new_date_short})"
+            msg_body = f"आपकी शिकायत ({ticket.grievance_id}) की नई अपेक्षित समाधान तिथि {new_date_short} है। कारण: {ext.reason}"
+        else:
+            subj = f"Complaint {ticket.grievance_id}: Expected Deadline Updated ({new_date_short})"
+            msg_body = f"Your complaint ({ticket.grievance_id}) has an approved revised deadline of {new_date_short}. Reason: {ext.reason}"
+
+        db.add(ActionNotificationLog(
+            grievance_id=ticket.grievance_id,
+            channel="IN_APP",
+            recipient_role="CITIZEN",
+            recipient_address=ticket.citizen_user_id or "[CONCERNED_CITIZEN]",
+            language=eff_lang,
+            subject=subj,
+            message_body=msg_body,
+            delivery_status="SENT",
+            created_at=now_str,
+        ))
+
+        cit_user = db.query(User).filter(User.user_id == ticket.citizen_user_id).first() if ticket.citizen_user_id else None
+        if cit_user and getattr(cit_user, "email", None):
+            db.add(ActionNotificationLog(
+                grievance_id=ticket.grievance_id,
+                channel="EMAIL",
+                recipient_role="CITIZEN",
+                recipient_address="[CONFIDENTIAL_PROTECTED]" if (ticket.sensitive or ticket.identity_hiding) else cit_user.email,
+                language=eff_lang,
+                subject=subj,
+                message_body=msg_body,
+                delivery_status="SIMULATED",
+                created_at=now_str,
+            ))
+        try:
+            send_fcm_push(
+                db,
+                grievance_id=ticket.grievance_id,
+                fcm_token=getattr(cit_user, "fcm_token", None) if cit_user else None,
+                title=subj,
+                body=msg_body,
+                language=eff_lang,
+                data={"type": "SLA_EXTENSION_APPROVED", "new_due_date": new_date_short},
+            )
+        except Exception:
+            pass
+
+    db.commit()
+    db.refresh(ext)
+    AuditLogger.log(
+        db=db,
+        actor=current_user.role.upper(),
+        grievance_id=ticket.grievance_id,
+        tool_action=f"SLA_EXTENSION_{decision}",
+        policy_rule="ADMIN_SLA_EXTENSION_GOVERNANCE",
+        reasoning=f"{current_user.name} {decision} SLA extension #{ext.id} to {ext.proposed_due_date}. Note: {ext.review_note or 'None'}",
+        confidence=None,
+    )
+    dmap = _load_department_name_map(db)
+    return serialize_extension_row(ext, dmap)
 
 
 @app.get("/api/admin/officers", response_model=List[OfficerAccountOut])
@@ -5257,7 +5743,17 @@ def list_officers(
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
-    rows = db.query(User).filter(User.role == "officer").order_by(desc(User.created_at)).all()
+    q = db.query(User)
+    if current_user.role == "admin":
+        q = q.filter(User.role.in_(["officer", "field_worker", "supervisor"]))
+    elif current_user.role == "supervisor" and current_user.department_id:
+        q = q.filter(
+            User.role.in_(["officer", "field_worker"]),
+            User.department_id == current_user.department_id,
+        )
+    else:
+        q = q.filter(User.role.in_(["officer", "field_worker"]))
+    rows = q.order_by(desc(User.created_at)).all()
     dmap = _load_department_name_map(db)
     return [_serialize_officer_out(db, u, dept_name_map=dmap) for u in rows]
 
@@ -5268,7 +5764,7 @@ def list_department_field_workers(
     current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin"))
 ):
     q = db.query(User).filter(User.role == "field_worker")
-    if current_user.role == "officer":
+    if current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
         if not current_user.department_id:
             return []
         q = q.filter(User.department_id == current_user.department_id)
@@ -5284,9 +5780,9 @@ def officer_create_field_worker(
     current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin"))
 ):
     """Allows a Department Officer (or Admin/Supervisor) to create a field_worker in their own department."""
-    if current_user.role == "officer":
+    if current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
         if not current_user.department_id:
-            raise HTTPException(status_code=403, detail="Officer has no assigned department.")
+            raise HTTPException(status_code=403, detail="No assigned department.")
         dept_id = current_user.department_id
     else:
         dept_id = (payload.department_id or "").strip()
@@ -5441,7 +5937,27 @@ def create_officer(
     if len(temp_pw) < 6:
         raise HTTPException(status_code=400, detail="Temporary password must be at least 6 characters.")
 
-    if (not dept_id or dept_id == "__CUSTOM__") and custom_dept_name:
+    raw_role = (getattr(payload, "role", None) or "officer").strip().lower()
+    if raw_role not in ("officer", "field_worker", "supervisor"):
+        raise HTTPException(status_code=400, detail="Role must be 'officer', 'field_worker', or 'supervisor'.")
+
+    if raw_role == "supervisor" and current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only Admin can create supervisor accounts.")
+
+    if current_user.role == "supervisor" and current_user.department_id:
+        # Departmental supervisor: strictly locked to their own department
+        if dept_id == "__CUSTOM__":
+            raise HTTPException(status_code=403, detail="Departmental supervisors cannot create new departments.")
+        if dept_id and dept_id != current_user.department_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Departmental supervisors can only create officers and field workers in their own department.",
+            )
+        dept_id = current_user.department_id
+
+    if raw_role == "supervisor" and (not dept_id or dept_id == "__ALL__"):
+        dept_id = None
+    elif (not dept_id or dept_id == "__CUSTOM__") and custom_dept_name:
         existing_dept = (
             db.query(Department)
             .filter(Department.department_name.ilike(custom_dept_name))
@@ -5470,7 +5986,7 @@ def create_officer(
             db.flush()
     else:
         if not dept_id or dept_id == "__CUSTOM__":
-            raise HTTPException(status_code=400, detail="Department is required for officer accounts.")
+            raise HTTPException(status_code=400, detail="Department is required for officer and field worker accounts.")
         dept = db.query(Department).filter(Department.department_id == dept_id).first()
         if not dept:
             raise HTTPException(status_code=404, detail=f"Department {dept_id} not found.")
@@ -5492,13 +6008,9 @@ def create_officer(
         if db.query(User).filter((User.phone == phone_norm) | (User.username == phone_norm)).first():
             raise HTTPException(status_code=409, detail="An account with this phone number already exists.")
 
-    raw_role = (getattr(payload, "role", None) or "officer").strip().lower()
-    if raw_role not in ("officer", "field_worker"):
-        raise HTTPException(status_code=400, detail="Role must be 'officer' or 'field_worker'.")
-
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    uid = f"USR-{'FW' if raw_role == 'field_worker' else 'OFF'}-{uuid.uuid4().hex[:8].upper()}"
+    prefix = "FW" if raw_role == "field_worker" else ("SUP" if raw_role == "supervisor" else "OFF")
+    uid = f"USR-{prefix}-{uuid.uuid4().hex[:8].upper()}"
     officer_row = User(
         user_id=uid,
         role=raw_role,
@@ -5538,14 +6050,21 @@ def _get_manageable_officer(db: Session, current_user: AuthPrincipal, user_id: s
         )
     target = db.query(User).filter(User.user_id == user_id).first()
     if not target:
-        raise HTTPException(status_code=404, detail="Officer account not found.")
-    if target.role != "officer":
+        raise HTTPException(status_code=404, detail="Staff account not found.")
+    allowed_targets = ("officer", "field_worker", "supervisor") if current_user.role == "admin" else ("officer", "field_worker")
+    if target.role not in allowed_targets:
         raise HTTPException(
             status_code=403,
-            detail="Supervisors cannot manage or reset admin or non-officer accounts."
+            detail="Supervisors cannot manage or reset admin or supervisor accounts."
             if current_user.role == "supervisor"
-            else "Only officer accounts can be managed via this endpoint.",
+            else "Only officer, field worker, or supervisor accounts can be managed via this endpoint.",
         )
+    if current_user.role == "supervisor" and current_user.department_id:
+        if target.department_id != current_user.department_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Departmental supervisors can only manage officers and field workers in their own department.",
+            )
     return target
 
 
@@ -5570,14 +6089,21 @@ def update_officer(
 
     if payload.department_id is not None:
         new_dept = payload.department_id.strip()
-        if not new_dept:
-            raise HTTPException(status_code=400, detail="Department cannot be empty.")
-        dept = db.query(Department).filter(Department.department_id == new_dept).first()
-        if not dept:
-            raise HTTPException(status_code=404, detail=f"Department {new_dept} not found.")
-        if new_dept != officer.department_id:
-            officer.department_id = new_dept
-            changed_fields.append(f"department_id={new_dept}")
+        if current_user.role == "supervisor" and current_user.department_id and new_dept != current_user.department_id:
+            raise HTTPException(status_code=403, detail="Departmental supervisors cannot move staff to another department.")
+        if officer.role == "supervisor" and (not new_dept or new_dept == "__ALL__"):
+            if officer.department_id is not None:
+                officer.department_id = None
+                changed_fields.append("department_id=ALL")
+        else:
+            if not new_dept:
+                raise HTTPException(status_code=400, detail="Department cannot be empty.")
+            dept = db.query(Department).filter(Department.department_id == new_dept).first()
+            if not dept:
+                raise HTTPException(status_code=404, detail=f"Department {new_dept} not found.")
+            if new_dept != officer.department_id:
+                officer.department_id = new_dept
+                changed_fields.append(f"department_id={new_dept}")
 
     if payload.username is not None:
         new_uname = payload.username.strip().lower()
@@ -5790,19 +6316,25 @@ def health_check():
 @app.get("/api/reports/weekly")
 def download_weekly_pdf_report(
     district: str = "Nanded District",
+    period: str = Query("weekly"),
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles("officer", "admin", "supervisor", "senior"))
 ):
-    """Feature E: Generates weekly AI PDF report (dept-scoped for officers, all-dept for admin/supervisor)."""
+    """Feature E: Generates weekly/monthly/yearly AI PDF report (dept-scoped for officers & departmental supervisors)."""
     from report_generator import generate_weekly_pdf_report
+    norm_period = (period or "weekly").strip().lower()
+    if norm_period not in ("weekly", "monthly", "yearly"):
+        norm_period = "weekly"
     dept_scope = None
-    if isinstance(current_user, AuthPrincipal) and current_user.role == "officer":
+    if isinstance(current_user, AuthPrincipal) and (
+        current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id)
+    ):
         if not current_user.department_id:
-            raise HTTPException(status_code=403, detail="Officer has no assigned department.")
+            raise HTTPException(status_code=403, detail="Account has no assigned department.")
         dept_scope = current_user.department_id
-    pdf_bytes = generate_weekly_pdf_report(db, district_name=district, department_id=dept_scope)
+    pdf_bytes = generate_weekly_pdf_report(db, district_name=district, department_id=dept_scope, period=norm_period)
     suffix = f"_{dept_scope}" if dept_scope else ""
-    filename = f"weekly_grievance_report{suffix}_{datetime.now().strftime('%Y%m%d')}.pdf"
+    filename = f"{norm_period}_grievance_report{suffix}_{datetime.now().strftime('%Y%m%d')}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -5816,13 +6348,25 @@ def download_weekly_pdf_report(
 @app.get("/api/reports/weekly/all")
 def download_weekly_all_departments_pdf_report(
     district: str = "Nanded District",
+    period: str = Query("weekly"),
+    department_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles(*SUPERVISOR_ROLES))
 ):
-    """Supervisor/Admin-only all-department weekly AI PDF report."""
+    """All-Dept Supervisor & Admin-only AI PDF report (all departments or a selected department)."""
+    if current_user.role == "supervisor" and current_user.department_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Departmental supervisors can only download their own department report via /api/reports/weekly.",
+        )
     from report_generator import generate_weekly_pdf_report
-    pdf_bytes = generate_weekly_pdf_report(db, district_name=district, department_id=None)
-    filename = f"weekly_grievance_report_all_{datetime.now().strftime('%Y%m%d')}.pdf"
+    norm_period = (period or "weekly").strip().lower()
+    if norm_period not in ("weekly", "monthly", "yearly"):
+        norm_period = "weekly"
+    dept_scope = (department_id or "").strip() or None
+    pdf_bytes = generate_weekly_pdf_report(db, district_name=district, department_id=dept_scope, period=norm_period)
+    suffix = dept_scope if dept_scope else "all"
+    filename = f"{norm_period}_grievance_report_{suffix}_{datetime.now().strftime('%Y%m%d')}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

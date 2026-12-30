@@ -10,7 +10,6 @@ import ProgressSteps from './ProgressSteps';
 import HotspotMap from '../components/HotspotMap';
 import PerformanceTracker from '../components/PerformanceTracker';
 import ActionCenter from '../components/ActionCenter';
-import SLABacktestProof from '../components/SLABacktestProof';
 import EvidenceCard from '../components/EvidenceCard';
 import EscalationTimelineCard from '../components/EscalationTimelineCard';
 import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
@@ -19,12 +18,14 @@ import LocationDetailsModal from '../components/LocationDetailsModal';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchComplaintTimeline, updateGrievanceStatus,
   assignGrievance, addTimelineMilestone, createInfoRequest, fetchInfoRequests,
-  fetchClusterReport, fetchClusterMembers, downloadWeeklyReport, downloadAllDepartmentsWeeklyReport,
+  fetchClusterReport, fetchClusterMembers, bulkUpdateCluster, downloadWeeklyReport, downloadAllDepartmentsWeeklyReport,
   downloadAuditLogExport, confirmIncidentGroup, releaseFlaggedGrievance, executeActions, fetchAuditLogs,
   fetchNotifications, fetchSLARisk, fetchSLAPreMortem, fetchDepartments,
   fetchAdminOfficers, createOfficerAccount, updateOfficerAccount, resetOfficerPassword, toggleOfficerStatus,
   fetchDepartmentFieldWorkers, createDepartmentFieldWorker, dispatchToFieldWorker,
-  fetchDepartmentTasks, updateLinkedTaskStatus
+  fetchDepartmentTasks, updateLinkedTaskStatus,
+  requestSlaExtension, fetchSlaExtensions,
+  fetchGrievanceFieldWorkerPhotoRequests, verifyFieldWorkerPhoto, decideSlaExtension
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
@@ -727,6 +728,8 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const c = COPY[lang] || COPY.en;
   const isAdmin = currentUser?.role === 'admin';
   const isSupervisor = currentUser?.role === 'supervisor';
+  const isDeptSupervisor = isSupervisor && Boolean(currentUser?.department_id);
+  const isAllDeptSupervisor = isSupervisor && !currentUser?.department_id;
   const isSenior = currentUser?.role === 'senior';
   const isEscalationReviewer = isSupervisor || isSenior;
   const rolePrefix = isAdmin ? 'admin' : 'officer';
@@ -736,6 +739,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   // Navigation: queue | groups | officers | map | reports | alerts
   const [section, setSection] = useState('queue');
   const [reportTab, setReportTab] = useState('weekly');
+  const [reportPeriod, setReportPeriod] = useState('weekly');
   const [viewMode, setViewMode] = useState('table'); // table | cards
   const [detailTab, setDetailTab] = useState('overview'); // overview | evidence | timeline
   const [routeTicketId, setRouteTicketId] = useState(() => parseComplaintHash());
@@ -827,6 +831,9 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const [expandedGroupId, setExpandedGroupId] = useState(null);
   const [groupMembersMap, setGroupMembersMap] = useState({});
   const [groupMembersLoading, setGroupMembersLoading] = useState(false);
+  const [clusterBulkStatus, setClusterBulkStatus] = useState('In Progress');
+  const [clusterBulkNote, setClusterBulkNote] = useState('');
+  const [clusterBulkBusy, setClusterBulkBusy] = useState(false);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditActorFilter, setAuditActorFilter] = useState('ALL');
   const [auditLogs, setAuditLogs] = useState([]);
@@ -841,8 +848,9 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const [error, setError] = useState('');
 
   // Supervisor Officer Management State
+  const [offRole, setOffRole] = useState('officer');
   const [offName, setOffName] = useState('');
-  const [offDept, setOffDept] = useState(departments[0]?.department_id || 'D001');
+  const [offDept, setOffDept] = useState(currentUser?.department_id || departments[0]?.department_id || 'D001');
   const [offUser, setOffUser] = useState('');
   const [offPhone, setOffPhone] = useState('');
   const [offPw, setOffPw] = useState('');
@@ -873,6 +881,13 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const [infoRequests, setInfoRequests] = useState([]);
   const [preMortem, setPreMortem] = useState(null);
   const [preMortemLoading, setPreMortemLoading] = useState(false);
+  const [slaExtensions, setSlaExtensions] = useState([]);
+  const [extProposedDate, setExtProposedDate] = useState('');
+  const [extReason, setExtReason] = useState('');
+  const [extBusy, setExtBusy] = useState(false);
+  const [extNotice, setExtNotice] = useState('');
+  const [fwPhotoRequests, setFwPhotoRequests] = useState([]);
+  const [verifyingPhotoId, setVerifyingPhotoId] = useState(null);
 
   // Full Officer Action Form
   const [actionType, setActionType] = useState('resolve');
@@ -1100,12 +1115,15 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     }
     setDetailLoading(true);
     setDetailError('');
+    setExtNotice('');
     try {
-      const [fresh, tl, reqs, risk] = await Promise.all([
+      const [fresh, tl, reqs, risk, extRes, fwPhotosRes] = await Promise.all([
         fetchGrievanceById(gid),
         fetchComplaintTimeline(gid, 'officer').catch(() => []),
         fetchInfoRequests(gid).catch(() => []),
         fetchSLARisk(gid).catch(() => null),
+        fetchSlaExtensions({ grievanceId: gid }).catch(() => []),
+        fetchGrievanceFieldWorkerPhotoRequests(gid).catch(() => ({ requests: [] })),
       ]);
       setFetchedDetail(fresh);
       if (fresh && fresh.grievance_id) {
@@ -1119,6 +1137,8 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
       }
       setTimeline(Array.isArray(tl?.events || tl) ? (tl.events || tl) : []);
       setInfoRequests(Array.isArray(reqs) ? reqs : []);
+      setSlaExtensions(Array.isArray(extRes) ? extRes : []);
+      setFwPhotoRequests(Array.isArray(fwPhotosRes?.requests) ? fwPhotosRes.requests : []);
       if (risk) setPreMortem((prev) => prev || risk);
       if (fresh && (fresh.sensitive || fresh.identity_hiding)) {
         setInfoReqType('LOCATION_TEXT');
@@ -1156,7 +1176,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
     }
   };
 
-  const deptName = (isAdmin || isEscalationReviewer)
+  const deptName = isAdmin || (isEscalationReviewer && !currentUser?.department_id)
     ? c.nandedDistrict
     : getDepartmentName(currentUser?.department_id, deptList, c.allDepts);
 
@@ -2005,6 +2025,98 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                           </button>
                         </>
                       )}
+                      {fwPhotoRequests.length > 0 && (
+                        <div className="pt-2 mt-2 border-t border-[#E6ECEC] space-y-2">
+                          <div className="font-bold text-[#073B3E]">Field Worker Photo Submissions ({fwPhotoRequests.length})</div>
+                          {fwPhotoRequests.map((req) => (
+                            <div key={req.id} className="p-2.5 rounded border border-[#DCE3E3] bg-white space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold text-[#073B3E]">{req.field_worker_name || req.field_worker_id}</span>
+                                <div className="flex items-center gap-1.5">
+                                  {req.verdict && (
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                      req.verdict === 'MATCHED' ? 'bg-[#DCFCE7] text-[#166534]' :
+                                      req.verdict === 'SUSPICIOUS' ? 'bg-[#FEE2E2] text-[#991B1B]' :
+                                      'bg-[#FEF3C7] text-[#92400E]'
+                                    }`}>
+                                      E4: {req.verdict}
+                                    </span>
+                                  )}
+                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                    req.status === 'VERIFIED' ? 'bg-[#DCFCE7] text-[#166534]' :
+                                    req.status === 'REJECTED' ? 'bg-[#FEE2E2] text-[#991B1B]' :
+                                    req.status === 'UPLOADED' ? 'bg-sky-100 text-sky-900' :
+                                    'bg-slate-100 text-slate-700'
+                                  }`}>
+                                    {req.status}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="text-[11px] text-[#556466]">{req.instruction}</div>
+                              {req.photo_b64 && (
+                                <div className="space-y-2">
+                                  <img
+                                    src={req.photo_b64}
+                                    alt={`Field worker after-fix proof for ${activeTicket.grievance_id}`}
+                                    className="max-h-48 rounded border border-[#DCE3E3] object-contain bg-[#F8FAFA]"
+                                  />
+                                  <div className="flex flex-wrap gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={verifyingPhotoId === req.id}
+                                      onClick={async () => {
+                                        setVerifyingPhotoId(req.id);
+                                        try {
+                                          await verifyFieldWorkerPhoto(req.id, {
+                                            approve: true,
+                                            note: 'Verified by officer and shared with citizen.',
+                                          });
+                                          setAfterFixPhoto(req.photo_b64);
+                                          setAfterFixPhotoName('Field Worker Verified Photo');
+                                          setNotice('Photo approved, attached as resolution proof, and shared with the citizen.');
+                                          const ref = await fetchGrievanceFieldWorkerPhotoRequests(activeTicket.grievance_id).catch(() => ({ requests: [] }));
+                                          setFwPhotoRequests(Array.isArray(ref?.requests) ? ref.requests : []);
+                                        } catch (err) {
+                                          setError(err?.message || 'Unable to verify field worker photo.');
+                                        } finally {
+                                          setVerifyingPhotoId(null);
+                                        }
+                                      }}
+                                      className="h-8 px-3 rounded bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold cursor-pointer disabled:opacity-50"
+                                    >
+                                      {req.status === 'VERIFIED' ? 'Shared with Citizen ✓' : 'Approve & Send to Citizen'}
+                                    </button>
+                                    {req.status !== 'REJECTED' && (
+                                      <button
+                                        type="button"
+                                        disabled={verifyingPhotoId === req.id}
+                                        onClick={async () => {
+                                          setVerifyingPhotoId(req.id);
+                                          try {
+                                            await verifyFieldWorkerPhoto(req.id, {
+                                              approve: false,
+                                              note: 'Rejected by officer — please upload a clearer after-fix photo.',
+                                            });
+                                            const ref = await fetchGrievanceFieldWorkerPhotoRequests(activeTicket.grievance_id).catch(() => ({ requests: [] }));
+                                            setFwPhotoRequests(Array.isArray(ref?.requests) ? ref.requests : []);
+                                          } catch (err) {
+                                            setError(err?.message || 'Unable to reject photo.');
+                                          } finally {
+                                            setVerifyingPhotoId(null);
+                                          }
+                                        }}
+                                        className="h-8 px-3 rounded border border-[#CBD5D7] text-[#991B1B] hover:bg-[#FEF2F2] font-semibold cursor-pointer disabled:opacity-50"
+                                      >
+                                        Reject Photo
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
@@ -2303,6 +2415,138 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                               )}
                             </div>
                           )}
+
+                          {/* SLA Deadline Extension Request */}
+                          <div className="pt-2.5 mt-2.5 border-t border-[#E6ECEC] space-y-2">
+                            <div className="font-bold text-[#073B3E]">
+                              {lang === 'mr' ? 'SLA मुदतवाढ विनंती' : lang === 'hi' ? 'SLA समय-सीमा विस्तार अनुरोध' : 'Request SLA Deadline Extension'}
+                            </div>
+                            <div className="text-[11px] text-[#556466]">
+                              {isAllDeptSupervisor
+                                ? 'Submitted for Admin approval'
+                                : isDeptSupervisor
+                                  ? 'Submitted for All-Dept Supervisor / Admin approval'
+                                  : 'Submitted for Departmental Supervisor / Admin approval'}
+                            </div>
+                            {activeTicket.sla_due_date && (
+                              <div className="text-[11px] text-[#556466]">
+                                Current SLA: <span className="font-mono font-semibold text-[#073B3E]">{getFormattedDueDate(activeTicket)}</span>
+                              </div>
+                            )}
+                            {!['Resolved', 'Closed', 'Auto-Closed'].includes(activeTicket.status) && (
+                              <div className="space-y-1.5">
+                                <input
+                                  type="date"
+                                  value={extProposedDate}
+                                  min={new Date().toISOString().slice(0, 10)}
+                                  onChange={(e) => setExtProposedDate(e.target.value)}
+                                  className="w-full h-8 px-2 border border-[#CBD5D7] rounded bg-white text-xs text-[#202B2C]"
+                                  aria-label="Proposed revised SLA date"
+                                />
+                                <input
+                                  type="text"
+                                  value={extReason}
+                                  onChange={(e) => setExtReason(e.target.value)}
+                                  placeholder={lang === 'mr' ? 'कारण (उदा. स्टील / साहित्य उपलब्ध नाही)' : lang === 'hi' ? 'कारण (जैसे स्टील / सामग्री उपलब्ध नहीं)' : 'Reason (e.g., unavailability of steel / materials)'}
+                                  className="w-full h-8 px-2 border border-[#CBD5D7] rounded bg-white text-xs text-[#202B2C]"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={extBusy || !extProposedDate || extReason.trim().length < 5}
+                                  onClick={async () => {
+                                    setExtBusy(true);
+                                    setExtNotice('');
+                                    try {
+                                      await requestSlaExtension(activeTicket.grievance_id, {
+                                        proposed_due_date: extProposedDate,
+                                        reason: extReason.trim(),
+                                      });
+                                      setExtNotice('Extension request submitted for Admin approval.');
+                                      setExtReason('');
+                                      const updated = await fetchSlaExtensions({ grievanceId: activeTicket.grievance_id }).catch(() => []);
+                                      setSlaExtensions(Array.isArray(updated) ? updated : []);
+                                    } catch (err) {
+                                      setExtNotice(err?.message || 'Failed to submit extension request.');
+                                    } finally {
+                                      setExtBusy(false);
+                                    }
+                                  }}
+                                  className="w-full h-8 px-3 bg-[#073B3E] text-white hover:bg-[#0B5357] disabled:opacity-50 rounded font-bold cursor-pointer"
+                                >
+                                  {extBusy ? 'Submitting...' : 'Submit Extension Request'}
+                                </button>
+                              </div>
+                            )}
+                            {extNotice && (
+                              <p className="text-[11px] font-semibold text-[#0F766E]">{extNotice}</p>
+                            )}
+                            {slaExtensions.length > 0 && (
+                              <div className="space-y-1.5 pt-1">
+                                {slaExtensions.map((req) => (
+                                  <div key={req.id} className="p-2 rounded border border-[#E2E8F0] bg-[#F8FAFC] space-y-0.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-mono font-semibold text-[#073B3E]">
+                                        {req.current_due_date ? String(req.current_due_date).slice(0, 10) : 'Current'} → {req.proposed_due_date ? String(req.proposed_due_date).slice(0, 10) : '—'}
+                                      </span>
+                                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                        req.status === 'APPROVED' ? 'bg-[#DCFCE7] text-[#166534]' :
+                                        req.status === 'REJECTED' ? 'bg-[#FEE2E2] text-[#991B1B]' :
+                                        'bg-[#FEF3C7] text-[#92400E]'
+                                      }`}>
+                                        {req.status}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-[#4A5B5E]">{req.reason}</div>
+                                    {req.review_note && (
+                                      <div className="text-[10px] text-[#64748B]">Reviewed: {req.review_note}</div>
+                                    )}
+                                    {isSupervisor && req.status === 'PENDING' && req.requested_by_id !== currentUser?.user_id && (
+                                      <div className="flex flex-wrap gap-1.5 pt-1">
+                                        <button
+                                          type="button"
+                                          disabled={extBusy}
+                                          onClick={async () => {
+                                            setExtBusy(true);
+                                            try {
+                                              await decideSlaExtension(req.id, { decision: 'APPROVED', note: `Approved by ${currentUser?.name || 'Supervisor'}` });
+                                              setExtNotice('SLA extension approved and concerned citizen notified.');
+                                              await loadDetailForId(activeTicket.grievance_id);
+                                            } catch (err) {
+                                              setExtNotice(err?.message || 'Unable to approve extension.');
+                                            } finally {
+                                              setExtBusy(false);
+                                            }
+                                          }}
+                                          className="h-7 px-2.5 rounded bg-[#073B3E] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                        >
+                                          Approve & Notify Citizen
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={extBusy}
+                                          onClick={async () => {
+                                            setExtBusy(true);
+                                            try {
+                                              await decideSlaExtension(req.id, { decision: 'REJECTED', note: `Rejected by ${currentUser?.name || 'Supervisor'}` });
+                                              setExtNotice('SLA extension rejected.');
+                                              await loadDetailForId(activeTicket.grievance_id);
+                                            } catch (err) {
+                                              setExtNotice(err?.message || 'Unable to reject extension.');
+                                            } finally {
+                                              setExtBusy(false);
+                                            }
+                                          }}
+                                          className="h-7 px-2.5 rounded border border-[#CBD5D7] text-[#991B1B] text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                        >
+                                          Reject
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </aside>
                     </div>
@@ -2404,14 +2648,26 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                   </div>
 
                   {section === 'reports' && (
-                    <button
-                      type="button"
-                      onClick={() => (isSupervisor ? downloadAllDepartmentsWeeklyReport('Nanded District') : downloadWeeklyReport('Nanded District')).catch(() => setError(c.errLoad))}
-                      className="h-9 px-3 rounded border border-[#073B3E] bg-white text-[#073B3E] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#F0F5F5] cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>{c.weeklyPdf}</span>
-                    </button>
+                    <div className="inline-flex items-center gap-2">
+                      <select
+                        aria-label="Report period"
+                        value={reportPeriod}
+                        onChange={(e) => setReportPeriod(e.target.value)}
+                        className="h-9 px-2.5 rounded border border-[#CBD5D7] bg-white text-[#073B3E] text-xs font-semibold"
+                      >
+                        <option value="weekly">Weekly (7d)</option>
+                        <option value="monthly">Monthly (30d)</option>
+                        <option value="yearly">Yearly (365d)</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => (isAllDeptSupervisor ? downloadAllDepartmentsWeeklyReport('Nanded District', reportPeriod) : downloadWeeklyReport('Nanded District', reportPeriod)).catch(() => setError(c.errLoad))}
+                        className="h-9 px-3 rounded border border-[#073B3E] bg-white text-[#073B3E] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#F0F5F5] cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{`Download ${reportPeriod.charAt(0).toUpperCase() + reportPeriod.slice(1)} PDF`}</span>
+                      </button>
+                    </div>
                   )}
 
                   <button type="button" onClick={() => loadData()} className="h-9 px-3.5 rounded bg-[#E8C15A] hover:bg-[#DCB246] text-[#073B3E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors">
@@ -2643,7 +2899,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                   </td>
                                   <td className="py-3.5 px-4 whitespace-nowrap">{renderStatusBadge(item)}</td>
                                   <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                                    <div className="inline-flex items-center gap-1.5">
+                                    <div className="inline-flex items-center justify-end gap-1.5">
                                       <button
                                         type="button"
                                         onClick={(e) => { e.stopPropagation(); openComplaint(item.grievance_id); }}
@@ -2652,16 +2908,20 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                       >
                                         <Eye className="w-4 h-4" />
                                       </button>
-                                      {!isProt && (
-                                        <button
-                                          type="button"
-                                          aria-label={`${c.locationDetails} ${item.grievance_id}`}
-                                          onClick={(e) => { e.stopPropagation(); setShowLocationFor(item); }}
-                                          className="h-8 w-8 rounded hover:bg-[#EEF2F2] text-[#556466] inline-flex items-center justify-center cursor-pointer"
-                                        >
-                                          <MoreVertical className="w-4 h-4" />
-                                        </button>
-                                      )}
+                                      <button
+                                        type="button"
+                                        disabled={isProt}
+                                        title={isProt ? 'Location hidden for sensitive/protected case' : c.locationDetails}
+                                        aria-label={`${c.locationDetails} ${item.grievance_id}`}
+                                        onClick={(e) => { e.stopPropagation(); if (!isProt) setShowLocationFor(item); }}
+                                        className={`h-8 w-8 rounded inline-flex items-center justify-center ${
+                                          isProt
+                                            ? 'text-[#94A3B8] opacity-40 cursor-not-allowed'
+                                            : 'hover:bg-[#EEF2F2] text-[#556466] cursor-pointer'
+                                        }`}
+                                      >
+                                        <MoreVertical className="w-4 h-4" />
+                                      </button>
                                     </div>
                                   </td>
                                 </tr>
@@ -2806,6 +3066,62 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                 })}
                               </ul>
                             )}
+
+                            {/* Bulk Update Entire Cluster (Individual Citizen Notifications) */}
+                            {members.length > 0 && (
+                              <form
+                                onSubmit={async (e) => {
+                                  e.preventDefault();
+                                  setError('');
+                                  setClusterBulkBusy(true);
+                                  try {
+                                    const res = await bulkUpdateCluster(groupId, {
+                                      status: clusterBulkStatus,
+                                      resolution_text: clusterBulkNote.trim() || undefined,
+                                    });
+                                    setClusterBulkNote('');
+                                    setNotice(`Updated ${res.updated_count} ticket(s) in cluster ${groupId}; each citizen notified individually.`);
+                                    setGroupMembersMap((prev) => {
+                                      const next = { ...prev };
+                                      delete next[groupId];
+                                      return next;
+                                    });
+                                    await loadData();
+                                  } catch (err) {
+                                    setError(err?.message || 'Cluster update failed.');
+                                  } finally {
+                                    setClusterBulkBusy(false);
+                                  }
+                                }}
+                                className="px-4 py-3 border-t border-[#DCE3E3] bg-[#F4F7F7] flex flex-wrap items-center gap-2"
+                              >
+                                <span className="text-xs font-bold text-[#073B3E] mr-1">
+                                  {lang === 'mr' ? 'गट एकत्रित अपडेट:' : lang === 'hi' ? 'समूह एकसाथ अपडेट:' : 'Update Entire Cluster:'}
+                                </span>
+                                <select
+                                  value={clusterBulkStatus}
+                                  onChange={(e) => setClusterBulkStatus(e.target.value)}
+                                  className="h-9 px-2.5 border border-[#CBD5D7] rounded bg-white text-xs font-semibold"
+                                >
+                                  <option value="In Progress">In Progress</option>
+                                  <option value="Resolved">Resolved</option>
+                                </select>
+                                <input
+                                  type="text"
+                                  value={clusterBulkNote}
+                                  onChange={(e) => setClusterBulkNote(e.target.value)}
+                                  placeholder={lang === 'mr' ? 'सर्व नागरिकांना जाणारा संदेश...' : lang === 'hi' ? 'सभी नागरिकों के लिए अपडेट...' : 'Note sent individually to each citizen...'}
+                                  className="flex-1 min-w-[200px] h-9 px-3 border border-[#CBD5D7] rounded bg-white text-xs"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={clusterBulkBusy}
+                                  className="h-9 px-3.5 rounded bg-[#073B3E] hover:bg-[#052a2c] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                                >
+                                  {clusterBulkBusy ? c.saving : (lang === 'mr' ? 'सर्वांना अपडेट पाठवा' : lang === 'hi' ? 'सभी को अपडेट भेजें' : 'Update All & Notify')}
+                                </button>
+                              </form>
+                            )}
                           </div>
                         )}
                       </div>
@@ -2816,6 +3132,11 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
 
               {section === 'officers' && isSupervisor && (
                 <div className="space-y-5">
+                  <div className="p-3 rounded border border-[#DCE3E3] bg-[#F4F7F7] text-xs text-[#073B3E] font-medium">
+                    {isDeptSupervisor
+                      ? `Departmental Supervisor Scope: You can create and manage Officers and Field Workers for ${deptName} (${currentUser.department_id}) only.`
+                      : 'All-Department Supervisor Scope: You can create and manage Officers and Field Workers across all departments.'}
+                  </div>
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
@@ -2824,28 +3145,41 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                       try {
                         await createOfficerAccount({
                           name: offName.trim(),
-                          department_id: offDept,
+                          role: offRole,
+                          department_id: isDeptSupervisor ? currentUser.department_id : offDept,
                           username: offUser.trim() || undefined,
                           phone: offPhone.trim() || undefined,
                           temporary_password: offPw,
                           force_password_change: true,
                         });
-                        setOffName(''); setOffUser(''); setOffPhone(''); setOffPw('');
+                        setOffName(''); setOffRole('officer'); setOffUser(''); setOffPhone(''); setOffPw('');
                         setNotice(c.officerCreated);
                         await loadData();
                       } catch (err) {
                         setError(err?.message || c.errSave);
                       }
                     }}
-                    className="p-4 bg-white border border-[#DCE3E3] rounded grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+                    className="p-4 bg-white border border-[#DCE3E3] rounded grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
                   >
+                    <div>
+                      <label className="block text-xs font-bold mb-1">Role *</label>
+                      <select value={offRole} onChange={(e) => setOffRole(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-sm">
+                        <option value="officer">Officer</option>
+                        <option value="field_worker">Field Worker</option>
+                      </select>
+                    </div>
                     <div>
                       <label className="block text-xs font-bold mb-1">{c.fullNameReq}</label>
                       <input required value={offName} onChange={(e) => setOffName(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-sm" />
                     </div>
                     <div>
                       <label className="block text-xs font-bold mb-1">{c.deptReq}</label>
-                      <select value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-sm">
+                      <select
+                        value={isDeptSupervisor ? currentUser.department_id : offDept}
+                        disabled={isDeptSupervisor}
+                        onChange={(e) => setOffDept(e.target.value)}
+                        className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white disabled:bg-[#F4F7F7] text-sm"
+                      >
                         {deptList.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
                       </select>
                     </div>
@@ -2861,9 +3195,9 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                       <label className="block text-xs font-bold mb-1">{c.tempPwReq}</label>
                       <input type="password" required minLength={6} value={offPw} onChange={(e) => setOffPw(e.target.value)} className="w-full h-10 px-3 border border-[#CBD5D7] rounded bg-white text-sm" />
                     </div>
-                    <div className="sm:col-span-2 lg:col-span-5 flex justify-end">
+                    <div className="sm:col-span-2 lg:col-span-6 flex justify-end">
                       <button type="submit" className="h-10 px-5 bg-[#073B3E] text-white text-xs font-bold rounded cursor-pointer">
-                        {c.addOfficerBtn}
+                        {offRole === 'field_worker' ? 'Create Field Worker' : c.addOfficerBtn}
                       </button>
                     </div>
                   </form>
@@ -2883,7 +3217,12 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                       <tbody className="divide-y divide-[#E6ECEC]">
                         {officersList.map((o) => (
                           <tr key={o.user_id} className="hover:bg-[#F8FAFA]">
-                            <td className="py-3 px-4 font-semibold">{o.name}</td>
+                            <td className="py-3 px-4 font-semibold">
+                              {o.name}
+                              <span className={`ml-2 px-1.5 py-0.5 text-[10px] font-bold rounded uppercase ${o.role === 'field_worker' ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-700'}`}>
+                                {o.role === 'field_worker' ? 'Field Worker' : 'Officer'}
+                              </span>
+                            </td>
                             <td className="py-3 px-4 font-mono text-xs">{o.username}</td>
                             <td className="py-3 px-4 font-mono text-xs">{o.phone || '—'}</td>
                             <td className="py-3 px-4 text-xs">{getDepartmentName(o, deptList, '—')}</td>
@@ -2935,7 +3274,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
               )}
 
               {section === 'performance' && (
-                <PerformanceTracker showBottlenecks={!isSupervisor} />
+                <PerformanceTracker showBottlenecks={!isSupervisor} currentUser={currentUser} />
               )}
 
               {section === 'reports' && (
@@ -2945,7 +3284,6 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                       ['weekly', c.tabWeekly],
                       ['actions', c.tabActions],
                       ['performance', c.tabPerformance],
-                      ...(!isSupervisor ? [['backtest', c.tabBacktest]] : []),
                       ['audit', c.tabAudit],
                     ].map(([id, label]) => (
                       <button key={id} type="button" role="tab" aria-selected={reportTab === id} onClick={() => setReportTab(id)} className={`h-9 px-3.5 rounded border text-xs font-semibold cursor-pointer ${reportTab === id ? 'bg-[#073B3E] text-white border-[#073B3E]' : 'bg-white text-[#202B2C] border-[#D6DFDF]'}`}>
@@ -2980,14 +3318,26 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                             <div className="text-sm font-bold text-[#073B3E]">{c.weeklyReportTitle} — {deptName}</div>
                             <div className="text-xs text-[#556466]">{isSupervisor ? c.weeklySubSup : c.weeklySubOfficer}</div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => (isSupervisor ? downloadAllDepartmentsWeeklyReport('Nanded District') : downloadWeeklyReport('Nanded District')).catch(() => setError(c.errLoad))}
-                            className="h-9 px-3.5 rounded-sm bg-[#E8C15A] hover:bg-[#DCB246] text-[#073B3E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>{isSupervisor ? c.dlAllWeeklyPdf : c.dlWeeklyPdf}</span>
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              aria-label="Report period"
+                              value={reportPeriod}
+                              onChange={(e) => setReportPeriod(e.target.value)}
+                              className="h-9 px-2.5 rounded-sm border border-[#CBD5D7] bg-white text-[#073B3E] text-xs font-semibold"
+                            >
+                              <option value="weekly">Weekly (Last 7 Days)</option>
+                              <option value="monthly">Monthly (Last 30 Days)</option>
+                              <option value="yearly">Yearly (Last 365 Days)</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => (isAllDeptSupervisor ? downloadAllDepartmentsWeeklyReport('Nanded District', reportPeriod) : downloadWeeklyReport('Nanded District', reportPeriod)).catch(() => setError(c.errLoad))}
+                              className="h-9 px-3.5 rounded-sm bg-[#E8C15A] hover:bg-[#DCB246] text-[#073B3E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>{`Download ${reportPeriod.charAt(0).toUpperCase() + reportPeriod.slice(1)} PDF`}</span>
+                            </button>
+                          </div>
                         </div>
 
                         <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
@@ -3037,8 +3387,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                   })()}
 
                   {reportTab === 'actions' && <ActionCenter />}
-                  {reportTab === 'performance' && <PerformanceTracker showBottlenecks={!isSupervisor} />}
-                  {reportTab === 'backtest' && !isSupervisor && <SLABacktestProof />}
+                  {reportTab === 'performance' && <PerformanceTracker showBottlenecks={!isSupervisor} currentUser={currentUser} />}
 
                   {reportTab === 'audit' && (() => {
                     const actorOptions = ['ALL', ...Array.from(new Set(auditLogs.map((l) => l.actor).filter(Boolean))).sort()];

@@ -142,10 +142,15 @@ def test_backtest_baseline_comparisons():
     assert dist["L4_dataset_prior"] == 6
     assert "explanation" in dist
 
-def test_backtest_api_endpoint_and_json_persistence(officer_headers):
-    """Verifies GET /api/sla/backtest, disclaimer, and JSON file persistence on disk."""
+def test_backtest_api_endpoint_and_json_persistence(officer_headers, db_session):
+    """Verifies GET /api/sla/backtest is developer-only (403 for officer) and persists JSON on disk."""
+    from auth import AuthPrincipal, create_auth_session
+    dev_tok = create_auth_session(db_session, AuthPrincipal(user_id="ENV-DEV", role="developer", name="Dev", username="dev"))
+    dev_headers = {"Authorization": f"Bearer {dev_tok}"}
+
     client = TestClient(app)
-    resp = client.get("/api/sla/backtest", headers=officer_headers)
+    assert client.get("/api/sla/backtest", headers=officer_headers).status_code == 403
+    resp = client.get("/api/sla/backtest", headers=dev_headers)
     assert resp.status_code == 200
     data = resp.json()
     
@@ -163,9 +168,12 @@ def test_backtest_api_endpoint_and_json_persistence(officer_headers):
     assert temp_json_path.stat().st_size > 500
 
 
-def test_backtest_cache_force_recompute_and_atomic_write(officer_headers, tmp_path, monkeypatch):
+def test_backtest_cache_force_recompute_and_atomic_write(db_session, tmp_path, monkeypatch):
     """Caches backtest by (train_ratio, enable_smoothing), bypasses on force_recompute=true, and writes atomically."""
     import main
+    from auth import AuthPrincipal, create_auth_session
+    dev_tok = create_auth_session(db_session, AuthPrincipal(user_id="ENV-DEV", role="developer", name="Dev", username="dev"))
+    dev_headers = {"Authorization": f"Bearer {dev_tok}"}
 
     temp_out = tmp_path / "bt_atomic.json"
     monkeypatch.setenv("BACKTEST_RESULTS_PATH", str(temp_out))
@@ -179,7 +187,7 @@ def test_backtest_cache_force_recompute_and_atomic_write(officer_headers, tmp_pa
     monkeypatch.setattr(os, "replace", spy_replace)
 
     client = TestClient(app)
-    r1 = client.get("/api/sla/backtest?train_ratio=0.75&enable_smoothing=false", headers=officer_headers)
+    r1 = client.get("/api/sla/backtest?train_ratio=0.75&enable_smoothing=false", headers=dev_headers)
     assert r1.status_code == 200
     assert len(write_calls) == 1
     assert write_calls[0][1] == str(temp_out)
@@ -187,23 +195,23 @@ def test_backtest_cache_force_recompute_and_atomic_write(officer_headers, tmp_pa
     ts1 = r1.json()["timestamp"]
 
     # Repeat same params -> cache hit, no recompute / no disk write
-    r2 = client.get("/api/sla/backtest?train_ratio=0.75&enable_smoothing=false", headers=officer_headers)
+    r2 = client.get("/api/sla/backtest?train_ratio=0.75&enable_smoothing=false", headers=dev_headers)
     assert r2.status_code == 200
     assert len(write_calls) == 1
     assert r2.json()["timestamp"] == ts1
 
     # Different enable_smoothing -> separate cache key, recomputes & writes atomically
-    r3 = client.get("/api/sla/backtest?train_ratio=0.75&enable_smoothing=true", headers=officer_headers)
+    r3 = client.get("/api/sla/backtest?train_ratio=0.75&enable_smoothing=true", headers=dev_headers)
     assert r3.status_code == 200
     assert len(write_calls) == 2
 
     # Different train_ratio -> separate cache key, recomputes & writes atomically
-    r4 = client.get("/api/sla/backtest?train_ratio=0.80&enable_smoothing=false", headers=officer_headers)
+    r4 = client.get("/api/sla/backtest?train_ratio=0.80&enable_smoothing=false", headers=dev_headers)
     assert r4.status_code == 200
     assert len(write_calls) == 3
 
     # force_recompute=true -> bypasses cache and rewrites atomically
-    r5 = client.get("/api/sla/backtest?train_ratio=0.75&enable_smoothing=false&force_recompute=true", headers=officer_headers)
+    r5 = client.get("/api/sla/backtest?train_ratio=0.75&enable_smoothing=false&force_recompute=true", headers=dev_headers)
     assert r5.status_code == 200
     assert len(write_calls) == 4
 

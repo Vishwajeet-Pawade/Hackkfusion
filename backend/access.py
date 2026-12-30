@@ -58,7 +58,18 @@ def ensure_ticket_access(
             detail=f"Role '{user.role}' has read-only access.",
         )
 
-    if user.role in SUPERVISOR_ROLES or user.role in ("senior", "mcp_service"):
+    if user.role in ("senior", "mcp_service"):
+        return
+
+    if user.role == "admin":
+        return
+
+    if user.role == "supervisor":
+        if user.department_id and ticket.department_id != user.department_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: departmental supervisor can only access tickets in their department.",
+            )
         return
 
     if user.role == "developer":
@@ -99,7 +110,18 @@ def ensure_department_access(
             detail=f"Role '{user.role}' has read-only access.",
         )
 
-    if user.role in SUPERVISOR_ROLES or user.role in ("senior", "mcp_service"):
+    if user.role in ("senior", "mcp_service"):
+        return
+
+    if user.role == "admin":
+        return
+
+    if user.role == "supervisor":
+        if user.department_id and (not department_id or department_id != user.department_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: departmental supervisor can only access their own department.",
+            )
         return
 
     if user.role == "developer":
@@ -125,6 +147,8 @@ def filter_tickets_for_user(query: Query, user: AuthPrincipal) -> Query:
         return query
 
     if user.role == "supervisor":
+        if user.department_id:
+            return query.filter(LiveGrievance.department_id == user.department_id)
         return query.filter(
             or_(
                 LiveGrievance.escalation_level == "SUPERVISOR",

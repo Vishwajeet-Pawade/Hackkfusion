@@ -530,6 +530,37 @@ class ActionAgent:
             )
             created.append(email_row)
 
+        # 3. Optional Citizen Email + Firebase Push (FCM)
+        cit_user = None
+        if getattr(ticket, "citizen_user_id", None):
+            cit_user = db.query(User).filter(User.user_id == ticket.citizen_user_id).first()
+        if cit_user and getattr(cit_user, "email", None) and not _is_duplicate_notification("EMAIL", "CITIZEN", wa_subject, wa_body):
+            cit_email_row = self._queue_notification_log(
+                db,
+                grievance_id=ticket.grievance_id,
+                channel="EMAIL",
+                recipient_role="CITIZEN",
+                recipient_address="[CONFIDENTIAL_PROTECTED]" if is_protected else cit_user.email,
+                language=eff_lang,
+                subject=wa_subject,
+                message_body=wa_body,
+                now_str=now_str,
+            )
+            created.append(cit_email_row)
+        try:
+            from fcm_service import send_fcm_push
+            send_fcm_push(
+                db,
+                grievance_id=ticket.grievance_id,
+                fcm_token=getattr(cit_user, "fcm_token", None) if cit_user else None,
+                title=wa_subject,
+                body=wa_body[:240],
+                language=eff_lang,
+                data={"status": str(ticket.status or ""), "event_type": event_type},
+            )
+        except Exception:
+            pass
+
         if created:
             db.commit()
             for row in created:

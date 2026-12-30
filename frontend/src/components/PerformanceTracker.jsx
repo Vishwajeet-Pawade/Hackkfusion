@@ -3,7 +3,7 @@ import {
   Trophy, AlertTriangle, CheckCircle2,
   Clock, RefreshCw, Search, Building2, ChevronUp, ChevronDown
 } from 'lucide-react';
-import { fetchPerformanceLeaderboard, fetchSupervisorBottlenecks } from '../api';
+import { fetchPerformanceLeaderboard, fetchSupervisorBottlenecks, fetchDepartmentOfficerPerformance } from '../api';
 import { SectionPanel, EmptyState, ErrorState, LoadingState } from './officer/OfficerUi';
 import { useUi } from '../context/UiContext';
 
@@ -154,9 +154,13 @@ const COPY = {
   },
 };
 
-export default function PerformanceTracker({ showBottlenecks = true }) {
+export default function PerformanceTracker({ showBottlenecks = true, currentUser = null }) {
   const { lang } = useUi();
   const c = COPY[lang] || COPY.en;
+  const isDeptSupervisor = currentUser?.role === 'supervisor' && Boolean(currentUser?.department_id);
+  const isDeptOfficer = currentUser?.role === 'officer' && Boolean(currentUser?.department_id);
+  const isSingleDeptScoped = isDeptSupervisor || isDeptOfficer;
+  const canDrillDown = currentUser?.role === 'admin' || (currentUser?.role === 'supervisor' && !currentUser?.department_id);
   const [data, setData] = useState([]);
   const [bottlenecks, setBottlenecks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -164,6 +168,26 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [sortField, setSortField] = useState('rank');
   const [sortAsc, setSortAsc] = useState(true);
+  const [selectedDept, setSelectedDept] = useState(null);
+  const [deptOfficers, setDeptOfficers] = useState([]);
+  const [deptOfficersLoading, setDeptOfficersLoading] = useState(false);
+
+  const openDepartmentOfficers = async (deptId, deptName) => {
+    setSelectedDept({ department_id: deptId, department_name: deptName || deptId });
+    setDeptOfficersLoading(true);
+    try {
+      const res = await fetchDepartmentOfficerPerformance(deptId);
+      setSelectedDept({
+        department_id: res?.department_id || deptId,
+        department_name: res?.department_name || deptName || deptId,
+      });
+      setDeptOfficers(Array.isArray(res?.officers) ? res.officers : []);
+    } catch (err) {
+      setLoadError(err?.message || c.errLoad);
+    } finally {
+      setDeptOfficersLoading(false);
+    }
+  };
 
   const loadPerformanceData = async () => {
     setLoading(true);
@@ -177,6 +201,9 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
       ]);
       setData(Array.isArray(leaderboard) ? leaderboard : []);
       setBottlenecks(Array.isArray(bnRes?.rows) ? bnRes.rows : []);
+      if (isSingleDeptScoped && currentUser?.department_id) {
+        await openDepartmentOfficers(currentUser.department_id, currentUser.department_name || currentUser.department_id);
+      }
     } catch (err) {
       console.error('Failed to load performance leaderboard:', err);
       setLoadError(err?.message || c.errLoad);
@@ -305,6 +332,69 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
         </div>
       </div>
 
+      {selectedDept ? (
+        <SectionPanel
+          title={`Officer Performance — ${selectedDept.department_name} (${selectedDept.department_id})`}
+          subtitle={isSingleDeptScoped ? 'Department-scoped view: officers in your department only' : 'Individual officer breakdown for the selected department'}
+          icon={Trophy}
+          bodyClassName="p-0"
+          headerRight={
+            !isSingleDeptScoped && (
+              <button
+                type="button"
+                onClick={() => { setSelectedDept(null); setDeptOfficers([]); }}
+                className="min-h-[38px] px-3 py-1.5 text-xs font-bold text-[#073B3E] bg-white hover:bg-slate-50 border border-slate-300 rounded-md cursor-pointer"
+              >
+                ← Back to All Departments
+              </button>
+            )
+          }
+        >
+          {deptOfficersLoading ? (
+            <div className="p-6"><LoadingState message="Loading department officer metrics..." /></div>
+          ) : deptOfficers.length === 0 ? (
+            <div className="p-6"><EmptyState title="No officers found in this department." /></div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 text-xs font-bold uppercase tracking-wider">
+                    <th className="py-3 px-4">Officer</th>
+                    <th className="py-3 px-4 text-center">{c.cols.total_assigned}</th>
+                    <th className="py-3 px-4 text-center">{c.cols.resolved}</th>
+                    <th className="py-3 px-4 text-center">Open</th>
+                    <th className="py-3 px-4 text-center">{c.cols.avg_days}</th>
+                    <th className="py-3 px-4 text-center">{c.cols.sla_breached}</th>
+                    <th className="py-3 px-4 text-center">{c.cols.resolution_rate}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-sm">
+                  {deptOfficers.map((off) => (
+                    <tr key={off.user_id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4">
+                        <div className="font-bold text-slate-950">{off.name}</div>
+                        <div className="text-xs text-slate-600 font-mono">@{off.username}</div>
+                      </td>
+                      <td className="py-3 px-4 text-center font-bold officer-tabular">{off.total_assigned}</td>
+                      <td className="py-3 px-4 text-center font-bold text-emerald-800 officer-tabular">{off.resolved}</td>
+                      <td className="py-3 px-4 text-center text-slate-700 officer-tabular">{off.open_cases}</td>
+                      <td className="py-3 px-4 text-center officer-tabular">{off.avg_days} d</td>
+                      <td className="py-3 px-4 text-center officer-tabular">
+                        {off.sla_breached > 0 ? (
+                          <span className="text-rose-900 bg-rose-50 px-2 py-0.5 rounded border border-rose-300 font-bold text-xs">{off.sla_breached}</span>
+                        ) : (
+                          <span className="text-slate-600">0</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-center">{getRateBadge(off.resolution_rate)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </SectionPanel>
+      ) : (
       <SectionPanel
         title={c.lbTitle}
         subtitle={c.lbSub}
@@ -399,10 +489,17 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-sm">
                   {filteredData.map((d) => (
-                    <tr key={d.department_id} className="hover:bg-slate-50 transition-colors">
+                    <tr
+                      key={d.department_id}
+                      onClick={() => canDrillDown && openDepartmentOfficers(d.department_id, d.department_name)}
+                      className={`hover:bg-slate-50 transition-colors ${canDrillDown ? 'cursor-pointer' : ''}`}
+                    >
                       <td className="py-3 px-4">{getRankBadge(d.rank)}</td>
                       <td className="py-3 px-4">
-                        <div className="font-bold text-slate-950">{d.department_name}</div>
+                        <div className="font-bold text-slate-950 flex items-center gap-2">
+                          <span>{d.department_name}</span>
+                          {canDrillDown && <span className="text-[11px] font-semibold text-[#0F766E] underline">View Officers →</span>}
+                        </div>
                         <div className="text-xs text-slate-600 font-mono">{d.department_id}</div>
                       </td>
                       <td className="py-3 px-4 text-center font-bold text-slate-900 officer-tabular">{d.total_assigned}</td>
@@ -453,6 +550,7 @@ export default function PerformanceTracker({ showBottlenecks = true }) {
           </>
         )}
       </SectionPanel>
+      )}
 
       {showBottlenecks && bottlenecks.length === 0 && !loading && (
         <SectionPanel title={c.bnTitle} subtitle={c.bnSub} bodyClassName="p-6">

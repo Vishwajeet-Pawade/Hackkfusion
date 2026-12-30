@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import User, AuthSession, LoginAttempt
+from models import User, AuthSession, LoginAttempt, Department
 
 
 PBKDF2_ITERATIONS = 200_000
@@ -111,7 +111,9 @@ class AuthPrincipal(BaseModel):
     name: str
     username: str
     phone: Optional[str] = None
+    email: Optional[str] = None
     department_id: Optional[str] = None
+    department_name: Optional[str] = None
     must_change_password: bool = False
 
 
@@ -306,7 +308,9 @@ def get_current_user(
         db.commit()
 
     phone = None
+    email = None
     dept_id = sess.department_id
+    dept_name = None
     display_name = sess.display_name
     must_change_password = False
     if sess.role in ("citizen", "officer", "field_worker"):
@@ -317,6 +321,7 @@ def get_current_user(
                 detail="Account is disabled or unavailable.",
             )
         phone = user_row.phone
+        email = getattr(user_row, "email", None)
         dept_id = user_row.department_id
         display_name = user_row.name
         must_change_password = bool(getattr(user_row, "must_change_password", False))
@@ -329,9 +334,15 @@ def get_current_user(
                     detail="Account is disabled or unavailable.",
                 )
             phone = user_row.phone
+            email = getattr(user_row, "email", None)
             dept_id = user_row.department_id
             display_name = user_row.name
             must_change_password = bool(getattr(user_row, "must_change_password", False))
+
+    if dept_id:
+        dept_obj = db.query(Department).filter(Department.department_id == dept_id).first()
+        if dept_obj:
+            dept_name = dept_obj.department_name
 
     return AuthPrincipal(
         user_id=sess.user_id,
@@ -339,7 +350,9 @@ def get_current_user(
         name=display_name,
         username=sess.username,
         phone=phone,
+        email=email,
         department_id=dept_id,
+        department_name=dept_name,
         must_change_password=must_change_password,
     )
 

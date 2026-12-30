@@ -86,7 +86,11 @@ def test_s3_photo_upload_stores_url_only_and_strips_exif_for_sensitive_timeline(
     assert r_sens.status_code == 201, r_sens.text
     sens_gid = r_sens.json()["grievance_id"]
     assert r_sens.json()["sensitive"] is True
-    assert r_sens.json()["photo_url"] is None
+    assert r_sens.json()["photo_url"] is not None
+    assert r_sens.json()["gps_latitude"] is None
+    assert len(uploaded_objects) == 2
+    assert b"SecretCameraModel" not in uploaded_objects[1]["Body"]
+    assert b"Exif" not in uploaded_objects[1]["Body"]
 
     # 3. Officer/Admin timeline supporting photo on a sensitive ticket -> EXIF stripped before S3 upload & URL stored
     import auth as auth_mod
@@ -108,9 +112,9 @@ def test_s3_photo_upload_stores_url_only_and_strips_exif_for_sensitive_timeline(
     assert r_tl.status_code == 200, r_tl.text
     tl_data = r_tl.json()
     assert tl_data["supporting_photo_url"].startswith("https://hackfusion-test-ap-south-1.s3.ap-south-1.amazonaws.com/")
-    assert len(uploaded_objects) == 2
-    assert b"SecretPhoneBrand" not in uploaded_objects[1]["Body"]
-    assert b"SecretCameraModel" not in uploaded_objects[1]["Body"]
+    assert len(uploaded_objects) == 3
+    assert b"SecretPhoneBrand" not in uploaded_objects[2]["Body"]
+    assert b"SecretCameraModel" not in uploaded_objects[2]["Body"]
 
 
 def test_worker_single_cycle_runs_cleanly(db_session):
@@ -176,7 +180,7 @@ def test_storage_validates_pdf_magic_bytes_rejects_disguised_files_and_protects_
     assert uploaded_objects[0]["ContentType"] == "application/pdf"
     assert uploaded_objects[0]["Key"].endswith(".pdf")
 
-    # 3. Sensitive ticket with valid PDF -> never stored (photo_url is None, no S3 upload)
+    # 3. Sensitive ticket with valid PDF -> allowed (no EXIF on PDF, GPS stays None)
     r_sens = client.post(
         "/api/grievances",
         headers=citizen_session["headers"],
@@ -189,8 +193,8 @@ def test_storage_validates_pdf_magic_bytes_rejects_disguised_files_and_protects_
     )
     assert r_sens.status_code == 201, r_sens.text
     assert r_sens.json()["sensitive"] is True
-    assert r_sens.json()["photo_url"] is None
-    assert len(uploaded_objects) == 1
+    assert r_sens.json()["photo_url"].endswith(".pdf")
+    assert len(uploaded_objects) == 2
 
     # 4. Disguised executable payload submitted to /api/grievances -> HTTP 400
     r_bad = client.post(

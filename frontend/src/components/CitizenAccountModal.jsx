@@ -129,6 +129,7 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser, onUs
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileMsg, setProfileMsg] = useState({ type: '', text: '' });
 
@@ -144,6 +145,7 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser, onUs
     if (isOpen && currentUser) {
       setName(currentUser.name || '');
       setPhone(currentUser.phone || '');
+      setEmail(currentUser.email || '');
       setProfileMsg({ type: '', text: '' });
       setCurPw('');
       setNewPw('');
@@ -169,7 +171,7 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser, onUs
     }
     setProfileSaving(true);
     try {
-      const updated = await updateOwnProfile({ name: cleanName, phone: phone.trim() });
+      const updated = await updateOwnProfile({ name: cleanName, phone: phone.trim(), email: email.trim() });
       if (onUserUpdated) onUserUpdated(updated);
       setProfileMsg({ type: 'success', text: c.profileSaved });
       notify({ type: 'success', message: c.profileSaved });
@@ -313,6 +315,18 @@ export default function CitizenAccountModal({ isOpen, onClose, currentUser, onUs
                   onChange={(e) => setPhone(e.target.value)}
                   className="w-full min-h-[42px] px-3 py-2 border border-slate-300 rounded-sm text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#05333A]"
                   required
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  {lang === 'mr' ? 'ईमेल (ऐच्छिक)' : lang === 'hi' ? 'ईमेल (वैकल्पिक)' : 'Email (optional — for updates & PDF receipt)'}
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  className="w-full min-h-[42px] px-3 py-2 border border-slate-300 rounded-sm text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#05333A]"
                 />
               </div>
             </div>

@@ -11,9 +11,10 @@ import { useUi } from '../context/UiContext';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchAdminOfficers, fetchAuditLogs,
   fetchPerformanceLeaderboard, fetchDepartments, createOfficerAccount, updateOfficerAccount,
-  toggleOfficerStatus, resetOfficerPassword, downloadAllDepartmentsWeeklyReport,
+  toggleOfficerStatus, downloadAllDepartmentsWeeklyReport,
   downloadAuditLogExport, assignGrievance, updateGrievanceStatus, confirmIncidentGroup,
-  releaseFlaggedGrievance, addTimelineMilestone, runSlaScheduler
+  releaseFlaggedGrievance, addTimelineMilestone, runSlaScheduler,
+  fetchSlaExtensions, decideSlaExtension
 } from '../api';
 import { readAfterFixPhoto } from '../utils/afterFixPhoto';
 import {
@@ -59,8 +60,8 @@ const COPY = {
     deptCol: 'Department',
     totalCol: 'Total',
     overdueCol: 'Overdue',
-    ageWiseTitle: 'Age-wise complaints',
-    ageCol: 'Age',
+    ageWiseTitle: 'Time Since Filing (Ticket Duration)',
+    ageCol: 'Days Since Submitted',
     countCol: 'Count',
     allComplaintsTitle: 'All Complaints',
     searchPh: 'Search ID, summary, taluka, department...',
@@ -155,8 +156,8 @@ const COPY = {
     deptCol: 'विभाग',
     totalCol: 'एकूण',
     overdueCol: 'मुदतबाह्य',
-    ageWiseTitle: 'कालावधीनुसार तक्रारी',
-    ageCol: 'कालावधी',
+    ageWiseTitle: 'तक्रार दाखल झाल्यापासूनचा कालावधी',
+    ageCol: 'दाखल दिवसांचा कालावधी',
     countCol: 'संख्या',
     allComplaintsTitle: 'सर्व तक्रारी',
     searchPh: 'क्रमांक, सारांश, तालुका किंवा विभाग शोधा...',
@@ -251,8 +252,8 @@ const COPY = {
     deptCol: 'विभाग',
     totalCol: 'कुल',
     overdueCol: 'अतिदेय',
-    ageWiseTitle: 'अवधि-वार शिकायतें',
-    ageCol: 'अवधि',
+    ageWiseTitle: 'शिकायत दर्ज होने से अवधि',
+    ageCol: 'दर्ज होने के दिन',
     countCol: 'संख्या',
     allComplaintsTitle: 'सभी शिकायतें',
     searchPh: 'ID, सारांश, तालुका या विभाग खोजें...',
@@ -368,11 +369,9 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
   const [offPhone, setOffPhone] = useState('');
   const [offPw, setOffPw] = useState('');
 
-  // Edit & reset password modals
+  // Edit officer modal
   const [editingOfficer, setEditingOfficer] = useState(null);
   const [editForm, setEditForm] = useState({ name: '', department_id: '', phone: '', username: '' });
-  const [resetPwOfficer, setResetPwOfficer] = useState(null);
-  const [newPasswordInput, setNewPasswordInput] = useState('');
 
   // Audit & reports
   const [auditSearch, setAuditSearch] = useState('');
@@ -382,6 +381,10 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
   // E7 Admin Simulated Clock
   const [simAsOf, setSimAsOf] = useState('');
   const [simBusy, setSimBusy] = useState(false);
+  const [slaExtRequests, setSlaExtRequests] = useState([]);
+  const [extBusyId, setExtBusyId] = useState(null);
+  const [reportPeriod, setReportPeriod] = useState('weekly');
+  const [reportDept, setReportDept] = useState('');
 
   useEffect(() => {
     if (Array.isArray(departments) && departments.length > 0) {
@@ -392,16 +395,18 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
   const loadAll = async () => {
     setError('');
     try {
-      const [tRes, oRes, aRes, deptsRes] = await Promise.all([
+      const [tRes, oRes, aRes, deptsRes, extRes] = await Promise.all([
         fetchLiveGrievances(),
         fetchAdminOfficers(),
         fetchAuditLogs({ limit: 120 }),
         fetchDepartments().catch(() => null),
+        fetchSlaExtensions({ status: 'PENDING' }).catch(() => []),
       ]);
       if (Array.isArray(deptsRes)) setDeptList(deptsRes);
       setTickets(Array.isArray(tRes) ? tRes : []);
       setOfficers(Array.isArray(oRes) ? oRes : []);
       setAuditLogs(Array.isArray(aRes) ? aRes : []);
+      setSlaExtRequests(Array.isArray(extRes) ? extRes : []);
       fetchPerformanceLeaderboard().catch(() => []);
     } catch (err) {
       setError(err?.message || c.errLoad);
@@ -441,9 +446,6 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
       } else if (editingOfficer) {
         setEditingOfficer(null);
         e.preventDefault();
-      } else if (resetPwOfficer) {
-        setResetPwOfficer(null);
-        e.preventDefault();
       } else if (locationTicket) {
         setLocationTicket(null);
         e.preventDefault();
@@ -461,7 +463,7 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
     };
     window.addEventListener('samadhan:android-back', onAndroidBack);
     return () => window.removeEventListener('samadhan:android-back', onAndroidBack);
-  }, [resolveModal, reassignModal, editingOfficer, resetPwOfficer, locationTicket, showProfile, nav]);
+  }, [resolveModal, reassignModal, editingOfficer, locationTicket, showProfile, nav]);
 
   const matchesFilterKind = (t, kind) => {
     if (kind === 'unassigned') return !t.department_id || t.status === 'Pending Assignment';
@@ -590,12 +592,14 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
     e.preventDefault();
     setError('');
     setNotice('');
+    const mappedRole = offRole.startsWith('supervisor') ? 'supervisor' : offRole;
+    const mappedDept = offRole === 'supervisor_all' ? '__ALL__' : offDept;
     try {
       await createOfficerAccount({
         name: offName.trim(),
-        role: offRole,
-        department_id: offDept,
-        department_name: offDept === '__CUSTOM__' ? customDeptName.trim() : undefined,
+        role: mappedRole,
+        department_id: mappedDept,
+        department_name: mappedDept === '__CUSTOM__' ? customDeptName.trim() : undefined,
         username: offUser.trim() || undefined,
         phone: offPhone.trim() || undefined,
         temporary_password: offPw,
@@ -623,25 +627,6 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
       });
       setNotice(c.officerUpdated);
       setEditingOfficer(null);
-      await loadAll();
-    } catch (err) {
-      setError(err?.message || c.errGeneric);
-    }
-  };
-
-  const handleResetPasswordSubmit = async (e) => {
-    e.preventDefault();
-    if (!resetPwOfficer) return;
-    if (newPasswordInput.length < 6) {
-      setError(c.newPwMinErr);
-      return;
-    }
-    setError('');
-    try {
-      await resetOfficerPassword(resetPwOfficer.user_id, newPasswordInput);
-      setNotice(c.pwResetDone);
-      setResetPwOfficer(null);
-      setNewPasswordInput('');
       await loadAll();
     } catch (err) {
       setError(err?.message || c.errGeneric);
@@ -720,6 +705,106 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
             </div>
           </div>
           {error && <p role="alert" className="p-3 bg-[#FEF2F2] border border-[#E8B4B4] rounded-sm text-sm text-[#991B1B] font-semibold">{error}</p>}
+
+          {slaExtRequests.length > 0 && (
+            <section className="space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#556466]">
+                Pending SLA Deadline Extension Requests ({slaExtRequests.length})
+              </h2>
+              <div className="bg-white border border-[#DCE3E3] rounded-sm divide-y divide-[#E6ECEC]">
+                {slaExtRequests.map((req) => {
+                  const curStr = req.current_due_date ? String(req.current_due_date).slice(0, 10) : '—';
+                  const propStr = req.proposed_due_date ? String(req.proposed_due_date).slice(0, 10) : '—';
+                  const curMs = req.current_due_date ? Date.parse(String(req.current_due_date).replace(' ', 'T')) : NaN;
+                  const propMs = req.proposed_due_date ? Date.parse(String(req.proposed_due_date).replace(' ', 'T')) : NaN;
+                  const extDays = Number.isFinite(curMs) && Number.isFinite(propMs) ? Math.max(1, Math.round((propMs - curMs) / 86400000)) : null;
+                  return (
+                  <div key={req.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-[#073B3E]">{req.grievance_id}</span>
+                        <span className="px-2 py-0.5 rounded bg-[#FEF3C7] text-[#92400E] font-bold">
+                          {req.department_name || req.department_id || 'Department'}
+                        </span>
+                        <span className="text-[#556466]">
+                          Requested by <strong>{req.requested_by_name || req.requested_by_id}</strong>
+                        </span>
+                      </div>
+                      <p className="text-[#202B2C] font-medium">{req.reason}</p>
+                      <div className="text-[#556466] font-mono flex flex-wrap items-center gap-1.5">
+                        <span>Current: <strong>{curStr}</strong></span>
+                        <span>→</span>
+                        <span>Proposed: <strong className="text-[#073B3E]">{propStr}</strong></span>
+                        {extDays !== null && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#E0F2FE] text-[#0369A1] font-sans font-bold text-[11px]">
+                            +{extDays} {extDays === 1 ? 'day' : 'days'} extension
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openDetail(req.grievance_id)}
+                        className="h-9 px-3 border border-[#073B3E] text-[#073B3E] hover:bg-[#F4F7F7] rounded-sm text-xs font-bold cursor-pointer"
+                      >
+                        View Case
+                      </button>
+                      <button
+                        type="button"
+                        disabled={extBusyId === req.id}
+                        onClick={async () => {
+                          setExtBusyId(req.id);
+                          setError('');
+                          setNotice('');
+                          try {
+                            await decideSlaExtension(req.id, {
+                              decision: 'APPROVED',
+                              note: 'Approved by Admin due to valid operational/material constraint.',
+                            });
+                            setNotice(`Approved SLA extension for ${req.grievance_id}. Concerned citizen notified.`);
+                            await loadAll();
+                          } catch (err) {
+                            setError(err?.message || c.errGeneric);
+                          } finally {
+                            setExtBusyId(null);
+                          }
+                        }}
+                        className="h-9 px-3 bg-[#073B3E] text-white hover:bg-[#0B5357] rounded-sm text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Approve & Notify Citizen
+                      </button>
+                      <button
+                        type="button"
+                        disabled={extBusyId === req.id}
+                        onClick={async () => {
+                          setExtBusyId(req.id);
+                          setError('');
+                          setNotice('');
+                          try {
+                            await decideSlaExtension(req.id, {
+                              decision: 'REJECTED',
+                              note: 'Rejected by Admin — continue within existing SLA.',
+                            });
+                            setNotice(`Rejected SLA extension for ${req.grievance_id}.`);
+                            await loadAll();
+                          } catch (err) {
+                            setError(err?.message || c.errGeneric);
+                          } finally {
+                            setExtBusyId(null);
+                          }
+                        }}
+                        className="h-9 px-3 border border-[#CBD5D7] text-[#991B1B] hover:bg-[#FEF2F2] rounded-sm text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           <section className="space-y-3">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[#556466]">{c.urgentTitle}</h2>
@@ -837,27 +922,40 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
             </div>
           </section>
 
-          <section className="bg-white rounded-sm border border-[#DCE3E3] overflow-hidden max-w-md">
+          <section className="bg-white rounded-sm border border-[#DCE3E3] overflow-hidden max-w-lg">
             <div className="px-4 py-3 border-b border-[#E6ECEC]">
               <h2 className="text-sm font-bold text-[#073B3E]">{c.ageWiseTitle}</h2>
+              <p className="text-xs text-[#556466] mt-0.5">
+                {lang === 'mr'
+                  ? 'तक्रार दाखल झाल्यापासून किती दिवस झाले आहेत'
+                  : lang === 'hi'
+                    ? 'शिकायत दर्ज होने के बाद से बीते दिनों का वितरण'
+                    : 'How many days have elapsed since each complaint was filed'}
+              </p>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-[#F2F6F6] text-[#073B3E] text-xs uppercase tracking-wider border-b border-[#DCE3E3]">
-                  <tr>
-                    <th className="py-2.5 px-4 font-bold">{c.ageCol}</th>
-                    <th className="py-2.5 px-4 font-bold text-right">{c.countCol}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EDF1F1]">
-                  {ageRows.map(([bucket, count]) => (
-                    <tr key={bucket} className="hover:bg-[#F8FAFA]">
-                      <td className="py-2.5 px-4">{bucket}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums font-bold">{count}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="p-4 space-y-3">
+              {ageRows.map(([bucket, count], idx) => {
+                const totalTickets = tickets.length || 1;
+                const pct = Math.round((count / totalTickets) * 100);
+                const barColor =
+                  idx === 0 ? 'bg-[#0F766E]' :
+                  idx === 1 ? 'bg-[#2563EB]' :
+                  idx === 2 ? 'bg-[#D97706]' :
+                  'bg-[#DC2626]';
+                return (
+                  <div key={bucket} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[#073B3E]">{bucket}</span>
+                      <span className="font-mono font-bold text-[#202B2C]">
+                        {count} <span className="text-[#556466] font-normal">({pct}%)</span>
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-[#EDF1F1] overflow-hidden">
+                      <div className={`h-full rounded-full ${barColor}`} style={{ width: `${Math.max(count > 0 ? 4 : 0, pct)}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </section>
         </div>
@@ -1024,8 +1122,10 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
                 {lang === 'mr' ? 'भूमिका *' : lang === 'hi' ? 'भूमिका *' : 'Role *'}
               </label>
               <select id="adm2-role" value={offRole} onChange={(e) => setOffRole(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm">
-                <option value="officer">{lang === 'mr' ? 'अधिकारी (Officer)' : lang === 'hi' ? 'अधिकारी (Officer)' : 'Officer'}</option>
+                <option value="officer">{lang === 'mr' ? 'विभाग अधिकारी (Officer)' : lang === 'hi' ? 'विभाग अधिकारी (Officer)' : 'Department Officer'}</option>
                 <option value="field_worker">{lang === 'mr' ? 'फील्ड वर्कर (Field Worker)' : lang === 'hi' ? 'फ़ील्ड वर्कर (Field Worker)' : 'Field Worker'}</option>
+                <option value="supervisor_dept">Departmental Supervisor (Single Dept)</option>
+                <option value="supervisor_all">All-Department Supervisor (District)</option>
               </select>
             </div>
             <div>
@@ -1033,31 +1133,32 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
               <input id="adm2-name" required value={offName} onChange={(e) => setOffName(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm" />
             </div>
             <div>
-              <label htmlFor="adm2-role" className="block text-xs font-bold text-[#073B3E] mb-1">
-                {lang === 'mr' ? 'भूमिका *' : lang === 'hi' ? 'भूमिका *' : 'Role *'}
-              </label>
-              <select id="adm2-role" value={offRole} onChange={(e) => setOffRole(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm">
-                <option value="officer">{lang === 'mr' ? 'विभाग अधिकारी (Officer)' : lang === 'hi' ? 'विभाग अधिकारी (Officer)' : 'Department Officer'}</option>
-                <option value="field_worker">{lang === 'mr' ? 'फिल्ड वर्कर (Field Worker)' : lang === 'hi' ? 'फील्ड वर्कर (Field Worker)' : 'Field Worker'}</option>
-              </select>
-            </div>
-            <div>
               <label htmlFor="adm2-dept" className="block text-xs font-bold text-[#073B3E] mb-1">{c.deptReq}</label>
-              <select id="adm2-dept" value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm">
-                {deptList.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
-                <option value="__CUSTOM__">
-                  {lang === 'mr' ? '+ नवीन विभाग प्रविष्ट करा...' : lang === 'hi' ? '+ नया विभाग दर्ज करें...' : '+ Enter new department...'}
-                </option>
-              </select>
-              {offDept === '__CUSTOM__' && (
-                <input
-                  type="text"
-                  required
-                  value={customDeptName}
-                  onChange={(e) => setCustomDeptName(e.target.value)}
-                  placeholder={lang === 'mr' ? 'विभागाचे नाव टाका' : lang === 'hi' ? 'विभाग का नाम दर्ज करें' : 'Enter department name'}
-                  className="mt-2 w-full min-h-[40px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm"
-                />
+              {offRole === 'supervisor_all' ? (
+                <div className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-[#F4F7F7] text-sm text-[#073B3E] font-semibold flex items-center">
+                  All Departments (District-Wide)
+                </div>
+              ) : (
+                <>
+                  <select id="adm2-dept" value={offDept} onChange={(e) => setOffDept(e.target.value)} className="w-full min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm">
+                    {deptList.map((d) => <option key={d.department_id} value={d.department_id}>{d.department_name}</option>)}
+                    {offRole !== 'supervisor_dept' && (
+                      <option value="__CUSTOM__">
+                        {lang === 'mr' ? '+ नवीन विभाग प्रविष्ट करा...' : lang === 'hi' ? '+ नया विभाग दर्ज करें...' : '+ Enter new department...'}
+                      </option>
+                    )}
+                  </select>
+                  {offDept === '__CUSTOM__' && offRole !== 'supervisor_dept' && (
+                    <input
+                      type="text"
+                      required
+                      value={customDeptName}
+                      onChange={(e) => setCustomDeptName(e.target.value)}
+                      placeholder={lang === 'mr' ? 'विभागाचे नाव टाका' : lang === 'hi' ? 'विभाग का नाम दर्ज करें' : 'Enter department name'}
+                      className="mt-2 w-full min-h-[40px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm"
+                    />
+                  )}
+                </>
               )}
             </div>
             <div>
@@ -1096,8 +1197,16 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
                   <tr key={o.user_id}>
                     <td className="py-2.5 px-4 font-semibold">
                       {o.name}
-                      <span className={`ml-2 px-1.5 py-0.5 text-[10px] font-bold rounded-sm uppercase ${o.role === 'field_worker' ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-700'}`}>
-                        {o.role === 'field_worker' ? 'Field Worker' : 'Officer'}
+                      <span className={`ml-2 px-1.5 py-0.5 text-[10px] font-bold rounded-sm uppercase ${
+                        o.role === 'field_worker' ? 'bg-amber-100 text-amber-900' :
+                        o.role === 'supervisor' ? 'bg-indigo-100 text-indigo-900' :
+                        'bg-slate-100 text-slate-700'
+                      }`}>
+                        {o.role === 'field_worker'
+                          ? 'Field Worker'
+                          : o.role === 'supervisor'
+                            ? (o.department_id ? 'Dept Supervisor' : 'All-Dept Supervisor')
+                            : 'Officer'}
                       </span>
                     </td>
                     <td className="py-2.5 px-4 font-mono">{o.username}</td>
@@ -1119,13 +1228,6 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
                         className="text-[#073B3E] font-bold underline cursor-pointer"
                       >
                         {c.editBtn}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setResetPwOfficer(o); setNewPasswordInput(''); }}
-                        className="text-amber-800 font-semibold underline cursor-pointer"
-                      >
-                        {c.resetPwBtn}
                       </button>
                       <button
                         type="button"
@@ -1161,7 +1263,7 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
             <span className="w-1.5 h-8 rounded-sm bg-[#F4C542] flex-shrink-0" aria-hidden="true" />
             <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{c.deptsPerfTitle}</h1>
           </div>
-          <PerformanceTracker />
+          <PerformanceTracker currentUser={currentUser} />
         </div>
       );
     }
@@ -1209,23 +1311,46 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
             <h1 className="text-2xl font-bold text-[#073B3E]" style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}>{c.reportsTitle}</h1>
           </div>
           <p className="text-sm text-[#4A5B5E]">{c.reportsDesc}</p>
-          <button
-            type="button"
-            disabled={downloadingPdf}
-            onClick={async () => {
-              setDownloadingPdf(true);
-              try {
-                await downloadAllDepartmentsWeeklyReport('Nanded District');
-              } catch (err) {
-                notify({ type: 'error', message: err?.message || c.errLoad });
-              } finally {
-                setDownloadingPdf(false);
-              }
-            }}
-            className="min-h-[44px] px-5 py-2.5 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] text-sm font-bold rounded-sm cursor-pointer disabled:opacity-60"
-          >
-            {downloadingPdf ? c.downloadingPdf : c.downloadWeeklyPdf}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <select
+              aria-label="Report department"
+              value={reportDept}
+              onChange={(e) => setReportDept(e.target.value)}
+              className="min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm font-semibold text-[#073B3E]"
+            >
+              <option value="">All Departments</option>
+              {deptList.map((d) => (
+                <option key={d.department_id} value={d.department_id}>{d.department_name}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Report period"
+              value={reportPeriod}
+              onChange={(e) => setReportPeriod(e.target.value)}
+              className="min-h-[44px] px-3 py-2 border border-[#DCE3E3] rounded-sm bg-white text-sm font-semibold text-[#073B3E]"
+            >
+              <option value="weekly">Weekly (Last 7 Days)</option>
+              <option value="monthly">Monthly (Last 30 Days)</option>
+              <option value="yearly">Yearly (Last 365 Days)</option>
+            </select>
+            <button
+              type="button"
+              disabled={downloadingPdf}
+              onClick={async () => {
+                setDownloadingPdf(true);
+                try {
+                  await downloadAllDepartmentsWeeklyReport('Nanded District', reportPeriod, reportDept);
+                } catch (err) {
+                  notify({ type: 'error', message: err?.message || c.errLoad });
+                } finally {
+                  setDownloadingPdf(false);
+                }
+              }}
+              className="min-h-[44px] px-5 py-2.5 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] text-sm font-bold rounded-sm cursor-pointer disabled:opacity-60"
+            >
+              {downloadingPdf ? c.downloadingPdf : `Download ${reportPeriod.charAt(0).toUpperCase() + reportPeriod.slice(1)} PDF`}
+            </button>
+          </div>
         </div>
       );
     }
@@ -1370,23 +1495,6 @@ export default function AdminApp2({ currentUser, departments = [], onRefreshMast
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setEditingOfficer(null)} className="min-h-[40px] px-4 py-1.5 border border-[#DCE3E3] bg-white text-[#073B3E] rounded-sm font-semibold cursor-pointer">{c.cancel}</button>
               <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] rounded-sm font-bold cursor-pointer">{c.saveChanges}</button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {resetPwOfficer && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <form onSubmit={handleResetPasswordSubmit} className="bg-white rounded-[4px] max-w-sm w-full p-5 border border-slate-300 shadow-2xl space-y-3 text-sm">
-            <h3 className="font-bold text-base text-[#073B3E]">{c.resetPwTitle}</h3>
-            <p className="text-xs text-slate-600">{resetPwOfficer.name} (@{resetPwOfficer.username})</p>
-            <div>
-              <label className="block font-bold text-xs mb-1">{c.newPwLabel}</label>
-              <input type="password" required minLength={6} autoComplete="new-password" value={newPasswordInput} onChange={(e) => setNewPasswordInput(e.target.value)} className="w-full min-h-[40px] px-3 py-1.5 border border-slate-300 rounded-[4px]" />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setResetPwOfficer(null)} className="min-h-[40px] px-4 py-1.5 border border-[#DCE3E3] bg-white text-[#073B3E] rounded-sm font-semibold cursor-pointer">{c.cancel}</button>
-              <button type="submit" className="min-h-[40px] px-4 py-1.5 bg-[#E8C15A] hover:bg-[#dfb547] text-[#073B3E] rounded-sm font-bold cursor-pointer">{c.resetPwBtn}</button>
             </div>
           </form>
         </div>

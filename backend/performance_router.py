@@ -1,13 +1,13 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import DateTime, case, cast, func, literal
 from sqlalchemy.orm import Session
 
 from auth import AuthPrincipal, require_roles
 from database import get_db
-from models import Department, LiveGrievance
+from models import Department, LiveGrievance, User
 
 router = APIRouter(prefix="/api/performance", tags=["Feature B - Officer Performance Tracker"])
 
@@ -148,7 +148,7 @@ def get_officer_performance(
 ):
     """Returns department and officer resolution metrics and SLA breach statistics."""
     data = compute_department_metrics(db)
-    if current_user.role == "officer":
+    if current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
         if not current_user.department_id:
             return []
         data = [d for d in data if d["department_id"] == current_user.department_id]
@@ -163,7 +163,7 @@ def get_performance_leaderboard(
 ):
     """Returns performance leaderboard ranked by fastest average resolution days and resolution rate."""
     data = compute_department_metrics(db)
-    if current_user.role == "officer":
+    if current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
         if not current_user.department_id:
             return []
         data = [d for d in data if d["department_id"] == current_user.department_id]
@@ -276,9 +276,9 @@ def get_taluka_category_bottlenecks(
     db: Session = Depends(get_db),
     current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "senior", "admin", "developer")),
 ):
-    """Bottleneck table: grievances aggregated by taluka x category (dept-scoped for officers)."""
+    """Bottleneck table: grievances aggregated by taluka x category (dept-scoped for officers & departmental supervisors)."""
     dept_scope = None
-    if current_user.role == "officer":
+    if current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
         if not current_user.department_id:
             return {"rows": [], "total_cells": 0}
         dept_scope = current_user.department_id
@@ -287,3 +287,101 @@ def get_taluka_category_bottlenecks(
         limit=max(1, min(limit, 100)),
         department_id=dept_scope,
     )
+
+
+@router.get("/department/{department_id}/officers")
+def get_department_officers_performance(
+    department_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "senior", "admin", "developer")),
+):
+    """Returns per-officer resolution metrics inside a specific department."""
+    if current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
+        if not current_user.department_id or department_id != current_user.department_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: you can only view officer performance for your own department.",
+            )
+
+    dept = db.query(Department).filter(Department.department_id == department_id).first()
+    dept_name = dept.department_name if dept else department_id
+
+    officers = (
+        db.query(User)
+        .filter(User.role == "officer", User.department_id == department_id)
+        .order_by(User.name)
+        .all()
+    )
+    tickets = db.query(LiveGrievance).filter(LiveGrievance.department_id == department_id).all()
+    now_dt = datetime.now()
+
+    def _compute_stats(subset):
+        total = len(subset)
+        resolved = 0
+        breached = 0
+        res_days_sum = 0.0
+        res_days_cnt = 0
+        for t in subset:
+            is_res = t.status in _RESOLVED_STATUSES
+            if is_res:
+                resolved += 1
+                try:
+                    sub_dt = datetime.strptime(str(t.submission_date)[:19], "%Y-%m-%d %H:%M:%S")
+                    res_dt = datetime.strptime(str(t.resolution_date)[:19], "%Y-%m-%d %H:%M:%S") if t.resolution_date else now_dt
+                    d = max(0.1, (res_dt - sub_dt).total_seconds() / 86400.0)
+                    res_days_sum += d
+                    res_days_cnt += 1
+                except Exception:
+                    pass
+                if t.sla_due_date and t.resolution_date and str(t.resolution_date) > str(t.sla_due_date):
+                    breached += 1
+            else:
+                if bool(getattr(t, "sla_breach_risk", False)) or bool(getattr(t, "is_overdue", False)):
+                    breached += 1
+                elif t.sla_due_date and now_dt.strftime("%Y-%m-%d %H:%M:%S") > str(t.sla_due_date):
+                    breached += 1
+        avg_days = round(res_days_sum / res_days_cnt, 1) if res_days_cnt > 0 else 0.0
+        res_rate = round((resolved / total) * 100.0, 1) if total > 0 else 0.0
+        return {
+            "total_assigned": total,
+            "resolved": resolved,
+            "open_cases": total - resolved,
+            "avg_days": avg_days,
+            "sla_breached": breached,
+            "resolution_rate": res_rate,
+        }
+
+    officer_rows = []
+    matched_ticket_ids = set()
+    for u in officers:
+        sub = [
+            t for t in tickets
+            if t.assigned_officer_id == u.user_id or (t.assigned_officer_name and t.assigned_officer_name == u.name)
+        ]
+        for t in sub:
+            matched_ticket_ids.add(t.grievance_id)
+        stats = _compute_stats(sub)
+        officer_rows.append({
+            "user_id": u.user_id,
+            "name": u.name,
+            "username": u.username,
+            "is_active": bool(u.is_active),
+            **stats,
+        })
+
+    unassigned = [t for t in tickets if t.grievance_id not in matched_ticket_ids]
+    if unassigned:
+        officer_rows.append({
+            "user_id": "__UNASSIGNED__",
+            "name": "Department Pool (Unassigned to Specific Officer)",
+            "username": "dept-pool",
+            "is_active": True,
+            ** _compute_stats(unassigned),
+        })
+
+    officer_rows.sort(key=lambda x: (-x["resolution_rate"], -x["total_assigned"], x["avg_days"]))
+    return {
+        "department_id": department_id,
+        "department_name": dept_name,
+        "officers": officer_rows,
+    }

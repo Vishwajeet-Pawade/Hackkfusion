@@ -83,9 +83,9 @@ def escalate_sla(
 ):
     """Dispatches supervisor escalation webhooks and emails for SLA-at-risk open tickets (dept-scoped for officers)."""
     dept_scope = None
-    if current_user.role == "officer":
+    if current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
         if not current_user.department_id:
-            raise HTTPException(status_code=403, detail="Officer has no assigned department.")
+            raise HTTPException(status_code=403, detail="Account has no assigned department.")
         dept_scope = current_user.department_id
     return action_agent.escalate_sla_breaches(db=db, department_id=dept_scope)
 
@@ -100,19 +100,27 @@ def list_webhooks(
 ):
     action_agent.ensure_tables()
     q = db.query(ActionWebhookLog)
-    if current_user.role == "officer":
+    if current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
         if not current_user.department_id:
             return []
-        dept_ids = {
-            t.grievance_id
-            for t in db.query(LiveGrievance.grievance_id)
-            .filter(LiveGrievance.department_id == current_user.department_id)
-            .all()
-        }
-        q = q.filter(
-            (ActionWebhookLog.department_id == current_user.department_id)
-            | (ActionWebhookLog.grievance_id.in_(dept_ids))
+        ticket_q = db.query(LiveGrievance.grievance_id).filter(
+            LiveGrievance.department_id == current_user.department_id
         )
+        if current_user.role == "officer":
+            ticket_q = ticket_q.filter(
+                LiveGrievance.assigned_officer_id == current_user.user_id,
+                (LiveGrievance.escalation_level.is_(None))
+                | (LiveGrievance.escalation_level == "")
+                | (LiveGrievance.escalation_level == "OFFICER"),
+            )
+        allowed_ids = {t.grievance_id for t in ticket_q.all()}
+        if current_user.role == "officer":
+            q = q.filter(ActionWebhookLog.grievance_id.in_(allowed_ids))
+        else:
+            q = q.filter(
+                (ActionWebhookLog.department_id == current_user.department_id)
+                | (ActionWebhookLog.grievance_id.in_(allowed_ids))
+            )
     if grievance_id:
         q = q.filter(ActionWebhookLog.grievance_id == grievance_id)
     rows = q.order_by(desc(ActionWebhookLog.webhook_log_id)).offset(offset).limit(limit).all()
@@ -140,16 +148,21 @@ def list_notifications(
 ):
     action_agent.ensure_tables()
     q = db.query(ActionNotificationLog)
-    if current_user.role == "officer":
+    if current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
         if not current_user.department_id:
             return []
-        dept_ids = {
-            t.grievance_id
-            for t in db.query(LiveGrievance.grievance_id)
-            .filter(LiveGrievance.department_id == current_user.department_id)
-            .all()
-        }
-        q = q.filter(ActionNotificationLog.grievance_id.in_(dept_ids))
+        ticket_q = db.query(LiveGrievance.grievance_id).filter(
+            LiveGrievance.department_id == current_user.department_id
+        )
+        if current_user.role == "officer":
+            ticket_q = ticket_q.filter(
+                LiveGrievance.assigned_officer_id == current_user.user_id,
+                (LiveGrievance.escalation_level.is_(None))
+                | (LiveGrievance.escalation_level == "")
+                | (LiveGrievance.escalation_level == "OFFICER"),
+            )
+        allowed_ids = {t.grievance_id for t in ticket_q.all()}
+        q = q.filter(ActionNotificationLog.grievance_id.in_(allowed_ids))
     if grievance_id:
         q = q.filter(ActionNotificationLog.grievance_id == grievance_id)
     if channel:

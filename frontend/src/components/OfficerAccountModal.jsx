@@ -163,7 +163,7 @@ export default function OfficerAccountModal({ isOpen, onClose, currentUser }) {
                 {currentUser.name}
               </h3>
               <p className="text-xs font-semibold text-[#0A3A40] mt-0.5">
-                {c.deptRole(currentUser.department_id, currentUser.role)}
+                {c.deptRole(currentUser.department_name ? `${currentUser.department_name} (${currentUser.department_id})` : currentUser.department_id, currentUser.role)}
               </p>
             </div>
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-900 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-300">
@@ -174,7 +174,7 @@ export default function OfficerAccountModal({ isOpen, onClose, currentUser }) {
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-200">
             <MetaField label={c.accountId} value={currentUser.user_id} mono />
             <MetaField label={c.username} value={`@${currentUser.username}`} mono />
-            <MetaField label={c.deptCode} value={currentUser.department_id || 'ALL'} />
+            <MetaField label={c.deptCode} value={currentUser.department_name ? `${currentUser.department_name} (${currentUser.department_id})` : (currentUser.department_id || 'ALL')} />
             <MetaField label={c.contact} value={currentUser.phone || c.officialAccount} mono={Boolean(currentUser.phone)} />
             <MetaField span2 label={c.jurisdictionLbl} value={c.jurisdictionVal} />
           </dl>

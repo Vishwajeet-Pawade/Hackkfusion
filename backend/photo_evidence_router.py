@@ -6,6 +6,9 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from database import get_db
+from auth import AuthPrincipal, require_roles
+from access import ensure_ticket_access
+from models import LiveGrievance, User
 from photo_evidence import list_admin_officer_complaints, list_photo_evidence, verify_and_record_photo
 
 router = APIRouter(prefix="/api", tags=["Photo Evidence (E4)"])
@@ -191,18 +194,158 @@ def api_fw_upload_photo(req_id: int, body: FieldWorkerUploadIn, db: Session = De
 
 
 @router.post("/field-worker/photo-requests/{req_id}/verify")
-def api_officer_verify_fw_photo(req_id: int, body: OfficerVerifyPhotoIn, db: Session = Depends(get_db)):
+def api_officer_verify_fw_photo(
+    req_id: int,
+    body: OfficerVerifyPhotoIn,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin")),
+):
     from datetime import datetime
     from sqlalchemy import text
     from photo_evidence import ensure_photo_evidence_table
     ensure_photo_evidence_table(db)
+    row = db.execute(
+        text("SELECT grievance_id, photo_b64 FROM field_worker_photo_requests WHERE id = :id"),
+        {"id": req_id},
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Photo request not found")
+    gid, photo_b64 = row[0], row[1]
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == gid).first()
+    if ticket:
+        ensure_ticket_access(current_user, ticket, write=True)
+
     new_status = "VERIFIED" if body.approve else "REJECTED"
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    res = db.execute(
+    db.execute(
         text("UPDATE field_worker_photo_requests SET status = :s, updated_at = :u WHERE id = :id"),
         {"s": new_status, "u": now_str, "id": req_id},
     )
+    if body.approve and photo_b64:
+        db.execute(
+            text(
+                """
+                CREATE TABLE IF NOT EXISTS resolution_photos (
+                    grievance_id TEXT PRIMARY KEY,
+                    photo_b64 TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    verified_by TEXT,
+                    note TEXT,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+        )
+        db.execute(
+            text(
+                """
+                INSERT INTO resolution_photos (grievance_id, photo_b64, source, verified_by, note, updated_at)
+                VALUES (:g, :p, 'FIELD_WORKER_VERIFIED', :vb, :n, :u)
+                ON CONFLICT(grievance_id) DO UPDATE SET
+                    photo_b64 = excluded.photo_b64,
+                    source = excluded.source,
+                    verified_by = excluded.verified_by,
+                    note = excluded.note,
+                    updated_at = excluded.updated_at
+                """
+            ),
+            {"g": gid, "p": photo_b64, "vb": current_user.name, "n": body.note or "", "u": now_str},
+        )
     db.commit()
-    if res.rowcount == 0:
-        raise HTTPException(status_code=404, detail="Photo request not found")
-    return {"request_id": req_id, "status": new_status, "note": body.note}
+    return {"request_id": req_id, "grievance_id": gid, "status": new_status, "shared_with_citizen": bool(body.approve and photo_b64), "note": body.note}
+
+
+@router.get("/grievances/{grievance_id}/field-worker-photo-requests")
+def api_list_grievance_fw_photo_requests(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("officer", "supervisor", "admin", "field_worker")),
+):
+    import json
+    from sqlalchemy import text
+    from photo_evidence import ensure_photo_evidence_table
+    ensure_photo_evidence_table(db)
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if ticket:
+        ensure_ticket_access(current_user, ticket, write=False)
+    rows = db.execute(
+        text(
+            """
+            SELECT id, grievance_id, dept_id, requested_by_officer_id, field_worker_id,
+                   instruction, photo_b64, verdict, reasons_json, status, created_at, updated_at
+            FROM field_worker_photo_requests
+            WHERE grievance_id = :g
+            ORDER BY id DESC
+            """
+        ),
+        {"g": grievance_id},
+    ).fetchall()
+    fw_ids = list({r[4] for r in rows if r[4]})
+    fw_names = {}
+    if fw_ids:
+        for u in db.query(User).filter(User.user_id.in_(fw_ids)).all():
+            fw_names[u.user_id] = u.name
+    return {
+        "grievance_id": grievance_id,
+        "requests": [
+            {
+                "id": r[0],
+                "grievance_id": r[1],
+                "dept_id": r[2],
+                "requested_by_officer_id": r[3],
+                "field_worker_id": r[4],
+                "field_worker_name": fw_names.get(r[4], r[4]),
+                "instruction": r[5],
+                "photo_b64": r[6],
+                "verdict": r[7],
+                "reasons": json.loads(r[8] or "[]"),
+                "status": r[9],
+                "created_at": r[10],
+                "updated_at": r[11],
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.get("/grievances/{grievance_id}/resolution-photo")
+def api_get_resolution_photo(
+    grievance_id: str,
+    db: Session = Depends(get_db),
+    current_user: AuthPrincipal = Depends(require_roles("citizen", "officer", "supervisor", "admin")),
+):
+    from sqlalchemy import text
+    ticket = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == grievance_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Grievance not found")
+    ensure_ticket_access(current_user, ticket, write=False)
+    if bool(getattr(ticket, "sensitive", False)) or bool(getattr(ticket, "identity_hiding", False)):
+        return {"grievance_id": grievance_id, "photo_b64": None}
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS resolution_photos (
+                grievance_id TEXT PRIMARY KEY,
+                photo_b64 TEXT NOT NULL,
+                source TEXT NOT NULL,
+                verified_by TEXT,
+                note TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    row = db.execute(
+        text("SELECT photo_b64, source, verified_by, note, updated_at FROM resolution_photos WHERE grievance_id = :g"),
+        {"g": grievance_id},
+    ).fetchone()
+    if not row:
+        return {"grievance_id": grievance_id, "photo_b64": None}
+    return {
+        "grievance_id": grievance_id,
+        "photo_b64": row[0],
+        "source": row[1],
+        "verified_by": row[2],
+        "note": row[3],
+        "updated_at": row[4],
+    }

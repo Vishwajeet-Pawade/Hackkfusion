@@ -18,7 +18,14 @@ def generate_weekly_pdf_report(
     db: Session,
     district_name: str = "Nanded District",
     department_id: Optional[str] = None,
+    period: str = "weekly",
 ) -> bytes:
+    norm_period = (period or "weekly").strip().lower()
+    if norm_period not in ("weekly", "monthly", "yearly"):
+        norm_period = "weekly"
+    period_days = {"weekly": 7, "monthly": 30, "yearly": 365}[norm_period]
+    period_label = {"weekly": "Weekly", "monthly": "Monthly", "yearly": "Yearly"}[norm_period]
+    cutoff_str = (datetime.now() - timedelta(days=period_days)).strftime("%Y-%m-%d %H:%M:%S")
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer,
@@ -105,7 +112,9 @@ def generate_weekly_pdf_report(
     }
 
     for model in (LiveGrievance,):
-        dept_filter = [model.department_id == department_id] if department_id else []
+        dept_filter = [model.submission_date >= cutoff_str]
+        if department_id:
+            dept_filter.append(model.department_id == department_id)
         is_resolved = model.status.in_(resolved_statuses)
         raw_days = sql_days_diff(db, model.submission_date, model.resolution_date)
         kpi_row = (
@@ -182,8 +191,8 @@ def generate_weekly_pdf_report(
 
     # Title
     scope_label = f"Department {department_id}" if department_id else "All Departments"
-    story.append(Paragraph("Weekly Administrative Grievance Redressal Audit Report", title_style))
-    story.append(Paragraph(f"Demo prototype administrative summary · {district_name} · {scope_label} (not an official government service)", subtitle_style))
+    story.append(Paragraph(f"{period_label} Administrative Grievance Redressal Audit Report", title_style))
+    story.append(Paragraph(f"Demo prototype {norm_period} summary (last {period_days} days) · {district_name} · {scope_label} (not an official government service)", subtitle_style))
     story.append(Spacer(1, 14))
 
     # Summary KPI Cards Table

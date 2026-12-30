@@ -9,6 +9,7 @@ import {
 } from '../api';
 import { useUi } from '../context/UiContext';
 import StatusBadge from './StatusBadge';
+import SLABacktestProof from './SLABacktestProof';
 import {
   isTicketResolved,
   isAwaitingConfirmation,
@@ -513,6 +514,9 @@ export default function DeveloperConsole() {
           </>
         )}
       </div>
+
+      {/* SLA Precision / Recall Backtest Proof (Developer-Only) */}
+      <SLABacktestProof />
 
       {/* System Audit Logs */}
       <div className="bg-white rounded-sm border border-[#DCE3E3] p-4 space-y-3">

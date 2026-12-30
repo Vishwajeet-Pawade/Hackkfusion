@@ -142,7 +142,12 @@ def test_supervisor_weekly_all_and_audit_log_exports_scoping_and_formats(
     assert r_adm_pdf.headers["content-type"].startswith("application/pdf")
     assert r_adm_pdf.content.startswith(b"%PDF")
 
-    # D001 officer only exports D001 audit rows, never D002 or sensitive D016
+    # D001 officer only exports their own D001 audit rows, never D002 or sensitive D016
+    off_uid = client.get("/api/auth/me", headers=officer_headers).json()["user_id"]
+    g_d001_row = db_session.query(LiveGrievance).filter(LiveGrievance.grievance_id == gid_d001).first()
+    g_d001_row.assigned_officer_id = off_uid
+    db_session.commit()
+
     r_off_csv = client.get("/api/audit-logs/export?format=csv", headers=officer_headers)
     assert r_off_csv.status_code == 200
     assert gid_d001 in r_off_csv.text

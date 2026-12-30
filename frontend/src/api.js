@@ -166,13 +166,51 @@ export async function changeOwnPassword({ current_password, new_password }) {
   return parseJsonOrThrow(res, 'Failed to change password');
 }
 
-export async function updateOwnProfile({ name, phone }) {
+export async function updateOwnProfile({ name, phone, email }) {
   const res = await fetch(`${API_BASE}/auth/profile`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ name, phone }),
+    body: JSON.stringify({ name, phone, email }),
   });
   return parseJsonOrThrow(res, 'Failed to update profile');
+}
+
+export async function registerPushToken(fcm_token) {
+  const res = await fetch(`${API_BASE}/auth/push-token`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ fcm_token }),
+  });
+  return parseJsonOrThrow(res, 'Failed to register push token');
+}
+
+export async function requestSlaExtension(grievanceId, { proposed_due_date, reason }) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/sla-extension`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ proposed_due_date, reason }),
+  });
+  return parseJsonOrThrow(res, 'Failed to request SLA extension');
+}
+
+export async function fetchSlaExtensions(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.grievance_id) qs.set('grievance_id', params.grievance_id);
+  if (params.status) qs.set('status', params.status);
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/sla-extensions${query}`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch SLA extensions');
+}
+
+export async function decideSlaExtension(requestId, { decision, note }) {
+  const res = await fetch(`${API_BASE}/sla-extensions/${encodeURIComponent(requestId)}/decision`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ decision, note }),
+  });
+  return parseJsonOrThrow(res, 'Failed to review SLA extension');
 }
 
 export async function trackGuestGrievance(grievanceId, phoneLast4) {
@@ -346,6 +384,15 @@ export async function fetchClusterMembers(incidentGroupId) {
     headers: authHeaders(),
   });
   return parseJsonOrThrow(res, 'Failed to fetch cluster members');
+}
+
+export async function bulkUpdateCluster(incidentGroupId, payload) {
+  const res = await fetch(`${API_BASE}/clusters/${encodeURIComponent(incidentGroupId)}/bulk-update`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to bulk update cluster');
 }
 
 export async function fetchAuditLogs(params = {}) {
@@ -540,6 +587,13 @@ export async function fetchSupervisorBottlenecks(limit = 30) {
   return parseJsonOrThrow(res, 'Failed to fetch supervisor bottlenecks');
 }
 
+export async function fetchDepartmentOfficerPerformance(departmentId) {
+  const res = await fetch(`${API_BASE}/performance/department/${encodeURIComponent(departmentId)}/officers`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch department officer performance');
+}
+
 // ── Community Voting APIs ─────────────────────────────────────────────────────
 export async function fetchCommunityFeed(taluka = null) {
   const url = taluka && taluka !== 'ALL'
@@ -646,21 +700,22 @@ export async function downloadComplaintReceiptPdf(grievanceId) {
 }
 
 // ── Weekly Report Download API ────────────────────────────────────────────────
-export async function downloadWeeklyReport(district = 'Nanded District') {
-  const url = `${API_BASE}/reports/weekly?district=${encodeURIComponent(district)}`;
+export async function downloadWeeklyReport(district = 'Nanded District', period = 'weekly') {
+  const url = `${API_BASE}/reports/weekly?district=${encodeURIComponent(district)}&period=${encodeURIComponent(period)}`;
   return downloadAuthenticatedFile(
     url,
-    `weekly_grievance_report_${new Date().toISOString().slice(0, 10)}.pdf`,
-    'Failed to generate weekly report'
+    `${period}_grievance_report_${new Date().toISOString().slice(0, 10)}.pdf`,
+    'Failed to generate report'
   );
 }
 
-export async function downloadAllDepartmentsWeeklyReport(district = 'Nanded District') {
-  const url = `${API_BASE}/reports/weekly/all?district=${encodeURIComponent(district)}`;
+export async function downloadAllDepartmentsWeeklyReport(district = 'Nanded District', period = 'weekly', departmentId = '') {
+  const deptParam = departmentId ? `&department_id=${encodeURIComponent(departmentId)}` : '';
+  const url = `${API_BASE}/reports/weekly/all?district=${encodeURIComponent(district)}&period=${encodeURIComponent(period)}${deptParam}`;
   return downloadAuthenticatedFile(
     url,
-    `weekly_grievance_report_all_${new Date().toISOString().slice(0, 10)}.pdf`,
-    'Failed to generate all-department weekly report'
+    `${period}_grievance_report_${departmentId || 'all'}_${new Date().toISOString().slice(0, 10)}.pdf`,
+    'Failed to generate report'
   );
 }
 
@@ -879,4 +934,27 @@ export async function transferLinkedTask(taskId, payload) {
     body: JSON.stringify(payload),
   });
   return parseJsonOrThrow(res, 'Failed to transfer task');
+}
+
+export async function fetchGrievanceFieldWorkerPhotoRequests(grievanceId) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/field-worker-photo-requests`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch field worker photo requests');
+}
+
+export async function verifyFieldWorkerPhoto(reqId, { approve = true, note = '' } = {}) {
+  const res = await fetch(`${API_BASE}/field-worker/photo-requests/${encodeURIComponent(reqId)}/verify`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ approve, note }),
+  });
+  return parseJsonOrThrow(res, 'Failed to verify field worker photo');
+}
+
+export async function fetchResolutionPhoto(grievanceId) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/resolution-photo`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch resolution photo');
 }

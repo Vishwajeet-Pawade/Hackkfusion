@@ -22,7 +22,7 @@ import {
   fetchDepartments, respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, precheckSimilarOpenComplaint, submitGrievance,
   updateGrievanceStatus, resubmitFlaggedGrievance, editCitizenGrievance,
   downloadComplaintReceiptPdf, trackGuestGrievance, fetchNotifications,
-  fetchActivePolicy, fetchCasePolicyFields, submitCasePolicyAnswers
+  fetchActivePolicy, fetchCasePolicyFields, submitCasePolicyAnswers, fetchResolutionPhoto
 } from '../api';
 import {
   getDeadlinePhrase, getDeadlineColorClass, getPlainStatusLabel,
@@ -700,6 +700,7 @@ export default function CitizenApp2({
   const [trackedTicket, setTrackedTicket] = useState(null);
   const [trackedTimeline, setTrackedTimeline] = useState([]);
   const [trackedInfoReqs, setTrackedInfoReqs] = useState([]);
+  const [resolutionPhoto, setResolutionPhoto] = useState(null);
   const [trackError, setTrackError] = useState('');
   const [trackLoading, setTrackLoading] = useState(false);
   const [disputeReason, setDisputeReason] = useState('');
@@ -833,15 +834,17 @@ export default function CitizenApp2({
         setTrackedTimeline(Array.isArray(res?.timeline) ? res.timeline : []);
         setTrackedInfoReqs([]);
       } else {
-        const [fresh, tl, reqs, pf, deptsRes] = await Promise.all([
+        const [fresh, tl, reqs, pf, deptsRes, resPhoto] = await Promise.all([
           fetchGrievanceById(gid).catch(() => tickets.find((t) => t.grievance_id === gid) || { grievance_id: gid }),
           fetchComplaintTimeline(gid, 'citizen').catch(() => []),
           fetchInfoRequests(gid).catch(() => []),
           fetchCasePolicyFields(gid).catch(() => null),
           fetchDepartments().catch(() => null),
+          fetchResolutionPhoto(gid).catch(() => null),
         ]);
         if (Array.isArray(deptsRes)) setDeptList(deptsRes);
         setTrackedTicket(fresh);
+        setResolutionPhoto(resPhoto?.photo_b64 ? resPhoto : null);
         if (fresh && fresh.grievance_id) {
           setTickets((prev) => {
             const idx = prev.findIndex((t) => t.grievance_id === fresh.grievance_id);
@@ -1140,7 +1143,7 @@ export default function CitizenApp2({
         citizen_contact: fileAnonymously ? '' : (citizenPhoneInput.trim() || currentUser?.phone || ''),
         identity_hiding: fileAnonymously,
         sms_whatsapp_opt_in: smsWhatsappOptIn,
-        photo_url: hideMedia ? null : photoPreview,
+        photo_url: photoPreview,
         gps_latitude: hideMedia || !gpsCoords ? null : gpsCoords.lat,
         gps_longitude: hideMedia || !gpsCoords ? null : gpsCoords.lng,
         gps_address: hideMedia ? '' : gpsAddress,
@@ -1184,7 +1187,7 @@ export default function CitizenApp2({
           citizen_contact: fileAnonymously ? '' : (citizenPhoneInput.trim() || currentUser?.phone || ''),
           identity_hiding: fileAnonymously,
           sms_whatsapp_opt_in: smsWhatsappOptIn,
-          photo_url: hideMedia ? null : photoPreview,
+          photo_url: photoPreview,
           gps_latitude: hideMedia || !gpsCoords ? null : gpsCoords.lat,
           gps_longitude: hideMedia || !gpsCoords ? null : gpsCoords.lng,
           gps_address: hideMedia ? '' : gpsAddress,
@@ -1854,44 +1857,50 @@ export default function CitizenApp2({
                   </div>
 
                   {/* Photo / PDF attachment (< 6 MB) with Preview & Remove */}
-                  {!fileAnonymously && (
-                    <div className="p-3 rounded-sm border border-slate-200 bg-white space-y-2">
-                      <p className="text-xs text-[#05333A] font-semibold">{h.evidenceHint}</p>
-                      <div className="flex flex-wrap items-center gap-3">
-                        <label className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-slate-300 bg-[#F4F7F7] hover:bg-slate-200 text-xs font-bold text-[#05333A] cursor-pointer">
-                          <Camera className="w-4 h-4" aria-hidden="true" />
-                          <span>{photoPreview ? h.photoChange : h.photoBtn}</span>
-                          <input
-                            type="file"
-                            accept="image/*,.pdf"
-                            className="hidden"
-                            onChange={(e) => {
-                              setFormError('');
-                              readFileAsDataUrl(e.target.files?.[0], (val) => setPhotoPreview(val), setFormError);
-                            }}
-                          />
-                        </label>
-                        {photoPreview && (
-                          <div className="flex items-center gap-2">
-                            {photoPreview.startsWith('data:application/pdf') ? (
-                              <span className="text-xs font-bold text-[#05333A] inline-flex items-center gap-1">
-                                <FileText className="w-4 h-4" /> {h.pdfAttached}
-                              </span>
-                            ) : (
-                              <img src={photoPreview} alt="Complaint attachment" className="w-11 h-11 object-cover rounded border border-slate-300" />
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setPhotoPreview(null)}
-                              className="min-h-[40px] px-2 text-xs font-bold text-[#991b1b] underline cursor-pointer"
-                            >
-                              {h.photoRemove}
-                            </button>
-                          </div>
-                        )}
-                      </div>
+                  <div className="p-3 rounded-sm border border-slate-200 bg-white space-y-2">
+                    <p className="text-xs text-[#05333A] font-semibold">
+                      {fileAnonymously
+                        ? (lang === 'mr'
+                            ? 'पुरावा जोडता येतो — ओळख सुरक्षित ठेवण्यासाठी EXIF व GPS माहिती आपोआप काढली जाते.'
+                            : lang === 'hi'
+                              ? 'सबूत जोड़ा जा सकता है — पहचान सुरक्षित रखने के लिए EXIF और GPS डेटा अपने-आप हटाया जाता है।'
+                              : 'Evidence allowed — EXIF & GPS metadata are automatically stripped to protect your identity.')
+                        : h.evidenceHint}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-slate-300 bg-[#F4F7F7] hover:bg-slate-200 text-xs font-bold text-[#05333A] cursor-pointer">
+                        <Camera className="w-4 h-4" aria-hidden="true" />
+                        <span>{photoPreview ? h.photoChange : h.photoBtn}</span>
+                        <input
+                          type="file"
+                          accept="image/*,.pdf"
+                          className="hidden"
+                          onChange={(e) => {
+                            setFormError('');
+                            readFileAsDataUrl(e.target.files?.[0], (val) => setPhotoPreview(val), setFormError);
+                          }}
+                        />
+                      </label>
+                      {photoPreview && (
+                        <div className="flex items-center gap-2">
+                          {photoPreview.startsWith('data:application/pdf') ? (
+                            <span className="text-xs font-bold text-[#05333A] inline-flex items-center gap-1">
+                              <FileText className="w-4 h-4" /> {h.pdfAttached}
+                            </span>
+                          ) : (
+                            <img src={photoPreview} alt="Complaint attachment" className="w-11 h-11 object-cover rounded border border-slate-300" />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setPhotoPreview(null)}
+                            className="min-h-[40px] px-2 text-xs font-bold text-[#991b1b] underline cursor-pointer"
+                          >
+                            {h.photoRemove}
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  )}
+                  </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                     <button
@@ -2584,6 +2593,30 @@ export default function CitizenApp2({
                         {editSaving ? h.resubmitting : (trackedTicket.status === 'Flagged - Spam Review' ? h.resubmitBtn : h.saveEditBtn)}
                       </button>
                     </form>
+                  )}
+                </div>
+              )}
+
+              {/* Verified After-Fix Resolution Photo */}
+              {!isGuest && resolutionPhoto?.photo_b64 && (
+                <div className="p-4 bg-[#F0FDF4] border border-[#BBF7D0] rounded-sm space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-[#166534]">
+                      {lang === 'mr' ? 'अधिकारी-सत्यापित दुरुस्तीनंतरचा फोटो' : lang === 'hi' ? 'अधिकारी-सत्यापित मरम्मत के बाद का फ़ोटो' : 'Officer-Verified After-Fix Photo Proof'}
+                    </h3>
+                    {resolutionPhoto.verified_by && (
+                      <span className="text-[11px] font-semibold text-[#15803D]">
+                        Verified by {resolutionPhoto.verified_by}
+                      </span>
+                    )}
+                  </div>
+                  <img
+                    src={resolutionPhoto.photo_b64}
+                    alt={`Verified after-fix resolution photo for ${trackedTicket.grievance_id}`}
+                    className="max-h-64 rounded border border-[#BBF7D0] object-contain bg-white"
+                  />
+                  {resolutionPhoto.note && (
+                    <p className="text-xs text-[#166534]">{resolutionPhoto.note}</p>
                   )}
                 </div>
               )}

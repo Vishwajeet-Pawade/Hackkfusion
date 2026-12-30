@@ -1437,6 +1437,7 @@ COMPUTED EMPIRICAL FACTS:
         save_results: bool = True,
         force_recompute: bool = False,
         results_path: Optional[Path] = None,
+        live_resolved_records: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Phase 3: Rigorous Time-Split Backtest Engine (Proof Page)
@@ -1459,16 +1460,22 @@ COMPUTED EMPIRICAL FACTS:
         """
         import numpy as np
 
-        cache_key = (round(float(train_ratio), 4), bool(enable_smoothing))
-        if not force_recompute and cache_key in self._backtest_cache:
-            return self._backtest_cache[cache_key]
-
         # Ensure cache and historical data are loaded
         if not self.is_initialized:
             self.load_and_precompute(data_dir=data_dir)
 
-        # 1. Extract all resolved cases
-        resolved_list = list(self.resolved_records.values())
+        # 1. Merge historical resolved cases with live DB resolved cases
+        merged_records = dict(self.resolved_records)
+        if live_resolved_records:
+            for rec in live_resolved_records:
+                gid = rec.get("grievance_id")
+                if gid:
+                    merged_records[gid] = rec
+        resolved_list = list(merged_records.values())
+
+        cache_key = (round(float(train_ratio), 4), bool(enable_smoothing), len(resolved_list))
+        if not force_recompute and cache_key in self._backtest_cache:
+            return self._backtest_cache[cache_key]
         if not resolved_list:
             return {
                 "status": "EMPTY_HISTORY",

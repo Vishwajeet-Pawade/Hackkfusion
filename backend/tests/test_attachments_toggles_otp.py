@@ -101,7 +101,7 @@ def test_file_anonymously_and_sms_whatsapp_opt_in_toggles(db_session):
     assert anon_ticket["identity_hiding"] is True
     assert anon_ticket["sms_whatsapp_opt_in"] is False
     assert anon_ticket["citizen_name"] == "[ANONYMOUS_CITIZEN]"
-    assert anon_ticket["photo_url"] is None
+    assert anon_ticket["photo_url"] is not None
     assert anon_ticket["gps_latitude"] is None
 
     wa_logs_opt_out = db_session.query(ActionNotificationLog).filter(

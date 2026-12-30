@@ -178,6 +178,7 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
   // Citizen sign-up fields
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
 
   const [loading, setLoading] = useState(false);
@@ -280,6 +281,7 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
       const res = await signupCitizen({
         name: name.trim(),
         phone: phone.trim(),
+        email: email.trim() || undefined,
         password: signupPassword,
       });
       notify({ type: 'success', message: c.signupOkToast });
@@ -422,6 +424,20 @@ export default function LoginScreen({ onAuthenticated, initialPortal = 'citizen'
                   className="w-full min-h-[44px] pl-10 pr-3 py-2.5 rounded-sm border border-[#DCE3E3] text-base outline-none focus:ring-2 focus:ring-[#073B3E]"
                 />
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="signup-email" className="block text-sm font-bold text-[#1A1A1A] mb-1">
+                {lang === 'mr' ? 'ईमेल (ऐच्छिक)' : lang === 'hi' ? 'ईमेल (वैकल्पिक)' : 'Email (optional)'}
+              </label>
+              <input
+                id="signup-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@example.com"
+                className="w-full min-h-[44px] px-3 py-2.5 rounded-sm border border-[#DCE3E3] text-base outline-none focus:ring-2 focus:ring-[#073B3E]"
+              />
             </div>
 
             <div>

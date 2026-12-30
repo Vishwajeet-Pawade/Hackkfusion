@@ -197,6 +197,8 @@ class User(Base):
     role = Column(String, nullable=False, index=True)  # citizen | officer
     name = Column(String, nullable=False)
     phone = Column(String, nullable=True, unique=True, index=True)
+    email = Column(String, nullable=True, index=True)
+    fcm_token = Column(String, nullable=True)
     username = Column(String, nullable=False, unique=True, index=True)
     department_id = Column(String, nullable=True)
     password_hash = Column(String, nullable=False)

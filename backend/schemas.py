@@ -359,6 +359,7 @@ class CitizenSignupRequest(BaseModel):
     name: str
     phone: str
     password: str
+    email: Optional[str] = None
 
 
 class LoginRequest(BaseModel):
@@ -384,7 +385,9 @@ class AuthUserOut(BaseModel):
     name: str
     username: str
     phone: Optional[str] = None
+    email: Optional[str] = None
     department_id: Optional[str] = None
+    department_name: Optional[str] = None
     must_change_password: bool = False
 
 
@@ -401,6 +404,7 @@ class ChangePasswordRequest(BaseModel):
 class UpdateProfileRequest(BaseModel):
     name: Optional[str] = None
     phone: Optional[str] = None
+    email: Optional[str] = None
 
 
 class OfficerCreateRequest(BaseModel):
@@ -418,6 +422,26 @@ class OfficerCreateRequest(BaseModel):
 class DispatchWorkerRequest(BaseModel):
     field_worker_id: Optional[str] = None
     note: Optional[str] = None
+
+
+class ClusterBulkUpdateRequest(BaseModel):
+    status: str = "In Progress"
+    resolution_text: Optional[str] = None
+    after_fix_photo_url: Optional[str] = None
+
+
+class SlaExtensionCreateRequest(BaseModel):
+    proposed_due_date: str
+    reason: str
+
+
+class SlaExtensionDecisionRequest(BaseModel):
+    decision: str  # APPROVED | REJECTED
+    note: Optional[str] = None
+
+
+class PushTokenRequest(BaseModel):
+    fcm_token: str
 
 
 class OfficerUpdateRequest(BaseModel):
