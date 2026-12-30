@@ -384,7 +384,7 @@ app.add_middleware(
     allow_origins=get_allowed_cors_origins(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-MCP-Service-Token"],
+    allow_headers=["Authorization", "Content-Type", "X-MCP-Service-Token", "Idempotency-Key", "X-Idempotency-Key"],
 )
 
 # -------------------------------------------------------------
@@ -1706,7 +1706,24 @@ def create_grievance_internal(
         else:
             english_text = complaint_raw
         confidence = intake_data.get("ai_confidence", 0.90)
-        category_id = payload.category_id or intake_data.get("category_id_suggestion") or "C001"
+        suggested_cat_id = (intake_data.get("category_id_suggestion") or "").strip() or None
+        user_cat_id = (payload.category_id or "").strip() or None
+        category_id = user_cat_id or suggested_cat_id or "C001"
+        dept_autocorrect_note = None
+        if user_cat_id and suggested_cat_id and suggested_cat_id != user_cat_id and suggested_cat_id != "C029" and confidence >= 0.70:
+            user_cat_obj = db.query(Category).filter(Category.category_id == user_cat_id).first()
+            sugg_cat_obj = db.query(Category).filter(Category.category_id == suggested_cat_id).first()
+            if (
+                sugg_cat_obj
+                and sugg_cat_obj.responsible_department_id
+                and sugg_cat_obj.responsible_department_id != "D020"
+                and (not user_cat_obj or sugg_cat_obj.responsible_department_id != user_cat_obj.responsible_department_id)
+            ):
+                category_id = suggested_cat_id
+                dept_autocorrect_note = (
+                    f"Complaint text matched {sugg_cat_obj.responsible_department_id} ({sugg_cat_obj.category}, conf={confidence:.2f}) "
+                    f"instead of selected {user_cat_obj.responsible_department_id if user_cat_obj else user_cat_id}; routed to matching department."
+                )
         pipeline_trace.add_metadata({"model": get_gemini_model(), "confidence": confidence})
 
         district = (payload.district or intake_data.get("district_suggestion") or "Nanded").strip()
