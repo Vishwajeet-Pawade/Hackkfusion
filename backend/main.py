@@ -376,15 +376,16 @@ def get_allowed_cors_origins() -> List[str]:
                 origins.append(origin)
     if origins:
         return origins
-    return ["http://localhost:5173", "http://127.0.0.1:5173"]
+    return ["http://localhost:5173", "http://127.0.0.1:5173", "https://hackfusion.amplify.app"]
 
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_allowed_cors_origins(),
+    allow_origin_regex=r"^https://([a-zA-Z0-9-]+\.)?(amplifyapp\.com|amplify\.app)$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-MCP-Service-Token", "Idempotency-Key", "X-Idempotency-Key"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Idempotency-Key", "X-MCP-Service-Token", "Accept"],
 )
 
 # -------------------------------------------------------------
