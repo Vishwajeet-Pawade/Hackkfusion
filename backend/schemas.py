@@ -57,6 +57,7 @@ class GrievanceCreate(BaseModel):
     sms_whatsapp_opt_in: bool = True
     answers_json: Optional[Any] = None
     different_spot: bool = False
+    idempotency_key: Optional[str] = None
 
 
 class SimilarOpenPrecheckRequest(BaseModel):
@@ -289,6 +290,7 @@ class CitizenEditReportRequest(BaseModel):
     sms_whatsapp_opt_in: bool = True
     answers_json: Optional[Any] = None
     different_spot: bool = False
+    idempotency_key: Optional[str] = None
 
 
 class SimilarOpenPrecheckRequest(BaseModel):

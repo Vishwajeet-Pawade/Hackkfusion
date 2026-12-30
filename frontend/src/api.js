@@ -326,14 +326,20 @@ export async function precheckSimilarOpenComplaint(payload) {
 }
 
 export async function submitGrievance(payload, idempotencyKey = '') {
-  const headers = { 'Content-Type': 'application/json' };
-  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+  const bodyPayload = idempotencyKey
+    ? { ...payload, idempotency_key: payload?.idempotency_key || idempotencyKey }
+    : payload;
   const res = await fetch(`${API_BASE}/grievances`, {
     method: 'POST',
-    headers: authHeaders(headers),
-    body: JSON.stringify(payload),
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(bodyPayload),
   });
   return parseJsonOrThrow(res, 'Grievance submission failed');
+}
+
+export async function fetchSmsGatewayConfig() {
+  const res = await fetch(`${API_BASE}/webhooks/sms-config`);
+  return parseJsonOrThrow(res, 'Failed to load SMS gateway config');
 }
 
 export async function assignGrievance(id, payload) {

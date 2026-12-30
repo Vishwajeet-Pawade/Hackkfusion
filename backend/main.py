@@ -1058,7 +1058,11 @@ def create_grievance(
 ):
     """Full Agent Pipeline Execution (authenticated citizen). Supports Idempotency-Key."""
     from silence_service import get_idempotent_submission, save_idempotent_submission
-    idem_key = (request.headers.get("Idempotency-Key") or "").strip()
+    idem_key = (
+        getattr(payload, "idempotency_key", None)
+        or request.headers.get("Idempotency-Key")
+        or ""
+    ).strip()
     if idem_key:
         cached = get_idempotent_submission(db, idem_key, getattr(current_user, "user_id", None))
         if cached and cached.get("grievance_id"):
@@ -6600,6 +6604,11 @@ print("[Startup] Escalation Ladder router registered.")
 from vision_routes import router as vision_router
 app.include_router(vision_router)
 print("[Startup] AI Vision Hazard Scanner router registered.")
+
+# Offline SMS Inbound Webhook Router
+from sms_webhook_routes import router as sms_webhook_router
+app.include_router(sms_webhook_router)
+print("[Startup] Offline SMS Webhook router registered.")
 
 # Mount static frontend build if present
 from pathlib import Path

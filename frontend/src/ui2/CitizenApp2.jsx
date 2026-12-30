@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Route, Droplets, Zap, Lightbulb, Trash2, HeartPulse, GraduationCap,
   MoreHorizontal, Mic, Square, Copy, Check, Download, Camera, Navigation,
-  Users, Bell, Edit3, ShieldAlert, FileText, Scan
+  Users, Bell, Edit3, ShieldAlert, FileText, Scan, MessageSquare
 } from 'lucide-react';
 import { useUi } from '../context/UiContext';
 import GovShell from './GovShell';
@@ -18,13 +18,15 @@ import EscalationTimelineCard from '../components/EscalationTimelineCard';
 import {
   saveDraft, loadDraft, clearDraft, makeIdempotencyKey,
   enqueueOfflineSubmission, flushPendingSubmissions,
+  buildOfflineSmsPacket, buildOfflineSmsUri,
 } from '../utils/offlineQueue';
 import {
   fetchLiveGrievances, fetchGrievanceById, fetchComplaintTimeline, fetchInfoRequests,
   fetchDepartments, respondToInfoRequest, analyzeIntake, cleanupVoiceTranscript, precheckSimilarOpenComplaint, submitGrievance,
   updateGrievanceStatus, resubmitFlaggedGrievance, editCitizenGrievance,
   downloadComplaintReceiptPdf, trackGuestGrievance, fetchNotifications,
-  fetchActivePolicy, fetchCasePolicyFields, submitCasePolicyAnswers, fetchResolutionPhoto
+  fetchActivePolicy, fetchCasePolicyFields, submitCasePolicyAnswers, fetchResolutionPhoto,
+  fetchSmsGatewayConfig
 } from '../api';
 import {
   getDeadlinePhrase, getDeadlineColorClass, getPlainStatusLabel,
@@ -635,6 +637,30 @@ export default function CitizenApp2({
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState(null);
+  const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
+  const [smsGatewayNumber, setSmsGatewayNumber] = useState(() => {
+    try { return localStorage.getItem('samadhan_sms_gateway') || ''; } catch { return ''; }
+  });
+  const [offlineSmsInfo, setOfflineSmsInfo] = useState(null);
+
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    fetchSmsGatewayConfig()
+      .then((cfg) => {
+        if (cfg?.gateway_number) {
+          setSmsGatewayNumber(cfg.gateway_number);
+          try { localStorage.setItem('samadhan_sms_gateway', cfg.gateway_number); } catch {}
+        }
+      })
+      .catch(() => {});
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   // E5: Restore saved draft on mount & auto-flush offline queue when back online
   useEffect(() => {
@@ -1157,17 +1183,24 @@ export default function CitizenApp2({
       const idemKey = makeIdempotencyKey();
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         enqueueOfflineSubmission(submitPayload, idemKey);
+        const packet = buildOfflineSmsPacket(submitPayload, idemKey);
+        setOfflineSmsInfo({
+          packet,
+          uri: buildOfflineSmsUri(smsGatewayNumber, packet),
+          idemKey,
+        });
         clearDraft('citizen_lodge');
         setNotice(
           lang === 'mr'
-            ? 'ऑफलाइन सेव्ह केले. नेटवर्क येताच एकच तक्रार आपोआप पाठवली जाईल.'
+            ? 'ऑफलाइन सेव्ह केले. तुम्ही खालील SMS बटणाने त्वरित पाठवू शकता किंवा नेटवर्क येताच आपोआप सिंक होईल.'
             : lang === 'hi'
-              ? 'ऑफ़लाइन सहेजा गया। नेटवर्क आते ही एक ही शिकायत अपने-आप भेजी जाएगी।'
-              : 'Saved offline. It will auto-submit once reconnected (one case only).'
+              ? 'ऑफ़लाइन सहेजा गया। आप नीचे दिए SMS बटन से तुरंत भेज सकते हैं या नेटवर्क आने पर अपने-आप सिंक होगा।'
+              : 'Saved offline. Send immediately via Offline SMS below, or wait for auto-sync when online.'
         );
         return;
       }
       const created = await submitGrievance(submitPayload, idemKey);
+      setOfflineSmsInfo(null);
       clearDraft('citizen_lodge');
       setDraftAnswers({});
       setSimilarOpenMatch(null);
@@ -1179,9 +1212,9 @@ export default function CitizenApp2({
       if (onTicketSubmitted) onTicketSubmitted(created);
       await refreshTickets();
     } catch (err) {
-      if (/offline|unable to reach the server/i.test(String(err?.message || ''))) {
+      if (/offline|unable to reach the server|failed to fetch|network/i.test(String(err?.message || ''))) {
         const hideMedia = fileAnonymously || draft.sensitive_flag || draft.identity_hiding_flag;
-        enqueueOfflineSubmission({
+        const offlinePayload = {
           complaint_text: draft.complaint_text,
           original_text: complaintText.trim(),
           category_id: draft.category_id || undefined,
@@ -1195,13 +1228,21 @@ export default function CitizenApp2({
           gps_latitude: hideMedia || !gpsCoords ? null : gpsCoords.lat,
           gps_longitude: hideMedia || !gpsCoords ? null : gpsCoords.lng,
           gps_address: hideMedia ? '' : gpsAddress,
-        }, makeIdempotencyKey());
+        };
+        const offlineIdem = makeIdempotencyKey();
+        enqueueOfflineSubmission(offlinePayload, offlineIdem);
+        const packet = buildOfflineSmsPacket(offlinePayload, offlineIdem);
+        setOfflineSmsInfo({
+          packet,
+          uri: buildOfflineSmsUri(smsGatewayNumber, packet),
+          idemKey: offlineIdem,
+        });
         setNotice(
           lang === 'mr'
-            ? 'ऑफलाइन सेव्ह केले. नेटवर्क येताच एकच तक्रार आपोआप पाठवली जाईल.'
+            ? 'ऑफलाइन सेव्ह केले. तुम्ही खालील SMS बटणाने त्वरित पाठवू शकता किंवा नेटवर्क येताच आपोआप सिंक होईल.'
             : lang === 'hi'
-              ? 'ऑफ़लाइन सहेजा गया। नेटवर्क आते ही एक ही शिकायत अपने-आप भेजी जाएगी।'
-              : 'Saved offline. It will auto-submit once reconnected (one case only).'
+              ? 'ऑफ़लाइन सहेजा गया। आप नीचे दिए SMS बटन से तुरंत भेज सकते हैं या नेटवर्क आने पर अपने-आप सिंक होगा।'
+              : 'Saved offline. Send immediately via Offline SMS below, or wait for auto-sync when online.'
         );
       } else {
         setFormError(err?.message || 'Unable to submit complaint.');
@@ -2157,6 +2198,67 @@ export default function CitizenApp2({
                       )}
                     </div>
                   )}
+
+                  {(isOffline || offlineSmsInfo) && (() => {
+                    const livePayload = {
+                      complaint_text: draft.complaint_text,
+                      original_text: complaintText.trim(),
+                      category_id: draft.category_id || undefined,
+                      broad_location_taluka: draft.taluka.trim(),
+                      broad_location_locality: draft.locality?.trim() || 'District Area',
+                      identity_hiding: fileAnonymously,
+                      gps_latitude: fileAnonymously || !gpsCoords ? null : gpsCoords.lat,
+                      gps_longitude: fileAnonymously || !gpsCoords ? null : gpsCoords.lng,
+                    };
+                    const activeSms = offlineSmsInfo || (() => {
+                      const k = makeIdempotencyKey();
+                      const pkt = buildOfflineSmsPacket(livePayload, k);
+                      return { packet: pkt, uri: buildOfflineSmsUri(smsGatewayNumber, pkt), idemKey: k };
+                    })();
+                    return (
+                      <div className="p-3.5 rounded-[4px] border border-amber-400 bg-amber-50 space-y-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-[#05333A] flex items-center gap-1.5">
+                            <MessageSquare className="w-4 h-4 text-amber-700" />
+                            {lang === 'mr'
+                              ? 'इंटरनेट नाही? ऑफलाइन SMS द्वारे तक्रार पाठवा'
+                              : lang === 'hi'
+                                ? 'इंटरनेट नहीं है? ऑफ़लाइन SMS से शिकायत भेजें'
+                                : 'No Internet? Send Complaint via Offline SMS'}
+                          </span>
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white border border-amber-300 text-amber-900">
+                            {activeSms.packet.length} chars · Photo omitted
+                          </span>
+                        </div>
+                        <p className="text-slate-700">
+                          {lang === 'mr'
+                            ? 'सर्व माहिती (फोटो वगळून) एका SMS मध्ये पॅक केली आहे. नेटवर्क येताच ऑटो-सिंक झाल्यास दुहेरी तक्रार तयार होणार नाही.'
+                            : lang === 'hi'
+                              ? 'सभी विवरण (फ़ोटो छोड़कर) एक SMS में पैक हैं। नेटवर्क आने पर ऑटो-सिंक होने से डुप्लिकेट शिकायत नहीं बनेगी।'
+                              : 'All details (except photo) are packed into a compact SMS. Auto-sync later will deduplicate automatically.'}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a
+                            href={activeSms.uri}
+                            className="min-h-[40px] px-3.5 py-2 rounded-sm bg-[#05333A] hover:bg-[#074852] text-[#E8C15A] font-bold inline-flex items-center gap-1.5"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            {lang === 'mr' ? 'SMS अॅप उघडा व पाठवा' : lang === 'hi' ? 'SMS ऐप खोलें व भेजें' : 'Open SMS App & Send'}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(activeSms.packet);
+                              setNotice('Offline SMS packet copied to clipboard.');
+                            }}
+                            className="min-h-[40px] px-3 py-2 rounded-sm border border-slate-300 bg-white hover:bg-slate-100 text-[#05333A] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" /> Copy SMS Text
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   <AiPipelineVisualizer active={submitting} lang={lang} />
 
