@@ -237,35 +237,39 @@ def confirm_complaint(
             "ticket": rep_data,
         }
 
-    live_ticket: LiveGrievance = result
-    if chat_sess:
+    def _tget(obj, key, default=None):
+        return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
+
+    live_ticket = result
+    gid = _tget(live_ticket, "grievance_id")
+    if chat_sess and gid:
         chat_sess.is_submitted = True
-        chat_sess.grievance_id = live_ticket.grievance_id
+        chat_sess.grievance_id = gid
         chat_sess.updated_at = now_str
         db.commit()
 
-    receipt_data = get_receipt_data(db, live_ticket.grievance_id)
-    other_cnt = int(getattr(live_ticket, "other_reporters_count", 0) or 0)
+    receipt_data = get_receipt_data(db, gid) if gid else {}
+    other_cnt = int(_tget(live_ticket, "other_reporters_count", 0) or 0)
     return {
         "status": "SUCCESS",
         "repeat_detected": False,
-        "grievance_id": live_ticket.grievance_id,
+        "grievance_id": gid,
         "other_reporters_count": other_cnt,
-        "message": f"Your complaint has been officially registered with ID {live_ticket.grievance_id}.",
+        "message": f"Your complaint has been officially registered with ID {gid}.",
         "receipt": receipt_data,
         "ticket": {
-            "grievance_id": live_ticket.grievance_id,
-            "status": live_ticket.status,
-            "category": live_ticket.category,
-            "department_id": live_ticket.department_id,
-            "department_name": getattr(live_ticket, "department_name", None),
-            "data_origin": live_ticket.data_origin,
-            "taluka": live_ticket.broad_location_taluka,
-            "submission_date": live_ticket.submission_date,
-            "sla_due_date": live_ticket.sla_due_date,
-            "sla_breach_risk": live_ticket.sla_breach_risk,
-            "incident_group_id": live_ticket.incident_group_id,
-            "suggested_incident_id": live_ticket.suggested_incident_id,
+            "grievance_id": gid,
+            "status": _tget(live_ticket, "status"),
+            "category": _tget(live_ticket, "category"),
+            "department_id": _tget(live_ticket, "department_id"),
+            "department_name": _tget(live_ticket, "department_name"),
+            "data_origin": _tget(live_ticket, "data_origin"),
+            "taluka": _tget(live_ticket, "broad_location_taluka"),
+            "submission_date": _tget(live_ticket, "submission_date"),
+            "sla_due_date": _tget(live_ticket, "sla_due_date"),
+            "sla_breach_risk": _tget(live_ticket, "sla_breach_risk"),
+            "incident_group_id": _tget(live_ticket, "incident_group_id"),
+            "suggested_incident_id": _tget(live_ticket, "suggested_incident_id"),
             "other_reporters_count": other_cnt,
         }
     }

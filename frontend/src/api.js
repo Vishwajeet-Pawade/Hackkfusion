@@ -318,11 +318,11 @@ export async function precheckSimilarOpenComplaint(payload) {
 
 export async function submitGrievance(payload, idempotencyKey = '') {
   const headers = { 'Content-Type': 'application/json' };
-  const body = idempotencyKey ? { ...payload, idempotency_key: idempotencyKey } : payload;
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
   const res = await fetch(`${API_BASE}/grievances`, {
     method: 'POST',
     headers: authHeaders(headers),
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
   });
   return parseJsonOrThrow(res, 'Grievance submission failed');
 }
