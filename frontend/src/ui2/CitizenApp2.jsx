@@ -15,6 +15,7 @@ import AiCameraScannerModal from '../components/AiCameraScannerModal';
 import CitizenAccountModal from '../components/CitizenAccountModal';
 import ComplaintReceiptModal from '../components/ComplaintReceiptModal';
 import EscalationTimelineCard from '../components/EscalationTimelineCard';
+import InterDeptCustodyCard from '../components/InterDeptCustodyCard';
 import {
   saveDraft, loadDraft, clearDraft, makeIdempotencyKey,
   enqueueOfflineSubmission, flushPendingSubmissions,
@@ -2492,6 +2493,15 @@ export default function CitizenApp2({
                   </tbody>
                 </table>
               </div>
+
+              {!isGuest && (
+                <InterDeptCustodyCard
+                  grievanceId={trackedTicket.grievance_id}
+                  currentUser={currentUser}
+                  mode="citizen"
+                  refreshKey={`${trackedTicket.status || ''}|${trackedTicket.department_id || ''}|${trackedTicket.sla_due_date || ''}`}
+                />
+              )}
 
               {!isGuest && (
                 <EscalationTimelineCard

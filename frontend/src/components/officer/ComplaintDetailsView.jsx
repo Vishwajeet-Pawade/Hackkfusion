@@ -13,6 +13,7 @@ import ComplaintTimeline from '../ComplaintTimeline';
 import ComplaintReceiptModal from '../ComplaintReceiptModal';
 import EvidenceCard from '../EvidenceCard';
 import EscalationTimelineCard from '../EscalationTimelineCard';
+import InterDeptCustodyCard from '../InterDeptCustodyCard';
 import UnmaskQuorumCard from '../UnmaskQuorumCard';
 import StatusBadge from '../StatusBadge';
 import ProgressStepper from '../ProgressStepper';
@@ -805,6 +806,16 @@ export default function ComplaintDetailsView({
                   />
                 </dl>
               </div>
+
+              <InterDeptCustodyCard
+                grievanceId={ticket.grievance_id}
+                currentUser={currentUser}
+                mode="officer"
+                refreshKey={`${ticket.status || ''}|${ticket.department_id || ''}|${ticket.sla_due_date || ''}`}
+                onUpdated={() => {
+                  if (onRetry) onRetry();
+                }}
+              />
 
               <EscalationTimelineCard
                 grievanceId={ticket.grievance_id}

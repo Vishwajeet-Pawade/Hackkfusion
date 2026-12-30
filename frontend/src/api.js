@@ -933,6 +933,22 @@ export async function fetchDepartmentTasks(deptId) {
   return parseJsonOrThrow(res, 'Failed to fetch department tasks');
 }
 
+export async function fetchChainOfCustody(grievanceId) {
+  const res = await fetch(`${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/chain-of-custody`, {
+    headers: authHeaders(),
+  });
+  return parseJsonOrThrow(res, 'Failed to fetch chain of custody');
+}
+
+export async function completeStageAndHandoff(taskId, payload = {}) {
+  const res = await fetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/complete-and-handoff`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res, 'Failed to complete stage and hand off');
+}
+
 export async function updateLinkedTaskStatus(taskId, status) {
   const res = await fetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/status`, {
     method: 'PATCH',

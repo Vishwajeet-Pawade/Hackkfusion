@@ -2688,38 +2688,71 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
 
               {section === 'queue' && (
                 <div className="space-y-4">
-                  {/* E3: Linked Tasks assigned to this department */}
+                  {/* E3: Inter-Department Chain-of-Custody & Linked Tasks */}
                   {deptTasks.length > 0 && (
-                    <div className="bg-white border border-[#DCE3E3] rounded-lg p-3.5 space-y-2">
-                      <div className="text-xs font-bold text-[#073B3E] uppercase tracking-wider">
-                        {lang === 'mr' ? 'संलग्न विभाग कार्ये (Linked Tasks)' : lang === 'hi' ? 'संबद्ध विभाग कार्य (Linked Tasks)' : 'Linked Tasks for Your Department'}
+                    <div className="bg-white border border-[#073B3E]/25 rounded-lg p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-bold text-[#073B3E] uppercase tracking-wider">
+                          {lang === 'mr'
+                            ? 'आंतर-विभागीय प्रकरणे (Chain of Custody)'
+                            : lang === 'hi'
+                              ? 'अंतर-विभागीय मामले (Chain of Custody)'
+                              : 'Inter-Department Cases (Chain of Custody)'}
+                        </div>
+                        <span className="text-[11px] font-semibold text-slate-600">
+                          {deptTasks.filter((t) => t.readiness === 'READY').length} Active ·{' '}
+                          {deptTasks.filter((t) => t.readiness === 'BLOCKED').length} Upcoming ·{' '}
+                          {deptTasks.filter((t) => t.readiness === 'DONE').length} Done
+                        </span>
                       </div>
                       <div className="space-y-2">
                         {deptTasks.map((tk) => (
                           <div key={tk.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded border border-[#E5ECEC] bg-[#F8FAFA] text-xs">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono font-bold text-[#073B3E]">{tk.grievance_id}</span>
-                              <span className="text-[#334144]">{tk.title}</span>
-                              <span className={`px-2 py-0.5 rounded font-bold text-[11px] ${
-                                tk.readiness === 'DONE'
-                                  ? 'bg-[#E6F4EF] text-[#13805C]'
-                                  : tk.readiness === 'BLOCKED'
-                                    ? 'bg-[#FDECEC] text-[#B71C1C]'
-                                    : 'bg-[#FFF3CD] text-[#8A5A00]'
-                              }`}>
-                                {tk.readiness}
-                              </span>
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openComplaint(tk.grievance_id)}
+                                  className="font-mono font-bold text-[#073B3E] underline hover:text-[#0A4D51] cursor-pointer"
+                                >
+                                  {tk.grievance_id}
+                                </button>
+                                <span className={`px-2 py-0.5 rounded font-bold text-[10px] uppercase ${
+                                  tk.readiness === 'DONE'
+                                    ? 'bg-[#E6F4EF] text-[#13805C]'
+                                    : tk.readiness === 'BLOCKED'
+                                      ? 'bg-slate-200 text-slate-700'
+                                      : 'bg-[#FFF3CD] text-[#8A5A00]'
+                                }`}>
+                                  {tk.readiness === 'DONE'
+                                    ? 'COMPLETED'
+                                    : tk.readiness === 'BLOCKED'
+                                      ? 'UPCOMING'
+                                      : 'ACTIVE CUSTODY'}
+                                </span>
+                                {tk.total_stages >= 2 && (
+                                  <span className="text-[10px] font-mono text-slate-600">
+                                    Stage {tk.stage_order}/{tk.total_stages} ({tk.completed_stages}/{tk.total_stages} done)
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[#334144]">{tk.title}</div>
+                              {tk.readiness === 'BLOCKED' && tk.current_active_dept_name && (
+                                <div className="text-[11px] text-slate-600">
+                                  Currently with: <strong>{tk.current_active_dept_name}</strong>
+                                  {tk.current_active_officer ? ` (${tk.current_active_officer})` : ''}
+                                </div>
+                              )}
                             </div>
-                            {tk.readiness !== 'DONE' && (
+                            <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                disabled={tk.readiness === 'BLOCKED'}
-                                onClick={() => handleMarkTaskDone(tk.id)}
-                                className="h-8 px-3 rounded bg-[#073B3E] hover:bg-[#0A4D51] disabled:bg-slate-300 text-white font-semibold cursor-pointer disabled:cursor-not-allowed"
+                                onClick={() => openComplaint(tk.grievance_id)}
+                                className="h-8 px-3 rounded border border-[#073B3E] bg-white hover:bg-[#F4F7F7] text-[#073B3E] font-semibold inline-flex items-center cursor-pointer"
                               >
-                                {lang === 'mr' ? 'पूर्ण करा' : lang === 'hi' ? 'पूर्ण करें' : 'Mark Done'}
+                                {tk.readiness === 'READY' ? 'Open & Work →' : 'Track Case →'}
                               </button>
-                            )}
+                            </div>
                           </div>
                         ))}
                       </div>

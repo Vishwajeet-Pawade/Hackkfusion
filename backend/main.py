@@ -773,8 +773,7 @@ def get_grievance_by_id(
         if not owns:
             raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another citizen.")
     elif current_user.role == "officer" or (current_user.role == "supervisor" and current_user.department_id):
-        if isinstance(record, LiveGrievance) and (not current_user.department_id or record.department_id != current_user.department_id):
-            raise HTTPException(status_code=403, detail="Access denied: ticket belongs to another department.")
+        ensure_ticket_access(current_user, record, write=False)
     _attach_open_info_request_counts(db, [record])
     _attach_other_reporters_counts(db, [record], current_user)
     _attach_citizen_update_hints(db, [record])
@@ -1091,7 +1090,7 @@ def create_grievance(
     try:
         from injection_guard import detect_prompt_injection, log_injection_attempt
         gid = getattr(created, "grievance_id", None) or (created.get("grievance_id") if isinstance(created, dict) else None)
-        inj = detect_prompt_injection(f"{payload.complaint_text or ''} {payload.original_text or ''}")
+        inj = detect_prompt_injection(f"{payload.complaint_text or ''} {getattr(payload, 'original_text', None) or ''}")
         if gid and inj.get("detected"):
             log_injection_attempt(db, gid, inj, source="INTAKE")
     except Exception:
@@ -1101,15 +1100,6 @@ def create_grievance(
         _pt = getattr(created, "pipeline_timings", None)
         if isinstance(_pt, dict):
             _pt["injection_guard_ms"] = _inj_ms
-    # E3: Auto-create linked tasks when a complaint spans dependent departments (e.g. pipe + road)
-    try:
-        from linked_tasks import auto_create_linked_tasks
-        gid = getattr(created, "grievance_id", None) or (created.get("grievance_id") if isinstance(created, dict) else None)
-        pdept = getattr(created, "department_id", None) or "D002"
-        if gid:
-            auto_create_linked_tasks(db, gid, f"{payload.complaint_text or ''} {payload.original_text or ''}", primary_dept=pdept)
-    except Exception:
-        pass
     return created
 
 
@@ -2649,6 +2639,17 @@ def create_grievance_internal(
                 "policy_rule": policy_status,
             },
         )
+        # E3: Auto-create linked tasks inside shared pipeline (covers Form, Chatbot, and Offline SMS)
+        try:
+            from linked_tasks import auto_create_linked_tasks
+            auto_create_linked_tasks(
+                db,
+                new_id,
+                f"{complaint_raw or ''} {english_text or ''} {original_text_override or ''}",
+                primary_dept=live_ticket.department_id or "D002",
+            )
+        except Exception as _e3_err:
+            print(f"[E3] auto_create_linked_tasks error for {new_id}: {_e3_err}")
         _stage_timings["total_ms"] = round((time.perf_counter() - _pipeline_t0) * 1000.0, 2)
         live_ticket.pipeline_timings = _stage_timings
         return live_ticket
@@ -2847,9 +2848,34 @@ def update_status(
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     prev_st = ticket.status
 
-    # E3: Enforce linked-task close gate before allowing Resolved/Closed
+    # E3: Inter-department auto-handoff + linked-task close gate
     if (payload.status or "").strip().lower() in {"resolved", "closed", "fixed", "confirmed", "confirm", "proposed resolved", "resolved - awaiting citizen confirmation"}:
-        from linked_tasks import can_close_grievance
+        from linked_tasks import (
+            can_close_grievance,
+            complete_stage_and_handoff,
+            get_chain_of_custody,
+        )
+        chain = get_chain_of_custody(db, grievance_id)
+        if actor == "HUMAN_OFFICER" and chain.get("is_inter_dept") and chain.get("current_active_stage"):
+            active_st = chain["current_active_stage"]
+            actor_dept = getattr(current_user, "department_id", None) if isinstance(current_user, AuthPrincipal) else ticket.department_id
+            if (
+                actor_dept == active_st["owner_dept"]
+                or (isinstance(current_user, AuthPrincipal) and current_user.role in ("admin", "supervisor") and (not actor_dept or actor_dept == "ALL"))
+            ):
+                handoff_res = complete_stage_and_handoff(
+                    db,
+                    task_id=active_st["id"],
+                    actor_user_id=getattr(current_user, "user_id", None) if isinstance(current_user, AuthPrincipal) else None,
+                    actor_name=(getattr(current_user, "name", None) or getattr(current_user, "username", None) or "Duty Officer") if isinstance(current_user, AuthPrincipal) else "Duty Officer",
+                    actor_dept=actor_dept,
+                    note=(getattr(payload, "resolution_text", None) or "").strip(),
+                    photo_url=getattr(payload, "after_fix_photo_url", None) or getattr(payload, "supporting_photo_url", None),
+                )
+                db.refresh(ticket)
+                _attach_open_info_request_counts(db, [ticket])
+                _attach_department_names(db, [ticket])
+                return ticket
         ok_close, blocking_ids = can_close_grievance(db, grievance_id)
         if not ok_close:
             raise HTTPException(
