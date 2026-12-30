@@ -1887,11 +1887,13 @@ def create_grievance_internal(
             )
         if match_res.get("decision") == "MATCH":
             auto_group_id = match_res.get("incident_group_id") or incident_group_override
-            suggested_group_id = match_res.get("incident_group_id") or incident_group_override
+            suggested_group_id = None
         elif match_res.get("decision") == "REVIEW":
-            suggested_group_id = match_res.get("suggested_incident_id") or incident_group_override
+            auto_group_id = match_res.get("suggested_incident_id") or incident_group_override
+            suggested_group_id = None
         elif incident_group_override:
-            suggested_group_id = incident_group_override
+            auto_group_id = incident_group_override
+            suggested_group_id = None
 
         # Task 1: Repeat-complaint detection (Same citizen account/contact hash + duplicate match + original unresolved)
         # Sensitive tickets stay ungrouped, but the same citizen may still remind on their own ticket.

@@ -39,14 +39,24 @@ export default function CitizenChatbot({
       setLanguage(uiLang);
     }
   }, [uiLang]);
-  const [sessionId, setSessionId] = useState(() => `CHAT-${Date.now().toString(36).toUpperCase()}`);
-  const [messages, setMessages] = useState([]);
-  const [inputText, setInputText] = useState('');
+  const CHAT_DRAFT_KEY = 'samadhanai_chatbot_draft_v1';
+  const loadSavedChat = () => {
+    try {
+      const raw = localStorage.getItem(CHAT_DRAFT_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  };
+  const savedChatRef = useRef(loadSavedChat());
+  const [sessionId, setSessionId] = useState(() => savedChatRef.current?.sessionId || `CHAT-${Date.now().toString(36).toUpperCase()}`);
+  const [messages, setMessages] = useState(() => (Array.isArray(savedChatRef.current?.messages) ? savedChatRef.current.messages : []));
+  const [inputText, setInputText] = useState(() => savedChatRef.current?.inputText || '');
   const [loading, setLoading] = useState(false);
   const [aiScannerOpen, setAiScannerOpen] = useState(false);
-  const [collectedDraft, setCollectedDraft] = useState(null);
-  const [readyForConfirmation, setReadyForConfirmation] = useState(false);
-  const [showConfirmationCard, setShowConfirmationCard] = useState(false);
+  const [collectedDraft, setCollectedDraft] = useState(() => savedChatRef.current?.collectedDraft || null);
+  const [readyForConfirmation, setReadyForConfirmation] = useState(() => Boolean(savedChatRef.current?.readyForConfirmation));
+  const [showConfirmationCard, setShowConfirmationCard] = useState(() => Boolean(savedChatRef.current?.showConfirmationCard));
 
   // Duplicate warning state
   const [duplicateWarning, setDuplicateWarning] = useState(null);
@@ -56,6 +66,25 @@ export default function CitizenChatbot({
 
   // Submitted ticket state
   const [submittedTicket, setSubmittedTicket] = useState(null);
+
+  useEffect(() => {
+    try {
+      if (submittedTicket) {
+        localStorage.removeItem(CHAT_DRAFT_KEY);
+        return;
+      }
+      localStorage.setItem(CHAT_DRAFT_KEY, JSON.stringify({
+        sessionId,
+        messages,
+        inputText,
+        collectedDraft,
+        readyForConfirmation,
+        showConfirmationCard,
+      }));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sessionId, messages, inputText, collectedDraft, readyForConfirmation, showConfirmationCard, submittedTicket]);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [showTimelineModal, setShowTimelineModal] = useState(false);
 
@@ -1665,7 +1694,7 @@ export default function CitizenChatbot({
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 if (inputText.trim() && !loading) {
-                  handleSendMessage(e);
+                  handleSendMessage();
                   if (chatInputRef.current) chatInputRef.current.style.height = 'auto';
                 }
               }

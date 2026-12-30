@@ -845,6 +845,8 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const [fwForm, setFwForm] = useState({ name: '', username: '', phone: '', temporary_password: '' });
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
+  const [resolvedPopup, setResolvedPopup] = useState(null);
+  const [interDeptOpen, setInterDeptOpen] = useState(false);
   const [liveAlertMsg, setLiveAlertMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -1321,6 +1323,7 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
           }).catch(() => {});
         }
         setNotice(c.savedResolve(gid));
+        setResolvedPopup({ gid, message: c.savedResolve(gid) });
       } else if (actionType === 'progress') {
         await updateGrievanceStatus(gid, {
           status: 'In Progress',
@@ -1462,8 +1465,14 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
   const getCaseIdBadgeClass = (ticket) => {
     const s = getTicketState(ticket);
     const p = String(ticket.priority || '').toUpperCase();
-    if (s === 'overdue' || s === 'reopened' || s === 'needs_review' || p === 'CRITICAL' || p === 'HIGH') return 'bg-[#FDECEC] text-[#B71C1C] border-[#F5C2C2]';
-    if (s === 'due_soon' || p === 'MEDIUM') return 'bg-[#FFF5D6] text-[#8A5A00] border-[#F4DC94]';
+    const risk = Number(ticket.sla_breach_prob ?? ticket.risk_score ?? -1);
+    if (s === 'resolved') return 'bg-[#E6F4EF] text-[#13805C] border-[#B7DEC9]';
+    if (s === 'overdue' || s === 'reopened' || p === 'CRITICAL' || risk >= 0.7) {
+      return 'bg-[#FDECEC] text-[#B71C1C] border-[#F5C2C2]';
+    }
+    if (s === 'due_soon' || p === 'HIGH' || p === 'MEDIUM' || (risk >= 0.4 && risk < 0.7)) {
+      return 'bg-[#FFF5D6] text-[#8A5A00] border-[#F4DC94]';
+    }
     return 'bg-[#E6F4EF] text-[#13805C] border-[#B7DEC9]';
   };
 
@@ -2134,7 +2143,6 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                     <option value="note">{c.actNote}</option>
                                     <option value="info">{c.actInfo}</option>
                                     {!isEscalationReviewer && canOfficerAct(activeTicket).canReassign && <option value="reassign">{c.actReassign}</option>}
-                                    {!isEscalationReviewer && <option value="confirm_group">{c.actConfirmGroup}</option>}
                                     {!isEscalationReviewer && <option value="release_spam">{c.actReleaseSpam}</option>}
                                     {!isEscalationReviewer && <option value="reject_spam">{c.actRejectSpam}</option>}
                                     <option value="execute_actions">{c.actExecute}</option>
@@ -2686,25 +2694,34 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
 
               {section === 'queue' && (
                 <div className="space-y-4">
-                  {/* E3: Inter-Department Chain-of-Custody & Linked Tasks */}
+                  {/* E3: Inter-Department Chain-of-Custody & Linked Tasks (Dropdown) */}
                   {deptTasks.length > 0 && (
-                    <div className="bg-white border border-[#073B3E]/25 rounded-lg p-3.5 space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-xs font-bold text-[#073B3E] uppercase tracking-wider">
-                          {lang === 'mr'
-                            ? 'आंतर-विभागीय प्रकरणे (Chain of Custody)'
-                            : lang === 'hi'
-                              ? 'अंतर-विभागीय मामले (Chain of Custody)'
-                              : 'Inter-Department Cases (Chain of Custody)'}
+                    <div className="bg-white border border-[#073B3E]/25 rounded-lg overflow-hidden">
+                      <button
+                        type="button"
+                        aria-expanded={interDeptOpen}
+                        onClick={() => setInterDeptOpen((v) => !v)}
+                        className="w-full px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-[#F8FAFA] cursor-pointer transition-colors text-left"
+                      >
+                        <div className="flex items-center gap-2 text-xs font-bold text-[#073B3E] uppercase tracking-wider">
+                          <ChevronDown className={`w-4 h-4 transition-transform ${interDeptOpen ? 'rotate-180' : ''}`} />
+                          <span>
+                            {lang === 'mr'
+                              ? 'आंतर-विभागीय प्रकरणे (Chain of Custody)'
+                              : lang === 'hi'
+                                ? 'अंतर-विभागीय मामले (Chain of Custody)'
+                                : 'Inter-Department Cases (Chain of Custody)'}
+                          </span>
                         </div>
                         <span className="text-[11px] font-semibold text-slate-600">
                           {deptTasks.filter((t) => t.readiness === 'READY').length} Active ·{' '}
                           {deptTasks.filter((t) => t.readiness === 'BLOCKED').length} Upcoming ·{' '}
                           {deptTasks.filter((t) => t.readiness === 'DONE').length} Done
                         </span>
-                      </div>
-                      <div className="space-y-2">
-                        {deptTasks.map((tk) => (
+                      </button>
+                      {interDeptOpen && (
+                        <div className="px-3.5 pb-3.5 pt-1 border-t border-[#E5ECEC] space-y-2">
+                          {deptTasks.map((tk) => (
                           <div key={tk.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded border border-[#E5ECEC] bg-[#F8FAFA] text-xs">
                             <div className="space-y-0.5 min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
@@ -2753,7 +2770,8 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                             </div>
                           </div>
                         ))}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   )}
                   {/* 6 Status Filter Pills */}
@@ -2914,10 +2932,15 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                       const mixTask = deptTasks.find((tk) => tk.grievance_id === item.grievance_id);
                                       if (!mixTask) return null;
                                       const label = mixTask.readiness === 'BLOCKED' ? 'UPCOMING' : mixTask.readiness;
+                                      const mixBadgeClass = mixTask.readiness === 'READY'
+                                        ? 'bg-[#D1FAE5] text-[#065F46] border border-[#6EE7B7]'
+                                        : mixTask.readiness === 'BLOCKED'
+                                          ? 'bg-[#FEF3C7] text-[#92400E] border border-[#FCD34D]'
+                                          : 'bg-[#E6F4EF] text-[#13805C] border border-[#B7DEC9]';
                                       return (
                                         <span
                                           title={`${mixTask.title}${mixTask.deadline ? ` · Due ${String(mixTask.deadline).slice(0, 10)}` : ''}${mixTask.depends_on_id ? ` · Waiting on task #${mixTask.depends_on_id}` : ''}`}
-                                          className="ml-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#073B3E] text-[#E8C15A] text-[10px] font-bold tracking-wide"
+                                          className={`ml-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide ${mixBadgeClass}`}
                                         >
                                           MIX · {label}
                                         </span>
@@ -3097,19 +3120,6 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
                                         <span className="text-xs font-semibold text-[#202B2C] truncate">{citizen} — {m.ai_summary || m.complaint_text}</span>
                                       </button>
                                       <div className="flex items-center gap-2">
-                                        {!m.incident_group_id && (
-                                          <button
-                                            type="button"
-                                            onClick={async () => {
-                                              await confirmIncidentGroup(cid, { incident_group_id: groupId });
-                                              setNotice(c.savedGroup(groupId, cid));
-                                              await loadData();
-                                            }}
-                                            className="px-2.5 py-1 bg-[#13805C] text-white rounded text-xs font-bold cursor-pointer"
-                                          >
-                                            {c.confirmGroupBtn}
-                                          </button>
-                                        )}
                                         <button type="button" onClick={() => openComplaint(cid)} className="text-[11px] font-semibold text-[#073B3E] underline cursor-pointer">
                                           {c.openComplaint}
                                         </button>
@@ -3657,6 +3667,39 @@ export default function OfficerApp2({ currentUser, departments = [], onLogout })
               <button type="submit" className="h-9 px-4 bg-amber-700 text-white rounded font-semibold cursor-pointer">{c.resetPwBtn}</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {resolvedPopup && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="resolved-popup-title"
+        >
+          <div className="bg-white rounded-lg max-w-sm w-full p-6 border border-[#D6DFDF] shadow-2xl text-center space-y-4">
+            <div className="w-12 h-12 mx-auto rounded-full bg-[#E6F4EF] flex items-center justify-center">
+              <CheckCircle2 className="w-7 h-7 text-[#13805C]" />
+            </div>
+            <div className="space-y-1">
+              <h3 id="resolved-popup-title" className="text-lg font-bold text-[#073B3E]">
+                Case Resolved
+              </h3>
+              <p className="text-xs font-mono font-semibold text-[#13805C]">
+                {resolvedPopup.gid}
+              </p>
+              <p className="text-sm text-[#334144]">
+                {resolvedPopup.message}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setResolvedPopup(null)}
+              className="w-full h-10 bg-[#073B3E] hover:bg-[#0A4D51] text-white rounded font-semibold text-sm cursor-pointer transition-colors"
+            >
+              OK
+            </button>
+          </div>
         </div>
       )}
 
