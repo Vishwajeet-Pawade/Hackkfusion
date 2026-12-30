@@ -285,7 +285,7 @@ def run_seed():
             if not esc_gid:
                 r = client.post("/api/grievances", json={
                     "complaint_text": "Sparking electric transformer pole near Degloor Naka poses fire hazard [SEED-ESCALATED-E7].",
-                    "category_id": "C003",
+                    "category_id": "C010",
                     "broad_location_taluka": "Nanded",
                     "broad_location_locality": "Degloor Naka",
                 }, headers=c2_h)
