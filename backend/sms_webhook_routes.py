@@ -212,9 +212,25 @@ async def receive_inbound_sms(
         data_origin="OFFLINE_SMS",
     )
 
-    gid = getattr(created, "grievance_id", None) or (
-        created.get("grievance_id") if isinstance(created, dict) else None
+    def _tget(obj: Any, key: str, default: Any = None) -> Any:
+        return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
+
+    is_repeat = isinstance(created, dict) and str(created.get("status") or "").upper() == "REPEAT"
+    ticket_obj = created.get("data") if (is_repeat and isinstance(created.get("data"), dict)) else created
+    gid = _tget(ticket_obj, "grievance_id") or _tget(created, "grievance_id")
+    dept_id = _tget(ticket_obj, "department_id") or _tget(created, "department_id")
+    ticket_status = _tget(ticket_obj, "status") or (
+        "Already Registered" if is_repeat else None
     )
+    ticket_priority = _tget(ticket_obj, "priority") or _tget(created, "priority")
+
+    # If repeat dict only had grievance_id, hydrate from LiveGrievance for complete SMS receipt
+    if gid and (not dept_id or not ticket_status or ticket_status == "Already Registered"):
+        row = db.query(LiveGrievance).filter(LiveGrievance.grievance_id == gid).first()
+        if row:
+            dept_id = dept_id or row.department_id
+            ticket_status = row.status
+            ticket_priority = ticket_priority or row.priority
 
     if idem_key and gid:
         save_idempotent_submission(
@@ -225,14 +241,15 @@ async def receive_inbound_sms(
             {"grievance_id": gid},
         )
 
-    if gid:
+    if gid and not is_repeat:
         try:
             db.add(
                 AuditLog(
                     grievance_id=gid,
                     actor="OFFLINE_SMS_WEBHOOK",
-                    action="OFFLINE_SMS_CONVERTED",
-                    details=(
+                    tool_action="OFFLINE_SMS_CONVERTED",
+                    policy_rule="E5_OFFLINE_SMS",
+                    reasoning=(
                         f"Converted offline SMS ({'SMD1' if parsed else 'FREE_TEXT'}) into live grievance "
                         f"(sender={'REDACTED' if anon else (sender[-4:] or 'unknown')})."
                     ),
@@ -244,10 +261,10 @@ async def receive_inbound_sms(
 
     return {
         "ok": True,
-        "deduplicated": False,
+        "deduplicated": is_repeat,
         "grievance_id": gid,
-        "status": getattr(created, "status", None),
-        "department_id": getattr(created, "department_id", None),
-        "priority": getattr(created, "priority", None),
+        "status": ticket_status,
+        "department_id": dept_id,
+        "priority": ticket_priority,
         "source": "OFFLINE_SMS",
     }
