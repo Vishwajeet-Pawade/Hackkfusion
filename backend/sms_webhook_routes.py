@@ -111,7 +111,15 @@ async def receive_inbound_sms(
             if isinstance(raw_json, dict):
                 payload_dict = raw_json
         except Exception:
-            payload_dict = {}
+            # Fallback for MacroDroid / SMS apps that send literal unescaped newlines inside JSON strings
+            try:
+                import json as _json
+                raw_text = (await request.body()).decode("utf-8", errors="ignore")
+                parsed_json = _json.loads(raw_text, strict=False)
+                if isinstance(parsed_json, dict):
+                    payload_dict = parsed_json
+            except Exception:
+                payload_dict = {}
     else:
         try:
             form = await request.form()
