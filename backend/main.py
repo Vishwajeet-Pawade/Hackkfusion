@@ -603,10 +603,13 @@ def get_live_grievances(
             ).fetchall()
             linked_gids = {r[0] for r in _rows if r[0]}
             if linked_gids:
-                query = db.query(LiveGrievance).filter(
-                    (LiveGrievance.department_id == current_user.department_id)
-                    | (LiveGrievance.grievance_id.in_(linked_gids))
-                )
+                base_clause = query.whereclause
+                if base_clause is not None:
+                    query = db.query(LiveGrievance).filter(
+                        or_(base_clause, LiveGrievance.grievance_id.in_(linked_gids))
+                    )
+                else:
+                    query = query.filter(LiveGrievance.grievance_id.in_(linked_gids))
         except Exception as _lt_err:
             print(f"[E3] read-only linked task lookup skipped: {_lt_err}")
     if status:
