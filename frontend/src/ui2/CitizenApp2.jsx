@@ -663,13 +663,16 @@ export default function CitizenApp2({
     };
   }, []);
 
-  // E5: Restore saved draft on mount & auto-flush offline queue when back online
+  // E5: Restore saved offline draft only when actually offline & auto-flush offline queue when back online
   useEffect(() => {
-    const saved = loadDraft('citizen_lodge');
-    if (saved) {
-      if (saved.complaintText) setComplaintText(saved.complaintText);
-      if (saved.taluka) setTaluka(saved.taluka);
-      if (saved.locality) setLocality(saved.locality);
+    const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOfflineNow) {
+      const saved = loadDraft('citizen_lodge');
+      if (saved) {
+        if (saved.complaintText) setComplaintText(saved.complaintText);
+        if (saved.taluka) setTaluka(saved.taluka);
+        if (saved.locality) setLocality(saved.locality);
+      }
     }
     const onOnline = async () => {
       const { succeeded } = await flushPendingSubmissions(submitGrievance);
@@ -693,7 +696,8 @@ export default function CitizenApp2({
   }, []);
 
   useEffect(() => {
-    if (complaintText || locality) {
+    const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOfflineNow && (complaintText || locality)) {
       saveDraft('citizen_lodge', { complaintText, taluka, locality });
     }
   }, [complaintText, taluka, locality]);
@@ -1218,7 +1222,16 @@ export default function CitizenApp2({
       const created = await submitGrievance(submitPayload, idemKey);
       setOfflineSmsInfo(null);
       clearDraft('citizen_lodge');
+      setComplaintText('');
+      setSelectedCategory('');
+      setLocality('');
+      setPhotoPreview(null);
+      setGpsCoords(null);
+      setGpsAddress('');
+      setDraft(null);
       setDraftAnswers({});
+      setPolicyMeta(null);
+      setVisionHint(null);
       setSimilarOpenMatch(null);
       setSpotChoice(null);
       setSubmittedTicket(created);
@@ -1341,7 +1354,18 @@ export default function CitizenApp2({
   };
 
   const openLodgeWithCategory = (catId) => {
-    setSelectedCategory(catId);
+    setSelectedCategory(catId || '');
+    setComplaintText('');
+    setLocality('');
+    setPhotoPreview(null);
+    setGpsCoords(null);
+    setGpsAddress('');
+    setDraft(null);
+    setDraftAnswers({});
+    setPolicyMeta(null);
+    setSimilarOpenMatch(null);
+    setSpotChoice(null);
+    setFormError('');
     setSubmittedTicket(null);
     setVisionHint(null);
     setStep(1);

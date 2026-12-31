@@ -4,7 +4,7 @@ import re
 from typing import Any, Dict, Iterable, List, Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import or_, text
+from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Query, Session
 
 from auth import AuthPrincipal, hash_contact
@@ -271,20 +271,20 @@ def filter_tickets_for_user(query: Query, user: AuthPrincipal) -> Query:
         if not user.department_id:
             return query.filter(False)
         linked_gids = linked_grievance_ids_for_user(getattr(query, "session", None), user)
+        clauses = [
+            LiveGrievance.department_id == user.department_id,
+            LiveGrievance.assigned_officer_id == user.user_id,
+        ]
         if linked_gids:
-            base = or_(
-                LiveGrievance.department_id == user.department_id,
-                LiveGrievance.grievance_id.in_(linked_gids),
-            )
-        else:
-            base = LiveGrievance.department_id == user.department_id
+            clauses.append(LiveGrievance.grievance_id.in_(linked_gids))
+        base = or_(*clauses)
         if user.role == "officer":
             return query.filter(
                 base,
                 or_(
                     LiveGrievance.escalation_level.is_(None),
                     LiveGrievance.escalation_level == "",
-                    LiveGrievance.escalation_level == "OFFICER",
+                    func.upper(LiveGrievance.escalation_level) == "OFFICER",
                 ),
             )
         return query.filter(base)

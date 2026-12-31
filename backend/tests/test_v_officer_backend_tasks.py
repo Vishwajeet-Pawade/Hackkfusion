@@ -117,7 +117,7 @@ def test_pothole_not_auto_fixed_and_officer_resolve_closes_open_info_requests(db
         "/api/grievances",
         headers=citizen_session["headers"],
         json={
-            "complaint_text": "Drainage manhole cover broken on Main Road Nanded",
+            "complaint_text": "Large road pothole causing traffic hazard on Main Road Nanded",
             "category_id": "C001",
             "broad_location_taluka": "Nanded",
             "broad_location_locality": "Main Road",
@@ -148,7 +148,7 @@ def test_notifications_include_new_complaint_for_officer(db_session, citizen_ses
         "/api/grievances",
         headers=citizen_session["headers"],
         json={
-            "complaint_text": "Broken speedbreaker near Nanded Bus Stand",
+            "complaint_text": "Severe potholes and damaged road surface near Nanded Bus Stand",
             "category_id": "C001",
             "broad_location_taluka": "Nanded",
             "broad_location_locality": "Bus Stand",

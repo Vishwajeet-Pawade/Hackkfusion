@@ -454,7 +454,7 @@ def test_pre_submit_open_similar_warning_different_spot_and_identity_redaction(d
     pre_sens = client.post(
         "/api/grievances/precheck-open-similar",
         headers=cit1_hdrs,
-        json={"category_id": "C018", "broad_location_taluka": "Degloor", "identity_hiding": True},
+        json={"category_id": r_sens.json()["category_id"], "broad_location_taluka": "Degloor", "identity_hiding": True},
     )
     assert pre_sens.status_code == 200
     assert pre_sens.json()["has_similar_open"] is False
